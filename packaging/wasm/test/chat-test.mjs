@@ -68,8 +68,8 @@ function lobby({ chat = true } = {}) {
                 const was = lb.room;
                 lb.room = a[2];
                 lb.name = a[4] ? unb64(a[4]) : '';
-                if ((lb.taken && lb.name === lb.taken) || /\.com$/.test(lb.name)) {
-                    const why = /\.com$/.test(lb.name) ? 'badname' : 'taken';
+                if ((lb.taken && lb.name === lb.taken) || /\.com$|^Crowd/.test(lb.name)) {
+                    const why = /\.com$/.test(lb.name) ? 'badname' : /^Crowd/.test(lb.name) ? 'crowd' : 'taken';
                     lb.name = '';
                     lb.send('log', { room: lb.room, lines: [], slow: false, paused: false, who: { names: [], n: 1 }, you: lb.you() });
                     lb.send('no ' + why);
@@ -217,13 +217,17 @@ await test('Shift+Enter makes a second line, and only one; pasted lines past tha
     await page.ctx.close();
 });
 
-await test('Chat in the toolbar turns it off (out of the chat, kept for next time) and on again', async () => {
+await test('Chat in the toolbar: its menu turns the chat off (out of the chat, kept for next time) and on again', async () => {
     const page = await open();
     await openRoom(page);
     await page.waitForSelector('#chat-log p.old');
     await page.click('#room [data-chat]');
+    assert.equal(await page.getAttribute('#room [data-chat]', 'aria-expanded'), 'true');
+    assert.equal(await page.getAttribute('.chat-menu [data-view="chat"]', 'aria-checked'), 'true');
+    await page.click('.chat-menu [data-view="chat"]');
     await eventually(() => page.lb.chats().at(-1) === 'chat out', 'chat out');
     assert.equal(await page.isVisible('#room-chat'), false);
+    assert.equal(await page.isVisible('.chat-menu'), false, 'the menu closes');
     assert.equal(await page.getAttribute('#room [data-chat]', 'aria-pressed'), 'false');
     await page.reload();
     await page.waitForFunction(() => document.documentElement.classList.contains('zone-open'));
@@ -232,8 +236,81 @@ await test('Chat in the toolbar turns it off (out of the chat, kept for next tim
     await page.waitForTimeout(300);
     assert.equal(page.lb.chats().length, before, 'stays off');
     await page.click('#room [data-chat]');
+    assert.equal(await page.getAttribute('.chat-menu [data-view="chat"]', 'aria-checked'), 'false');
+    await page.click('.chat-menu [data-view="chat"]');
     await eventually(() => /^chat in nar-shaddaa /.test(page.lb.chats().at(-1)), 'chat in again');
     await page.waitForSelector('#room-chat:not([hidden])');
+    // The button again, or Esc, closes the menu without closing the room.
+    await page.click('#room [data-chat] .drop');
+    await page.waitForSelector('.chat-menu');
+    await page.click('#room [data-chat] .drop');
+    assert.equal(await page.isVisible('.chat-menu'), false);
+    await page.click('#room [data-chat]');
+    await page.keyboard.press('Escape');
+    assert.equal(await page.isVisible('.chat-menu'), false);
+    assert.equal(await page.evaluate(() => document.getElementById('room').open), true);
+    await page.ctx.close();
+});
+
+await test('the chat background, from Chat\'s menu: white as the Zone\'s with black text, kept for next time; names plain, lines bold', async () => {
+    const page = await open();
+    await openRoom(page);
+    await page.waitForSelector('#chat-log p.old');
+    const bg = () => page.evaluate(() => getComputedStyle(document.getElementById('chat-log')).backgroundColor);
+    const weights = await page.evaluate(() => {
+        const p = document.querySelector('#chat-log p.old');
+        return [getComputedStyle(p).fontWeight, getComputedStyle(p.querySelector('.who')).fontWeight];
+    });
+    assert.deepEqual(weights, ['700', '400'], 'what was said bold, the name plain');
+    assert.equal(await bg(), 'rgb(0, 0, 0)', 'black to start with');
+    await page.click('#room [data-chat]');
+    assert.equal(await page.getAttribute('.chat-menu [data-view="black"]', 'aria-checked'), 'true');
+    await page.click('.chat-menu [data-view="white"]');
+    assert.equal(await bg(), 'rgb(255, 255, 255)');
+    assert.equal(await page.evaluate(() => getComputedStyle(document.getElementById('chat-log')).color), 'rgb(0, 0, 0)');
+    await page.reload();
+    await page.waitForFunction(() => document.documentElement.classList.contains('zone-open'));
+    await openRoom(page);
+    await page.waitForSelector('#room-chat:not([hidden])');
+    assert.equal(await bg(), 'rgb(255, 255, 255)', 'kept');
+    await page.click('#room [data-chat]');
+    assert.equal(await page.getAttribute('.chat-menu [data-view="white"]', 'aria-checked'), 'true');
+    await page.click('.chat-menu [data-view="black"]');
+    assert.equal(await bg(), 'rgb(0, 0, 0)', 'black again');
+    await page.ctx.close();
+});
+
+await test('the chat text, from Chat\'s menu: Classic (the Zone\'s pixels, sharp) to start with, Smooth kept for next time', async () => {
+    const page = await open();
+    await openRoom(page);
+    await page.waitForSelector('#chat-log p.old');
+    const family = () => page.evaluate(() => getComputedStyle(document.getElementById('chat-log')).fontFamily);
+    assert.match(await family(), /^"Zone Chat Pixel"/, 'classic to start with');
+    assert.equal(await page.evaluate(() => document.fonts.check("bold 13px 'Zone Chat Pixel'") && document.fonts.check("13px 'Zone Chat Pixel'")), true, 'both faces load');
+    // One of the font's pixels is one screen pixel here (no zoom, 1x), the first line on a whole pixel.
+    const fit = () => page.evaluate(() => {
+        const log = document.getElementById('chat-log'), r = log.firstElementChild.getBoundingClientRect(), d = devicePixelRatio;
+        return { zoom: log.style.zoom, inner: log.style.getPropertyValue('--chat-zoom'), x: r.left * d % 1, y: r.top * d % 1 };
+    });
+    const f = await fit();
+    assert.equal(f.zoom, '');
+    assert.equal(f.inner, '');
+    assert.ok(Math.min(f.x, 1 - f.x) < 0.02 && Math.min(f.y, 1 - f.y) < 0.02, 'on whole pixels: ' + JSON.stringify(f));
+    await page.click('#room [data-chat]');
+    assert.equal(await page.getAttribute('.chat-menu [data-view="classic"]', 'aria-checked'), 'true');
+    await page.click('.chat-menu [data-view="smooth"]');
+    assert.match(await family(), /^Arial/);
+    assert.equal(await page.evaluate(() => document.getElementById('room').classList.contains('classic')), false, 'the room smooth too');
+    await page.reload();
+    await page.waitForFunction(() => document.documentElement.classList.contains('zone-open'));
+    await openRoom(page);
+    await page.waitForSelector('#room-chat:not([hidden])');
+    assert.match(await family(), /^Arial/, 'kept');
+    await page.click('#room [data-chat]');
+    assert.equal(await page.getAttribute('.chat-menu [data-view="smooth"]', 'aria-checked'), 'true');
+    await page.click('.chat-menu [data-view="classic"]');
+    assert.match(await family(), /^"Zone Chat Pixel"/, 'classic again');
+    assert.equal(await page.evaluate(() => localStorage.getItem('jkdf2mp-chat-text')), null);
     await page.ctx.close();
 });
 
@@ -283,6 +360,11 @@ await test('without a name: the name box, then in by that name; a name someone h
     await page.fill('#chat-name-text', 'jkcheats.com');
     await page.click('#chat-name button[type=submit]');
     await page.waitForFunction(() => /no web addresses/.test(document.getElementById('chat-name-why').textContent));
+    assert.equal(await page.isVisible('#chat-say'), false);
+    // Four names from this connection in the room already: read only.
+    await page.fill('#chat-name-text', 'Crowd5');
+    await page.click('#chat-name button[type=submit]');
+    await page.waitForFunction(() => /Four names from your internet connection/.test(document.getElementById('chat-name-why').textContent));
     assert.equal(await page.isVisible('#chat-say'), false);
     await page.fill('#chat-name-text', 'Bespin Fan');
     await page.click('#chat-name button[type=submit]');
@@ -414,8 +496,8 @@ await test('muted: the box says until when, and takes nothing', async () => {
     await page.ctx.close();
 });
 
-await test('on a big screen the room window grows as a whole; Moderate and a name\'s menu open by what opened them', async () => {
-    const page = await open({ hash: '#chatmod=' + KEY, device: { viewport: { width: 2560, height: 1310 } } });
+await test('on a big screen the room window grows as a whole (Smooth text); Moderate and a name\'s menu open by what opened them', async () => {
+    const page = await open({ hash: '#chatmod=' + KEY, device: { viewport: { width: 2560, height: 1310 } }, store: { 'jkdf2mp-chat-text': 'smooth' } });
     await page.waitForSelector('#mod-button:not([hidden])');
     const win = await page.evaluate(() => {
         const r = document.getElementById('room'), b = r.getBoundingClientRect();
@@ -448,6 +530,45 @@ await test('on a big screen the room window grows as a whole; Moderate and a nam
     await page.waitForFunction(() => document.getElementById('room').style.zoom === '');
     assert.equal(await page.evaluate(() => Math.round(document.getElementById('room').getBoundingClientRect().width)), 1284);
     await page.ctx.close();
+});
+
+await test('Classic text (the default): the whole room window in pixel fonts, each the one made for its size; it grows in whole screen pixels', async () => {
+    // A 1x screen: no growing (1.42 would make the pixels uneven); Smooth grows it again.
+    const page = await open({ device: { viewport: { width: 2560, height: 1310 } } });
+    await openRoom(page);
+    await page.waitForSelector('#chat-log p.old');
+    const fams = () => page.evaluate(() => {
+        const room = document.getElementById('room'), out = {};
+        const w = document.createTreeWalker(room, NodeFilter.SHOW_TEXT);
+        for (let n; (n = w.nextNode());) {
+            const el = n.parentElement;
+            if (!n.textContent.trim() || !el.getClientRects().length) continue;
+            const cs = getComputedStyle(el);
+            const fam = cs.fontFamily.split(',')[0].replace(/["']/g, '').trim(), size = parseFloat(cs.fontSize);
+            const m = fam.match(/^Zone Room Pixel (?:Tahoma )?(\d+)$/);
+            const ok = m ? +m[1] === size : fam === 'Zone Chat Pixel' ? size === 13 : el.matches('.drop');
+            if (!ok) out[fam + ' ' + size] = n.textContent.trim().slice(0, 20);
+        }
+        return { zoom: room.style.zoom, classic: room.classList.contains('classic'), off: out };
+    });
+    let f = await fams();
+    assert.equal(f.classic, true);
+    assert.equal(f.zoom, '', 'not grown on a 1x screen');
+    assert.deepEqual(f.off, {}, 'every text in its own size\'s pixel font');
+    await page.click('#room [data-chat]');
+    assert.equal(await page.getAttribute('.chat-menu [data-view="classic"]', 'aria-checked'), 'true');
+    await page.click('.chat-menu [data-view="smooth"]');
+    f = await fams();
+    assert.equal(f.classic, false);
+    assert.equal(f.zoom, '1.42', 'Smooth grows it');
+    assert.equal(await page.evaluate(() => getComputedStyle(document.querySelector('#room h1')).fontFamily.split(',')[0]), 'Verdana');
+    await page.ctx.close();
+    // A 2x screen grows it to 150%.
+    const page2 = await open({ device: { viewport: { width: 2000, height: 1420 }, deviceScaleFactor: 2 } });
+    await openRoom(page2);
+    await page2.waitForSelector('#chat-log p.old');
+    assert.equal(await page2.evaluate(() => document.getElementById('room').style.zoom), '1.5');
+    await page2.ctx.close();
 });
 
 await test('on a phone the chat fits under the room, with the box in sight', async () => {
