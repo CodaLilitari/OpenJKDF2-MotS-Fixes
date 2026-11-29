@@ -172,6 +172,7 @@
 #include "General/stdPalEffects.h"
 #include "General/stdMath.h"
 #include "Main/jkHud.h"
+#include "Main/jkQuakeConsole.h" // Added: jkQuakeConsole_LineFits (gameinfo)
 
 #include <emscripten.h>
 #include <math.h>
@@ -6055,6 +6056,194 @@ static char16_t* wsrelay_matchTitle(char* pJklFname)
     if (!pTitle)
         pTitle = jkStrings_GetUniStringWithFallback(aKey);
     return pTitle;
+}
+
+// ---- The console's gameinfo (sithCommand_Startup registers it): the match's
+// latency (its hit rules), its level's name, the mod this game runs and, for
+// a joiner, its ping to the host's game and the way its packets go there, in
+// one line, so a player who joined a game they don't know needn't leave it for
+// the room window to find out.
+// A joiner's line waits for the host's answer (stdComm_WSRelay_GameInfoPong),
+// or WSRELAY_GAMEINFO_WAIT_MS (stdComm_WSRelay_GameInfoFrame).
+
+// The lobby's name for what this tab runs (packaging/wasm/mods.js
+// runningName): the mod, "Remastered pack", or "<mod>, Remastered pack";
+// "" for neither.
+EM_JS(void, wsrelay_js_mod_running, (char* pOut, int maxLen), {
+    stringToUTF8(Module.jkMods && Module.jkMods.runningName ? Module.jkMods.runningName() : "", pOut, maxLen);
+});
+
+// The way this joiner's game packets go to the host when it pings, as the
+// match's network numbers name it (netstats.js pathOf): over its WebRTC link,
+// straight between the two computers ("direct") or through a TURN server where
+// they can't reach each other, or through the lobby relay ("relay") while
+// there's no link. Whether the link goes through a TURN server is in the
+// browser's stats for it (netstats.js routeOf), which come a moment later,
+// before the host's answer as a rule.
+EM_JS(void, wsrelay_js_gameinfo_path_start, (), {
+    var net = Module.jkNet, p = net && net.peers ? net.peers[1] : null;
+    var mine = Module.jkGameInfoPath = { name: p && p.open ? 'direct' : 'relay' };
+    if (!p || !p.open || !p.pc || !p.pc.getStats || !Module.jkNetStats || !Module.jkNetStats.routeOf) return;
+    Module.jkNetStats.routeOf(p.pc).then(function(route) {
+        if (Module.jkGameInfoPath === mine && Module.jkNetStats.viaTurn(route)) mine.name = 'TURN server';
+    }).catch(function() {});
+});
+
+EM_JS(void, wsrelay_js_gameinfo_path, (char* pOut, int maxLen), {
+    stringToUTF8(Module.jkGameInfoPath ? Module.jkGameInfoPath.name : '', pOut, maxLen);
+});
+
+#define WSRELAY_GAMEINFO_WAIT_MS (3000)
+#define WSRELAY_GAMEINFO_FIELDS (4)
+#define WSRELAY_GAMEINFO_FIELD_LEN (128)
+
+static uint32_t wsrelay_gameInfoPingAt;    // stdPlatform_GetTimeMsec when it pinged, 0 for no ping out
+static uint32_t wsrelay_gameInfoPingStamp; // the game time the ping carries, which its answer carries back
+// The line's fields, which wait for the answer: latency, map, mod, ping.
+static char wsrelay_aGameInfo[WSRELAY_GAMEINFO_FIELDS][WSRELAY_GAMEINFO_FIELD_LEN];
+
+// "Ping: <what>", with the way the ping went (wsrelay_js_gameinfo_path_start)
+// in brackets. On the Imperial Network Protocol relay every packet goes
+// through the relay server (stdComm_Imperial.c).
+static void wsrelay_GameInfoPing(const char* pWhat)
+{
+    char aPath[32];
+    aPath[0] = 0;
+    if (stdComm_Imperial_bActive)
+        stdString_SafeStrCopy(aPath, "relay", sizeof(aPath));
+    else
+        wsrelay_js_gameinfo_path(aPath, sizeof(aPath));
+    if (aPath[0])
+        snprintf(wsrelay_aGameInfo[3], WSRELAY_GAMEINFO_FIELD_LEN, "Ping: %s (%s)", pWhat, aPath);
+    else
+        snprintf(wsrelay_aGameInfo[3], WSRELAY_GAMEINFO_FIELD_LEN, "Ping: %s", pWhat);
+}
+
+// Prints the fields, comma-separated, as one line where it fits across the
+// screen, else on as many as it takes, a whole field at a time (the console
+// doesn't wrap: it cuts a long line off at the right edge).
+static void wsrelay_GameInfoPrint()
+{
+    char aLine[WSRELAY_GAMEINFO_FIELDS * (WSRELAY_GAMEINFO_FIELD_LEN + 2)];
+    char aTry[sizeof(aLine)];
+    aLine[0] = 0;
+    for (int i = 0; i < WSRELAY_GAMEINFO_FIELDS; i++)
+    {
+        const char* pField = wsrelay_aGameInfo[i];
+        if (!pField[0])
+            continue;
+        if (!aLine[0])
+        {
+            stdString_SafeStrCopy(aLine, pField, sizeof(aLine));
+            continue;
+        }
+        snprintf(aTry, sizeof(aTry), "%s, %s", aLine, pField);
+        if (jkQuakeConsole_LineFits(aTry))
+        {
+            stdString_SafeStrCopy(aLine, aTry, sizeof(aLine));
+            continue;
+        }
+        strncat(aLine, ",", sizeof(aLine) - strlen(aLine) - 1);
+        sithConsole_PrintString(aLine);
+        stdString_SafeStrCopy(aLine, pField, sizeof(aLine));
+    }
+    if (aLine[0])
+        sithConsole_PrintString(aLine);
+}
+
+int stdComm_WSRelay_CmdGameInfo(stdDebugConsoleCmd* pCmd, const char* pArgStr)
+{
+    if (!sithWorld_g_pCurrentWorld)
+    {
+        sithConsole_PrintString("Not in a game.");
+        return 1;
+    }
+    memset(wsrelay_aGameInfo, 0, sizeof(wsrelay_aGameInfo));
+
+    // The latency: the match's hit rules. Under Classic another player's game
+    // decides whether a hit on them counts; under Hit what you see the
+    // attacker's does, as far back as the reach. The words are the Join
+    // screen's (stdComm_WSRelay_DescribeHits).
+    if (sithNet_isMulti)
+    {
+        int reachMs = 0;
+        if (stdComm_WSRelay_GetHitRules(&reachMs) == STDCOMM_WSRELAY_HITS_HWYS)
+            snprintf(wsrelay_aGameInfo[0], WSRELAY_GAMEINFO_FIELD_LEN, "Latency: Hit what you see (%d ms)", reachMs);
+        else
+            snprintf(wsrelay_aGameInfo[0], WSRELAY_GAMEINFO_FIELD_LEN, "Latency: Classic");
+    }
+
+    // The level's name as the lobby's room window shows it: the title the
+    // host's match report gives it, which is this (stdComm_WSRelay_MatchStart),
+    // or its file name where the level has no title.
+    const char* pFname = sithWorld_g_pCurrentWorld->map_jkl_fname;
+    char aKey[64];
+    stdFnames_CopyShortName(aKey, sizeof(aKey), (char*)pFname);
+    char aMap[96];
+    aMap[0] = 0;
+    char16_t* pTitle = wsrelay_matchTitle((char*)pFname);
+    if (pTitle)
+    {
+        // The console draws ASCII only.
+        int i = 0;
+        for (; pTitle[i] && i < (int)sizeof(aMap) - 1; i++)
+            aMap[i] = (pTitle[i] >= 0x20 && pTitle[i] < 0x7F) ? (char)pTitle[i] : '?';
+        aMap[i] = 0;
+    }
+    if (!aMap[0] || !__strcmpi(aMap, aKey))
+        stdString_SafeStrCopy(aMap, pFname, sizeof(aMap));
+    snprintf(wsrelay_aGameInfo[1], WSRELAY_GAMEINFO_FIELD_LEN, "Map Name: %s", aMap);
+
+    char aMod[96];
+    aMod[0] = 0;
+    wsrelay_js_mod_running(aMod, sizeof(aMod));
+    snprintf(wsrelay_aGameInfo[2], WSRELAY_GAMEINFO_FIELD_LEN, "Mod: %s", aMod[0] ? aMod : "None");
+
+    // A joiner's round trip to the host's game, as the game's own messages
+    // take it (sithMulti_Ping); its line waits for the answer. The host has
+    // nobody to ask, and a viewer sends the match nothing: their line goes now.
+    if (sithNet_isMulti && !sithNet_isServer && !stdComm_WSRelay_bViewer && sithNet_serverNetId)
+    {
+        uint32_t now = stdPlatform_GetTimeMsec();
+        wsrelay_gameInfoPingAt = now ? now : 1;
+        wsrelay_gameInfoPingStamp = sithTime_g_msecGameTime; // what sithMulti_Ping sends
+        if (!stdComm_Imperial_bActive)
+            wsrelay_js_gameinfo_path_start();
+        sithMulti_Ping(sithNet_serverNetId);
+        return 1;
+    }
+    wsrelay_gameInfoPingAt = 0;
+    wsrelay_GameInfoPrint();
+    return 1;
+}
+
+int stdComm_WSRelay_GameInfoPong(SithMessage* pMsg)
+{
+    if (!wsrelay_gameInfoPingAt || pMsg->netMsg.idx != sithNet_serverNetId || pMsg->pktData[0] != wsrelay_gameInfoPingStamp)
+        return 0;
+    char aMs[32];
+    snprintf(aMs, sizeof(aMs), "%u ms", (unsigned)(stdPlatform_GetTimeMsec() - wsrelay_gameInfoPingAt));
+    wsrelay_GameInfoPing(aMs);
+    wsrelay_gameInfoPingAt = 0;
+    wsrelay_GameInfoPrint();
+    return 1;
+}
+
+void stdComm_WSRelay_GameInfoFrame()
+{
+    if (!wsrelay_gameInfoPingAt)
+        return;
+    uint32_t waited = stdPlatform_GetTimeMsec() - wsrelay_gameInfoPingAt;
+    if (waited < WSRELAY_GAMEINFO_WAIT_MS)
+        return;
+    // No answer in time. A line from long ago (the game left the match and
+    // came back to another) isn't this match's: it goes unsaid.
+    wsrelay_gameInfoPingAt = 0;
+    if (waited < WSRELAY_GAMEINFO_WAIT_MS + 2000)
+    {
+        wsrelay_GameInfoPing("no answer");
+        wsrelay_GameInfoPrint();
+    }
 }
 
 void stdComm_WSRelay_MatchStart(void)
