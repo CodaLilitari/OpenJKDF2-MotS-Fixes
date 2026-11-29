@@ -700,6 +700,10 @@ void jkgm_populate_shortcuts(tVBuffer *vbuf, rdDDrawSurface *texture, rdMaterial
 int jkgm_std3D_AddToTextureCache(tVBuffer *vbuf, rdDDrawSurface *texture, int is_alpha_tex, int no_alpha, rdMaterial* material, int cel)
 {
     if (Main_bHeadless) return 0;
+    if (!std3D_IsReady()) return 0;
+#ifdef ARCH_WASM
+    if (std3D_WasmGlLost()) return 0;
+#endif
     if (texture->texture_loaded) return 1;
 
     rdTexture *pRdTexture = &material->textures[cel];
