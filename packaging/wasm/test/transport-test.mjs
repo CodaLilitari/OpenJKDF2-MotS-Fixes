@@ -2019,7 +2019,7 @@ function chunkOf(data) {
 }
 const TOKEN = 'ab'.repeat(16);
 
-test('a game in a room asks a lobby that takes feeds for one; other lobbies, and ?netold, are never asked', async () => {
+test('a game in a room asks a lobby that takes feeds for one, including with ?netold; other lobbies are never asked', async () => {
     let world = makeWorld();
     world.lobby.feed = true;
     let [host, joiner] = await room(world, [2]);
@@ -2029,8 +2029,13 @@ test('a game in a room asks a lobby that takes feeds for one; other lobbies, and
     assert.deepEqual(world.lobby.said.filter(l => l === 'feed'), []);
     world = makeWorld();
     world.lobby.feed = true;
-    await room(world, [{ id: 2, old: true }], { hostOld: true });
-    assert.deepEqual(world.lobby.said.filter(l => l === 'feed'), []);
+    [, joiner] = await room(world, [{ id: 2, old: true }], { hostOld: true });
+    assert.deepEqual(world.lobby.said.filter(l => l === 'feed').length, 2, 'a ?netold player still feeds pages watching');
+    joiner.net.ws.deliver('feed 1 ' + TOKEN);
+    await world.run(5);
+    feedCopy(joiner, [9, 8]);
+    await world.run(300);
+    assert.deepEqual(chunkOf(world.feeds.at(-1).sent[0]), { kind: 0, packets: [[9, 8]] });
 });
 
 test('with a feed, what the game sends everyone goes there in a chunk every 250 ms, and nothing without', async () => {
@@ -2083,13 +2088,25 @@ test('feed off, leaving the room, or the feed closing it stop the copies; a drop
     host.net.ws.deliver('feed 1 nope');
     host.net.ws.deliver('feed x ' + TOKEN);
     assert.equal(host.net.feed, null);
-    // Leaving.
+    // Leaving, joining another room, or ending the session without leave (the host left).
     host.net.ws.deliver('feed 1 ' + TOKEN);
     await world.run(5);
     feed = world.feeds.at(-1);
     const text = new TextEncoder().encode('leave\0');
     host.mem.set(text, 2048);
     host.js.wsrelay_js_send_text(2048);
+    assert.equal(feed.closedWith, 1000);
+    assert.equal(host.net.feed, null);
+    host.net.ws.deliver('feed 1 ' + TOKEN);
+    await world.run(5);
+    feed = world.feeds.at(-1);
+    host.js.wsrelay_js_join(2, 0);
+    assert.equal(feed.closedWith, 1000);
+    assert.equal(host.net.feed, null);
+    host.net.ws.deliver('feed 1 ' + TOKEN);
+    await world.run(5);
+    feed = world.feeds.at(-1);
+    host.js.wsrelay_js_rtc_end();
     assert.equal(feed.closedWith, 1000);
     assert.equal(host.net.feed, null);
     // A blip: tried again, with the same address; the feed's own close: not.
@@ -2189,7 +2206,7 @@ test('a game whose feed stopped asks the lobby for it again, 5 s on and twice as
     host.net.ws.deliver('feed off');
     await world.run(70000);
     assert.equal(asks(), seated + 4, 'feed off');
-    // Leaving the room after the feed closed it: not asked.
+    // Leaving, joining another room, or ending the session after the feed closed it: not asked, and backoff resets.
     host.net.ws.deliver('feed 1 ' + TOKEN);
     await world.run(5);
     world.feeds.at(-1).end(1000);
@@ -2197,6 +2214,21 @@ test('a game whose feed stopped asks the lobby for it again, 5 s on and twice as
     host.js.wsrelay_js_send_text(2048);
     await world.run(70000);
     assert.equal(asks(), seated + 4, 'left the room');
+    assert.equal(host.net.feedAskMs, 0);
+    host.net.ws.deliver('feed 1 ' + TOKEN);
+    await world.run(5);
+    world.feeds.at(-1).end(1000);
+    host.js.wsrelay_js_join(2, 0);
+    await world.run(70000);
+    assert.equal(asks(), seated + 4, 'joined another room');
+    assert.equal(host.net.feedAskMs, 0);
+    host.net.ws.deliver('feed 1 ' + TOKEN);
+    await world.run(5);
+    world.feeds.at(-1).end(1000);
+    host.js.wsrelay_js_rtc_end();
+    await world.run(70000);
+    assert.equal(asks(), seated + 4, 'session ended');
+    assert.equal(host.net.feedAskMs, 0);
 });
 
 test('every minute the network log says how much the feed took', async () => {
