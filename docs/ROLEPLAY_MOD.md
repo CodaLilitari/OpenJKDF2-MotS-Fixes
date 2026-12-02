@@ -75,7 +75,7 @@ Type `/command` in **in-game chat (`T`)**, **browser touch chat**, or the **Quak
 | :--- | :--- | :--- |
 | `/me <action>` | `rp_me <action>` | Third-person narrative action (`* <RPName> <action> *`), broadcast via `DSS_CHAT` (`arg1=-1`). |
 | `/say <text>` | `rp_say <text>` | In-character speech (`<RPName> says: "<text>"`). |
-| `/w <text>` / `/whisper <text>` | `rp_whisper <text>` | Quiet whisper (`[Whisper] <RPName>: <text>`). |
+| `/w <player name>: <text>` / `/whisper <player name>: <text>` | `rp_whisper <player name>: <text>` | Send a whisper to one connected player using their in-game name. Names containing spaces are supported. |
 | `/shout <text>` | `rp_shout <text>` | Wide-area shout (`[Shout] <RPName> shouts: "<text>"`). |
 | `/ooc <text>` | `rp_ooc <text>` | Out-of-character chat (`[OOC] <RPName>: <text>`). |
 | `/pa <text>` | `rp_pa <text>` | Drazen-style Public Announcement broadcast (`[PA] <RPName>: <text>`). |
@@ -95,7 +95,7 @@ Type `/command` in **in-game chat (`T`)**, **browser touch chat**, or the **Quak
 | `/knock` | `rp_knock` | Knock on a door with audible/narrative feedback (`* <RPName> knocks on the door. *`). |
 | `/skin [name\|next\|list]` | `rp_skin [...]` | Cycle through `misc/models.dat` multiplayer skins or switch to a named `ky*.3do` live in-game. |
 | `/credits` | `rp_credits` | Display your persisted RP credit balance. |
-| `/pay <name> <amount>` | `rp_pay <name> <amt>` | Pay credits to another player. |
+| `/pay <name> <amount>` | `rp_pay <name> <amt>` | Reports that transfers are unavailable. Each peer stores its own wallet, so this command leaves both balances intact. |
 | `/givecredits <amount>` | `rp_givecredits <amt>` | Adjust/grant credits (sandbox economy helper). |
 | `/time <preset\|0..24\|reset>` | `rp_time <arg>` | Real-time Day/Night ambient & tint controller (`dawn`, `day`, `dusk`, `night`, hour `0..24`, or `reset` to restore original level lighting). |
 | `/spawnprop <type\|list>` | `rp_spawnprop <type>` | Spawn furniture/props (`chair`, `sofa`, `bed`, `barstool`, `bench`, `table`, or loaded template) in front of you (SP or room host in MP). |

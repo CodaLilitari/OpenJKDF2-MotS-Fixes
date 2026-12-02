@@ -1967,12 +1967,9 @@ void jkHud_SayFromPage(const char* pStr)
 #ifdef PLATFORM_WSRELAY
     if (!stdComm_WSRelay_bViewer && sithDuel_Chat(pStr))
         return;
-    if (!stdComm_WSRelay_bViewer && jkRoleplay_TrySlashChat(pStr))
-        return;
-#else
+#endif
     if (jkRoleplay_TrySlashChat(pStr))
         return;
-#endif
     if (!sithNet_isMulti)
         return;
     if (jkHud_IsRconLine(pStr))
