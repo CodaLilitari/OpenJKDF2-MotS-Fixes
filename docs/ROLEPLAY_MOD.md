@@ -4,18 +4,36 @@ An **OpenJKDF2-native Roleplay Mod** for *Star Wars Jedi Knight: Dark Forces II*
 
 ---
 
-## 1. Architecture & Installation
+## 1. Architecture, Compatibility & Installation
+
+### Does This Fundamentally Change the Engine?
+**No — the engine changes are strictly additive, non-breaking, and runtime-toggleable (`rp_enabled 0` disables the entire subsystem).**
+- **Unchanged wire protocol & save format:** Zero new DSS packet IDs were added (`enum DSS_ID` is untouched). RP chat (`/me`, `/say`, `/ooc`, `/roll`, `/pa`) rides standard `DSS_CHAT` (`arg1 = -1` raw text), and poses use standard `DSS_PLAYKEY` over 64 reserved static-world keyframe slots (`0x8000 | idx`). Before writing any `.jks` savegame, `jkRoleplay_BeforeSave()` stands the player up and restores sector lighting so save files stay 100% vanilla-compatible.
+- **Unchanged stock gameplay & map scripts:** Vanilla `SITH_SURFACE_COG_LINKED` and `SITH_TF_CAPTURED` doors, switches, casino consoles, Drazen Isle's custom `kyle.cog` and secret sliding bed (`#79`), and JKLE HQ's 8 wired council chairs (`#108–115`) always execute first untouched.
+- **Self-contained code footprint:** All logic lives in two isolated C files (`src/Gameplay/jkRoleplay.c`, `src/Gameplay/jkRoleplayPure.c`) connected via minimal guarded call sites across existing engine modules (all **16/16** host regression groups pass).
+
+### Compatibility Matrix (Vanilla JKDF2, Upstream OpenJKDF2, JKDF2Web & Cross-Play)
+
+Because the universal map-agnostic features rely on C hooks (Activate fallback, Geoset-0 3DO geometry solver, slash-command chat intercept, `rp_sit_armed.key` lower-body layering + `sithActor_SetHeadPYR` torso yaw, and 13 new `rp*` COG verbs), **`rp_mod.gob` is NOT a standalone drop-in mod for unmodified retail JK 1.01, unmodified upstream OpenJKDF2, or unmodified upstream JKDF2Web.** Here is the exact breakdown:
+
+| Client / Target | Universal Engine RP Features (`/sit`, Activate furniture, seated gunplay, `/me`, `/time`, 13 `rp*` verbs) | Pure Stock-JK Assets in `rp_mod.gob` (`rp_jukebox.cog`, `rp_wardrobe.cog`, 16 `rp_*.key` files) | Multiplayer Cross-Play With `feat/roleplay-mod` Peers |
+| :--- | :--- | :--- | :--- |
+| **`OpenJKDF2-MotS-Fixes` (`feat/roleplay-mod` — Windows x64, Linux x64, macOS)** | **Full support** (Windows x64 MinGW & Linux x64 Release verified; 0 warnings, 16/16 host regressions pass) | **Full support** (auto-mounted via `mods/rp_mod.gob` or `-path`) | **Full parity** (poses, seated gunplay, RP chat, and `rp*` COGs all sync) |
+| **JKDF2Web / Emscripten WASM compiled *from* `feat/roleplay-mod`** | **Portable C support** (`jkRoleplay*.c` uses zero Win32/POSIX-only APIs; WASM build from this branch is not yet live smoke-tested) | **Full support** (when `rp_mod.gob` / keys are bundled in virtual FS) | **Full parity** when running the `feat/roleplay-mod` WASM build |
+| **Unmodified Upstream OpenJKDF2 / `main` / Upstream JKDF2Web** | **Not active** (C hooks & `rp*` verbs are absent; `mods/rp_mod.gob` mounts harmlessly without crashing) | **Reusable** — `rp_jukebox.cog`, `rp_wardrobe.cog`, and all 16 `rp_*.key` files work if referenced by a map/JKL | **Safe partial cross-play** — RP chat (`/me`, `/ooc`, `/roll`, `/pa`), positions, and seated blaster projectiles (`DSS_FIRE`) work cleanly; `sithKeyFrame_GetByIdx()` safely returns `NULL` on unknown static `rp_*.key` IDs (no crash, remote peers just stay in stock standing pose) |
+| **Vanilla / Retail `JediKnight.EXE` 1.01** | **Not compatible** (requires `feat/roleplay-mod` engine binary; the 4 `rp*`-verb toolkit COGs require OpenJKDF2) | **Reusable** — `rp_jukebox.cog` & `rp_wardrobe.cog` compile with 0 errors/0 warnings in strict retail JK mode; all 16 `rp_*.key` files use standard 18-node `ky.3do` `.KEY` syntax if wired in a retail JKL | **Safe partial cross-play** (via `jk-cross-server` / DirectPlay): sees RP chat lines and gunfire cleanly; unknown static `DSS_PLAYKEY` indices are safely ignored |
 
 ### Why Core RP Lives in OpenJKDF2 C
-Classic JKDF2 RP maps frequently ship custom `cog/kyle.cog` files (for example, Drazen Isle adds 8 treasure-map `SetInvFlags` lines to `cog/kyle.cog`). Overriding `kyle.cog` in a global mod GOB breaks map-specific scripts and still hits retail JK's 4-track puppet limit, tight JKL keyframe tables, and lack of chat/input hooks.
+Classic JKDF2 RP maps frequently ship custom `cog/kyle.cog` files (for example, Drazen Isle adds 8 treasure-map `SetInvFlags` lines to `cog/kyle.cog`, and JKLE HQ ships its own `kyle.cog`). Overriding `kyle.cog` in a global mod GOB breaks map-specific scripts and still hits retail JK's 4-track puppet limit, tight JKL keyframe tables, lack of chat/input hooks, and split-body dummy hacks (like JKLE HQ's `-52.6 JKU` `sit_dummy.3do` workaround).
 
 Instead, the OpenJKDF2 Roleplay Mod splits cleanly into two layers:
 1. **Native Engine Subsystem (`src/Gameplay/jkRoleplay.c`, `jkRoleplayPure.c`)**: Universal Activate-to-sit/sleep, weapon-aware seated gunplay with ±90° upper-body aim swivel, 15 pose/emote states, RP slash & console commands, walk/holster/peace modes, 3rd-person orbit & photo camera, universal door locks, dynamic time-of-day lighting, credit wallet, live skin switcher, prop spawner, HUD prompts, and 13 new COG verbs.
-2. **Companion Asset Pack (`rp_mod.gob` / `mod/`)**: 16 custom `3do\key\rp_*.key` animations for the stock 18-node `ky.3do` rig (compatible with all 28 `misc/models.dat` multiplayer skins), 6 drop-in mapper toolkit COGs (`cog\rp_*.cog`), and ergonomic keybind presets (`rp_binds.cfg`).
+2. **Companion Asset Pack (`rp_mod.gob` / `mods/roleplay/`)**: 16 custom `3do\key\rp_*.key` animations for the stock 18-node `ky.3do` rig (compatible with all 28 `misc/models.dat` multiplayer skins), 6 drop-in mapper toolkit COGs (`cog\rp_*.cog`), and ergonomic keybind presets (`rp_binds.cfg`).
 
 ### Installing & Running
-- **Recommended (`mods/` auto-load):** Copy `rp_mod.gob` into your OpenJKDF2 `mods/` folder. OpenJKDF2 automatically mounts `mods/*.gob` ahead of `resource/*.gob` on every level without modifying base game files.
-- **Loose development folder (`-path`):** Pass `-path /path/to/mod` (pointing to the folder containing `3do/key/rp_*.key` and `cog/rp_*.cog`).
+- **Recommended (`mods/` auto-load):** Build `rp_mod.gob` (or use the release archive) and place `rp_mod.gob` into your OpenJKDF2 `mods/` folder. OpenJKDF2 automatically mounts `mods/*.gob` ahead of `resource/*.gob` on every level without modifying base game files.
+- **Loose development folder (`-path`):** Pass `-path mods/roleplay` (pointing to the folder containing `3do/key/rp_*.key` and `cog/rp_*.cog`).
+- **Disabling at runtime:** Run `rp_enabled 0` in the console (`~`) or set `"rp_enabled": false` in `openjkdf2_cvars.json`.
 - **Quick-bind RP hotkeys in-game:** Press `T` (chat) and type `/rpbinds` (or open the Quake console with `~` and type `rp_binds`).
 - **Building from source:** Because `CMakeLists.txt` discovers `src/*/*.c` via `file(GLOB ...)` without `CONFIGURE_DEPENDS`, run `cmake -B <build_dir>` once to reconfigure any pre-existing build directory after pulling `src/Gameplay/jkRoleplay*.c`.
 
@@ -48,6 +66,7 @@ Walk up to almost any chair, sofa, couch, bench, barstool, toilet, bed, or eleva
 | **Drazen Isle** | `town.gob` (`jkl/town.jkl`) | Cafe & Gaming Lounge `minichair3`, Resort Lounge `sofa`, Town Square multi-seat `bench`, Resort Hotel `bed`s, Boat Captain `comchair1`, cleaved plaza benches, `/time night` ("Drazen Isle at Night"), while preserving custom `kyle.cog` and secret sliding bed `#79`. |
 | **Dralloc Hotel & Casino** | `DRALHOTL.GOB` (`jkl/dralhotl.jkl`) | Main Lobby `sofa`s, Casino Bar `barstool`s, Restaurant `chair04`, 6 Guest Room `bed`s, Penthouse double `bed`s, and `soundpot` toilets (sit + stand-up flush). |
 | **Caesar's Palace** | `caesars.gob` (`jkl/caesars.jkl`) | Rooftop VIP multi-seat `couch`es (off-center origin + `-Y` backrest), Restaurant `chair3`, Lounge `chair04`, VIP custom `chair`, Hotel Suite & Master Suite `bed`s, and restroom stall `toilet`s. |
+| **JKLE HQ** | `JKLEHQ.gob` (`jkl/jklehq.jkl`) | All 22+ unwired furniture items including Bridge `captchair.3do`, Dormitory `chair2.3do`, `chair04`, `chair3`, and `bed`s (relaxed with fists, armed ±90° gunplay with guns) while leaving SM Sith Lord's 8 COG-wired council chairs (`#108–115`, `sit_chair_cli.cog`) untouched. |
 
 ---
 
@@ -103,7 +122,7 @@ Type `/command` in **in-game chat (`T`)** (works in both single-player and multi
 
 ## 4. Default Hotkeys (`rp_binds.cfg`)
 
-Running `/rpbinds` (or `rp_binds` in console) binds the ergonomic single-character defaults from [`rp_binds.cfg`](rp_binds.cfg):
+Running `/rpbinds` (or `rp_binds` in console) binds the ergonomic single-character defaults from [`mods/roleplay/rp_binds.cfg`](../mods/roleplay/rp_binds.cfg):
 
 | Key | Command | Action |
 | :---: | :--- | :--- |
@@ -118,7 +137,7 @@ Running `/rpbinds` (or `rp_binds` in console) binds the ergonomic single-charact
 | **`L`** | `rp_emote dance` | Cantina dance loop |
 | **`U`** | `rp_emote wave` | Friendly wave (layers cleanly while seated!) |
 
-> **Note:** OpenJKDF2's built-in `bind <key> <command>` accepts single-character keys (excluding `,`, which `sithCommand_CmdBind` treats as a token delimiter) and automatically persists them in `openjkdf2_binds.json`. See [`rp_binds.cfg`](rp_binds.cfg) for additional optional binds (`g`, `n`, `m`, `y`, `o`, `i`, `p`, `[`, `]`, `.`).
+> **Note:** OpenJKDF2's built-in `bind <key> <command>` accepts single-character keys (excluding `,`, which `sithCommand_CmdBind` treats as a token delimiter) and automatically persists them in `openjkdf2_binds.json`. See [`mods/roleplay/rp_binds.cfg`](../mods/roleplay/rp_binds.cfg) for additional optional binds (`g`, `n`, `m`, `y`, `o`, `i`, `p`, `[`, `]`, `.`).
 
 ---
 
@@ -175,18 +194,18 @@ Mappers building custom OpenJKDF2 RP levels can call these 13 native verbs direc
 
 ---
 
-## 7. Mapper COG Toolkit (`mod/cog/`)
+## 7. Mapper COG Toolkit (`mods/roleplay/cog/`)
 
-Six clean, modular, `jk-mots-cog-workshop`-compliant COGs are included in `mod/cog/` (and packed into `rp_mod.gob` under `cog\`):
+Six clean, modular, `jk-mots-cog-workshop`-compliant COGs are included in `mods/roleplay/cog/` (and packed into `rp_mod.gob` under `cog\`):
 
 | COG File | Compatibility | Purpose & Highlights |
 | :--- | :--- | :--- |
-| [`rp_jukebox.cog`](cog/rp_jukebox.cog) | **Pure Stock JK 1.01 + OpenJKDF2** *(0 RED errors/warnings)* | Multi-track cantina jukebox (1–6 tracks), Next & Stop buttons, album cover MAT cel cycling (`0=Off`, `1..6=Track`), area chat announcements, and clean `shutdown:` audio stop. |
-| [`rp_wardrobe.cog`](cog/rp_wardrobe.cog) | **Pure Stock JK 1.01 + OpenJKDF2** *(0 RED errors/warnings)* | Multiplayer-synced 10-outfit changing rack (`flags=0x240` + `SendTrigger`). Fixes Manticeville `clothes1.cog`'s remote-player identity bug by applying `SetThingModel` to GUID-translated `GetSenderRef()` + silent late-join resync in `join:`. |
-| [`rp_furniture.cog`](cog/rp_furniture.cog) | **OpenJKDF2 RP Native** | Drop-in controller for up to 4 custom furniture things (`seat0..seat3`), supporting custom local `(right, forward, up)` offsets, facing overrides, multi-seat bench/sofa slot projection (`1..4` seats), custom poses (`SIT`/`SITGROUND`/`SLEEP`/`MEDITATE`), and seat sounds. |
-| [`rp_hotel_door.cog`](cog/rp_hotel_door.cog) | **OpenJKDF2 RP Native** | Claimable/rentable private hotel suite door combining Drazen `suite_sr.cog` (interior privacy lock + exterior Occupied/Vacant MAT swap) and Shelva `buyroomhotel.cog` (credit rental via `rpGetCredits`/`rpAddCredits`), with visitor door knocking, lease expiry, tenant-death/disconnect auto-vacate, and jam-safe `arrived`/`blocked` door movement. |
-| [`rp_bartender.cog`](cog/rp_bartender.cog) | **OpenJKDF2 RP Native** | Interactive cantina bartender / counter serving 5 randomized Star Wars drinks (Corellian Ale, Jawa Juice, Spotchka, Blue Milk, Lum), credit payment, layered `rpPlayEmote(player, 4)` (`rp_drink`) usable while seated on barstools, optional minor heal, and cantina banter. |
-| [`rp_safezone.cog`](cog/rp_safezone.cog) | **OpenJKDF2 RP Native** | Multi-sector peace & holster safe zone (up to 8 adjoined sectors `zone0..zone7`) calling `rpSetHolster`, `rpSetPeaceMode`, and optional `rpSetWalk`. Checks `GetThingSector(player)` on `exited:` so crossing internal doorways inside a multi-sector lobby never flickers or spams messages, and resets cleanly on `killed`/`newplayer`/`shutdown`. |
+| [`rp_jukebox.cog`](../mods/roleplay/cog/rp_jukebox.cog) | **Pure Stock JK 1.01 + OpenJKDF2** *(0 RED errors/warnings)* | Multi-track cantina jukebox (1–6 tracks), Next & Stop buttons, album cover MAT cel cycling (`0=Off`, `1..6=Track`), area chat announcements, and clean `shutdown:` audio stop. |
+| [`rp_wardrobe.cog`](../mods/roleplay/cog/rp_wardrobe.cog) | **Pure Stock JK 1.01 + OpenJKDF2** *(0 RED errors/warnings)* | Multiplayer-synced 10-outfit changing rack (`flags=0x240` + `SendTrigger`). Fixes Manticeville `clothes1.cog`'s remote-player identity bug by applying `SetThingModel` to GUID-translated `GetSenderRef()` + silent late-join resync in `join:`. |
+| [`rp_furniture.cog`](../mods/roleplay/cog/rp_furniture.cog) | **OpenJKDF2 RP Native** | Drop-in controller for up to 4 custom furniture things (`seat0..seat3`), supporting custom local `(right, forward, up)` offsets, facing overrides, multi-seat bench/sofa slot projection (`1..4` seats), custom poses (`SIT`/`SITGROUND`/`SLEEP`/`MEDITATE`), and seat sounds. |
+| [`rp_hotel_door.cog`](../mods/roleplay/cog/rp_hotel_door.cog) | **OpenJKDF2 RP Native** | Claimable/rentable private hotel suite door combining Drazen `suite_sr.cog` (interior privacy lock + exterior Occupied/Vacant MAT swap) and Shelva `buyroomhotel.cog` (credit rental via `rpGetCredits`/`rpAddCredits`), with visitor door knocking, lease expiry, tenant-death/disconnect auto-vacate, and jam-safe `arrived`/`blocked` door movement. |
+| [`rp_bartender.cog`](../mods/roleplay/cog/rp_bartender.cog) | **OpenJKDF2 RP Native** | Interactive cantina bartender / counter serving 5 randomized Star Wars drinks (Corellian Ale, Jawa Juice, Spotchka, Blue Milk, Lum), credit payment, layered `rpPlayEmote(player, 4)` (`rp_drink`) usable while seated on barstools, optional minor heal, and cantina banter. |
+| [`rp_safezone.cog`](../mods/roleplay/cog/rp_safezone.cog) | **OpenJKDF2 RP Native** | Multi-sector peace & holster safe zone (up to 8 adjoined sectors `zone0..zone7`) calling `rpSetHolster`, `rpSetPeaceMode`, and optional `rpSetWalk`. Checks `GetThingSector(player)` on `exited:` so crossing internal doorways inside a multi-sector lobby never flickers or spams messages, and resets cleanly on `killed`/`newplayer`/`shutdown`. |
 
 ### Example JKL `SECTION: COGS` Integration Snippets
 ```text
@@ -215,38 +234,35 @@ Six clean, modular, `jk-mots-cog-workshop`-compliant COGs are included in `mod/c
 
 ## 8. Building & Verifying `rp_mod.gob`
 
-Use the deterministic packager [`build_rp_gob.py`](build_rp_gob.py):
+Use the deterministic packager [`mods/roleplay/build_rp_gob.py`](../mods/roleplay/build_rp_gob.py):
 
 ```bash
 # Full reproducible build (requires all 16 3do/key/rp_*.key + 6 cog/rp_*.cog)
-python3 mod/build_rp_gob.py --manifest mod/rp_mod.gob.manifest.json
+python3 mods/roleplay/build_rp_gob.py --manifest mods/roleplay/rp_mod.gob.manifest.json
 
 # Verify an existing GOB (checks GOB v0x14 header, canonical backslash paths,
 # non-overlapping spans, SHA-256 roundtrip, plus red-agent archive cross-check)
-python3 mod/build_rp_gob.py --verify-only mod/rp_mod.gob
+python3 mods/roleplay/build_rp_gob.py --verify-only mods/rp_mod.gob
 
 # Partial COG-only build during development before .key files exist
-python3 mod/build_rp_gob.py --allow-missing-keys --output /tmp/rp_cogs_only.gob
+python3 mods/roleplay/build_rp_gob.py --allow-missing-keys --output /tmp/rp_cogs_only.gob
 ```
 
 ---
 
-## 9. Static Validation Results & RED 0.9.0 Tooling Notes
+## 9. Static Validation & Companion Tooling Fixes (`RED` & `blender-sith`)
 
-All 6 COGs were checked with both **RED 0.9.0** (`red-agent cog-compile <file> jk --strict` & `cog-check`) and **`jk-mots-cog-workshop`** (`cog_workshop.py --offline inspect --target jk`):
+All 6 COGs were checked with both **RED** (`red-agent cog-compile <file> jk --strict` & `cog-check`) and **`jk-mots-cog-workshop`** (`cog_workshop.py --offline inspect --target jk`):
 
 | COG | `red-agent cog-compile jk --strict` | `cog_workshop.py inspect --target jk` |
 | :--- | :--- | :--- |
 | `rp_jukebox.cog` | **PASS** — `0` errors, `0` warnings (`672` code words, `38/256` symbols, `4/32` handlers) | **PASS** — `0` findings, `0` warnings |
 | `rp_wardrobe.cog` | **PASS** — `0` errors, `0` warnings (`515` code words, `39/256` symbols, `6/32` handlers) | **PASS** — `0` findings, `0` warnings |
-| `rp_furniture.cog` | `0` warnings, `0` syntax/retail errors; only 4 expected OpenJKDF2 `rp*` verbs (`rpgetpose`, `rpsetpose`, `rpsitonthing`, `rpstandup`) | `0` warnings; exact same 4 `rp*` verbs |
-| `rp_hotel_door.cog` | `0` warnings, `0` syntax/retail errors; only 2 expected OpenJKDF2 `rp*` verbs (`rpgetcredits`, `rpaddcredits`) | `0` warnings; exact same 2 `rp*` verbs |
-| `rp_bartender.cog` | `0` warnings, `0` syntax/retail errors; only 3 expected OpenJKDF2 `rp*` verbs (`rpgetcredits`, `rpaddcredits`, `rpplayemote`) | `0` warnings; exact same 3 `rp*` verbs |
-| `rp_safezone.cog` | `0` warnings, `0` syntax/retail errors; only 4 expected OpenJKDF2 `rp*` verbs (`rpisholstered`, `rpsetholster`, `rpsetpeacemode`, `rpsetwalk`) | `0` warnings; exact same 4 `rp*` verbs |
+| `rp_furniture.cog` | `0` warnings, `0` syntax/retail errors; passes strict with `--extra-verbs` for the 4 `rp*` verbs (`rpgetpose`, `rpsetpose`, `rpsitonthing`, `rpstandup`) | `0` warnings; exact same 4 `rp*` verbs |
+| `rp_hotel_door.cog` | `0` warnings, `0` syntax/retail errors; passes strict with `--extra-verbs` for the 2 `rp*` verbs (`rpgetcredits`, `rpaddcredits`) | `0` warnings; exact same 2 `rp*` verbs |
+| `rp_bartender.cog` | `0` warnings, `0` syntax/retail errors; passes strict with `--extra-verbs` for the 3 `rp*` verbs (`rpgetcredits`, `rpaddcredits`, `rpplayemote`) | `0` warnings; exact same 3 `rp*` verbs |
+| `rp_safezone.cog` | `0` warnings, `0` syntax/retail errors; passes strict with `--extra-verbs` for the 4 `rp*` verbs (`rpisholstered`, `rpsetholster`, `rpsetpeacemode`, `rpsetwalk`) | `0` warnings; exact same 4 `rp*` verbs |
 
-### RED 0.9.0 Compiler / Preflight Quirks & Bugs Discovered
-1. **`red-agent cog-check` false-positive `undeclaredIdentifiers` on hex literals (`0x0`, `0x80`, `0x81`):** The lexical preflight scanner splits `0x80` after `0`, reporting `x0`, `x80`, `x81` as undeclared identifiers (observed on `rp_jukebox.cog` & `rp_wardrobe.cog`).
-2. **`red-agent cog-check` reports the COG keyword `else` as an undeclared identifier:** `else` is missing from `cog-check`'s reserved-word exclusion set (observed on `rp_wardrobe.cog` and `rp_furniture.cog`).
-3. **`red-agent cog-check --strict` omits its report payload on exit code 5:** Error message says `"strict preflight found absent verbs/messages (see report)"`, yet only emits the error wrapper JSON without `absentCalls`/`absentMessages`/`warnings` (unlike `cog-compile --strict`, which includes full `diagnostics`).
-4. **`red-agent cog-compile` `vectorDefaultIgnored` misses defaults whose X component is `0`:** Tested directly: `vector b='1 0 0' local` triggers `vectorDefaultIgnored`, whereas `vector a='0.0 0.0 0.06'`, `vector c='0 1 0' local`, and `vector d='0 0 1' local` emit **no warning**, even though `sithCogParse_ParseVector` ignores ALL vector defaults in `symbols`.
-5. **No `--extra-verbs` / OpenJKDF2 verb manifest flag in `cog-compile` / `cog-check`:** Custom engine extension verbs (such as `rp*` or `jkCogExt_*`) cannot currently be whitelisted during strict CI compilation. (Note: `red-agent archive-create` uses `cog-symbols` readback and packs OpenJKDF2 COGs cleanly with 0 warnings!)
+### Upstream Tool Fixes Landed During Development
+1. **[`CodaLilitari/RED@fix/cog-preflight-and-vector-defaults`](https://github.com/CodaLilitari/RED/tree/fix/cog-preflight-and-vector-defaults)** (`2246824c`, **202/202** CTest PASS): Fixed all 5 `RED 0.9.0` COG preflight/compiler bugs discovered while validating these scripts — hex/numeric literal splitting (`0x80` → `x80`), 6 missing `cog.l` keywords (`else`, `do`, `break`, `continue`, `goto`, `stop`), missing JSON report payload on `cog-check --strict` exit 5, quoted `X == 0` `vectorDefaultIgnored` suppression (`'0.0 0.0 0.06'`), and added `--extra-verbs` / `--extra-verb` support for OpenJKDF2 extension verb allowlists.
+2. **[`CodaLilitari/blender-sith@fix/keylint-cli-and-joint-policy`](https://github.com/CodaLilitari/blender-sith/tree/fix/keylint-cli-and-joint-policy)** (`90d4404c`, **504/504** core + **117/117** companion + **828/828** Blender 5.1.2 app tests PASS): Added `python3 -m sith.audit.keylint` CLI entrypoint, resolved the `JOINTS 18` vs `joints_64` contradiction in `modelBinding.py`, and added `replaceDrivenTracks=True` to `keyImporter.importKey` for layered upper-body emote previewing.
