@@ -23,6 +23,7 @@
 #include "General/stdMath.h"
 #include "Main/Main.h"
 #include "Dw/dwCog.h"
+#include "Gameplay/jkRoleplay.h"
 #include "jk.h"
 
 // Altered: Optionally match sidestep thrust to forward thrust in QOL builds.
@@ -1177,10 +1178,13 @@ LABEL_39:
                 sithControl_crouchWasSpecialMovement = isSpecialMovement;
                 // End Added: Toggle crouch state
 
-                if ( player->attach_flags )
-                    sithControl_PlayerMovement(player);
-                else
-                    sithControl_FreeCam(player);
+                if ( !jkRoleplay_HandlePlayerControls(player, deltaSecs) )
+                {
+                    if ( player->attach_flags )
+                        sithControl_PlayerMovement(player);
+                    else
+                        sithControl_FreeCam(player);
+                }
 
 #ifdef PLATFORM_DROIDWORKS
                 // Added: DroidWorks tool-key dispatch
@@ -1510,6 +1514,9 @@ void sithControl_PlayerMovementMots(SithThing *player)
     if ((thing->physicsParams.flags & SITH_PF_200000) != 0) {
         move_multiplier = 0.5;
     }
+    if (jkRoleplay_IsLocalWalking()) {
+        move_multiplier = 0.45;
+    }
     if (((thing->attach_flags & SITH_ATTACH_SURFACE) != 0) &&
        (player->attachedSurface->flags & (SITH_SURFACE_VERYDEEPWATER|SITH_SURFACE_WATER))) {
         move_multiplier *= 0.5;
@@ -1696,6 +1703,10 @@ void sithControl_PlayerMovement(SithThing *player)
     if ( (player->physicsParams.flags & SITH_PF_200000) != 0 )
     {
         move_multiplier = 0.5;
+    }
+    if ( jkRoleplay_IsLocalWalking() )
+    {
+        move_multiplier = 0.45;
     }
 
     if ( (player->attach_flags & SITH_ATTACH_SURFACE)

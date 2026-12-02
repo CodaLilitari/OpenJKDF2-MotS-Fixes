@@ -1,5 +1,12 @@
 # OpenJKDF2-MotS-Fixes
 
+> **Branch Note (`feat/roleplay-mod`):** This branch adds an opt-in, toggleable (`rp_enabled`, default `1`) **OpenJKDF2-native Roleplay Mod** on top of `main` (`2b0a1f4f`), paired with [`mods/roleplay/`](mods/roleplay/) (16 custom `.KEY` animations, 6 mapper toolkit COGs, keybind preset, and deterministic `rp_mod.gob` packager). See **[`docs/ROLEPLAY_MOD.md`](docs/ROLEPLAY_MOD.md)** for the full user/mapper guide, JKLE HQ comparison, and compatibility matrix.
+>
+> **Does it fundamentally change the engine?** **No** — it is strictly additive and non-invasive:
+> - **Zero changes to the multiplayer DSS wire protocol** (`enum DSS_ID` unchanged) or **`.jks` savegame format** (saves automatically stand the player up and restore lighting before writing).
+> - **Zero disruption to stock physics, combat, or map COGs** (`Activate` always runs map doors/switches/wired chairs first; setting `rp_enabled 0` disables the entire subsystem at runtime).
+> - **Compatibility summary:** The automatic engine features (`Activate`-to-sit/sleep on unmodified maps, weapon-aware seated gunplay + ±90° torso swivel, `/cmd` slash commands, 13 `rp*` COG verbs) require an executable compiled from `feat/roleplay-mod` (Windows x64 & Linux x64 verified; portable C for macOS and Emscripten/JKDF2Web WASM builds from this branch). Unmodified Vanilla JK 1.01, upstream OpenJKDF2, and upstream JKDF2Web **cannot** execute the new C hooks or `rp*` COG verbs, though they remain safe MP chat/cross-play peers (`DSS_CHAT` raw text + safe `NULL` fallback on unknown static `DSS_PLAYKEY` IDs) and can directly reuse the 16 `.KEY` files plus the two pure stock-JK COGs (`rp_jukebox.cog`, `rp_wardrobe.cog`) from `rp_mod.gob`.
+
 OpenJKDF2-MotS-Fixes is a bugfix fork of [OpenJKDF2](https://github.com/shinyquagsire23/OpenJKDF2),
 focused on Windows x64 compatibility and retail fidelity, especially for
 **Star Wars Jedi Knight: Mysteries of the Sith**. It also retains Jedi Knight:

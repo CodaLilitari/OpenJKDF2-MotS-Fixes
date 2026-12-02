@@ -22,6 +22,7 @@
 #include "Main/jkGame.h"
 #include "World/sithSector.h"
 #include "Win95/Windows.h"
+#include "Gameplay/jkRoleplay.h"
 
 #include "jk.h"
 
@@ -1144,6 +1145,9 @@ void jkCog_RegisterVerbs()
     sithCog_RegisterFunction(sithCog_g_pSymbolTable, jkCog_StringOutput, "jkstringoutput");
     sithCog_RegisterFunction(sithCog_g_pSymbolTable, jkCog_GetSaberCam, "jkgetsabercam");
     sithCog_RegisterFunction(sithCog_g_pSymbolTable, jkCog_GetChoice, "jkgetchoice");
+
+    /* OpenJKDF2 Roleplay Mod native COG verbs */
+    jkRoleplay_RegisterCogVerbs();
 
     if (Main_bMotsCompat) {
         sithCog_RegisterFunction(sithCog_g_pSymbolTable, jkCog_BeginCutscene,"jkbegincutscene");

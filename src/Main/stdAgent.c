@@ -9,6 +9,7 @@
 #include "Win95/Window.h"
 #include "World/sithWorld.h"
 #include "Primitives/rdMatrix.h"
+#include "Gameplay/jkRoleplay.h"
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -281,6 +282,34 @@ static void state_response(const stdAgentCommand* command, uint64_t now)
         } else fputs(",\"weapon\":null,\"inventory\":null", file);
         fputc('}', file);
     } else fputs("null", file);
+    /* OpenJKDF2 Roleplay Mod telemetry snapshot */
+    {
+        jkRpTelemetry rp;
+        jkRoleplay_GetTelemetry(&rp);
+        fprintf(file, ",\"roleplay\":{\"pose\":%d,\"poseName\":", rp.pose);
+        json_name(file, rp.poseName ? rp.poseName : "none", 32);
+        fprintf(file, ",\"targetThing\":%d,\"targetModel\":", rp.targetThing);
+        json_name(file, rp.targetModel, sizeof(rp.targetModel));
+        fprintf(file, ",\"walkMode\":%s,\"holstered\":%s,\"peaceMode\":%s,\"orbitCam\":%s,\"photoMode\":%s,\"seatedArmed\":%s,\"headYaw\":",
+            rp.walkMode ? "true" : "false",
+            rp.holstered ? "true" : "false",
+            rp.peaceMode ? "true" : "false",
+            rp.orbitCam ? "true" : "false",
+            rp.photoMode ? "true" : "false",
+            rp.seatedArmed ? "true" : "false");
+        json_number(file, rp.headYaw);
+        fputs(",\"timeOfDay\":", file);
+        json_number(file, rp.timeOfDay);
+        fprintf(file, ",\"credits\":%d,\"rpName\":", rp.credits);
+        json_name(file, rp.rpName, sizeof(rp.rpName));
+        fputs(",\"rpTitle\":", file);
+        json_name(file, rp.rpTitle, sizeof(rp.rpTitle));
+        fputs(",\"promptText\":", file);
+        json_name(file, rp.promptText, sizeof(rp.promptText));
+        fputs(",\"lastNotice\":", file);
+        json_name(file, rp.lastNotice, sizeof(rp.lastNotice));
+        fputc('}', file);
+    }
     fputc('}', file);
     int failed = ferror(file);
     if (fclose(file)) failed = 1;
@@ -331,6 +360,11 @@ void stdAgent_Poll(void)
         if (!active) return;
         for (size_t i = 0; command.text[i] && !quitRequested; ++i)
             Window_msg_main_handler(g_hWnd, WM_CHAR, (unsigned char)command.text[i], 0);
+        return;
+    }
+    if (command.verb == STDAGENT_RPCMD) {
+        int ok = jkRoleplay_ExecCommand(command.text);
+        respond(&command, ok ? "{\"accepted\":true,\"executed\":true}" : "{\"accepted\":true,\"executed\":false}", NULL);
         return;
     }
     int accepted = 1;

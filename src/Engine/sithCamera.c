@@ -13,6 +13,7 @@
 #include "Engine/sithRender.h"
 #include "General/stdMath.h"
 #include "Dw/dwCamera.h"
+#include "Gameplay/jkRoleplay.h"
 #include "jk.h"
 
 static rdVector3 sithCamera_trans = {0.0, 0.3, 0.0};
@@ -332,6 +333,8 @@ void sithCamera_Update(SithCamera *pCamera)
         case 4:
             SITH_ASSERTREL(focusThing != NULL); // Added: J3D assert
             SITH_ASSERTREL(sithThing_ValidateThingPointer(focusThing)); // Added: J3D assert
+            if ( jkRoleplay_UpdateOrbitCamera(pCamera, focusThing) )
+                break;
             if ( focusThing->type == SITH_THING_ACTOR || focusThing->type == SITH_THING_PLAYER )
             {
                 rdVector_Copy3(&v76, &focusThing->actorParams.headPYR);

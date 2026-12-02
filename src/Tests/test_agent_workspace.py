@@ -131,12 +131,14 @@ class WorkspaceTests(unittest.TestCase):
     def test_commands_reject_protocol_injection_and_bad_ranges(self):
         for command in ["key 26 1\nquit", "key 0 1", "key 256 1", "key 26 2",
                         "mouse 2049 0", "button 6 1", "quit extra", "state\x00",
-                        "text ", "text " + "x" * 128, "console godmode"]:
+                        "text ", "text " + "x" * 128, "rp_cmd ", "rp_cmd " + "x" * 128,
+                        "rp_cmd /sit\tfoo", "console godmode"]:
             with self.subTest(command=command):
                 with self.assertRaises(self.tool.AgentError):
                     self.tool.validate_command(command)
         for command in ["ping", "state", "key 26 1", "mouse -20 15",
-                        "button 1 0", "release", "capture", "quit", "text Agent 1"]:
+                        "button 1 0", "release", "capture", "quit", "text Agent 1",
+                        "rp_cmd /sit", "rp_cmd /rpname Dash"]:
             self.assertEqual(self.tool.validate_command(command), command)
 
     def test_named_keys_follow_sdl_scancodes(self):

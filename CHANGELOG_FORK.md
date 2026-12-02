@@ -4,6 +4,42 @@ This file records behavior, compatibility, build, and validation changes made
 for this fork.  Upstream history remains available in Git; this log describes
 the fork-specific delta and the evidence used to justify it.
 
+## 2026-12-01 (`feat/roleplay-mod`)
+
+### OpenJKDF2-native Roleplay Mod, weapon-aware seated gunplay & companion pack
+
+- Added an opt-in, runtime-toggleable (`rp_enabled`, default `1`) native
+  roleplay subsystem (`src/Gameplay/jkRoleplay.c`, `jkRoleplayPure.c`) paired
+  with `mods/roleplay/` (16 audited 18-node `ky.3do` `.KEY` animations, 6
+  mapper toolkit COGs, `rp_binds.cfg`, and deterministic `build_rp_gob.py`)
+  and full documentation in `docs/ROLEPLAY_MOD.md`.
+- **Universal furniture & seated gunplay:** Zero-hardcoding Geoset-0 3DO
+  seat/mattress/backrest solver handles off-center origins, both `+Y` and `-Y`
+  backrest axes, multi-seat benches/couches, deep-couch knee clearance,
+  cleaved world-architecture ledges, and toilet stand-up flushes while keeping
+  all COG-linked doors/switches/movers (`numFrames > 0`) and wired chairs
+  untouched. Sitting with fists, saber, or holstered weapon plays relaxed
+  `rp_sit.key`; sitting with or switching to a gun (`2`–`9`) swaps to
+  lower-body `rp_sit_armed.key` (`TYPE 0x0070`) with smooth ±90° torso/neck
+  swivel (`sithActor_SetHeadPYR`) and live 1st/3rd-person firing on a single
+  `SithThing` (replacing split-body clone dummy hacks like JKLE HQ's
+  `sit_chair_cli.cog`).
+- **Engine non-invasiveness & compatibility:** No new DSS wire packet IDs
+  (`enum DSS_ID` unchanged), `.jks` save/quickload safety via
+  `jkRoleplay_BeforeSave`/`AfterSave`/`OnLevelReset`, and deterministic
+  static-world keyframe preloading (`0x8000 | idx`). Universal engine hooks
+  and the 13 `rp*` COG verbs require a `feat/roleplay-mod` binary; pure
+  stock-JK assets (`rp_jukebox.cog`, `rp_wardrobe.cog`, and all 16 `.KEY`
+  files) remain reusable in retail JK / upstream OpenJKDF2 / JKDF2Web, and MP
+  cross-play degrades safely (`DSS_CHAT` raw text visible, unknown static
+  `DSS_PLAYKEY` indices ignored via `sithKeyFrame_GetByIdx` `NULL` guard).
+- **Verification:** `run_host_regressions.py` **16/16** groups pass (including
+  ASan+UBSan `roleplay-mod` host unit suite), 0-warning Release builds
+  verified on both Windows x64 (MinGW-w64 13-posix, PE32+ DLL closure verified)
+  and Linux x64 (`OPENJKDF2_AGENT_HOOKS=OFF`), and live multi-map visual QA
+  passed (`exitCode: 0`) on unmodified Drazen Isle, Dralloc Hotel & Casino,
+  Caesar's Palace, and JKLE HQ.
+
 ## 2026-10-28
 
 ### Current backpack capacity after upstream integration

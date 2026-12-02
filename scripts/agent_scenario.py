@@ -135,8 +135,8 @@ def validate_scenario(value):
             duration(step.get('seconds'), 30, 'Sleep seconds')
         elif op == 'command':
             command = validate_command(step.get('value'))
-            if command.split(' ', 1)[0] not in {'key', 'mouse', 'button', 'text', 'release'}:
-                raise AgentError("command steps accept ordinary input or release; the runner owns quit and observation")
+            if command.split(' ', 1)[0] not in {'key', 'mouse', 'button', 'text', 'rp_cmd', 'release'}:
+                raise AgentError("command steps accept ordinary input, rp_cmd, or release; the runner owns quit and observation")
     if captures > 31:
         raise AgentError("At most 31 capture checkpoints are allowed; one report slot is reserved for failure evidence")
     return result

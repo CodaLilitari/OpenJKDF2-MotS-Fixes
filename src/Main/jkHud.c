@@ -25,6 +25,7 @@
 #include "Gui/jkGUITitle.h"
 #include "Platform/std3D.h"
 #include "World/jkPlayer.h"
+#include "Gameplay/jkRoleplay.h"
 #include "../jk.h"
 #include "types.h"
 #include "types_enums.h"
@@ -915,6 +916,8 @@ LABEL_116:
 #endif
     }
 
+    jkRoleplay_DrawHudSoftware();
+
 #ifdef SDL2_RENDER
     stdDisplay_VBufferUnlock(Video_pCanvasOverlayMap->pVBuffer);
     stdDisplay_VBufferUnlock(Video_pCanvas->pVBuffer);
@@ -1524,6 +1527,8 @@ LABEL_116:
 #endif
     }
 
+    jkRoleplay_DrawHudGPU();
+
 #ifdef SDL2_RENDER
     stdDisplay_VBufferUnlock(Video_pCanvasOverlayMap->pVBuffer);
     stdDisplay_VBufferUnlock(Video_pCanvas->pVBuffer);
@@ -1667,7 +1672,11 @@ void jkHud_SendChat(char a1)
     {
         if ( jkHud_chatStrPos )
         {
-            if ( jkHud_dword_552D10 == -1 && sithNet_isMulti )
+            if ( jkRoleplay_TrySlashChat(jkHud_chatStr) )
+            {
+                /* Handled by OpenJKDF2 Roleplay Mod slash command */
+            }
+            else if ( jkHud_dword_552D10 == -1 && sithNet_isMulti )
             {
                 _sprintf(std_g_genBuffer, "You say, '%s'", jkHud_chatStr);
                 jkDev_DebugLog(std_g_genBuffer);
