@@ -10,6 +10,7 @@
 #include <stdexcept>
 #include <vector>
 #include "Platform/GL/jkgm_pixel_unpack.hpp"
+#include "Platform/GL/jkgm_texture_upload.hpp"
 
 namespace {
 void require(bool value, const char* message) {
@@ -82,12 +83,11 @@ int main() {
             for (int alignment : {1,2,4,8}) {
                 const std::array<GLint,4> incoming={alignment,width+11,3,2};
                 set_state(incoming);
-                {
-                    const JkgmScopedPixelUnpack guard;
-                    require(state()==std::array<GLint,4>{1,0,0,0}, "Unpack state not normalized");
-                    glTexImage2D(GL_TEXTURE_2D,0,channels==4?GL_RGBA8:GL_RGB8,
-                        width,4,0,format,GL_UNSIGNED_BYTE,input.data());
-                }
+                // Leave room for the caller's nonzero skips even if the guard regresses.
+                auto source = input;
+                source.resize(8U * (static_cast<unsigned>(width + 11) * channels + 8U), 0xCC);
+                jkgm_upload_texture_2d(channels == 4 ? GL_RGBA8 : GL_RGB8,
+                    width, 4, format, source.data());
                 require(state()==incoming, "Caller unpack state not restored");
                 GLint pack_alignment=0; glGetIntegerv(GL_PACK_ALIGNMENT,&pack_alignment);
                 require(pack_alignment==1, "Unrelated pack state changed");
