@@ -223,29 +223,22 @@ char* stdFnames_MakePath(char *aOutPath, int size, const char *pPath1, const cha
     aOutPath[size - 1] = 0;
     v5 = _strlen(aOutPath) + 1;
     v4 = v5 - 1;
-    if ( aOutPath[v5 - 2] != LEC_PATH_SEPARATOR_CHR && v4 < size - 1 && *aOutPath )
+    if ( *aOutPath && aOutPath[v5 - 2] != LEC_PATH_SEPARATOR_CHR && v4 < size - 1 )
     {
       aOutPath[v4] = LEC_PATH_SEPARATOR_CHR;
       v4 = v5;
       aOutPath[v5] = 0;
     }
 
+    _strncat(aOutPath, pPath2, size - v4 - 1);
 #ifdef FS_POSIX
-    char *r = (char*)malloc(strlen(aOutPath) + 16);
-    if (casepath(aOutPath, r))
-    {
-        if (r[0] == '.' && (r[1] == '/' || r[1] == '\\')) {
-            strcpy(aOutPath, r+2);
-        }
-        else {
-            strcpy(aOutPath, r);
-        }
-        _strncat(aOutPath, "/", size-1); // Added?
+    char *r = (char *)malloc(strlen(aOutPath) + 16);
+    if (r && casepath(aOutPath, r)) {
+        const char *cased = (r[0] == '.' && r[1] == '/') ? r + 2 : r;
+        if (strlen(cased) < (size_t)size) strcpy(aOutPath, cased);
     }
     free(r);
 #endif
-
-    _strncat(aOutPath, pPath2, size - v4 - 1);
     return aOutPath;
 }
 
@@ -262,7 +255,7 @@ char* stdFnames_MakePath3(char *a1, int a2, char *a3, char *a4, char *a5)
   a1[a2 - 1] = 0;
   v7 = _strlen(a1) + 1;
   v6 = v7 - 1;
-  if ( a1[v7 - 2] != LEC_PATH_SEPARATOR_CHR && v6 < v5 && *a1 )
+  if ( *a1 && a1[v7 - 2] != LEC_PATH_SEPARATOR_CHR && v6 < v5 )
   {
     a1[v6] = LEC_PATH_SEPARATOR_CHR;
     v6 = v7;
@@ -271,12 +264,34 @@ char* stdFnames_MakePath3(char *a1, int a2, char *a3, char *a4, char *a5)
   _strncat(a1, a4, a2 - v6 - 1);
   v9 = _strlen(a1) + 1;
   v8 = v9 - 1;
-  if ( a1[v9 - 2] != LEC_PATH_SEPARATOR_CHR && v8 < v5 && *a1 )
+  if ( *a1 && a1[v9 - 2] != LEC_PATH_SEPARATOR_CHR && v8 < v5 )
   {
     a1[v8] = LEC_PATH_SEPARATOR_CHR;
     v8 = v9;
     a1[v9] = 0;
   }
   _strncat(a1, a5, a2 - v8 - 1);
+#if defined(PLATFORM_POSIX) && !defined(_WIN32)
+  for (int i = 0; a1[i]; ++i)
+  {
+    if (a1[i] == '\\')
+      a1[i] = '/';
+  }
+#ifdef FS_POSIX
+  char *r = (char*)malloc(strlen(a1) + 16);
+  if (r)
+  {
+    if (casepath(a1, r))
+    {
+      const char *pCased = (r[0] == '.' && (r[1] == '/' || r[1] == '\\')) ? r + 2 : r;
+      if ((int)strlen(pCased) < a2)
+      {
+        strcpy(a1, pCased);
+      }
+    }
+    free(r);
+  }
+#endif
+#endif
   return a1;
 }

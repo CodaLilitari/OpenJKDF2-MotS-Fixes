@@ -1,4 +1,6 @@
 #include "jkPlayer.h"
+#include "Platform/wuRegistry.h"
+#include "Main/Main.h"
 
 #ifdef TARGET_DREAMCAST
 #include "Platform/Dreamcast/dcStorage.h" // Added: persist profile writes to VMU
@@ -531,6 +533,11 @@ LABEL_7:
         }
     }
     jkPlayer_WriteConf(name);
+#ifdef QOL_IMPROVEMENTS
+    if (v11 && !sithControl_IsOpen()) sithControl_Open();
+    jkPlayer_bHasLoadedSettingsOnce = 1;
+    if (!Main_bDedicatedServer && a1[0]) wuRegistry_SaveStr("playerShortName", a1);
+#endif
 }
 
 // MOTS altered
@@ -831,6 +838,7 @@ int jkPlayer_ReadConf(char16_t *name)
         std3D_UpdateSettings();
 
         jkPlayer_bHasLoadedSettingsOnce = 1;
+        if (!Main_bDedicatedServer && v6[0]) wuRegistry_SaveStr("playerShortName", v6);
 #endif
         
         stdConffile_Close();

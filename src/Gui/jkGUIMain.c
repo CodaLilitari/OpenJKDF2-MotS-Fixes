@@ -35,6 +35,9 @@ extern int jkCredits_cdOverride;
 static char16_t jkGuiMain_versionBuffer[64];
 
 static int jkGuiMain_bIdk = 1;
+#ifdef QOL_IMPROVEMENTS
+static int jkGuiMain_keepProfileOnRestart;
+#endif
 static int jkGuiCutscenes_initted;
 
 static int32_t jkGuiMain_listboxIdk[2] = {0xd, 0xe};
@@ -140,6 +143,11 @@ void jkGuiMain_Show()
     stdBitmap_EnsureData(jkGui_stdBitmaps[JKGUI_BM_BK_MAIN]);
 
     jkGui_SetModeMenu(jkGui_stdBitmaps[JKGUI_BM_BK_MAIN]->palette);
+#ifdef QOL_IMPROVEMENTS
+    if (!jkGuiMain_bIdk && !jkPlayer_bHasLoadedSettingsOnce &&
+        (!jkPlayer_playerShortName[0] || !jkPlayer_ReadConf(jkPlayer_playerShortName)))
+        jkGuiPlayer_ShowNewPlayer(1);
+#endif
     if ( !jkGuiMain_bIdk || (jkGuiMain_bIdk = 0, jkGuiPlayer_ShowNewPlayer(1), !stdComm_dword_8321F8)
 #ifndef TARGET_NO_MULTIPLAYER_MENUS 
         || jkGuiMultiplayer_Show2() != 1 
@@ -180,7 +188,10 @@ void jkGuiMain_Show()
                     jk_PostMessageA(stdGdi_GetHwnd(), 16, 0, 0);
 #else
                     sithCvar_SaveGlobals();
-                    jkPlayer_WriteConf(jkPlayer_playerShortName); // Added
+#ifdef QOL_IMPROVEMENTS
+                    if (jkPlayer_bHasLoadedSettingsOnce && jkPlayer_playerShortName[0])
+#endif
+                        jkPlayer_WriteConf(jkPlayer_playerShortName);
                     g_should_exit = 1;
                     //exit(0);
                     return;
@@ -296,7 +307,12 @@ void jkGuiMain_Startup()
     jkGui_InitMenu(&jkGuiMain_menu, jkGui_stdBitmaps[JKGUI_BM_BK_MAIN]);
 
     // Added: clean reset
+#ifdef QOL_IMPROVEMENTS
+    jkGuiMain_bIdk = !jkGuiMain_keepProfileOnRestart;
+    jkGuiMain_keepProfileOnRestart = 0;
+#else
     jkGuiMain_bIdk = 1;
+#endif
 }
 
 void jkGuiMain_Shutdown()
@@ -305,6 +321,9 @@ void jkGuiMain_Shutdown()
 
     // Added: clean reset
     jkGuiCutscenes_initted = 0;
+#ifdef QOL_IMPROVEMENTS
+    jkGuiMain_keepProfileOnRestart = openjkdf2_restartMode == OPENJKDF2_RESTART_PATH;
+#endif
 }
 
 void jkGuiMain_PopulateCutscenes(Darray *list, jkGuiElement *element)

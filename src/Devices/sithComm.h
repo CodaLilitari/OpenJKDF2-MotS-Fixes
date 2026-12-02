@@ -1,6 +1,9 @@
 #ifndef _DEVICES_SITHCOMM_H
 #define _DEVICES_SITHCOMM_H
 
+/* Size of the handler table in symbols.syms, including address-based builds. */
+#define SITH_NUM_DSS_HANDLERS 65
+
 #define sithComm_Startup_ADDR (0x004E1700)
 #define sithMessage_Shutdown_ADDR (0x004E18E0)
 #define sithMessage_RegisterFunction_ADDR (0x004E1900)

@@ -955,6 +955,7 @@ void Window_SdlUpdate()
                 }
                 break;
             case SDL_EVENT_KEY_DOWN:
+                if (!event.key.repeat) stdControl_RecordBindingKeydown(event.key.scancode);
                 //stdPlatform_Printf("scancode %d\n", event.key.scancode);
                 //handleKey(&event.key.keysym, WM_KEYDOWN, 0x1);
                 if (event.key.key == SDLK_ESCAPE)

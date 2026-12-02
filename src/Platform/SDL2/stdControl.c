@@ -260,6 +260,23 @@ const uint8_t stdControl_aSdlToDik[256] =
 };
 
 uint8_t stdControl_aDebounce[256];
+static uint8_t stdControl_bindingPress[256];
+
+/* The binding prompt can receive both SDL events between two keyboard polls. */
+void stdControl_RecordBindingKeydown(int scancode)
+{
+    if (!jkGuiKeyboard_bOnceIdk || !stdControl_bControlsActive || stdControl_bDisableKeyboard ||
+        scancode <= 0 || scancode >= 256) return;
+    stdControl_bindingPress[scancode] = 1;
+    stdControl_aDebounce[scancode] = 0; /* A fresh, non-repeat press follows a release. */
+}
+
+static int stdControl_ReadBindingKey(int scancode, int down)
+{
+    int pressed = jkGuiKeyboard_bOnceIdk && stdControl_bindingPress[scancode];
+    stdControl_bindingPress[scancode] = 0;
+    return down || pressed;
+}
 
 #define SDL2_MIN_BINARY_THRESH (-0x5000)
 #define SDL2_MAX_BINARY_THRESH (0x5000)
@@ -297,6 +314,7 @@ void stdControl_SetSDLKeydown(int keyNum, int bDown, uint32_t readTime)
 // original game read buffered DirectInput key events, which behaved this way.
 void stdControl_IgnoreHeldKeys()
 {
+    memset(stdControl_bindingPress, 0, sizeof(stdControl_bindingPress));
     const bool *state = SDL_GetKeyboardState(NULL);
     for (int i = 0; i < 256; i++)
     {
@@ -906,7 +924,7 @@ void stdControl_ReadControls()
         uint8_t aDikDown[256] = {0};
         for (int i = 0; i < 256; i++)
         {
-            int s = !!state[i];
+            int s = stdControl_ReadBindingKey(i, state[i]);
 #ifdef OPENJKDF2_AGENT_HOOKS
             s = stdAgent_KeyDown(i, s);
 #endif

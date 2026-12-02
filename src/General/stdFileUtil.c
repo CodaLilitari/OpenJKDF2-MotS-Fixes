@@ -361,6 +361,29 @@ LABEL_7:
 
 #ifdef PLATFORM_POSIX
 
+/* Native presets and profiles preserve the spelling of existing POSIX paths.
+ * A failed conversion must never select a truncated file or directory. */
+#define STD_FILEUTIL_USER_PATH_SIZE 512
+static int stdFileUtil_ResolveUserPath(const char *path, char out[STD_FILEUTIL_USER_PATH_SIZE])
+{
+    if (!path || !*path || strlen(path) >= STD_FILEUTIL_USER_PATH_SIZE) return 0;
+    strcpy(out, path);
+#ifndef WIN64_STANDALONE
+    for (char *p = out; *p; ++p) {
+        if (*p == '\\') *p = '/';
+    }
+#endif
+#ifdef FS_POSIX
+    char cased[STD_FILEUTIL_USER_PATH_SIZE + 16];
+    if (casepath(out, cased)) {
+        const char *resolved = (cased[0] == '.' && cased[1] == '/') ? cased + 2 : cased;
+        if (strlen(resolved) >= STD_FILEUTIL_USER_PATH_SIZE) return 0;
+        strcpy(out, resolved);
+    }
+#endif
+    return 1;
+}
+
 // Stolen from https://stackoverflow.com/questions/2256945/removing-a-non-empty-directory-programmatically-in-c-or-c
 static int rmFiles(const char *pathname, const struct stat *sbuf, int type, struct FTW *ftwb)
 {
@@ -375,25 +398,11 @@ static int rmFiles(const char *pathname, const struct stat *sbuf, int type, stru
 #ifndef _WIN32
 int stdFileUtil_Deltree(const char* lpPathName)
 {
-    char tmp[512];
-    size_t len = _strlen(lpPathName);
-
-    if (len > 512) {
-        len = 512;
-    }
-    stdString_SafeStrCopy(tmp, lpPathName, sizeof(tmp));
-
-#ifndef WIN64_STANDALONE
-    for (int i = 0; i < len; i++)
-    {
-        if (tmp[i] == '\\') {
-            tmp[i] = '/';
-        }
-    }
-#endif
+    char tmp[STD_FILEUTIL_USER_PATH_SIZE];
+    if (!stdFileUtil_ResolveUserPath(lpPathName, tmp)) return 0;
 
 #ifndef TARGET_RETRO_HOMEBREW
-    nftw(tmp, rmFiles, 10, FTW_DEPTH|FTW_MOUNT|FTW_PHYS);
+    return nftw(tmp, rmFiles, 10, FTW_DEPTH|FTW_MOUNT|FTW_PHYS) == 0;
 #else
     DIR *dir;
     struct dirent *entry;
@@ -436,8 +445,6 @@ int stdFileUtil_Deltree(const char* lpPathName)
     return result;
 #endif
 
-    //rmdir(tmp);
-    return 0;
 }
 #endif // _WIN32
 #endif // PLATFORM_POSIX
@@ -614,13 +621,13 @@ void stdFileUtil_RmDir(const char *path)
 
 // https://stackoverflow.com/questions/2336242/recursive-mkdir-system-call-on-unix
 static void _mkdir(const char *dir, int perms) {
-    char tmp[256];
+    char tmp[STD_FILEUTIL_USER_PATH_SIZE];
     char *p = NULL;
     size_t len;
 
     snprintf(tmp, sizeof(tmp),"%s",dir);
     len = strlen(tmp);
-    if (tmp[len - 1] == '/')
+    if (len > 1 && tmp[len - 1] == '/')
         tmp[len - 1] = 0;
     for (p = tmp + 1; *p; p++)
         if (*p == '/') {
@@ -633,23 +640,8 @@ static void _mkdir(const char *dir, int perms) {
 
 int stdFileUtil_MkDir(char* path)
 {
-    char tmp[512];
-    size_t len = _strlen(path);
-
-    if (len > 512) {
-        len = 512;
-    }
-    _strncpy(tmp, path, sizeof(tmp));
-
-#ifndef WIN64_STANDALONE
-    for (int i = 0; i < len; i++)
-    {
-        if (tmp[i] == '\\') {
-            tmp[i] = '/';
-        }
-    }
-#endif
-
+    char tmp[STD_FILEUTIL_USER_PATH_SIZE];
+    if (!stdFileUtil_ResolveUserPath(path, tmp)) return 0;
     _mkdir(tmp, 0777);
 
     return 1;
@@ -657,25 +649,8 @@ int stdFileUtil_MkDir(char* path)
 
 int stdFileUtil_DelFile(char* lpFileName)
 {
-    char tmp[512];
-    size_t len = _strlen(lpFileName);
-
-    if (len > 512) {
-        len = 512;
-    }
-    _strncpy(tmp, lpFileName, sizeof(tmp));
-
-#ifndef WIN64_STANDALONE
-    for (int i = 0; i < len; i++)
-    {
-        if (tmp[i] == '\\') {
-            tmp[i] = '/';
-        }
-    }
-#endif
-
-    unlink(tmp);
-
-    return 1;
+    char tmp[STD_FILEUTIL_USER_PATH_SIZE];
+    if (!stdFileUtil_ResolveUserPath(lpFileName, tmp)) return 0;
+    return unlink(tmp) == 0;
 }
 #endif // PLATFORM_POSIX

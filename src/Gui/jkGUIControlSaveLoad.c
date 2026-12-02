@@ -13,8 +13,10 @@
 #include "Main/jkStrings.h"
 #include "Win95/stdDisplay.h"
 #include "General/stdFileUtil.h"
+#include "General/stdFnames.h"
 #include "Devices/sithControl.h"
 #include "General/stdConffile.h"
+#include "Main/Main.h"
 
 static int32_t jkGuiControlSaveLoad_listboxBitmapIndices[2] = {14, 15};
 static char16_t jkGuiControlSaveLoad_awTmp[256];
@@ -73,14 +75,16 @@ int jkGuiControlSaveLoad_ConfirmDelete(jkGuiElement *pElement, jkGuiMenu *pMenu,
     char tmp[128]; // [esp+4h] [ebp-80h] BYREF
 
     jkGuiRend_PlayWav(pMenu->soundClick);
-    if ( jkGuiControlSaveLoad_aElements[4].selectedTextEntry < jkGuiControlSaveLoad_darray.total )
+    if ( jkGuiControlSaveLoad_aElements[4].selectedTextEntry >= 0 &&
+         jkGuiControlSaveLoad_aElements[4].selectedTextEntry < jkGuiControlSaveLoad_darray.total )
     {
         v5 = (jkGuiControlInfo *)jkGuiRend_GetId(&jkGuiControlSaveLoad_darray, jkGuiControlSaveLoad_aElements[4].selectedTextEntry);
+        if (!v5) return 0;
         v11 = jkStrings_GetUniStringWithFallback("GUI_CSLCONFIRM_DELETE");
         v6 = jkStrings_GetUniStringWithFallback("GUI_CSLDELETE");
         if ( jkGuiDialog_YesNoDialog(v6, v11) )
         {
-            stdString_snprintf(tmp, 128, "controls\\%s", v5->fpath); // Added: sprintf -> snprintf
+            stdFnames_MakePath(tmp, sizeof(tmp), "controls", v5->fpath);
             stdFileUtil_DelFile(tmp);
             for ( i = 0; i < jkGuiControlSaveLoad_dword_559C84; ++i )
             {
@@ -103,38 +107,46 @@ int jkGuiControlSaveLoad_ConfirmDelete(jkGuiElement *pElement, jkGuiMenu *pMenu,
     return 0;
 }
 
-void jkGuiControlSaveLoad_FindFile()
+static void jkGuiControlSaveLoad_ScanExt(const char *ext)
 {
-    stdFileSearch *v0; // esi
-    stdFile_t v1; // ebx
-    jkGuiControlInfo *v2; // ebp
-    stdFileSearch *v3; // [esp+4h] [ebp-214h]
-    char fpath[128]; // [esp+8h] [ebp-210h] BYREF
-    jkGuiControlInfoHeader v5; // [esp+88h] [ebp-190h] BYREF
-    stdFileSearchResult a2; // [esp+10Ch] [ebp-10Ch] BYREF
+    stdFileSearch *v0;
+    stdFile_t v1;
+    jkGuiControlInfo *v2;
+    char fpath[128];
+    jkGuiControlInfoHeader v5;
+    stdFileSearchResult a2;
 
-    jkGuiRend_DarrayNewStr(&jkGuiControlSaveLoad_darray, 50, 1);
-    jkGuiControlSaveLoad_dword_559C84 = 0;
-    _sprintf(fpath, "controls\\%s", jkGuiControlSaveLoad_tmp);
-    stdFileUtil_MkDir(fpath);
-    v0 = stdFileUtil_NewFind(fpath, 3, "ctl");
-    v3 = v0;
+    v0 = stdFileUtil_NewFind("controls", 3, ext);
     if ( v0 && stdFileUtil_FindNext(v0, &a2) )
     {
         do
         {
-            _sprintf(fpath, "controls\\%s", a2.fpath);
+            if (a2.is_subdirectory || strlen(a2.fpath) + sizeof("controls/") > sizeof(fpath)) continue;
+            BOOL duplicate = 0;
+            for ( int i = 0; i < jkGuiControlSaveLoad_dword_559C84; ++i )
+            {
+                jkGuiControlInfo *existing = (jkGuiControlInfo *)jkGuiRend_GetId(&jkGuiControlSaveLoad_darray, i);
+                if ( existing && !__strcmpi(existing->fpath, a2.fpath) )
+                {
+                    duplicate = 1;
+                    break;
+                }
+            }
+            if ( duplicate )
+                continue;
+
+            stdFnames_MakePath(fpath, sizeof(fpath), "controls", a2.fpath);
             v1 = pHS->fileOpen(fpath, "rb");
             if ( v1 )
             {
                 if ( pHS->fileRead(v1, &v5, sizeof(jkGuiControlInfoHeader)) == sizeof(jkGuiControlInfoHeader) && v5.version == 1 )
                 {
                     v2 = (jkGuiControlInfo *)JK_ALLOC(sizeof(jkGuiControlInfo));
+                    if (!v2) { pHS->fileClose(v1); break; }
+                    v5.wstr[sizeof(v5.wstr) / sizeof(v5.wstr[0]) - 1] = 0;
                     _memcpy(v2, &v5, sizeof(jkGuiControlInfoHeader));
                     stdString_SafeStrCopy(v2->fpath, a2.fpath, 0x80);
-                    _strtolower(v2->fpath);
                     jkGuiRend_DarrayReallocStr(&jkGuiControlSaveLoad_darray, v2->header.wstr, (intptr_t)v2);
-                    v0 = v3;
                     ++jkGuiControlSaveLoad_dword_559C84;
                 }
                 pHS->fileClose(v1);
@@ -143,7 +155,32 @@ void jkGuiControlSaveLoad_FindFile()
         while ( stdFileUtil_FindNext(v0, &a2) );
     }
     stdFileUtil_DisposeFind(v0);
+}
+
+void jkGuiControlSaveLoad_FindFile()
+{
+    jkGuiRend_DarrayNewStr(&jkGuiControlSaveLoad_darray, 50, 1);
+    jkGuiControlSaveLoad_dword_559C84 = 0;
+    stdFileUtil_MkDir("controls");
+    if ( Main_bMotsCompat )
+    {
+        jkGuiControlSaveLoad_ScanExt("ctm");
+    }
+    jkGuiControlSaveLoad_ScanExt("ctl");
     jkGuiRend_DarrayReallocStr(&jkGuiControlSaveLoad_darray, 0, 0);
+}
+
+static int jkGuiControlSaveLoad_PresetSlot(const char *name, int *slot)
+{
+    if (strlen(name) != 11 || __strnicmp(name, "set", 3) ||
+        (__strcmpi(name + 7, ".ctm") && __strcmpi(name + 7, ".ctl"))) return 0;
+    int index = 0;
+    for (int i = 3; i < 7; ++i) {
+        if (name[i] < '0' || name[i] > '9') return 0;
+        index = 10 * index + (name[i] - '0');
+    }
+    *slot = index;
+    return 1;
 }
 
 int jkGuiControlSaveLoad_Write(int bIdk)
@@ -155,7 +192,6 @@ int jkGuiControlSaveLoad_Write(int bIdk)
     char *v6; // eax
     int v7; // edx
     char *v8; // ebp
-    int v12; // esi
     jkGuiControlInfo *pInfo; // eax
     int i; // eax
     int k; // esi
@@ -163,7 +199,6 @@ int jkGuiControlSaveLoad_Write(int bIdk)
     int32_t result; // eax
     int j; // esi
     void *v19; // eax
-    int v21; // [esp+10h] [ebp-188h] BYREF
     jkGuiControlInfoHeader headerTmp; // [esp+14h] [ebp-184h] BYREF
     char fpath[128]; // [esp+98h] [ebp-100h] BYREF
     char tmp1[128]; // [esp+118h] [ebp-80h] BYREF
@@ -205,41 +240,29 @@ int jkGuiControlSaveLoad_Write(int bIdk)
         if ( v3 == 1 || !v5 )
         {
             v6 = (char *)JK_ALLOC(jkGuiControlSaveLoad_dword_559C84 + 1);
+            if (!v6) { v3 = -1; goto LABEL_43; }
             v7 = jkGuiControlSaveLoad_dword_559C84;
             v8 = v6;
             memset(v6, 0, jkGuiControlSaveLoad_dword_559C84 + 1);
-            v12 = 0;
-            if ( v7 > 0 )
-            {
-                do
-                {
-                    pInfo = (jkGuiControlInfo *)jkGuiRend_GetId(&jkGuiControlSaveLoad_darray, v12);
-                    if ( pInfo && _sscanf(pInfo->fpath, "set%04d.ctl", &v21) == 1 )
-                    {
-                        v7 = jkGuiControlSaveLoad_dword_559C84;
-                        if ( v21 <= jkGuiControlSaveLoad_dword_559C84 )
-                            v8[v21] = 1;
-                    }
-                    else
-                    {
-                        v7 = jkGuiControlSaveLoad_dword_559C84;
-                    }
-                    ++v12;
-                }
-                while ( v12 < v7 );
+            for (int index = 0; index < v7; ++index) {
+                pInfo = (jkGuiControlInfo *)jkGuiRend_GetId(&jkGuiControlSaveLoad_darray, index);
+                int slot;
+                if (pInfo && jkGuiControlSaveLoad_PresetSlot(pInfo->fpath, &slot) && slot <= v7)
+                    v8[slot] = 1;
             }
             for ( i = 0; i <= v7; ++i )
             {
                 if ( !v8[i] )
                     break;
             }
-            _sprintf(tmp1, "set%04d.ctl", i);
             JK_FREE(v8);
-            _sprintf(fpath, "controls\\%s", tmp1);
+            if (i > 9999) { v3 = -1; goto LABEL_43; }
+            stdString_snprintf(tmp1, sizeof(tmp1), "set%04d.%s", i, Main_bMotsCompat ? "ctm" : "ctl");
+            stdFnames_MakePath(fpath, sizeof(fpath), "controls", tmp1);
         }
         else
         {
-            _sprintf(fpath, "controls\\%s", v5->fpath);
+            stdFnames_MakePath(fpath, sizeof(fpath), "controls", v5->fpath);
         }
         v3 = 1;
         headerTmp.version = 1;
@@ -257,7 +280,7 @@ int jkGuiControlSaveLoad_Write(int bIdk)
     {
         if ( !v5 )
             goto LABEL_43;
-        _sprintf(fpath, "controls\\%s", v5->fpath);
+        stdFnames_MakePath(fpath, sizeof(fpath), "controls", v5->fpath);
         if ( stdConffile_OpenReadBytesBypass(fpath) )
         {
             stdConffile_Read(&headerTmp, sizeof(jkGuiControlInfoHeader));

@@ -352,6 +352,21 @@ extern "C"
 KOS_INIT_FLAGS(INIT_DEFAULT | INIT_CONTROLLER);
 #endif // TARGET_DREAMCAST
 
+static void clear_restart_options(int argc, char** argv, int mode)
+{
+    for (int i = 1; i < argc; ++i) {
+        if (!__strcmpi(argv[i], "-path") || !__strcmpi(argv[i], "/path")) {
+            argv[i] = "";
+            if (i + 1 < argc) argv[++i] = "";
+        }
+        else if (mode != OPENJKDF2_RESTART_PATH &&
+                 (!__strcmpi(argv[i], "-motsCompat") || !__strcmpi(argv[i], "/motsCompat") ||
+                  !__strcmpi(argv[i], "-df2") || !__strcmpi(argv[i], "/df2"))) {
+            argv[i] = "";
+        }
+    }
+}
+
 int main(int argc, char** argv)
 {
 #ifdef TARGET_DREAMCAST
@@ -769,16 +784,7 @@ int main(int argc, char** argv)
 
         openjkdf2_bIsFirstLaunch = 0;
         if (openjkdf2_restartMode != OPENJKDF2_RESTART_NONE) {
-            // Purge any cmdline aArgs that will get in the way.
-            for (int i = 1; i < argc; i++) {
-                if (!__strcmpi(argv[i], "-motsCompat") || !__strcmpi(argv[i], "/motsCompat")) {
-                    argv[i] = "";
-                }
-                else if (!__strcmpi(argv[i], "-path") || !__strcmpi(argv[i], "/path")) {
-                    argv[i] = "";
-                    argv[i+1] = "";
-                }
-            }
+            clear_restart_options(argc, argv, openjkdf2_restartMode);
 
             // Scenario: User has an existing JK.EXE/JKM.EXE replacement install, and wants to run the other game.
             // If we keep the current working directory, it will trigger the jk_.cd checks and not restart correctly.
