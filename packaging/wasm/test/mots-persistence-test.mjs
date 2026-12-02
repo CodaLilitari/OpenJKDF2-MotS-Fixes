@@ -274,6 +274,26 @@ test('Bug 1D: Full-tab spectator (Module.jkWatchRoom) and watchEmbed load saves 
     assert.equal(new TextDecoder().decode(idb.get('/mots/player').get('Mara/Mara.plr')), 'saved-force-binds');
 });
 
+test('Failed save load keeps the previous tab writing and all new-tab changes local', () => {
+    const broadcast = createBroadcastHub();
+    const idb = new Map();
+    const playing = makeTabEnv(broadcast, idb);
+    playing.mountSaves(playing.FS, [], '/mots/', []);
+    playing.FS.writeFile('/mots/controls/custom.ctm', 'stored');
+
+    const failed = makeTabEnv(broadcast, idb);
+    const syncfs = failed.FS.syncfs;
+    failed.FS.syncfs = (populate, done) => populate ? done(new Error('unavailable')) : syncfs(false, done);
+    failed.mountSaves(failed.FS, [], '/mots/', [{ path: 'other.ctm', data: 'picked' }]);
+    assert.equal(failed.runDeps.size, 0);
+    assert.equal(failed.FS.readText('/mots/controls/other.ctm'), 'picked');
+    failed.FS.writeFile('/mots/controls/custom.ctm', 'local');
+    failed.FS.syncfs(false, () => {});
+    assert.equal(failed.stats().syncStores, 0);
+    assert.equal(playing.isElsewhere(), false);
+    assert.equal(new TextDecoder().decode(idb.get('/mots/controls').get('custom.ctm')), 'stored');
+});
+
 test('Bug 1E: splitPickedControls + importControls mounts IDBFS cleanly and preserves existing browser control sets', () => {
     const BroadcastChannel = createBroadcastHub();
     const idb = new Map([
@@ -290,6 +310,8 @@ test('Bug 1E: splitPickedControls + importControls mounts IDBFS cleanly and pres
         { path: '/mots/Controls/MS SIDEWINDER GAMEPAD.CTM', data: enc('retail-gamepad') },
         { path: '/mots/controls/set0000.ctm', data: enc('retail-set0000') },
         { path: '/mots/Controls/CH FLIGHTSTICK PRO.CTM', data: enc('retail-flightstick') },
+        { path: '/mots/Controls/joystick/first.ctm', data: enc('first') },
+        { path: '/mots/Controls/joystick/second.ctm', data: enc('second') },
     ];
 
     const split = tab.splitPickedControls(rawLoaded, '/mots/');
@@ -298,6 +320,8 @@ test('Bug 1E: splitPickedControls + importControls mounts IDBFS cleanly and pres
         'MS SIDEWINDER GAMEPAD.CTM',
         'set0000.ctm',
         'CH FLIGHTSTICK PRO.CTM',
+        'joystick/first.ctm',
+        'joystick/second.ctm',
     ]);
 
     // Populate non-save files before mountSaves, exactly as Module.preRun does.
@@ -305,6 +329,8 @@ test('Bug 1E: splitPickedControls + importControls mounts IDBFS cleanly and pres
     tab.mountSaves(tab.FS, [], '/mots/', split.controls);
 
     assert.equal(tab.runDeps.size, 0, 'saves run dependency resolved');
+    assert.equal(tab.FS.readText('/mots/controls/joystick/first.ctm'), 'first');
+    assert.equal(tab.FS.readText('/mots/controls/joystick/second.ctm'), 'second');
     assert.equal(tab.FS.readText('/mots/controls/set0000.ctm'), 'browser-custom-set0000', 'existing set0000.ctm kept');
     assert.equal(tab.FS.readText('/mots/controls/ms sidewinder gamepad.ctm'), 'browser-edited-gamepad', 'case-different existing CTM kept');
     assert.equal(tab.FS.readText('/mots/controls/CH FLIGHTSTICK PRO.CTM'), 'retail-flightstick', 'new retail CTM imported');

@@ -7525,12 +7525,23 @@
           FS.mkdirTree(dir);
           FS.mount(IDBFS, { autoPersist: true }, dir);
         }
-        takeSaves(IDBFS, gameForRoot(gameRoot));
+        // A failed populate leaves an incomplete local snapshot. Neither
+        // autoPersist nor Quit may write that snapshot back to IndexedDB.
+        var loaded = false;
+        var syncfs = IDBFS.syncfs;
+        IDBFS.syncfs = function(mount, populate, callback) {
+          if (!populate && (!loaded || savesElsewhere)) return callback(null);
+          return syncfs.apply(this, arguments);
+        };
         Module.jkSavesMounted = true;  // main.c leaves them alone
         Module.addRunDependency('saves');
         FS.syncfs(true, function(err) {
-          if (err)
+          if (err) {
             console.warn('OpenJKDF2: could not load saved characters (' + err + '), they will only last until the page closes');
+          } else {
+            loaded = true;
+            takeSaves(gameForRoot(gameRoot));
+          }
           importPlayers(FS, picked, gameRoot + 'player');
           importControls(FS, pickedControls || [], gameRoot + 'controls');
           Module.removeRunDependency('saves');
@@ -7546,15 +7557,7 @@
       var savesChannel = null;
       var savesElsewhere = false;
 
-      function takeSaves(IDBFS, game) {
-        var gameKey = game || 'jk1';
-        // The store after each write (autoPersist) and Quit's store both go
-        // through here. Loading (populate) is left alone.
-        var syncfs = IDBFS.syncfs;
-        IDBFS.syncfs = function(mount, populate, callback) {
-          if (savesElsewhere && !populate) return callback(null);
-          return syncfs.apply(this, arguments);
-        };
+      function takeSaves(gameKey) {
         // Watching a match (in the viewing page's box or a full tab) only
         // loads the saves (the controls and settings) and never stores them,
         // nor takes them from a tab that plays.
@@ -7616,22 +7619,22 @@
       // control set the browser already has untouched.
       function importControls(FS, picked, controlsDir) {
         if (!picked || !picked.length) return;
-        var have = {};
-        for (var name of FS.readdir(controlsDir)) have[name.toLowerCase()] = true;
-        var added = [];
+        var have = new Set(FS.readdir(controlsDir).map(name => name.toLowerCase()));
+        var imported = new Set();
+        var added = new Set();
         for (var e of picked) {
           var rel = e.path.replace(/^\/+/, '');
           if (!rel) continue;
           var top = rel.split('/')[0];
-          if (have[top.toLowerCase()]) continue;
+          if (have.has(top.toLowerCase()) || imported.has(rel.toLowerCase())) continue;
           var path = controlsDir + '/' + rel;
           FS.mkdirTree(path.substring(0, path.lastIndexOf('/')));
           FS.writeFile(path, e.data, { canOwn: true });
-          have[top.toLowerCase()] = true;
-          added.push(top);
+          imported.add(rel.toLowerCase());
+          added.add(top);
         }
-        if (added.length)
-          console.log('OpenJKDF2: added control sets from the game folder: ' + added.join(', '));
+        if (added.size)
+          console.log('OpenJKDF2: added control sets from the game folder: ' + Array.from(added).join(', '));
       }
 
       // ---- Mods: folders the engine loads ahead of the game's own files
