@@ -1500,7 +1500,8 @@ EM_JS(void, wsrelay_js_connect, (int netcode), {
                 return;
             }
             var room = parseInt(parts[1], 10), token = parts[2] || '';
-            if (!(room > 0) || !/^[0-9a-f]{32}$/.test(token)) return;
+            // A reply requested before leaving or switching rooms can arrive after teardown.
+            if (!net.seat || room !== net.seat.room || !(room > 0) || !/^[0-9a-f]{32}$/.test(token)) return;
             /* The feed is beside the lobby: wss://<host>/feed/<room>. */
             var base = (net.ws && net.ws.url) || Module['jkRelayUrl'] || '';
             var cut = base.lastIndexOf('/relay');

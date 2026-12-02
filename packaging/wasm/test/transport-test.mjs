@@ -2070,7 +2070,7 @@ test('with a feed, what the game sends everyone goes there in a chunk every 250 
     assert.equal(world.feeds.length, 1);
 });
 
-test('feed off, leaving the room, or the feed closing it stop the copies; a dropped feed is tried again', async () => {
+test('feed off or the feed closing it stops the copies; a dropped feed is tried again', async () => {
     const world = makeWorld();
     world.lobby.feed = true;
     const [host] = await room(world, [2]);
@@ -2087,27 +2087,6 @@ test('feed off, leaving the room, or the feed closing it stop the copies; a drop
     // Bad lines are ignored.
     host.net.ws.deliver('feed 1 nope');
     host.net.ws.deliver('feed x ' + TOKEN);
-    assert.equal(host.net.feed, null);
-    // Leaving, joining another room, or ending the session without leave (the host left).
-    host.net.ws.deliver('feed 1 ' + TOKEN);
-    await world.run(5);
-    feed = world.feeds.at(-1);
-    const text = new TextEncoder().encode('leave\0');
-    host.mem.set(text, 2048);
-    host.js.wsrelay_js_send_text(2048);
-    assert.equal(feed.closedWith, 1000);
-    assert.equal(host.net.feed, null);
-    host.net.ws.deliver('feed 1 ' + TOKEN);
-    await world.run(5);
-    feed = world.feeds.at(-1);
-    host.js.wsrelay_js_join(2, 0);
-    assert.equal(feed.closedWith, 1000);
-    assert.equal(host.net.feed, null);
-    host.net.ws.deliver('feed 1 ' + TOKEN);
-    await world.run(5);
-    feed = world.feeds.at(-1);
-    host.js.wsrelay_js_rtc_end();
-    assert.equal(feed.closedWith, 1000);
     assert.equal(host.net.feed, null);
     // A blip: tried again, with the same address; the feed's own close: not.
     host.net.ws.deliver('feed 1 ' + TOKEN);
@@ -2146,7 +2125,7 @@ test('feed off, leaving the room, or the feed closing it stop the copies; a drop
     assert.ok(host.net.log.some(l => /feed: stopped, closed \(1006\)/.test(l)));
 });
 
-test('a game whose feed stopped asks the lobby for it again, 5 s on and twice as long each time; not after feed off, leaving, or being replaced', async () => {
+test('a game whose feed stopped asks the lobby for it again, 5 s on and twice as long each time; not after feed off or being replaced', async () => {
     const world = makeWorld();
     world.lobby.feed = true;
     const [host] = await room(world, [2]);
@@ -2206,30 +2185,53 @@ test('a game whose feed stopped asks the lobby for it again, 5 s on and twice as
     host.net.ws.deliver('feed off');
     await world.run(70000);
     assert.equal(asks(), seated + 4, 'feed off');
-    // Leaving, joining another room, or ending the session after the feed closed it: not asked, and backoff resets.
-    host.net.ws.deliver('feed 1 ' + TOKEN);
-    await world.run(5);
-    world.feeds.at(-1).end(1000);
-    host.mem.set(new TextEncoder().encode('leave\0'), 2048);
-    host.js.wsrelay_js_send_text(2048);
-    await world.run(70000);
-    assert.equal(asks(), seated + 4, 'left the room');
-    assert.equal(host.net.feedAskMs, 0);
-    host.net.ws.deliver('feed 1 ' + TOKEN);
-    await world.run(5);
-    world.feeds.at(-1).end(1000);
-    host.js.wsrelay_js_join(2, 0);
-    await world.run(70000);
-    assert.equal(asks(), seated + 4, 'joined another room');
-    assert.equal(host.net.feedAskMs, 0);
-    host.net.ws.deliver('feed 1 ' + TOKEN);
-    await world.run(5);
-    world.feeds.at(-1).end(1000);
-    host.js.wsrelay_js_rtc_end();
-    await world.run(70000);
-    assert.equal(asks(), seated + 4, 'session ended');
-    assert.equal(host.net.feedAskMs, 0);
+
 });
+
+// Exercise each teardown with a fresh seat, both while uploading and while
+// waiting for a retry. A token can already be in flight when the player leaves.
+for (const operation of ['leave', 'join', 'end']) {
+    test(operation + ' discards feed replies and retries from the previous room', async () => {
+        for (const pending of [false, true]) {
+            const world = makeWorld();
+            world.lobby.feed = true;
+            const [host] = await room(world, []);
+            host.net.ws.deliver('feed 1 ' + TOKEN);
+            await world.run(5);
+            const feed = world.feeds.at(-1);
+            if (pending) {
+                feed.end(1000);
+                assert.ok(host.net.feedAskTimer);
+            }
+            if (operation === 'leave') {
+                host.mem.set(new TextEncoder().encode('leave\0'), 2048);
+                host.js.wsrelay_js_send_text(2048);
+            } else if (operation === 'join') {
+                host.js.wsrelay_js_join(2, 0);
+            } else {
+                host.js.wsrelay_js_rtc_end();
+            }
+            if (!pending) assert.equal(feed.closedWith, 1000);
+            assert.equal(host.net.feed, null);
+            assert.equal(host.net.feedAskTimer, 0);
+            assert.equal(host.net.feedAskMs, 0);
+            const count = world.feeds.length;
+            const asks = () => world.lobby.said.filter(line => line === 'feed').length;
+            const before = asks();
+            host.net.ws.deliver('feed 1 ' + TOKEN);
+            await world.run(70000);
+            assert.equal(world.feeds.length, count);
+            assert.equal(asks(), before);
+            host.net.ws.deliver('seat 2 1 ' + '0'.repeat(32));
+            host.net.ws.deliver('feed 1 ' + TOKEN);
+            assert.equal(host.net.feed, null);
+            host.net.ws.deliver('feed 2 ' + TOKEN);
+            await world.run(5);
+            assert.equal(world.feeds.length, count + 1);
+            assert.ok(world.feeds.at(-1).url.includes('/feed/2?'));
+        }
+    });
+}
 
 test('every minute the network log says how much the feed took', async () => {
     const world = makeWorld();
