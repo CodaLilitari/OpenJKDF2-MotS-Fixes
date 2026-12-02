@@ -40,6 +40,8 @@ macro(postcompile_macos)
         COMMAND dsymutil ${CMAKE_CURRENT_BINARY_DIR}/${BIN_NAME} -o ${CMAKE_CURRENT_BINARY_DIR}/${BIN_NAME}.dsym
         COMMAND rm -rf ${BUNDLE}
         COMMAND ${CMAKE_COMMAND} -E make_directory ${_icon_work}
+        COMMAND ${CMAKE_COMMAND} -E rm -rf ${_icon_work}/icon.iconset
+        COMMAND ${CMAKE_COMMAND} -E rm -f ${_icon_work}/icon.icns
         COMMAND mkdir -p ${BUNDLE}
         COMMAND cp -r ${PROJECT_SOURCE_DIR}/packaging/macos/* ${BUNDLE}/
         COMMAND mkdir -p ${BUNDLE}/Contents/MacOS/
