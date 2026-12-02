@@ -67,7 +67,7 @@ macro(postcompile_macos)
         COMMAND cp ${OPENSSL_CRYPTO_LIBRARY} ${BUNDLE}/Contents/MacOS/libcrypto.dylib
 
         COMMAND chmod 774 ${BUNDLE}/Contents/MacOS/*.dylib
-        COMMAND cp -r ${CMAKE_CURRENT_BINARY_DIR}/openjkdf2-64.dsym ${BUNDLE}/Contents/MacOS/openjkdf2-64.dsym
+        # The dSYM generated above stays beside the app for the debugger.
         COMMAND chmod 774 ${BUNDLE}/Contents/MacOS/${BIN_NAME}
         COMMAND ${CMAKE_COMMAND} -E copy ${PROJECT_SOURCE_DIR}/packaging/icon.png ${_icon_work}/icon.png
         COMMAND ${CMAKE_COMMAND} -E chdir ${_icon_work} generate-iconset icon.png

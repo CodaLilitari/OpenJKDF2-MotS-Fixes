@@ -58,7 +58,7 @@ else
         test -s "$bin/$required"
     done
     for binary in "${objects[@]}"; do
-        lipo -verify_arch "$(uname -m)" "$binary"
+        lipo "$binary" -verify_arch "$(uname -m)"
         file "$binary"
         otool -L "$binary"
     done > "$receipts/BINARY_INSPECTION.txt"

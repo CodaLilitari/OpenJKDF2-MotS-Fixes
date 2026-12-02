@@ -55,7 +55,7 @@ OPENJKMOTS_ROOT="/path/to/installed/Mysteries of the Sith" \
   ../openjkdf2-macos/OpenJKDF2.app/Contents/MacOS/openjkdf2-64 -motsCompat
 ```
 
-The script checks the app’s metadata, inspects the Mach-O architecture and linkage of the game and each bundled library, and applies and verifies a local ad-hoc signature. Hashes describe the build on your Mac. Keep the Homebrew runtime dependencies installed. Use `OPENJKDF2_ROOT` and omit `-motsCompat` for Jedi Knight.
+The script checks the app’s metadata, inspects the Mach-O architecture and linkage of the game and each bundled library, and applies and verifies a local ad-hoc signature. The companion dSYM remains in the build directory for debugging. Hashes describe the build on your Mac. Keep the Homebrew runtime dependencies installed. Use `OPENJKDF2_ROOT` and omit `-motsCompat` for Jedi Knight.
 
 ## Windows x64 from Ubuntu 24.04 or WSL2
 
