@@ -29,12 +29,17 @@ function(macos_target_add_standard_deps target_name)
 endfunction()
 
 macro(postcompile_macos)
+    # An out-of-tree build may keep the generated app beside its other products.
+    if(OPENJKDF2_MACOS_BUNDLE_DIR)
+        get_filename_component(_app_name "${BUNDLE}" NAME)
+        set(BUNDLE "${OPENJKDF2_MACOS_BUNDLE_DIR}/${_app_name}")
+    endif()
+    set(_icon_work "${CMAKE_CURRENT_BINARY_DIR}/bundle-icon")
     add_custom_command(TARGET ${BIN_NAME}
         POST_BUILD
         COMMAND dsymutil ${CMAKE_CURRENT_BINARY_DIR}/${BIN_NAME} -o ${CMAKE_CURRENT_BINARY_DIR}/${BIN_NAME}.dsym
         COMMAND rm -rf ${BUNDLE}
-        COMMAND rm -rf ${PROJECT_SOURCE_DIR}/packaging/icon.iconset
-        COMMAND rm -rf ${PROJECT_SOURCE_DIR}/packaging/icon.icns
+        COMMAND ${CMAKE_COMMAND} -E make_directory ${_icon_work}
         COMMAND mkdir -p ${BUNDLE}
         COMMAND cp -r ${PROJECT_SOURCE_DIR}/packaging/macos/* ${BUNDLE}/
         COMMAND mkdir -p ${BUNDLE}/Contents/MacOS/
@@ -62,12 +67,11 @@ macro(postcompile_macos)
         COMMAND chmod 774 ${BUNDLE}/Contents/MacOS/*.dylib
         COMMAND cp -r ${CMAKE_CURRENT_BINARY_DIR}/openjkdf2-64.dsym ${BUNDLE}/Contents/MacOS/openjkdf2-64.dsym
         COMMAND chmod 774 ${BUNDLE}/Contents/MacOS/${BIN_NAME}
-        COMMAND generate-iconset ${PROJECT_SOURCE_DIR}/packaging/icon.png
+        COMMAND ${CMAKE_COMMAND} -E copy ${PROJECT_SOURCE_DIR}/packaging/icon.png ${_icon_work}/icon.png
+        COMMAND ${CMAKE_COMMAND} -E chdir ${_icon_work} generate-iconset icon.png
         COMMAND mkdir -p ${BUNDLE}/Contents/Resources/
-        COMMAND cp ${PROJECT_SOURCE_DIR}/packaging/icon.icns ${BUNDLE}/Contents/Resources/OpenJKDF2.icns
+        COMMAND cp ${_icon_work}/icon.icns ${BUNDLE}/Contents/Resources/OpenJKDF2.icns
         COMMAND cp -r ${PROJECT_SOURCE_DIR}/resource/ ${BUNDLE}/Contents/Resources/resource/
-        COMMAND rm -rf ${PROJECT_SOURCE_DIR}/packaging/icon.iconset
-        COMMAND rm -rf ${PROJECT_SOURCE_DIR}/packaging/icon.icns
         )
 endmacro()
 

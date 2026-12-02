@@ -4,6 +4,8 @@ Building is currently tested primarily on Arch Linux, Ubuntu 20.04, and MacOS Mo
 
 ### Fork source identity and native regression checks
 
+For a release tag, follow the [Windows, Linux, and macOS source build guide](docs/DESKTOP_SOURCE_RELEASE.md). It covers the production game, exact submodule revisions, local launch, and each platform's build checks.
+
 For an exact checkout of this fork, use the public fork explicitly:
 
 ```sh
