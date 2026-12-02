@@ -12,6 +12,12 @@ on:
       - 'src/engine_config.h'
       - 'src/Tests/stepped_clock_test.c'
       - 'src/Tests/run_stepped_clock_test.py'
+      - 'src/Tests/run_clock_consumers_test.py'
+      - 'src/Tests/clock_consumers_test.c'
+      - 'src/World/sithWeapon.c'
+      - 'src/Gameplay/sithInventory.c'
+      - 'src/AI/sithAI*.c'
+      - 'src/types*.h'
       - '.github/workflows/stepped-clock-regression.yml'
   push:
     branches: [main, master]
@@ -24,6 +30,12 @@ on:
       - 'src/engine_config.h'
       - 'src/Tests/stepped_clock_test.c'
       - 'src/Tests/run_stepped_clock_test.py'
+      - 'src/Tests/run_clock_consumers_test.py'
+      - 'src/Tests/clock_consumers_test.c'
+      - 'src/World/sithWeapon.c'
+      - 'src/Gameplay/sithInventory.c'
+      - 'src/AI/sithAI*.c'
+      - 'src/types*.h'
       - '.github/workflows/stepped-clock-regression.yml'
   workflow_dispatch:
 
@@ -49,3 +61,5 @@ jobs:
           persist-credentials: false
       - name: Test production clocks and negative controls
         run: timeout --kill-after=5s 300s python3 -B src/Tests/run_stepped_clock_test.py --cc gcc --sanitize --negative-controls
+      - name: Test control, weapon, inventory and AI clock consumers
+        run: timeout --kill-after=5s 300s python3 -B src/Tests/run_clock_consumers_test.py --cc gcc --sanitize

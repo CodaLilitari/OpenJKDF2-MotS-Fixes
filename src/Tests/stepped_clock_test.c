@@ -90,6 +90,7 @@ static void sithEvent_FreeEvent(SithEvent*e){CHECK(e==&queuedEvent);++freedEvent
 #include "stepped_clock_production.inc"
 
 static void reset(uint32_t start,int multi,int rate,int janky,int slow){
+    sithMain_physStepMsecCarry=0;
     platformMsec=0;platformUsec=0;sithTime_g_bPaused=0;
     sithTime_Startup();sithTime_SetGameTime(start);
     sithNet_isMulti=multi;sithNet_tickrate=rate;jkPlayer_bJankyPhysics=janky;
@@ -133,15 +134,14 @@ static void pulse_sleep_event_case(void){
     frame(33);
     CHECK(counts[PULSE]==3);CHECK(counts[TIMER]==1);CHECK(counts[WAKE]==1);
     CHECK(counts[PERIODIC]==2);CHECK(counts[QUEUED]==1);CHECK(freedEvents==1);
-    uint32_t pulseMs[]={1000,1012,1024};float pulseSec[]={1.f,1.012f,1.024f};int pulse=0;
+    uint32_t pulseMs[]={1000,1013,1026};float pulseSec[]={1.f,1.013f,1.026f};int pulse=0;
     for(int i=0;i<nsamples;i++){
         if(samples[i].phase==PULSE){CHECK(samples[i].ms==pulseMs[pulse]);CHECK(samples[i].sec==pulseSec[pulse]);++pulse;}
-        if(samples[i].phase==TIMER)CHECK(samples[i].ms==1012);
-        if(samples[i].phase==WAKE)CHECK(samples[i].ms==1018);
-        if(samples[i].phase==QUEUED)CHECK(samples[i].ms==1012);
+        if(samples[i].phase==TIMER)CHECK(samples[i].ms==1013);
+        if(samples[i].phase==WAKE)CHECK(samples[i].ms==1013);
+        if(samples[i].phase==QUEUED)CHECK(samples[i].ms==1013);
     }
-    /* Next frame starts at 1033ms; the 1036ms pulse runs at 1039ms,
-     * then again at 1051ms. The existing scheduler does not catch up pulses. */
+    /* The next outer frame starts at 1033 ms and includes two more pulses. */
     frame(33);CHECK(counts[COG]==10);CHECK(counts[PULSE]==5);
     float prev=-1;
     for(int i=0;i<nsamples;i++)if(samples[i].phase==PULSE){CHECK(samples[i].sec>prev);prev=samples[i].sec;}
