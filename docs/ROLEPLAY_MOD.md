@@ -20,7 +20,7 @@ The engine changes are strictly additive, non-breaking, and runtime-toggleable (
 - **Browser (`jkweb`) & Desktop:** Enabled by default (`rp_enabled 1`) with all 16 `rp_*.key` animations built in.
 - **Disabling at runtime:** Run `rp_enabled 0` in the console (`~`) or set `"rp_enabled": false` in `openjkdf2_cvars.json`. Toggle HUD interaction prompts independently via `rp_hud_prompts 0`, or auto-3rd-person camera switching via `rp_auto_thirdperson 0`.
 - **Quick-bind conflict-free RP hotkeys:** Press `T` (chat) and type `/rpbinds` (or open the Quake console with `~` and type `rp_binds`). All 9 default keys (`N, B, M, H, P, J, I, L, U`) avoid default JK and JKWeb controls — leaving `K` free for Private Saber Duels, `X` for Jump, `Z` for Secondary Fire, `V` for Mouse Look, and `WASD` untouched.
-- **Optional Mapper Toolkit GOB (`mods/rp_mod.gob`):** Mappers authoring custom levels with the 6 companion `cog/rp_*.cog` scripts can package `rp_mod.gob` via `python3 mods/roleplay/build_rp_gob.py`.
+- **Optional Mapper Toolkit GOB (`mods/roleplay/rp_mod.gob`):** Mappers authoring custom levels with the 6 companion `cog/rp_*.cog` scripts can package `rp_mod.gob` via `python3 mods/roleplay/build_rp_gob.py`.
 - **Reconfiguring existing CMake build trees:** Because `CMakeLists.txt` discovers `src/*/*.c` via `file(GLOB ...)`, run `cmake -B <build_dir>` once when pulling `src/Gameplay/jkRoleplay*.c` into an existing build folder.
 
 ---
@@ -107,7 +107,7 @@ Type `/command` in **in-game chat (`T`)**, **browser touch chat**, or the **Quak
 
 ## 4. Conflict-Free Default Hotkeys (`rp_binds.cfg`)
 
-Running `/rpbinds` (or `rp_binds` in console) binds 9 unbound keys from [`mods/roleplay/rp_binds.cfg`](../mods/roleplay/rp_binds.cfg) without touching WASD, `K` (JKWeb Duel), `X` (Jump), `Z` (Fire2), or `V` (Mouse Look):
+Running `/rpbinds` (or `rp_binds` in console) sets the nine shortcuts listed in [`mods/roleplay/rp_binds.cfg`](../mods/roleplay/rp_binds.cfg) without touching WASD, `K` (JKWeb Duel), `X` (Jump), `Z` (Fire2), or `V` (Mouse Look). These keys are free in the stock layout. Running the command replaces any custom console bindings you assigned to them.
 
 | Key | Command | Action |
 | :---: | :--- | :--- |
@@ -154,4 +154,4 @@ Mappers building custom OpenJKDF2 RP levels can call 13 native verbs from COG sc
 | `void rpSetTimeOfDay(flex hour)` | Real-time day/night lighting for `hour` in `[0.0, 24.0]` (`< 0.0` resets to map default). |
 | `void rpSetPeaceMode(int enabled)` | Enables (`1`) or disables (`0`) safe-zone damage immunity. |
 
-Six ready-to-use toolkit COGs are provided in [`mods/roleplay/cog/`](../mods/roleplay/cog/) (`rp_jukebox.cog`, `rp_wardrobe.cog`, `rp_furniture.cog`, `rp_hotel_door.cog`, `rp_bartender.cog`, `rp_safezone.cog`) and can be packed into `mods/rp_mod.gob` via `python3 mods/roleplay/build_rp_gob.py`.
+Six ready-to-use toolkit COGs are provided in [`mods/roleplay/cog/`](../mods/roleplay/cog/) (`rp_jukebox.cog`, `rp_wardrobe.cog`, `rp_furniture.cog`, `rp_hotel_door.cog`, `rp_bartender.cog`, `rp_safezone.cog`) and can be packed into `mods/roleplay/rp_mod.gob` via `python3 mods/roleplay/build_rp_gob.py`.
