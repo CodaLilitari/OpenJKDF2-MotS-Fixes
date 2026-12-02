@@ -15,6 +15,7 @@
 // page said.
 
 import { readFileSync } from 'node:fs';
+import { createHash } from 'node:crypto';
 import { createServer } from 'node:http';
 import { createRequire } from 'node:module';
 import assert from 'node:assert/strict';
@@ -76,19 +77,23 @@ function lobby({ chat = true } = {}) {
                     return;
                 }
                 if (was !== lb.room) {
-                    const now = Date.now();
+                    const now = Date.now(), d = new Date();
+                    // Yesterday whatever the time now (26 hours ago isn't, just after midnight).
+                    const yesterday = new Date(d.getFullYear(), d.getMonth(), d.getDate() - 1, 12).getTime();
                     lb.send('log', { room: lb.room, slow: false, paused: false, who: { names: ['DarkJedi_7'], n: 2 }, you: lb.you(),
-                                     lines: [{ id: 11, at: now - 26 * H, name: 'Corran_H', text: 'GG last night' },
+                                     lines: [{ id: 11, at: yesterday, name: 'Corran_H', text: 'GG last night' },
                                              { id: 12, at: now - H, name: 'DarkJedi_7', text: 'hosting CTF\nanyone?' },
                                              { id: 13, at: now - H / 2, kind: 'note', text: 'Slow mode is off.' }] });
                 } else lb.send('you', lb.you());
             } else if (a[1] === 'out') {
                 lb.room = '';
+            } else if (a[1] === 'style') {
+                lb.st = /^(s|l|r|sr|lr)$/.test(a[2]) ? a[2] : '';
             } else if (a[1] === 'say') {
                 const text = unb64(a[2]);
                 if (/example\.com/.test(text)) return lb.send('no link');
                 lb.send('ok');
-                lb.send('line', { id: lb.nextId++, at: Date.now(), name: lb.name, text, ...(lb.mod ? { mod: 1 } : {}) });
+                lb.send('line', { id: lb.nextId++, at: Date.now(), name: lb.name, text, ...(lb.mod ? { mod: 1 } : {}), ...(lb.st ? { st: lb.st } : {}) });
             } else if (a[1] === 'report') {
                 lb.send('reported ' + a[2]);
             } else if (a[1] === 'mod') {
@@ -163,7 +168,7 @@ await test('in a room\'s chat while its window is open: what came before, then t
     assert.equal(log[0], 'Before you came in (chat is kept 48 hours)');
     assert.match(log[1], /^Yesterday \d{1,2}:\d\d [AP]MCorran_H> GG last night$/);
     assert.match(log[2], /DarkJedi_7> hosting CTF\nanyone\?$/);
-    assert.equal(log[3], '* Slow mode is off.');
+    assert.match(log[3], /^(Yesterday )?\d{1,2}:\d\d [AP]M\* Slow mode is off\.$/);
     assert.match(log[4], /^You came in at /);
     assert.equal(await page.isVisible('#room [data-chat][aria-pressed=true]'), true);
     // The same browser id next time.
@@ -186,7 +191,7 @@ await test('Enter sends, the box clears once the lobby takes it; a turned-down l
     await eventually(async () => (await page.inputValue('#chat-text')) === '', 'box cleared');
     assert.equal(page.lb.chats().filter(l => l.startsWith('chat say ')).map(l => unb64(l.split(' ')[2]))[0], 'hello room');
     await page.waitForSelector('#chat-log p.me');
-    assert.equal(await page.textContent('#chat-log p.me'), 'Rogue_Nine> hello room');
+    assert.match(await page.textContent('#chat-log p.me'), /^\d{1,2}:\d\d [AP]MRogue_Nine> hello room$/, 'with its time');
     await page.fill('#chat-text', 'see example.com');
     await page.press('#chat-text', 'Enter');
     await page.waitForSelector('#chat-log p.note');
@@ -339,6 +344,118 @@ await test('the chat background, from Chat\'s menu: white as the Zone\'s with bl
     await before.waitForSelector('#chat-log p.old');
     assert.equal(await before.evaluate(() => getComputedStyle(document.getElementById('chat-log')).backgroundColor), 'rgb(255, 255, 255)');
     await before.ctx.close();
+});
+
+await test('Show times, from Chat\'s menu: a time on every line to start with (earlier ones and new ones), none when off, kept for next time', async () => {
+    const page = await open();
+    await openRoom(page);
+    await page.waitForSelector('#chat-log p.old');
+    await page.fill('#chat-text', 'hello room');
+    await page.press('#chat-text', 'Enter');
+    await page.waitForSelector('#chat-log p.me');
+    const shown = () => page.evaluate(() => [...document.querySelectorAll('#chat-log p[data-id]')]
+        .filter(p => !p.classList.contains('note')).map(p => {
+            const t = p.querySelector(':scope > time');
+            return !!t && getComputedStyle(t).display !== 'none' && !!p.title;
+        }));
+    let times = await shown();
+    assert.ok(times.length >= 2 && times.every(Boolean), 'every line has its time: ' + times);
+    await page.click('#room [data-chat]');
+    assert.equal(await page.getAttribute('.chat-menu [data-view="times"]', 'aria-checked'), 'true');
+    await page.click('.chat-menu [data-view="times"]');
+    assert.equal(await page.isVisible('.chat-menu'), false, 'the menu closes');
+    times = await page.evaluate(() => [...document.querySelectorAll('#chat-log p > time')].map(t => getComputedStyle(t).display));
+    assert.ok(times.length && times.every(d => d === 'none'), 'no times: ' + times);
+    assert.ok(await page.evaluate(() => [...document.querySelectorAll('#chat-log p[data-id]')].every(p => p.classList.contains('note') || p.title)),
+              'a line still says when on hover');
+    assert.equal(await page.evaluate(() => localStorage.getItem('jkdf2mp-chat-times')), 'off');
+    await page.ctx.close();
+    // Kept for next time.
+    const again = await open({ store: { 'jkdf2mp-chat-times': 'off' } });
+    await openRoom(again);
+    await again.waitForSelector('#chat-log p.old');
+    const hidden = () => again.evaluate(() => [...document.querySelectorAll('#chat-log p > time')].map(t => getComputedStyle(t).display === 'none'));
+    assert.ok((await hidden()).every(Boolean), 'kept');
+    await again.click('#room [data-chat]');
+    assert.equal(await again.getAttribute('.chat-menu [data-view="times"]', 'aria-checked'), 'false');
+    await again.click('.chat-menu [data-view="times"]');
+    assert.ok((await hidden()).every(h => !h), 'times again');
+    assert.equal(await again.evaluate(() => localStorage.getItem('jkdf2mp-chat-times')), null);
+    await again.ctx.close();
+});
+
+await test('your text style, from Chat\'s menu: Small or Large and Regular go to the lobby before chat in, lines show their sayer\'s style; Show others\' text styles off', async () => {
+    const page = await open();
+    await openRoom(page);
+    await page.waitForSelector('#chat-log p.old');
+    assert.ok(!page.lb.chats().some(l => /^chat style/.test(l)), 'nothing to say for the Zone\'s style');
+    // Others' lines in their style; one the page doesn't know, in the Zone's.
+    page.lb.send('line', { id: 501, at: Date.now(), name: 'Big_Talker', text: 'large here', st: 'l' });
+    page.lb.send('line', { id: 502, at: Date.now(), name: 'Quiet_One', text: 'small and regular', st: 'sr' });
+    page.lb.send('line', { id: 503, at: Date.now(), name: 'Hacker', text: 'huge?', st: 'xxl' });
+    page.lb.send('line', { id: 504, at: Date.now(), name: 'Hacker', text: 'css?', st: 'l;font-size:90px' });
+    await page.waitForSelector('#chat-log p[data-id="504"]');
+    const look = id => page.evaluate(id => {
+        const p = document.querySelector('#chat-log p[data-id="' + id + '"]'), cs = getComputedStyle(p);
+        return [p.className.split(' ').filter(c => /^st-/.test(c)).join(' '), cs.fontSize, cs.lineHeight, cs.fontWeight, cs.fontFamily.split(',')[0].replace(/["']/g, '')];
+    }, id);
+    assert.deepEqual(await look(501), ['st-l', '15px', '18px', '700', 'Zone Chat Pixel 15']);
+    assert.deepEqual(await look(502), ['st-s st-r', '11px', '14px', '400', 'Zone Chat Pixel 11']);
+    assert.deepEqual(await look(503), ['', '13px', '16px', '700', 'Zone Chat Pixel']);
+    assert.deepEqual(await look(504), ['', '13px', '16px', '700', 'Zone Chat Pixel']);
+    // Each size's pixel fonts are files beside the room pictures, named by their content.
+    const faces = [...html.matchAll(/font-family: 'Zone Chat Pixel (\d+)'; font-weight: (\d+); src: url\(rooms\/([^)]+)\)/g)];
+    assert.deepEqual(faces.map(f => f[1] + '-' + f[2]), ['11-400', '11-700', '15-400', '15-700']);
+    for (const [, , , file] of faces) {
+        const data = readFileSync(new URL('../rooms/' + file, import.meta.url));
+        assert.equal(createHash('sha256').update(data).digest('hex').slice(0, 8), file.split('.').at(-2), file);
+    }
+    // Your own: Large, then Regular too.
+    await page.click('#room [data-chat]');
+    assert.equal(await page.getAttribute('.chat-menu [data-view="size-m"]', 'aria-checked'), 'true');
+    assert.equal(await page.getAttribute('.chat-menu [data-view="weight-b"]', 'aria-checked'), 'true');
+    assert.equal(await page.getAttribute('.chat-menu [data-view="others"]', 'aria-checked'), 'true');
+    await page.click('.chat-menu [data-view="size-l"]');
+    assert.equal(page.lb.chats().at(-1), 'chat style l');
+    assert.equal(await page.evaluate(() => localStorage.getItem('jkdf2mp-chat-style')), 'l');
+    assert.match(await page.textContent('#chat-log p.note:last-of-type'), /everyone sees your lines Large and Bold/);
+    await page.fill('#chat-text', 'my big line');
+    await page.press('#chat-text', 'Enter');
+    await page.waitForSelector('#chat-log p.me');
+    assert.equal(await page.evaluate(() => getComputedStyle(document.querySelector('#chat-log p.me')).fontSize), '15px');
+    await page.click('#room [data-chat]');
+    assert.equal(await page.getAttribute('.chat-menu [data-view="size-l"]', 'aria-checked'), 'true');
+    await page.click('.chat-menu [data-view="weight-r"]');
+    assert.equal(page.lb.chats().at(-1), 'chat style lr');
+    // Others' styles off: theirs in the Zone's, yours still yours.
+    await page.click('#room [data-chat]');
+    await page.click('.chat-menu [data-view="others"]');
+    assert.deepEqual(await look(501), ['', '13px', '16px', '700', 'Zone Chat Pixel']);
+    assert.deepEqual(await look(502), ['', '13px', '16px', '700', 'Zone Chat Pixel']);
+    assert.equal(await page.evaluate(() => getComputedStyle(document.querySelector('#chat-log p.me')).fontSize), '15px', 'yours as everyone sees it');
+    assert.equal(await page.evaluate(() => localStorage.getItem('jkdf2mp-chat-others')), 'off');
+    // Smooth text: the same sizes in Arial.
+    await page.click('#room [data-chat]');
+    await page.click('.chat-menu [data-view="smooth"]');
+    assert.equal(await page.evaluate(() => getComputedStyle(document.querySelector('#chat-log p.me')).fontFamily.split(',')[0]), 'Arial');
+    assert.deepEqual(page.errors, []);
+    await page.ctx.close();
+    // Kept for next time.
+    const again = await open({ store: { 'jkdf2mp-chat-style': 'sr', 'jkdf2mp-chat-others': 'off' } });
+    await openRoom(again);
+    await again.waitForSelector('#chat-log p.old');
+    assert.equal(again.lb.chats()[0], 'chat style sr', 'before chat in');
+    assert.match(again.lb.chats()[1], /^chat in nar-shaddaa /);
+    await again.click('#room [data-chat]');
+    assert.equal(await again.getAttribute('.chat-menu [data-view="size-s"]', 'aria-checked'), 'true');
+    assert.equal(await again.getAttribute('.chat-menu [data-view="weight-r"]', 'aria-checked'), 'true');
+    assert.equal(await again.getAttribute('.chat-menu [data-view="others"]', 'aria-checked'), 'false');
+    await again.click('.chat-menu [data-view="size-m"]');
+    await again.click('#room [data-chat]');
+    await again.click('.chat-menu [data-view="weight-b"]');
+    assert.equal(again.lb.chats().at(-1), 'chat style -');
+    assert.equal(await again.evaluate(() => localStorage.getItem('jkdf2mp-chat-style')), null);
+    await again.ctx.close();
 });
 
 await test('the chat text, from Chat\'s menu: Classic (the Zone\'s pixels, sharp) to start with, Smooth kept for next time', async () => {
@@ -534,7 +651,7 @@ await test('a moderator\'s link: kept, out of the address, given in the room; Mo
     await page.fill('#chat-text', 'keep it friendly');
     await page.press('#chat-text', 'Enter');
     await page.waitForSelector('#chat-log p.me .chat-tag');
-    assert.equal(await page.textContent('#chat-log p.me'), 'MODRogue_Nine> keep it friendly');
+    assert.match(await page.textContent('#chat-log p.me'), /^\d{1,2}:\d\d [AP]MMODRogue_Nine> keep it friendly$/);
     await page.ctx.close();
 });
 
@@ -607,7 +724,7 @@ await test('Classic text (the default): the whole room window in pixel fonts, ea
             const cs = getComputedStyle(el);
             const fam = cs.fontFamily.split(',')[0].replace(/["']/g, '').trim(), size = parseFloat(cs.fontSize);
             const m = fam.match(/^Zone Room Pixel (?:Tahoma )?(\d+)$/);
-            const ok = m ? +m[1] === size : fam === 'Zone Chat Pixel' ? size === 13 : el.matches('.drop');
+            const ok = m ? +m[1] === size : fam === 'Zone Chat Pixel' ? size === 13 : /^Zone Chat Pixel (\d+)$/.test(fam) ? +fam.split(' ').pop() === size : el.matches('.drop');
             if (!ok) out[fam + ' ' + size] = n.textContent.trim().slice(0, 20);
         }
         return { zoom: room.style.zoom, classic: room.classList.contains('classic'), off: out };
