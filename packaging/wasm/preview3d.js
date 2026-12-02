@@ -431,8 +431,14 @@
 
     function Renderer(canvas) {
         var attrs = { antialias: true, alpha: false, preserveDrawingBuffer: false };
-        var gl = canvas.getContext('webgl2', Object.assign({ powerPreference: 'high-performance' }, attrs)) ||
-                 canvas.getContext('webgl2', attrs);
+        var gl = null;
+        try {
+            gl = canvas.getContext('webgl2', Object.assign({ powerPreference: 'high-performance' }, attrs));
+        } catch (e) {
+            // A rejected preference still permits the ordinary WebGL 2 request.
+        }
+        if (!gl)
+            gl = canvas.getContext('webgl2', attrs);
         if (!gl)
             throw new Error('no WebGL 2');
         // Lost (the graphics card was reset) and not back yet: try later.
