@@ -16,6 +16,8 @@
 #include "AI/sithAIClass.h"
 #include "Dss/sithMulti.h"
 #include "Dss/sithDSSThing.h"
+#include "General/stdMath.h"
+#include "Gameplay/jkRoleplay.h"
 #include "jk.h"
 
 void sithActor_SetDifficulty(SithThing *pActor)
@@ -92,6 +94,11 @@ flex_t sithActor_DamageActor(SithThing *pActor, SithThing *pThing, flex_t damage
     // Added: One-hit kill/death console cheat
     extern int jkDev_bInstakill;
     extern int jkDev_bInstadeath;
+
+    if ( jkRoleplay_ShouldBlockDamage(pActor, pThing) )
+    {
+        return 0.0f;
+    }
 
     if (!sithNet_isMulti
         && jkDev_bInvincible
@@ -408,6 +415,9 @@ void sithActor_SetHeadPYR(SithThing *pThing, const rdVector3 *headAngles)
         }
         if ( v11 ) {
             v4[neckIdx].x = headAngles->x * 0.5;
+            if ( jkRoleplay_ShouldLockTorsoPitch(pThing) ) {
+                v4[neckIdx].x = stdMath_Clamp(v4[neckIdx].x, -12.0f, 12.0f);
+            }
         }
         if ( torsoIdx < 0 ) {
             v12 = 0;
@@ -416,7 +426,7 @@ void sithActor_SetHeadPYR(SithThing *pThing, const rdVector3 *headAngles)
             v12 = torsoIdx <= v10;
         }
         if ( v12 ) {
-            v4[torsoIdx].x = headAngles->x * 0.5;
+            v4[torsoIdx].x = jkRoleplay_ShouldLockTorsoPitch(pThing) ? 0.0f : (headAngles->x * 0.5);
         }
         if ( primaryWeapJointIdx < 0 ) {
             v13 = 0;

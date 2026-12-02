@@ -32,6 +32,7 @@ GROUPS = (
     ("model-tools", "Model-workaround tools (four suites)", []),
     ("pixel-unpack-gl", "Surfaceless EGL pixel-unpack readback", []),
     ("agent-workspace", "Linux agent protocol, sessions and mod workflows", ["address", "undefined"]),
+    ("roleplay-mod", "Roleplay mod pure host tests", ["address", "undefined"]),
 )
 SOURCE_RECORDS = (
     "SOURCE_COMMIT.txt", "SOURCE_STATUS_BEFORE_BUILD.txt", "SUBMODULES.txt",
@@ -95,6 +96,7 @@ def command_plan(work, cc, cxx):
                             python + ["src/Tests/test_agent_workspace.py"],
                             python + ["src/Tests/test_agent_scenario.py"],
                             python + ["src/Tests/test_agent_report.py"]],
+        "roleplay-mod": [python + ["src/Tests/run_roleplay_tests.py", "--cc", cc]],
     }
     for group, stem, extra in (
         ("cog-locality", "cog_locality", ["--ubsan"]),

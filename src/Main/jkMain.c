@@ -11,6 +11,7 @@
 #include "Engine/sithRender.h"
 #include "Engine/sithCamera.h"
 #include "Gameplay/sithTime.h"
+#include "Gameplay/jkRoleplay.h"
 #include "Main/jkSmack.h"
 #include "Main/jkGame.h"
 #include "Main/jkCredits.h"
@@ -803,6 +804,7 @@ void jkMain_GameplayLeave(int a2, int a3)
     }
     if ( a3 != 6 && jkMain_bInit )
     {
+        jkRoleplay_OnLevelReset();
         jkPlayer_Shutdown();
         sithClose();
         jkMain_bInit = 0;

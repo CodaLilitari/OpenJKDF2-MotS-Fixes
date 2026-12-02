@@ -29,7 +29,7 @@ int stdAgent_Parse(const char* data, size_t size, stdAgentCommand* command)
     text[size-1] = 0;
     const char* cursor = text + sizeof(prefix)-1;
     if (!integer(&cursor, 1, INT_MAX, '\n', &command->id) || strchr(cursor, '\n') || strchr(cursor, '\r')) return 0;
-    for (int verb = STDAGENT_PING; verb <= STDAGENT_TEXT; ++verb) {
+    for (int verb = STDAGENT_PING; verb <= STDAGENT_RPCMD; ++verb) {
         const char* name = stdAgent_VerbName((stdAgentVerb)verb);
         size_t length = strlen(name);
         if (strncmp(cursor, name, length) || (cursor[length] && cursor[length] != ' ')) continue;
@@ -43,7 +43,7 @@ int stdAgent_Parse(const char* data, size_t size, stdAgentCommand* command)
                 && integer(&cursor, verb == STDAGENT_MOUSE ? -2048 : 0,
                            verb == STDAGENT_MOUSE ? 2048 : 1, 0, &command->b);
         }
-        if (verb == STDAGENT_TEXT) {
+        if (verb == STDAGENT_TEXT || verb == STDAGENT_RPCMD) {
             if (*cursor++ != ' ') return 0;
             size_t length = strlen(cursor);
             if (!length || length >= sizeof(command->text)) return 0;
@@ -58,8 +58,8 @@ int stdAgent_Parse(const char* data, size_t size, stdAgentCommand* command)
 }
 const char* stdAgent_VerbName(stdAgentVerb verb)
 {
-    static const char* names[] = {"invalid", "ping", "state", "key", "mouse", "button", "release", "capture", "quit", "text"};
-    return verb >= STDAGENT_INVALID && verb <= STDAGENT_TEXT ? names[verb] : names[0];
+    static const char* names[] = {"invalid", "ping", "state", "key", "mouse", "button", "release", "capture", "quit", "text", "rp_cmd"};
+    return verb >= STDAGENT_INVALID && verb <= STDAGENT_RPCMD ? names[verb] : names[0];
 }
 int stdAgent_ApplyInput(stdAgentInput* input, const stdAgentCommand* command, uint64_t nowMs)
 {

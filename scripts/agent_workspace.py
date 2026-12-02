@@ -133,6 +133,10 @@ def validate_command(command):
         if 1 <= len(command[5:]) <= 127 and command[5:].strip():
             return command
         raise AgentError("Text must contain 1..127 printable ASCII characters")
+    if command.startswith("rp_cmd "):
+        if 1 <= len(command[7:]) <= 127 and command[7:].strip():
+            return command
+        raise AgentError("rp_cmd must contain 1..127 printable ASCII characters")
     parts = command.split(" ")
     if len(parts) == 3 and parts[0] in {"key", "mouse", "button"}:
         if not all(re.fullmatch(r"-?[0-9]+", v) for v in parts[1:]):

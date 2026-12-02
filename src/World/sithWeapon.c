@@ -23,6 +23,7 @@
 #include "Devices/sithConsole.h"
 #include "Dss/sithDSSThing.h"
 #include "General/stdMath.h"
+#include "Gameplay/jkRoleplay.h"
 #include "jk.h"
 
 // MOTS added
@@ -1154,6 +1155,8 @@ int sithWeapon_ProcessWeaponControls(SithThing *pThing, flex_t secDeltaTime)
             sithControl_GetKey(inputFunc, &readInput);
             if ( readInput && sithThing_MotsTick(7,0,inputFunc))
             {
+                if ( jkRoleplay_IsHolstered(pThing) )
+                    jkRoleplay_SetHolster(pThing, 0);
                 if (!Main_bMotsCompat) {
                     if ( sithWeapon_SelectWeapon(pThing, sithInventory_SelectWeaponFollowing(inputFunc - INPUT_FUNC_ACTIVATE), 0) )
                         break;
@@ -1216,6 +1219,10 @@ int sithWeapon_ProcessWeaponControls(SithThing *pThing, flex_t secDeltaTime)
             }
 
             if ( sithWeapon_8BD024 != -1 )
+                return 0;
+
+            /* Roleplay Mod: block weapon firing while holstered */
+            if ( jkRoleplay_IsHolstered(pThing) )
                 return 0;
 
             v18 = sithInventory_GetCurrentWeapon(pThing);

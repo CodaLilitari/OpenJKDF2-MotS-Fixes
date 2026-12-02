@@ -1,0 +1,244 @@
+# OpenJKDF2 Roleplay Mod — User & Mapper Guide
+
+An **OpenJKDF2-native Roleplay Mod** for *Star Wars Jedi Knight: Dark Forces II* (JKDF2) designed to work **out of the box on unmodified classic multiplayer roleplay maps** — including **Drazen Isle** (`town.gob`), **Dralloc Hotel & Casino** (`DRALHOTL.GOB`), **Caesar's Palace** (`caesars.gob`), **Jedi's High School**, **JKrpg – Barons Hed**, and **Manticeville RPG** — without clobbering map-bundled `kyle.cog` scripts or editing `.jkl` files.
+
+---
+
+## 1. Architecture & Installation
+
+### Why Core RP Lives in OpenJKDF2 C
+Classic JKDF2 RP maps frequently ship custom `cog/kyle.cog` files (for example, Drazen Isle adds 8 treasure-map `SetInvFlags` lines to `cog/kyle.cog`). Overriding `kyle.cog` in a global mod GOB breaks map-specific scripts and still hits retail JK's 4-track puppet limit, tight JKL keyframe tables, and lack of chat/input hooks.
+
+Instead, the OpenJKDF2 Roleplay Mod splits cleanly into two layers:
+1. **Native Engine Subsystem (`src/Gameplay/jkRoleplay.c`, `jkRoleplayPure.c`)**: Universal Activate-to-sit/sleep, 15 pose/emote states, RP slash & console commands, walk/holster/peace modes, 3rd-person orbit & photo camera, universal door locks, dynamic time-of-day lighting, credit wallet, live skin switcher, prop spawner, HUD prompts, and 13 new COG verbs.
+2. **Companion Asset Pack (`rp_mod.gob` / `mod/`)**: 15 custom `3do\key\rp_*.key` animations for the stock 18-node `ky.3do` rig (compatible with all 28 `misc/models.dat` multiplayer skins), 6 drop-in mapper toolkit COGs (`cog\rp_*.cog`), and ergonomic keybind presets (`rp_binds.cfg`).
+
+### Installing & Running
+- **Recommended (`mods/` auto-load):** Copy `rp_mod.gob` into your OpenJKDF2 `mods/` folder. OpenJKDF2 automatically mounts `mods/*.gob` ahead of `resource/*.gob` on every level without modifying base game files.
+- **Loose development folder (`-path`):** Pass `-path /path/to/mod` (pointing to the folder containing `3do/key/rp_*.key` and `cog/rp_*.cog`).
+- **Quick-bind RP hotkeys in-game:** Press `T` (chat) and type `/rpbinds` (or open the Quake console with `~` and type `rp_binds`).
+- **Building from source:** Because `CMakeLists.txt` discovers `src/*/*.c` via `file(GLOB ...)` without `CONFIGURE_DEPENDS`, run `cmake -B <build_dir>` once to reconfigure any pre-existing build directory after pulling `src/Gameplay/jkRoleplay*.c`.
+
+---
+
+## 2. Universal Activate-to-Sit & Activate-to-Sleep
+
+Walk up to almost any chair, sofa, couch, bench, barstool, toilet, bed, or elevated ledge on **any unmodified JKDF2 map** and press **`Activate` (`Space`)**:
+
+- **Zero-Hardcoding Geoset-0 Furniture Solver:** Inspects the 3DO's Geoset-0 mesh & hierarchy bounds automatically:
+  - Finds exact seat/mattress height from the largest upward-facing horizontal polygon (`fn.z > 0.90`).
+  - Fixes off-center JED-exported 3DO origins automatically (such as Caesar's Palace `couch.3do` and `chair.3do` or Drazen Isle `comchair1.3do`).
+  - Auto-detects backrest/headboard orientation from the upper-35% vertex centroid — getting **both** LucasArts stock `-Y`-facing chairs (`sofa.3do`, `chair3.3do`, `chair3m.3do`, `chr4.3do`, `chair2.3do`, `toilet2.3do`) **and** custom JED `+Y`-facing furniture (`couch.3do`, `chair.3do`, `comchair1.3do`, `cumfychair.3do`) right without per-map tables.
+  - **Multi-Seat Benches & Couches:** On wide furniture (`> 0.22 JKU`, such as `sofa.3do`, `caesars:couch.3do`, and `drazen:bench.3do`), projects your approach/aim point onto the long axis so multiple players can sit side-by-side.
+  - **Beds:** Aligns your head smoothly onto the pillow (`+Y` on stock `bed.3do`) with torso head-pitch bending disabled so your back rests flush on the mattress.
+- **World-Architecture Elevated Ledge Fallback:** Activating a non-COG-linked upward surface elevated `0.025–0.110 JKU` above your standing floor with clear headroom sits you on cleaved stone benches, booths, and counters (such as Drazen's plaza benches and Barons Hed's 29 cleaved benches).
+- **Strict Activate Precedence (Never Breaks Map Scripts):**
+  - If already seated/sleeping/posing, pressing **`Activate`**, **Jump**, or **any movement key** cleanly stands you up at your saved safe `exitPos` and restores your prior camera, collision, and eye offset.
+  - Vanilla COG-linked surfaces and captured doors/elevators/switches/movers (`moveType == SITH_MT_PATH` or `numFrames > 0`) ALWAYS execute first — preserving Drazen Isle's secret sliding bed (`#79` in `sec=1135`), hotel doors, security cameras, wardrobes, and Caesar's/Dralloc casino machines.
+  - **Toilet Bonus:** Captured toilets (`toilet2.3do` / `soundpot` / `toilet` / `shitter` wired to `wavcons.cog` in Dralloc Hotel & Caesar's Palace) let you sit cleanly on Activate and trigger their flush sound when you stand up!
+
+### Tested Iconic RP Map Highlights
+| Map | File | Works Out-of-the-Box |
+| :--- | :--- | :--- |
+| **Drazen Isle** | `town.gob` (`jkl/town.jkl`) | Cafe & Gaming Lounge `minichair3`, Resort Lounge `sofa`, Town Square multi-seat `bench`, Resort Hotel `bed`s, Boat Captain `comchair1`, cleaved plaza benches, `/time night` ("Drazen Isle at Night"), while preserving custom `kyle.cog` and secret sliding bed `#79`. |
+| **Dralloc Hotel & Casino** | `DRALHOTL.GOB` (`jkl/dralhotl.jkl`) | Main Lobby `sofa`s, Casino Bar `barstool`s, Restaurant `chair04`, 6 Guest Room `bed`s, Penthouse double `bed`s, and `soundpot` toilets (sit + stand-up flush). |
+| **Caesar's Palace** | `caesars.gob` (`jkl/caesars.jkl`) | Rooftop VIP multi-seat `couch`es (off-center origin + `-Y` backrest), Restaurant `chair3`, Lounge `chair04`, VIP custom `chair`, Hotel Suite & Master Suite `bed`s, and restroom stall `toilet`s. |
+
+---
+
+## 3. Slash Commands (`/cmd`) & Console Commands (`rp_*`)
+
+Type `/command` in **in-game chat (`T`)** (works in both single-player and multiplayer!) or type the matching `rp_*` command in the **Quake console (`~`)** / keybinds.
+
+### Poses & Emotes
+| Chat Slash Command | Console Command | Description |
+| :--- | :--- | :--- |
+| `/sit` | `rp_sit` | Sit on the nearest chair/sofa/bench/ledge in front of you, or fall back to sitting cross-legged on the ground. |
+| `/sitground` | `rp_sitground` | Sit cross-legged directly on the floor (`rp_sitground.key`). |
+| `/sleep` | `rp_sleep` | Lie down supine on a nearby bed or directly on the ground (`rp_sleep.key`). |
+| `/stand` | `rp_stand` | Stand up cleanly from any locked pose/emote. |
+| `/emote <name>` | `rp_emote <name>` | Play any emote by name (`bow`, `wave`, `salute`, `drink`, `smoke`, `cheer`, `clap`, `dance`, `meditate`, `kneel`, `lean`, `surrender`, `sitground`, `sit`, `sleep`). |
+| `/bow`, `/wave`, `/salute`, `/drink`, `/smoke`, `/cheer`, `/clap` | `rp_emote <name>` | One-shot emote shortcuts. Upper-body emotes (`wave`, `salute`, `drink`, `smoke`, `cheer`, `clap`) layer seamlessly **while seated** on chairs or barstools! |
+| `/dance`, `/meditate`, `/kneel`, `/lean`, `/surrender` | `rp_emote <name>` | Persistent/looping full-body RP pose shortcuts (break on movement, Jump, or `/stand`). |
+
+### Roleplay Chat, Dice & Identity
+| Chat Slash Command | Console Command | Description |
+| :--- | :--- | :--- |
+| `/me <action>` | `rp_me <action>` | Third-person narrative action (`* <RPName> <action> *`), broadcast cleanly via `DSS_CHAT` (`arg1=-1`). |
+| `/say <text>` | `rp_say <text>` | In-character local speech (`<RPName> says: "<text>"`). |
+| `/w <text>` / `/whisper <text>` | `rp_whisper <text>` | Quiet close-range whisper (`[Whisper] <RPName>: <text>`). |
+| `/shout <text>` | `rp_shout <text>` | Loud wide-area shout (`[Shout] <RPName>: <text>`). |
+| `/ooc <text>` | `rp_ooc <text>` | Out-of-character chat (`[OOC] <RPName>: <text>`). |
+| `/pa <text>` | `rp_pa <text>` | Drazen-style Public Announcement broadcast (`[PA] <RPName>: <text>`). |
+| `/roll [NdM[+K]]` | `rp_roll [expr]` | Tabletop RP dice roller: `/roll` (1d20), `/roll 100` (1d100), `/roll 2d6`, `/roll 3d8+2`. Displays individual rolls and total. |
+| `/rpname <name>` | `rp_name <name>` | Set your persisted In-Character display name (stored in CVAR; use `/rpname` in chat `T` to preserve mixed case since the Quake console `~` lowercases CVAR input). |
+| `/rptitle <title>` | `rp_title <title>` | Set an optional role/title badge (e.g., `Bartender`, `Mayor`, `Jedi Master`; use `/rptitle` in chat `T` for mixed case). |
+
+### Stance, Immersion, Camera & World Tools
+| Chat Slash Command | Console Command | Description |
+| :--- | :--- | :--- |
+| `/walk` | `rp_walk` | Toggle persistent RP walk speed (0.5× gait even when Always Run is enabled). |
+| `/holster` | `rp_holster` | Toggle weapon holster: disables active lightsaber blade, hides POV & world weapon mesh, switches to unarmed stance, and blocks firing until unholstered or weapon select `1`–`9`. |
+| `/peace` | `rp_peace` | Toggle pacifist / safe-zone damage immunity. |
+| `/cam` / `/orbit` | `rp_cam` | Toggle 3rd-person wall-collided mouse-orbit camera around your character (ideal while seated or emoting). |
+| `/photo` | `rp_photo` | Toggle HUD & RP prompts visibility for clean machinima / RP screenshots. |
+| `/lock` / `/unlock` | `rp_lock` / `rp_unlock` | Lock or unlock the door you are looking at (blocks activation while locked with `"Door is locked."`). |
+| `/knock` | `rp_knock` | Knock on a door with audible/narrative feedback (`* <RPName> knocks on the door *`). |
+| `/skin [name\|next\|list]` | `rp_skin [...]` | Cycle through `misc/models.dat` multiplayer skins or switch to a named `ky*.3do` live in-game. |
+| `/credits` | `rp_credits` | Display your persisted RP credit balance. |
+| `/pay <name> <amount>` | `rp_pay <name> <amt>` | Pay credits to another player. |
+| `/givecredits <amount>` | `rp_givecredits <amt>` | Adjust/grant credits (GM / sandbox economy helper). |
+| `/time <preset\|0..24\|reset>` | `rp_time <arg>` | Real-time Day/Night ambient & tint controller (`dawn`, `day`, `dusk`, `night`, hour `0..24`, or `reset` to restore original level lighting). Makes **Drazen Isle at Night** work live! |
+| `/spawnprop <type\|list>` | `rp_spawnprop <type>` | Spawn furniture/props (`chair`, `sofa`, `bed`, `barstool`, `bench`, `table`, or loaded template) in front of you. |
+| `/delprop` | `rp_delprop` | Delete the last spawned RP prop. |
+| `/rpbinds` | `rp_binds` | Apply ergonomic default RP single-key hotkeys (saved to `openjkdf2_binds.json`). |
+| `/rphelp` | `rp_help` | Print the in-game RP command quick reference. |
+
+---
+
+## 4. Default Hotkeys (`rp_binds.cfg`)
+
+Running `/rpbinds` (or `rp_binds` in console) binds the ergonomic single-character defaults from [`rp_binds.cfg`](rp_binds.cfg):
+
+| Key | Command | Action |
+| :---: | :--- | :--- |
+| **`Space`** *(stock)* | `Activate` | Context-aware Sit on Chair/Sofa/Bench/Ledge or Sleep on Bed (press again or move to stand up) |
+| **`X`** | `rp_sit` | Sit on nearby furniture or cross-legged on ground |
+| **`B`** | `rp_sleep` | Lie down on nearby bed or ground |
+| **`Z`** | `rp_walk` | Toggle persistent RP walk speed |
+| **`H`** | `rp_holster` | Toggle weapon holster / unarmed stance |
+| **`V`** | `rp_cam` | Toggle 3rd-person orbit camera |
+| **`J`** | `rp_emote bow` | Respectful Jedi bow |
+| **`K`** | `rp_emote meditate` | Lotus meditation pose |
+| **`L`** | `rp_emote dance` | Cantina dance loop |
+| **`U`** | `rp_emote wave` | Friendly wave (layers cleanly while seated!) |
+
+> **Note:** OpenJKDF2's built-in `bind <key> <command>` accepts single-character keys (excluding `,`, which `sithCommand_CmdBind` treats as a token delimiter) and automatically persists them in `openjkdf2_binds.json`. See [`rp_binds.cfg`](rp_binds.cfg) for additional optional binds (`g`, `n`, `m`, `y`, `o`, `i`, `p`, `[`, `]`, `.`).
+
+---
+
+## 5. Custom `.KEY` Animation Suite (`3do\key\rp_*.key`)
+
+All 15 animations target the stock **18-node `ky.3do` hierarchy** (nodes `0..17`, zero slot-18+ collisions) and work across all **28 stock `misc/models.dat` player skins**. They load into reserved static-world slots (`0x8000 | idx`, with standalone `rdKeyframe_LoadEntry` fallback) so they work on **every map** regardless of JKL `sizeKeyframes` limits and replicate in multiplayer via `DSS_PLAYKEY`.
+
+### Full-Body Poses & Emotes (`TYPE 0xFFFF`, Priority `4` / HighPri `6`)
+| File | PlayKey Flag | Alignment / Behavior |
+| :--- | :---: | :--- |
+| `3do\key\rp_sit.key` | `0x04` (hold) | Smooth sit-down; `k_hip` underside aligned to `SIT_HIP_BOTTOM_Z = -0.040 JKU`. |
+| `3do\key\rp_sitground.key` | `0x04` (hold) | Cross-legged floor sit; floor contact `-0.120 JKU`. |
+| `3do\key\rp_sleep.key` | `0x04` (hold) | Supine flat sleep; back flush at `SLEEP_BACK_Z = -0.120 JKU`, head `+Y`, feet `-Y`. |
+| `3do\key\rp_meditate.key` | `0x00` (loop) | Lotus Jedi meditation with gentle breathing rhythm; floor contact `-0.120 JKU`. |
+| `3do\key\rp_kneel.key` | `0x04` (hold) | Formal one-knee kneel; floor contact `-0.120 JKU`. |
+| `3do\key\rp_lean.key` | `0x04` (hold) | Casual arms-folded cantina lean; floor contact `-0.120 JKU`. |
+| `3do\key\rp_dance.key` | `0x00` (loop) | Seamless looping cantina groove; feet grounded at `-0.120 JKU`. |
+| `3do\key\rp_surrender.key` | `0x04` (hold) | Hands-up surrender pose; floor contact `-0.120 JKU`. |
+| `3do\key\rp_bow.key` | `0x28` (once + fade) | Respectful Jedi/martial arts bow and return to stand. |
+
+### Upper-Body Layered Emotes (`TYPE 0x000F`, Priority `5` / HighPri `7`, Flag `0x28`)
+These animate upper-body joints only so they **layer cleanly over `rp_sit.key`** — allowing seated patrons to wave, drink, smoke, salute, cheer, and clap without standing up!
+- `3do\key\rp_wave.key` — Friendly right-hand wave
+- `3do\key\rp_salute.key` — Crisp salute
+- `3do\key\rp_drink.key` — Cantina mug/glass sip (also triggered by `rp_bartender.cog`)
+- `3do\key\rp_smoke.key` — Cantina puff gesture
+- `3do\key\rp_cheer.key` — Double-arm celebratory cheer
+- `3do\key\rp_clap.key` — Enthusiastic clapping
+
+---
+
+## 6. OpenJKDF2 Native RP COG Verb Reference
+
+Mappers building custom OpenJKDF2 RP levels can call these 13 native verbs directly from COG scripts:
+
+| Verb Signature | Returns / Semantics |
+| :--- | :--- |
+| `int rpGetPose(thing player)` | Active pose ID: `0=NONE`, `1=SIT`, `2=SITGROUND`, `3=SLEEP`, `4=MEDITATE`, `5=KNEEL`, `6=LEAN`, `7=DANCE`, `8=SURRENDER`, `9=EMOTE`. |
+| `int rpSetPose(thing player, int poseId)` | Places `player` into pose `poseId` (`0..8`; `0` stands up). Returns `1` on success, `0` on failure. |
+| `int rpPlayEmote(thing player, int emoteId)` | Plays emote `1=bow, 2=wave, 3=salute, 4=drink, 5=smoke, 6=cheer, 7=clap, 8=dance, 9=meditate, 10=kneel, 11=lean, 12=surrender, 13=sitground, 14=sit, 15=sleep`. |
+| `int rpSitOnThing(thing player, thing target)` | Runs the Geoset-0 solver on `target`, saves safe `exitPos`/camera state, snaps `player`, and enters `SIT` or `SLEEP`. Returns `1` on success, `0` if unrecognized. |
+| `int rpStandUp(thing player)` | Cleanly stands `player` up to saved `exitPos` and restores camera/physics. Returns `1` if stood up. |
+| `int rpIsHolstered(thing player)` | Returns `1` if `player`'s weapon is currently holstered, else `0`. |
+| `void rpSetHolster(thing player, int state)` | Holsters (`1`) or unholsters (`0`) `player`'s weapon. |
+| `int rpIsWalking(thing player)` | Returns `1` if RP walk toggle is active, else `0`. |
+| `void rpSetWalk(thing player, int state)` | Enables (`1`) or disables (`0`) RP walk speed mode. |
+| `int rpGetCredits(thing player)` | Returns `player`'s current RP credit balance. |
+| `int rpAddCredits(thing player, int delta)` | Adds `delta` (positive or negative, clamped `>= 0`) to `player`'s credit balance and returns the new balance. |
+| `void rpSetTimeOfDay(flex hour)` | Applies real-time day/night lighting for `hour` in `[0.0, 24.0]`; pass `< 0.0` to reset to original map lighting. |
+| `void rpSetPeaceMode(int enabled)` | Enables (`1`) or disables (`0`) safe-zone / pacifist damage immunity. |
+
+---
+
+## 7. Mapper COG Toolkit (`mod/cog/`)
+
+Six clean, modular, `jk-mots-cog-workshop`-compliant COGs are included in `mod/cog/` (and packed into `rp_mod.gob` under `cog\`):
+
+| COG File | Compatibility | Purpose & Highlights |
+| :--- | :--- | :--- |
+| [`rp_jukebox.cog`](cog/rp_jukebox.cog) | **Pure Stock JK 1.01 + OpenJKDF2** *(0 RED errors/warnings)* | Multi-track cantina jukebox (1–6 tracks), Next & Stop buttons, album cover MAT cel cycling (`0=Off`, `1..6=Track`), area chat announcements, and clean `shutdown:` audio stop. |
+| [`rp_wardrobe.cog`](cog/rp_wardrobe.cog) | **Pure Stock JK 1.01 + OpenJKDF2** *(0 RED errors/warnings)* | Multiplayer-synced 10-outfit changing rack (`flags=0x240` + `SendTrigger`). Fixes Manticeville `clothes1.cog`'s remote-player identity bug by applying `SetThingModel` to GUID-translated `GetSenderRef()` + silent late-join resync in `join:`. |
+| [`rp_furniture.cog`](cog/rp_furniture.cog) | **OpenJKDF2 RP Native** | Drop-in controller for up to 4 custom furniture things (`seat0..seat3`), supporting custom local `(right, forward, up)` offsets, facing overrides, multi-seat bench/sofa slot projection (`1..4` seats), custom poses (`SIT`/`SITGROUND`/`SLEEP`/`MEDITATE`), and seat sounds. |
+| [`rp_hotel_door.cog`](cog/rp_hotel_door.cog) | **OpenJKDF2 RP Native** | Claimable/rentable private hotel suite door combining Drazen `suite_sr.cog` (interior privacy lock + exterior Occupied/Vacant MAT swap) and Shelva `buyroomhotel.cog` (credit rental via `rpGetCredits`/`rpAddCredits`), with visitor door knocking, lease expiry, tenant-death/disconnect auto-vacate, and jam-safe `arrived`/`blocked` door movement. |
+| [`rp_bartender.cog`](cog/rp_bartender.cog) | **OpenJKDF2 RP Native** | Interactive cantina bartender / counter serving 5 randomized Star Wars drinks (Corellian Ale, Jawa Juice, Spotchka, Blue Milk, Lum), credit payment, layered `rpPlayEmote(player, 4)` (`rp_drink`) usable while seated on barstools, optional minor heal, and cantina banter. |
+| [`rp_safezone.cog`](cog/rp_safezone.cog) | **OpenJKDF2 RP Native** | Multi-sector peace & holster safe zone (up to 8 adjoined sectors `zone0..zone7`) calling `rpSetHolster`, `rpSetPeaceMode`, and optional `rpSetWalk`. Checks `GetThingSector(player)` on `exited:` so crossing internal doorways inside a multi-sector lobby never flickers or spams messages, and resets cleanly on `killed`/`newplayer`/`shutdown`. |
+
+### Example JKL `SECTION: COGS` Integration Snippets
+```text
+# 1. Pure-JK Cantina Jukebox (4 tracks, album MAT display on surface 142)
+0: rp_jukebox.cog  24 140 141 142 4 01cantinaband02.wav 00industrialamb01.wav 00river01.wav 00rumbleamb01.wav 01cantinaband02.wav 01cantinaband02.wav lgclick1.wav 0.9 1.5 6.0 1 0.5
+
+# 2. Pure-JK MP-Synced Wardrobe Rack (10 stock ky*.3do skins, sequential cycle)
+1: rp_wardrobe.cog  31 -1 1 8801 10 0 ky.3do kyA10.3do kyA9.3do kyH4.3do kyA12.3do kyM13.3do kyA16.3do kyA17.3do kyA18.3do kyE6.3do activate02.wav 0.6
+
+# 3. OpenJKDF2 Private Hotel Suite (50 credits, 5-min lease, status monitor on surface 88)
+2: rp_hotel_door.cog  42 85 86 87 88 2.0 4.0 50 300.0 df_door2-1.wav activate01.wav deactivate03.wav punch01.wav beep2.wav crpickup01.wav
+
+# 4. OpenJKDF2 Cantina Bartender (10 credits per drink, +5 HP refresh)
+3: rp_bartender.cog  55 92 10 2.5 5.0 bactause01.wav crpickup01.wav beep2.wav
+
+# 5. OpenJKDF2 Multi-Seat Custom Bench (3 seats spaced 0.09 JKU apart, pose=SIT)
+4: rp_furniture.cog  60 -1 -1 -1 1 3 0.09 0 0.0 0.0 0.06 0 16metalcreak01.wav 1
+
+# 6. OpenJKDF2 3-Sector Lobby Safe Zone (holster + peace mode, keep holstered on exit)
+5: rp_safezone.cog  10 11 12 -1 -1 -1 -1 -1 1 1 0 0 activate04.wav deactivate04.wav
+```
+
+> **JKL Parameter Ordering Note:** Every COG file header lists its externally bound symbols in exact declaration order. Remember that Sith ignores `='...'` default initializers on `vector` symbols (which is why `rp_furniture.cog` exposes `flex offsetRight/offsetForward/offsetUp` instead of a defaulted `vector`).
+
+---
+
+## 8. Building & Verifying `rp_mod.gob`
+
+Use the deterministic packager [`build_rp_gob.py`](build_rp_gob.py):
+
+```bash
+# Full reproducible build (requires all 15 3do/key/rp_*.key + 6 cog/rp_*.cog)
+python3 mod/build_rp_gob.py --manifest mod/rp_mod.gob.manifest.json
+
+# Verify an existing GOB (checks GOB v0x14 header, canonical backslash paths,
+# non-overlapping spans, SHA-256 roundtrip, plus red-agent archive cross-check)
+python3 mod/build_rp_gob.py --verify-only mod/rp_mod.gob
+
+# Partial COG-only build during development before .key files exist
+python3 mod/build_rp_gob.py --allow-missing-keys --output /tmp/rp_cogs_only.gob
+```
+
+---
+
+## 9. Static Validation Results & RED 0.9.0 Tooling Notes
+
+All 6 COGs were checked with both **RED 0.9.0** (`red-agent cog-compile <file> jk --strict` & `cog-check`) and **`jk-mots-cog-workshop`** (`cog_workshop.py --offline inspect --target jk`):
+
+| COG | `red-agent cog-compile jk --strict` | `cog_workshop.py inspect --target jk` |
+| :--- | :--- | :--- |
+| `rp_jukebox.cog` | **PASS** — `0` errors, `0` warnings (`672` code words, `38/256` symbols, `4/32` handlers) | **PASS** — `0` findings, `0` warnings |
+| `rp_wardrobe.cog` | **PASS** — `0` errors, `0` warnings (`515` code words, `39/256` symbols, `6/32` handlers) | **PASS** — `0` findings, `0` warnings |
+| `rp_furniture.cog` | `0` warnings, `0` syntax/retail errors; only 4 expected OpenJKDF2 `rp*` verbs (`rpgetpose`, `rpsetpose`, `rpsitonthing`, `rpstandup`) | `0` warnings; exact same 4 `rp*` verbs |
+| `rp_hotel_door.cog` | `0` warnings, `0` syntax/retail errors; only 2 expected OpenJKDF2 `rp*` verbs (`rpgetcredits`, `rpaddcredits`) | `0` warnings; exact same 2 `rp*` verbs |
+| `rp_bartender.cog` | `0` warnings, `0` syntax/retail errors; only 3 expected OpenJKDF2 `rp*` verbs (`rpgetcredits`, `rpaddcredits`, `rpplayemote`) | `0` warnings; exact same 3 `rp*` verbs |
+| `rp_safezone.cog` | `0` warnings, `0` syntax/retail errors; only 4 expected OpenJKDF2 `rp*` verbs (`rpisholstered`, `rpsetholster`, `rpsetpeacemode`, `rpsetwalk`) | `0` warnings; exact same 4 `rp*` verbs |
+
+### RED 0.9.0 Compiler / Preflight Quirks & Bugs Discovered
+1. **`red-agent cog-check` false-positive `undeclaredIdentifiers` on hex literals (`0x0`, `0x80`, `0x81`):** The lexical preflight scanner splits `0x80` after `0`, reporting `x0`, `x80`, `x81` as undeclared identifiers (observed on `rp_jukebox.cog` & `rp_wardrobe.cog`).
+2. **`red-agent cog-check` reports the COG keyword `else` as an undeclared identifier:** `else` is missing from `cog-check`'s reserved-word exclusion set (observed on `rp_wardrobe.cog` and `rp_furniture.cog`).
+3. **`red-agent cog-check --strict` omits its report payload on exit code 5:** Error message says `"strict preflight found absent verbs/messages (see report)"`, yet only emits the error wrapper JSON without `absentCalls`/`absentMessages`/`warnings` (unlike `cog-compile --strict`, which includes full `diagnostics`).
+4. **`red-agent cog-compile` `vectorDefaultIgnored` misses defaults whose X component is `0`:** Tested directly: `vector b='1 0 0' local` triggers `vectorDefaultIgnored`, whereas `vector a='0.0 0.0 0.06'`, `vector c='0 1 0' local`, and `vector d='0 0 1' local` emit **no warning**, even though `sithCogParse_ParseVector` ignores ALL vector defaults in `symbols`.
+5. **No `--extra-verbs` / OpenJKDF2 verb manifest flag in `cog-compile` / `cog-check`:** Custom engine extension verbs (such as `rp*` or `jkCogExt_*`) cannot currently be whitelisted during strict CI compilation. (Note: `red-agent archive-create` uses `cog-symbols` readback and packs OpenJKDF2 COGs cleanly with 0 warnings!)
