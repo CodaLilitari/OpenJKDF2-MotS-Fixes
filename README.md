@@ -7,6 +7,10 @@ Dark Forces II support.
 
 The native roleplay system includes 16 embedded animations and six optional mapper scripts. It starts enabled and can be toggled with `rp_enabled`. [Roleplay guide](docs/ROLEPLAY_MOD.md)
 
+Tagged source releases cover Windows x64, Linux x86-64, and macOS on Intel and Apple Silicon. The build guide includes the pinned dependencies and launch commands for each platform. [Fork releases](https://github.com/CodaLilitari/OpenJKDF2-MotS-Fixes/releases) · [Desktop build guide](docs/DESKTOP_SOURCE_RELEASE.md)
+
+The native Linux agent workspace provides opt-in input, state and capture commands for an isolated game session. [Agent workspace guide](docs/AGENT_WORKSPACE.md)
+
 ## Original fork fixes and credit
 
 The original fixes developed for this fork are credited to **Andrei Kiralv/Darkahn**
@@ -65,15 +69,14 @@ regression coverage and remaining skin-parser investigation.
 See [MotS mod compatibility](MOD_COMPATIBILITY.md) for one-mod-at-a-time loading,
 the SBX/Manowar test cases, and the remaining gameplay acceptance checks.
 
-See [custom-model workarounds](docs/MODEL_WORKAROUNDS.md) for all three source-only
+See [custom-model workarounds](docs/MODEL_WORKAROUNDS.md) for the source-only
 tools, the renderer correction, executable tests and the distinction between
 retail asset constraints and the OpenJKDF2-specific PNG upload path.
 
 See the [fork changelog](CHANGELOG_FORK.md) for changes and the
 [retail-fidelity record](RETAIL_FIDELITY.md) for evidence, validation limits,
 and the evaluation-package distribution boundary. Full retail parity remains
-an open testing goal. The existing executable and build target are named
-`openjkdf2-64`; OpenJKDF2-MotS-Fixes is the fork's repository name.
+an open testing goal. The Windows and macOS executable is `openjkdf2-64`. Linux builds produce `openjkdf2`.
 
 OpenJKDF2-MotS-Fixes includes no original game assets. Use a licensed copy of the game you
 want to play; MotS requires its own data and uses OpenJKDF2's `-motsCompat` mode.
