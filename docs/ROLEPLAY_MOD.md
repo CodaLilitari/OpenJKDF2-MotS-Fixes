@@ -10,8 +10,8 @@ An **OpenJKDF2-native Roleplay Mod** for *Star Wars Jedi Knight: Dark Forces II*
 Classic JKDF2 RP maps frequently ship custom `cog/kyle.cog` files (for example, Drazen Isle adds 8 treasure-map `SetInvFlags` lines to `cog/kyle.cog`). Overriding `kyle.cog` in a global mod GOB breaks map-specific scripts and still hits retail JK's 4-track puppet limit, tight JKL keyframe tables, and lack of chat/input hooks.
 
 Instead, the OpenJKDF2 Roleplay Mod splits cleanly into two layers:
-1. **Native Engine Subsystem (`src/Gameplay/jkRoleplay.c`, `jkRoleplayPure.c`)**: Universal Activate-to-sit/sleep, 15 pose/emote states, RP slash & console commands, walk/holster/peace modes, 3rd-person orbit & photo camera, universal door locks, dynamic time-of-day lighting, credit wallet, live skin switcher, prop spawner, HUD prompts, and 13 new COG verbs.
-2. **Companion Asset Pack (`rp_mod.gob` / `mod/`)**: 15 custom `3do\key\rp_*.key` animations for the stock 18-node `ky.3do` rig (compatible with all 28 `misc/models.dat` multiplayer skins), 6 drop-in mapper toolkit COGs (`cog\rp_*.cog`), and ergonomic keybind presets (`rp_binds.cfg`).
+1. **Native Engine Subsystem (`src/Gameplay/jkRoleplay.c`, `jkRoleplayPure.c`)**: Universal Activate-to-sit/sleep, weapon-aware seated gunplay with ±90° upper-body aim swivel, 15 pose/emote states, RP slash & console commands, walk/holster/peace modes, 3rd-person orbit & photo camera, universal door locks, dynamic time-of-day lighting, credit wallet, live skin switcher, prop spawner, HUD prompts, and 13 new COG verbs.
+2. **Companion Asset Pack (`rp_mod.gob` / `mod/`)**: 16 custom `3do\key\rp_*.key` animations for the stock 18-node `ky.3do` rig (compatible with all 28 `misc/models.dat` multiplayer skins), 6 drop-in mapper toolkit COGs (`cog\rp_*.cog`), and ergonomic keybind presets (`rp_binds.cfg`).
 
 ### Installing & Running
 - **Recommended (`mods/` auto-load):** Copy `rp_mod.gob` into your OpenJKDF2 `mods/` folder. OpenJKDF2 automatically mounts `mods/*.gob` ahead of `resource/*.gob` on every level without modifying base game files.
@@ -31,7 +31,12 @@ Walk up to almost any chair, sofa, couch, bench, barstool, toilet, bed, or eleva
   - Auto-detects backrest/headboard orientation from the upper-35% vertex centroid — getting **both** LucasArts stock `-Y`-facing chairs (`sofa.3do`, `chair3.3do`, `chair3m.3do`, `chr4.3do`, `chair2.3do`, `toilet2.3do`) **and** custom JED `+Y`-facing furniture (`couch.3do`, `chair.3do`, `comchair1.3do`, `cumfychair.3do`) right without per-map tables.
   - **Multi-Seat Benches & Couches:** On wide furniture (`> 0.22 JKU`, such as `sofa.3do`, `caesars:couch.3do`, and `drazen:bench.3do`), projects your approach/aim point onto the long axis so multiple players can sit side-by-side.
   - **Beds:** Aligns your head smoothly onto the pillow (`+Y` on stock `bed.3do`) with torso head-pitch bending disabled so your back rests flush on the mattress.
-- **World-Architecture Elevated Ledge Fallback:** Activating a non-COG-linked upward surface elevated `0.025–0.110 JKU` above your standing floor with clear headroom sits you on cleaved stone benches, booths, and counters (such as Drazen's plaza benches and Barons Hed's 29 cleaved benches).
+- **Weapon-Aware Seated Gunplay & ±90° Upper-Body Swivel:**
+  - Sitting with **Fists (`1`)**, **Lightsaber (`0`)**, or **Holstered (`/holster`)** plays relaxed full-body `rp_sit.key` (hands resting on thighs).
+  - Sitting with any **gun/ranged weapon (`2`–`9`)** equipped — or pressing `2`–`9` while already seated — dynamically swaps to lower-body-only `rp_sit_armed.key` (`TYPE 0x0070`, priority `2`/`6`) layered beneath stock `kystand2.key` and `kyfire.key` / `kyfirebg.key`, letting you draw, aim, and fire cleanly from any chair, sofa, bench, or ledge without standing up! Pressing `1` (Fists) or `/holster` relaxes back to `rp_sit.key`.
+  - Moving the mouse or turn keys while seated (when Orbit Camera is off) smoothly swivels your upper body ±90° (`headPYR.y` split 75% torso / 25% neck), rotating both 1st/3rd-person cameras and projectile aim rays cleanly in sync. Weapon firing is blocked only while holstered or lying asleep (`POSE_SLEEP`).
+  - `stdAgent` telemetry exposes `"seatedArmed"` (bool) and `"headYaw"` (degrees) inside `"roleplay"`.
+- **World-Architecture Elevated Ledge Fallback:** Activating a non-COG-linked upward surface elevated `0.032–0.110 JKU` above your standing floor with clear headroom sits you on cleaved stone benches, booths, and counters (such as Drazen's plaza benches and Barons Hed's 29 cleaved benches).
 - **Strict Activate Precedence (Never Breaks Map Scripts):**
   - If already seated/sleeping/posing, pressing **`Activate`**, **Jump**, or **any movement key** cleanly stands you up at your saved safe `exitPos` and restores your prior camera, collision, and eye offset.
   - Vanilla COG-linked surfaces and captured doors/elevators/switches/movers (`moveType == SITH_MT_PATH` or `numFrames > 0`) ALWAYS execute first — preserving Drazen Isle's secret sliding bed (`#79` in `sec=1135`), hotel doors, security cameras, wardrobes, and Caesar's/Dralloc casino machines.
@@ -119,7 +124,10 @@ Running `/rpbinds` (or `rp_binds` in console) binds the ergonomic single-charact
 
 ## 5. Custom `.KEY` Animation Suite (`3do\key\rp_*.key`)
 
-All 15 animations target the stock **18-node `ky.3do` hierarchy** (nodes `0..17`, zero slot-18+ collisions) and work across all **28 stock `misc/models.dat` player skins**. They load into reserved static-world slots (`0x8000 | idx`, with standalone `rdKeyframe_LoadEntry` fallback) so they work on **every map** regardless of JKL `sizeKeyframes` limits and replicate in multiplayer via `DSS_PLAYKEY`.
+All 16 animations target the stock **18-node `ky.3do` hierarchy** (nodes `0..17`, zero slot-18+ collisions) and work across all **28 stock `misc/models.dat` player skins**. They preload deterministically into reserved static-world slots (`0x8000 | idx`, with standalone `rdKeyframe_LoadEntry` fallback) so they work on **every map** regardless of JKL `sizeKeyframes` limits and replicate in multiplayer via `DSS_PLAYKEY`.
+
+### Lower-Body Layered Armed Sit (`TYPE 0x0070`, Priority `2` / HighPri `6`, Flag `0x04`)
+- `3do\key\rp_sit_armed.key` — Keys only root/hip/leg nodes (`0, 2, 3, 4, 8, 9, 10, 14`) at `SIT_HIP_BOTTOM_Z = -0.040 JKU`, leaving `node 1`, `k_torso`, arms, neck, and head free for stock `kystand2.key`, `kydrawgn.key`, and `kyfire.key`/`kyfirebg.key` so seated players can aim ±90° and fire guns on a single `SithThing` with zero waist gap or leg pop.
 
 ### Full-Body Poses & Emotes (`TYPE 0xFFFF`, Priority `4` / HighPri `6`)
 | File | PlayKey Flag | Alignment / Behavior |
@@ -210,7 +218,7 @@ Six clean, modular, `jk-mots-cog-workshop`-compliant COGs are included in `mod/c
 Use the deterministic packager [`build_rp_gob.py`](build_rp_gob.py):
 
 ```bash
-# Full reproducible build (requires all 15 3do/key/rp_*.key + 6 cog/rp_*.cog)
+# Full reproducible build (requires all 16 3do/key/rp_*.key + 6 cog/rp_*.cog)
 python3 mod/build_rp_gob.py --manifest mod/rp_mod.gob.manifest.json
 
 # Verify an existing GOB (checks GOB v0x14 header, canonical backslash paths,

@@ -33,6 +33,7 @@ MAX_NAME_LEN = 127
 
 EXPECTED_KEYS = [
     "3do\\key\\rp_sit.key",
+    "3do\\key\\rp_sit_armed.key",
     "3do\\key\\rp_sitground.key",
     "3do\\key\\rp_sleep.key",
     "3do\\key\\rp_meditate.key",

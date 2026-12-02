@@ -99,6 +99,7 @@ static struct {
     int emoteTrack;                /* puppet track index for layered emote, -1 if none */
     int emoteTrackGuid;            /* DSS track GUID */
     uint32_t poseStartMs;
+    int seatedArmed;               /* 1 when playing lower-body-only rp_sit_armed.key */
 
     /* Target furniture / ledge info */
     int hasTargetThing;
@@ -663,7 +664,122 @@ static void rp_zero_sleep_spine(SithThing* pPlayer)
     }
     if (neckIdx >= 0 && neckIdx < maxNodes) {
         h2[neckIdx].x = stdMath_Clamp(h2[neckIdx].x, -12.0f, 12.0f);
+        h2[neckIdx].y = 0.0f;
     }
+}
+
+static void rp_reset_head_yaw(SithThing* pPlayer)
+{
+    if (!pPlayer) return;
+    if (pPlayer->type == SITH_THING_ACTOR || pPlayer->type == SITH_THING_PLAYER || pPlayer->type == SITH_THING_CORPSE) {
+        pPlayer->actorParams.headPYR.y = 0.0f;
+        if (pPlayer->pPuppetClass && pPlayer->renderData.type == RD_THING_MODEL3 &&
+            pPlayer->renderData.model3 && pPlayer->renderData.hierarchyNodes2) {
+            int maxNodes = (int)pPlayer->renderData.model3->numHNodes;
+            int torsoIdx = pPlayer->pPuppetClass->aJoints[JOINTTYPE_TORSO];
+            int neckIdx = pPlayer->pPuppetClass->aJoints[JOINTTYPE_NECK];
+            if (torsoIdx >= 0 && torsoIdx < maxNodes)
+                pPlayer->renderData.hierarchyNodes2[torsoIdx].y = 0.0f;
+            if (neckIdx >= 0 && neckIdx < maxNodes)
+                pPlayer->renderData.hierarchyNodes2[neckIdx].y = 0.0f;
+        }
+        sithActor_SetHeadPYR(pPlayer, &pPlayer->actorParams.headPYR);
+    }
+}
+
+static int rp_is_seated_gun(SithThing* pPlayer)
+{
+    if (!pPlayer || pPlayer->type != SITH_THING_PLAYER || !pPlayer->actorParams.pPlayer)
+        return 0;
+    int holstered = (pPlayer == rp_get_local_player()) ? s_rp.holstered : 0;
+    int curWeap = sithInventory_GetCurrentWeapon(pPlayer);
+    return jkRoleplay_IsSeatedGunWeapon(curWeap, holstered, Main_bMotsCompat ? 1 : 0);
+}
+
+static void rp_ensure_armed_stand_track(SithThing* pPlayer)
+{
+    if (!pPlayer || !pPlayer->pPuppetClass || !pPlayer->puppet || !pPlayer->renderData.puppet)
+        return;
+
+    /* Ensure Gun/Armed majorMode (1) so kystand2.key holds the weapon ready underneath */
+    if (pPlayer->puppet->field_0 != 1 || pPlayer->puppet->majorMode != 1) {
+        sithPuppet_SetArmedMode(pPlayer, 1);
+        pPlayer->puppet->field_4 = 0;
+        pPlayer->puppet->majorMode = 1;
+    }
+
+    SithPuppetClassSubmode* standAnim = &pPlayer->pPuppetClass->modes[pPlayer->puppet->majorMode].keyframe[SITH_ANIM_STAND];
+    if (!standAnim->keyframe)
+        return;
+
+    rdPuppet* pup = pPlayer->renderData.puppet;
+    int ot = pPlayer->puppet->otherTrack;
+    if (ot >= 0 && ot < RDPUPPET_MAX_TRACKS &&
+        (pup->aTracks[ot].status & 2) &&
+        pup->aTracks[ot].keyframe == standAnim->keyframe) {
+        pPlayer->puppet->playingAnim = standAnim;
+        pPlayer->puppet->currentAnimation = SITH_ANIM_STAND;
+        return;
+    }
+
+    if (ot >= 0 && ot < RDPUPPET_MAX_TRACKS && ot != s_rp.poseTrack && ot != s_rp.emoteTrack) {
+        if (pup->aTracks[ot].keyframe) {
+            rdPuppet_RemoveTrack(pup, ot);
+        }
+        pPlayer->puppet->otherTrack = -1;
+    }
+
+    rp_ensure_free_puppet_track(pup, s_rp.poseTrack);
+    pPlayer->puppet->otherTrack = sithPuppet_PlayKey(
+        pup,
+        standAnim->keyframe,
+        standAnim->lowPri,
+        standAnim->highPri,
+        standAnim->flags,
+        sithPuppet_DefaultCallback
+    );
+    pPlayer->puppet->playingAnim = standAnim;
+    pPlayer->puppet->currentAnimation = SITH_ANIM_STAND;
+}
+
+static void rp_apply_sit_pose_track(SithThing* pPlayer, int wantArmed)
+{
+    if (!pPlayer || !pPlayer->renderData.puppet) return;
+
+    rp_stop_track(pPlayer, &s_rp.poseTrack, &s_rp.poseTrackGuid, 0.0f);
+
+    if (wantArmed) {
+        rp_ensure_armed_stand_track(pPlayer);
+        rdKeyframe* kfArmed = rp_load_keyframe_exact(JKRP_KEY_SIT_ARMED);
+        if (kfArmed) {
+            s_rp.poseTrack = rp_play_keyframe_on_thing(
+                pPlayer,
+                kfArmed,
+                JKRP_SIT_ARMED_LOW_PRI,
+                JKRP_SIT_ARMED_HIGH_PRI,
+                JKRP_SIT_ARMED_FLAGS,
+                s_rp.emoteTrack,
+                &s_rp.poseTrackGuid
+            );
+            s_rp.seatedArmed = 1;
+            return;
+        }
+    }
+
+    const jkRpEmoteSpec* sitSpec = jkRoleplay_GetEmoteSpec(JKRP_EMOTE_SIT);
+    rdKeyframe* kf = rp_load_keyframe_with_stock_fallback(sitSpec);
+    if (kf) {
+        s_rp.poseTrack = rp_play_keyframe_on_thing(
+            pPlayer,
+            kf,
+            sitSpec->lowPri,
+            sitSpec->highPri,
+            sitSpec->playFlags,
+            s_rp.emoteTrack,
+            &s_rp.poseTrackGuid
+        );
+    }
+    s_rp.seatedArmed = 0;
 }
 
 static void rp_place_player_locked(SithThing* pPlayer, const rdVector3* pPos, const rdMatrix34* pOrient)
@@ -739,18 +855,30 @@ static int rp_enter_floor_pose(SithThing* pPlayer, const jkRpEmoteSpec* spec, in
         /* Adjust 1st-person eye height for low floor poses */
         if (spec->poseId == JKRP_POSE_SLEEP) {
             pPlayer->actorParams.eyeOffset.z = -0.085f;
+            rp_reset_head_yaw(pPlayer);
             rp_zero_sleep_spine(pPlayer);
         } else if (spec->poseId == JKRP_POSE_SIT) {
             pPlayer->actorParams.eyeOffset.z = 0.020f;
-        } else if (spec->poseId == JKRP_POSE_SITGROUND || spec->poseId == JKRP_POSE_MEDITATE || spec->poseId == JKRP_POSE_KNEEL) {
+            rp_reset_head_yaw(pPlayer);
+        } else if (spec->poseId == JKRP_POSE_SITGROUND) {
             pPlayer->actorParams.eyeOffset.z = 0.005f;
+            rp_reset_head_yaw(pPlayer);
+        } else if (spec->poseId == JKRP_POSE_MEDITATE || spec->poseId == JKRP_POSE_KNEEL) {
+            pPlayer->actorParams.eyeOffset.z = 0.005f;
+            rp_reset_head_yaw(pPlayer);
         } else {
             rdVector_Copy3(&pPlayer->actorParams.eyeOffset, &s_rp.savedEyeOffset);
+            rp_reset_head_yaw(pPlayer);
         }
 
-        rdKeyframe* kf = rp_load_keyframe_with_stock_fallback(spec);
-        if (kf) {
-            s_rp.poseTrack = rp_play_keyframe_on_thing(pPlayer, kf, spec->lowPri, spec->highPri, spec->playFlags, -1, &s_rp.poseTrackGuid);
+        if (spec->poseId == JKRP_POSE_SIT) {
+            rp_apply_sit_pose_track(pPlayer, rp_is_seated_gun(pPlayer));
+        } else {
+            s_rp.seatedArmed = 0;
+            rdKeyframe* kf = rp_load_keyframe_with_stock_fallback(spec);
+            if (kf) {
+                s_rp.poseTrack = rp_play_keyframe_on_thing(pPlayer, kf, spec->lowPri, spec->highPri, spec->playFlags, -1, &s_rp.poseTrackGuid);
+            }
         }
 
         s_rp.pose = (int)spec->poseId;
@@ -795,6 +923,7 @@ static int rp_sit_on_ledge(SithThing* pPlayer, const rdVector3* pHitPos, const r
 
     rp_place_player_locked(pPlayer, &targetPos, &targetOrient);
     pPlayer->actorParams.eyeOffset.z = 0.020f;
+    rp_reset_head_yaw(pPlayer);
 
     s_rp.hasTargetThing = 0;
     s_rp.targetThingIdx = -1;
@@ -803,11 +932,7 @@ static int rp_sit_on_ledge(SithThing* pPlayer, const rdVector3* pHitPos, const r
     snprintf(s_rp.targetModel, sizeof(s_rp.targetModel), "ledge");
     s_rp.targetWasCapturedToilet = 0;
 
-    const jkRpEmoteSpec* spec = jkRoleplay_GetEmoteSpec(JKRP_EMOTE_SIT);
-    rdKeyframe* kf = rp_load_keyframe_with_stock_fallback(spec);
-    if (kf) {
-        s_rp.poseTrack = rp_play_keyframe_on_thing(pPlayer, kf, spec->lowPri, spec->highPri, spec->playFlags, -1, &s_rp.poseTrackGuid);
-    }
+    rp_apply_sit_pose_track(pPlayer, rp_is_seated_gun(pPlayer));
 
     s_rp.pose = JKRP_POSE_SIT;
     s_rp.activeEmoteId = JKRP_EMOTE_SIT;
@@ -895,6 +1020,7 @@ int jkRoleplay_SitOnThing(SithThing* pPlayer, SithThing* pTarget, const rdVector
 
         rp_place_player_locked(pPlayer, &targetPos, &targetOrient);
         pPlayer->actorParams.eyeOffset.z = isBed ? -0.085f : 0.020f;
+        rp_reset_head_yaw(pPlayer);
         if (isBed) {
             rp_zero_sleep_spine(pPlayer);
         }
@@ -906,9 +1032,14 @@ int jkRoleplay_SitOnThing(SithThing* pPlayer, SithThing* pTarget, const rdVector
         snprintf(s_rp.targetModel, sizeof(s_rp.targetModel), "%s", rp_get_model_name(pTarget));
         s_rp.targetWasCapturedToilet = (fclass == JKRP_FURN_TOILET && (pTarget->flags & SITH_TF_CAPTURED)) ? 1 : 0;
 
-        rdKeyframe* kf = rp_load_keyframe_with_stock_fallback(spec);
-        if (kf) {
-            s_rp.poseTrack = rp_play_keyframe_on_thing(pPlayer, kf, spec->lowPri, spec->highPri, spec->playFlags, -1, &s_rp.poseTrackGuid);
+        if (!isBed) {
+            rp_apply_sit_pose_track(pPlayer, rp_is_seated_gun(pPlayer));
+        } else {
+            s_rp.seatedArmed = 0;
+            rdKeyframe* kf = rp_load_keyframe_with_stock_fallback(spec);
+            if (kf) {
+                s_rp.poseTrack = rp_play_keyframe_on_thing(pPlayer, kf, spec->lowPri, spec->highPri, spec->playFlags, -1, &s_rp.poseTrackGuid);
+            }
         }
 
         s_rp.pose = isBed ? JKRP_POSE_SLEEP : JKRP_POSE_SIT;
@@ -926,6 +1057,13 @@ int jkRoleplay_SitOnThing(SithThing* pPlayer, SithThing* pTarget, const rdVector
 
     /* Non-local thing (COG-driven NPC/other player) */
     sithThing_SetPositionAndOrient(pPlayer, &targetPos, &targetOrient);
+    if (!isBed && rp_is_seated_gun(pPlayer) && pPlayer->renderData.puppet) {
+        rdKeyframe* kfArmed = rp_load_keyframe_exact(JKRP_KEY_SIT_ARMED);
+        if (kfArmed) {
+            rp_play_keyframe_on_thing(pPlayer, kfArmed, JKRP_SIT_ARMED_LOW_PRI, JKRP_SIT_ARMED_HIGH_PRI, JKRP_SIT_ARMED_FLAGS, -1, NULL);
+            return 1;
+        }
+    }
     rdKeyframe* kf = rp_load_keyframe_with_stock_fallback(spec);
     if (kf && pPlayer->renderData.puppet) {
         rp_play_keyframe_on_thing(pPlayer, kf, spec->lowPri, spec->highPri, spec->playFlags, -1, NULL);
@@ -988,6 +1126,7 @@ int jkRoleplay_StandUp(SithThing* pPlayer)
 
     s_rp.pose = JKRP_POSE_NONE;
     s_rp.activeEmoteId = JKRP_EMOTE_NONE;
+    s_rp.seatedArmed = 0;
     s_rp.hasSavedState = 0;
     s_rp.lockTransform = 0;
     s_rp.hasTargetThing = 0;
@@ -997,6 +1136,8 @@ int jkRoleplay_StandUp(SithThing* pPlayer)
     s_rp.targetModel[0] = '\0';
     s_rp.targetWasCapturedToilet = 0;
     s_rp.switchedCamOnPose = 0;
+
+    rp_reset_head_yaw(pPlayer);
 
     return 1;
 }
@@ -1342,6 +1483,23 @@ int jkRoleplay_ShouldLockTorsoPitch(SithThing* pThing)
     return 0;
 }
 
+int jkRoleplay_IsSeatedSwivelAllowed(SithThing* pThing)
+{
+    if (!s_cvarEnabled || !pThing) return 0;
+    if (pThing == rp_get_local_player() &&
+        (s_rp.pose == JKRP_POSE_SIT || s_rp.pose == JKRP_POSE_SITGROUND))
+        return 1;
+    return 0;
+}
+
+int jkRoleplay_ShouldBlockWeaponFire(SithThing* pPlayer)
+{
+    if (!s_cvarEnabled || !pPlayer) return 0;
+    if (jkRoleplay_IsHolstered(pPlayer)) return 1;
+    if (pPlayer == rp_get_local_player() && s_rp.pose == JKRP_POSE_SLEEP) return 1;
+    return 0;
+}
+
 int jkRoleplay_IsLocalWalking(void)
 {
     return s_cvarEnabled && s_rp.walkMode;
@@ -1382,11 +1540,27 @@ void jkRoleplay_SetHolster(SithThing* pPlayer, int enabled)
             sithPuppet_PlayMode(pPlayer, SITH_ANIM_HOLSTER, NULL);
             sithPuppet_SetArmedMode(pPlayer, 0);
         }
+        if (s_rp.pose == JKRP_POSE_SIT) {
+            rp_apply_sit_pose_track(pPlayer, 0);
+        }
         rp_notify_local("Weapon holstered.");
     } else {
         s_rp.holstered = 0;
         pPlayer->flags |= SITH_TF_RENDERWEAPON;
+        if (pPlayer->puppet) {
+            int curWeap = sithInventory_GetCurrentWeapon(pPlayer);
+            int armedMode = 0;
+            if (curWeap == SITHBIN_LIGHTSABER || (Main_bMotsCompat && curWeap == SITHBIN_MOTS_LIGHTSABER)) {
+                armedMode = 2;
+            } else if (rp_is_seated_gun(pPlayer)) {
+                armedMode = 1;
+            }
+            sithPuppet_SetArmedMode(pPlayer, armedMode);
+        }
         sithWeapon_SyncPuppet(pPlayer);
+        if (s_rp.pose == JKRP_POSE_SIT) {
+            rp_apply_sit_pose_track(pPlayer, rp_is_seated_gun(pPlayer));
+        }
         rp_notify_local("Weapon drawn.");
     }
 }
@@ -1534,6 +1708,27 @@ int jkRoleplay_HandlePlayerControls(SithThing* pPlayer, flex_t deltaSecs)
         if (fabsf(fwd) > 0.25f || fabsf(slide) > 0.25f || jumpRead != 0) {
             jkRoleplay_StandUp(pPlayer);
             return 0; /* let normal controls run next frame */
+        }
+    }
+
+    /* Smooth ±90 deg seated upper-body swivel (when not in Orbit Camera mode) */
+    if (!s_rp.orbitCam && (s_rp.pose == JKRP_POSE_SIT || s_rp.pose == JKRP_POSE_SITGROUND)) {
+        flex_t turnAxis = sithControl_GetAxis(INPUT_FUNC_TURN);
+        flex_t rotSpeed = (pPlayer->actorParams.maxRotVelocity > 1.0f) ? pPlayer->actorParams.maxRotVelocity : 150.0f;
+        flex_t turnKey = sithControl_GetKeyAsAxis(INPUT_FUNC_TURN) * rotSpeed * deltaSecs;
+        if (turnAxis != 0.0f || turnKey != 0.0f) {
+            rdVector3 head = pPlayer->actorParams.headPYR;
+            head.y = jkRoleplay_ClampSeatedHeadYaw((float)(head.y + turnAxis + turnKey));
+            sithActor_SetHeadPYR(pPlayer, &head);
+        } else if (sithControl_GetKey(INPUT_FUNC_CENTER, 0) && pPlayer->actorParams.headPYR.y != 0.0f) {
+            rdVector3 head = pPlayer->actorParams.headPYR;
+            flex_t step = deltaSecs * 180.0f;
+            if (fabsf(head.y) <= step) {
+                head.y = 0.0f;
+            } else {
+                head.y += (head.y > 0.0f) ? -step : step;
+            }
+            sithActor_SetHeadPYR(pPlayer, &head);
         }
     }
 
@@ -2379,7 +2574,7 @@ int jkRoleplay_ExecCommand(const char* pCmdLine)
 /* Console command bridge (maps rp_* registered in sithCommand_Startup -> rp_execute_parsed) */
 static int rp_console_cmd_handler(stdDebugConsoleCmd* pCmd, const char* pArgStr)
 {
-    if (!pCmd || !pCmd->cmdStr) return 0;
+    if (!pCmd || !pCmd->cmdStr[0]) return 0;
     char fullLine[300];
     if (pArgStr && *pArgStr) {
         snprintf(fullLine, sizeof(fullLine), "%s %s", pCmd->cmdStr, pArgStr);
@@ -2521,8 +2716,8 @@ void jkRoleplay_StartupCvars(void)
 
 void jkRoleplay_PreloadStaticKeyframes(void)
 {
-    /* Deterministic static-world preload (0x8000 | idx) in Emote ID order 1..15 so every MP peer
-     * gets identical static keyframe IDs for DSS_PLAYKEY regardless of first-use order. */
+    /* Deterministic static-world preload (0x8000 | idx) in Emote ID order 1..15 plus
+     * 16th key rp_sit_armed.key so every MP peer gets identical static IDs for DSS_PLAYKEY. */
     if (!sithWorld_g_pStaticWorld || !sithWorld_g_pStaticWorld->aKeyframes)
         return;
 
@@ -2536,6 +2731,10 @@ void jkRoleplay_PreloadStaticKeyframes(void)
         if (sithWorld_g_pStaticWorld->numKeyframes >= sithWorld_g_pStaticWorld->sizeKeyframes)
             break;
         sithKeyFrame_LoadEntry(spec->keyFilename);
+    }
+    if ((!sithPuppet_pKeyHashtable || !stdHashtbl_Find(sithPuppet_pKeyHashtable, JKRP_KEY_SIT_ARMED)) &&
+        sithWorld_g_pStaticWorld->numKeyframes < sithWorld_g_pStaticWorld->sizeKeyframes) {
+        sithKeyFrame_LoadEntry(JKRP_KEY_SIT_ARMED);
     }
     sithWorld_g_pLastLoadedWorld = prevLast;
 }
@@ -2611,6 +2810,8 @@ void jkRoleplay_OnLevelReset(void)
     if (s_rp.photoMode) {
         Main_bNoHUD = s_rp.photoSavedNoHud;
     }
+    /* Clear seated torso/neck swivel yaw on local player if still valid during same-map QuickLoad */
+    rp_reset_head_yaw(rp_get_local_player());
     /* Restore original sector/surface lighting before freeing snapshot (crucial for same-map QuickLoad!) */
     if (s_rp.timeActive) {
         rp_restore_time_snapshot_in_place();
@@ -2656,6 +2857,7 @@ void jkRoleplay_OnPlayerDeath(SithThing* pPlayer)
     }
     s_rp.pose = JKRP_POSE_NONE;
     s_rp.activeEmoteId = JKRP_EMOTE_NONE;
+    s_rp.seatedArmed = 0;
     s_rp.hasSavedState = 0;
     s_rp.lockTransform = 0;
     s_rp.hasTargetThing = 0;
@@ -2666,6 +2868,7 @@ void jkRoleplay_OnPlayerDeath(SithThing* pPlayer)
     s_rp.targetWasCapturedToilet = 0;
     s_rp.orbitCam = 0;
     s_rp.promptText[0] = '\0';
+    rp_reset_head_yaw(pPlayer);
 }
 
 void jkRoleplay_OnPlayerRespawn(SithThing* pPlayer)
@@ -2736,6 +2939,7 @@ void jkRoleplay_Tick(flex_t deltaSecs)
                 }
                 s_rp.pose = JKRP_POSE_NONE;
                 s_rp.activeEmoteId = JKRP_EMOTE_NONE;
+                s_rp.seatedArmed = 0;
                 s_rp.hasSavedState = 0;
                 s_rp.lockTransform = 0;
                 s_rp.hasTargetThing = 0;
@@ -2745,6 +2949,7 @@ void jkRoleplay_Tick(flex_t deltaSecs)
                 s_rp.targetModel[0] = '\0';
                 s_rp.targetWasCapturedToilet = 0;
                 s_rp.switchedCamOnPose = 0;
+                rp_reset_head_yaw(pPlayer);
             } else {
                 rdVector_Copy3(&pPlayer->position, &s_rp.lockedPos);
                 rdMatrix_Copy34(&pPlayer->orient, &s_rp.lockedOrient);
@@ -2754,6 +2959,15 @@ void jkRoleplay_Tick(flex_t deltaSecs)
         }
         if (s_rp.pose == JKRP_POSE_SLEEP) {
             rp_zero_sleep_spine(pPlayer);
+        } else if (s_rp.pose == JKRP_POSE_SIT) {
+            /* Dynamically swap between relaxed rp_sit.key (fists/saber/holstered)
+             * and lower-body rp_sit_armed.key (guns 2..9) when weapon changes while seated! */
+            int wantArmed = rp_is_seated_gun(pPlayer);
+            if (wantArmed != s_rp.seatedArmed) {
+                rp_apply_sit_pose_track(pPlayer, wantArmed);
+            } else if (s_rp.seatedArmed) {
+                rp_ensure_armed_stand_track(pPlayer);
+            }
         }
     }
 
@@ -2813,6 +3027,9 @@ static void rp_build_stance_badge(char* outBuf, size_t outSize)
             upper[i] = (char)toupper((unsigned char)pName[i]);
         upper[i] = '\0';
         pos += (size_t)snprintf(outBuf + pos, outSize - pos, "[%s] ", upper);
+        if (s_rp.pose == JKRP_POSE_SIT && s_rp.seatedArmed && pos + 10 < outSize) {
+            pos += (size_t)snprintf(outBuf + pos, outSize - pos, "[ARMED] ");
+        }
     }
     if (s_rp.walkMode && pos + 10 < outSize)
         pos += (size_t)snprintf(outBuf + pos, outSize - pos, "[WALK] ");
@@ -2893,6 +3110,8 @@ void jkRoleplay_GetTelemetry(jkRpTelemetry* outTelemetry)
     if (!outTelemetry) return;
     memset(outTelemetry, 0, sizeof(*outTelemetry));
 
+    SithThing* pPlayer = rp_get_local_player();
+
     outTelemetry->pose = s_rp.pose;
     outTelemetry->poseName = jkRoleplay_GetPoseName(s_rp.pose);
     outTelemetry->targetThing = s_rp.hasTargetThing ? s_rp.targetThingIdx : -1;
@@ -2902,6 +3121,8 @@ void jkRoleplay_GetTelemetry(jkRpTelemetry* outTelemetry)
     outTelemetry->peaceMode = s_rp.peaceMode;
     outTelemetry->orbitCam = s_rp.orbitCam;
     outTelemetry->photoMode = s_rp.photoMode;
+    outTelemetry->seatedArmed = (s_rp.pose == JKRP_POSE_SIT && s_rp.seatedArmed) ? 1 : 0;
+    outTelemetry->headYaw = pPlayer ? (float)pPlayer->actorParams.headPYR.y : 0.0f;
     outTelemetry->timeOfDay = s_rp.timeActive ? s_rp.timeHour : -1.0f;
     outTelemetry->credits = s_rp.credits.balance;
     snprintf(outTelemetry->rpName, sizeof(outTelemetry->rpName), "%.63s",

@@ -290,12 +290,15 @@ static void state_response(const stdAgentCommand* command, uint64_t now)
         json_name(file, rp.poseName ? rp.poseName : "none", 32);
         fprintf(file, ",\"targetThing\":%d,\"targetModel\":", rp.targetThing);
         json_name(file, rp.targetModel, sizeof(rp.targetModel));
-        fprintf(file, ",\"walkMode\":%s,\"holstered\":%s,\"peaceMode\":%s,\"orbitCam\":%s,\"photoMode\":%s,\"timeOfDay\":",
+        fprintf(file, ",\"walkMode\":%s,\"holstered\":%s,\"peaceMode\":%s,\"orbitCam\":%s,\"photoMode\":%s,\"seatedArmed\":%s,\"headYaw\":",
             rp.walkMode ? "true" : "false",
             rp.holstered ? "true" : "false",
             rp.peaceMode ? "true" : "false",
             rp.orbitCam ? "true" : "false",
-            rp.photoMode ? "true" : "false");
+            rp.photoMode ? "true" : "false",
+            rp.seatedArmed ? "true" : "false");
+        json_number(file, rp.headYaw);
+        fputs(",\"timeOfDay\":", file);
         json_number(file, rp.timeOfDay);
         fprintf(file, ",\"credits\":%d,\"rpName\":", rp.credits);
         json_name(file, rp.rpName, sizeof(rp.rpName));

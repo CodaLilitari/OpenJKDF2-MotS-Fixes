@@ -107,6 +107,7 @@ static int test_furniture_classification(void)
     CHECK(jkRoleplay_ClassifyFurnitureName("barstool.3do", "barstool", 1, 0, 0) == JKRP_FURN_SEAT);
     CHECK(jkRoleplay_ClassifyFurnitureName("chr4.3do", "chair04", 1, 0, 0) == JKRP_FURN_SEAT);
     CHECK(jkRoleplay_ClassifyFurnitureName("comchair1.3do", "boatchair", 1, 0, 0) == JKRP_FURN_SEAT);
+    CHECK(jkRoleplay_ClassifyFurnitureName("captchair.3do", "captchair", 1, 0, 0) == JKRP_FURN_SEAT);
     CHECK(jkRoleplay_ClassifyFurnitureName("bed.3do", "bed", 1, 0, 0) == JKRP_FURN_BED);
     CHECK(jkRoleplay_ClassifyFurnitureName("bed.3do", "bed", 0, 0, 0) == JKRP_FURN_BED);
 
@@ -403,6 +404,42 @@ static int test_time_locks_credits_state_machines(void)
     return 0;
 }
 
+static int test_seated_gunplay_and_swivel(void)
+{
+    /* Verify 16th keyframe contract constants */
+    CHECK(strcmp(JKRP_KEY_SIT_ARMED, "rp_sit_armed.key") == 0);
+    CHECK(JKRP_SIT_ARMED_LOW_PRI == 2);
+    CHECK(JKRP_SIT_ARMED_HIGH_PRI == 6);
+    CHECK(JKRP_SIT_ARMED_FLAGS == 0x04);
+
+    /* JK1 weapon classification: guns (2..9) -> armed sit; fists (1), saber (10), none (0) -> relaxed sit */
+    CHECK(!jkRoleplay_IsSeatedGunWeapon(0, 0, 0));
+    CHECK(!jkRoleplay_IsSeatedGunWeapon(1, 0, 0));  /* Fists */
+    for (int bin = 2; bin <= 9; ++bin) {
+        CHECK(jkRoleplay_IsSeatedGunWeapon(bin, 0, 0));
+        CHECK(!jkRoleplay_IsSeatedGunWeapon(bin, 1, 0)); /* Holstered always relaxes to rp_sit.key */
+    }
+    CHECK(!jkRoleplay_IsSeatedGunWeapon(10, 0, 0)); /* Lightsaber */
+
+    /* MotS weapon classification: 121=Fists, 131=Lightsaber, 122..140 (excl. 131)=guns */
+    CHECK(!jkRoleplay_IsSeatedGunWeapon(120, 0, 1));
+    CHECK(!jkRoleplay_IsSeatedGunWeapon(121, 0, 1)); /* MotS Fists */
+    CHECK(jkRoleplay_IsSeatedGunWeapon(122, 0, 1));  /* MotS Bryar */
+    CHECK(jkRoleplay_IsSeatedGunWeapon(123, 0, 1));  /* MotS Stormtrooper Rifle */
+    CHECK(!jkRoleplay_IsSeatedGunWeapon(131, 0, 1)); /* MotS Lightsaber */
+    CHECK(jkRoleplay_IsSeatedGunWeapon(132, 0, 1));  /* MotS Blastech */
+    CHECK(!jkRoleplay_IsSeatedGunWeapon(122, 1, 1)); /* Holstered */
+
+    /* Smooth ±90 deg seated torso swivel clamp */
+    CHECK_NEAR(jkRoleplay_ClampSeatedHeadYaw(0.0f), 0.0f, 1e-5f);
+    CHECK_NEAR(jkRoleplay_ClampSeatedHeadYaw(45.5f), 45.5f, 1e-5f);
+    CHECK_NEAR(jkRoleplay_ClampSeatedHeadYaw(-62.25f), -62.25f, 1e-5f);
+    CHECK_NEAR(jkRoleplay_ClampSeatedHeadYaw(135.0f), 90.0f, 1e-5f);
+    CHECK_NEAR(jkRoleplay_ClampSeatedHeadYaw(-140.0f), -90.0f, 1e-5f);
+
+    return 0;
+}
+
 int main(void)
 {
     if (test_furniture_classification()) return 1;
@@ -410,6 +447,7 @@ int main(void)
     if (test_dice_roller()) return 1;
     if (test_slash_parser_and_contracts()) return 1;
     if (test_time_locks_credits_state_machines()) return 1;
+    if (test_seated_gunplay_and_swivel()) return 1;
 
     puts("ALL ROLEPLAY HOST UNIT TESTS PASSED!");
     return 0;

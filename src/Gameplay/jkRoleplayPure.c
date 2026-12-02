@@ -1107,3 +1107,23 @@ int jkRoleplay_CreditsTrySpend(jkRpCreditAccount* acct, int amount)
     acct->balance -= amount;
     return 1;
 }
+
+int jkRoleplay_IsSeatedGunWeapon(int weaponBin, int isHolstered, int isMots)
+{
+    if (isHolstered) return 0;
+    if (isMots) {
+        /* MotS: 121 = Fists, 131 = Lightsaber, 122..140 (excl. 131) = ranged/guns */
+        if (weaponBin >= 120) {
+            return (weaponBin >= 122 && weaponBin <= 140 && weaponBin != 131) ? 1 : 0;
+        }
+    }
+    /* JK1: 1 = Fists, 10 = Lightsaber, 2..9 = Bryar Pistol through Concussion Rifle */
+    return (weaponBin >= 2 && weaponBin != 10) ? 1 : 0;
+}
+
+float jkRoleplay_ClampSeatedHeadYaw(float yawDeg)
+{
+    if (yawDeg < -JKRP_SEATED_HEAD_YAW_MAX) return -JKRP_SEATED_HEAD_YAW_MAX;
+    if (yawDeg >  JKRP_SEATED_HEAD_YAW_MAX) return  JKRP_SEATED_HEAD_YAW_MAX;
+    return yawDeg;
+}

@@ -18,6 +18,8 @@ typedef struct jkRpTelemetry {
     int peaceMode;
     int orbitCam;
     int photoMode;
+    int seatedArmed;
+    float headYaw;
     float timeOfDay;
     int credits;
     char rpName[64];
@@ -61,12 +63,14 @@ int jkRoleplay_PlayEmote(SithThing* pThing, int emoteId);
 int jkRoleplay_SitOnThing(SithThing* pPlayer, SithThing* pTarget, const rdVector3* pWorldHitPos);
 int jkRoleplay_StandUp(SithThing* pPlayer);
 
-/* Puppet & Head Pitch Hooks */
+/* Puppet & Head Pitch/Yaw Hooks */
 int jkRoleplay_ShouldSuppressLocomotion(SithThing* pThing);
 int jkRoleplay_ShouldLockTorsoPitch(SithThing* pThing);
+int jkRoleplay_IsSeatedSwivelAllowed(SithThing* pThing);
 
 /* Controls, Movement, Holster, Peace, Camera Hooks */
 int jkRoleplay_HandlePlayerControls(SithThing* pPlayer, flex_t deltaSecs);
+int jkRoleplay_ShouldBlockWeaponFire(SithThing* pPlayer);
 int jkRoleplay_IsLocalWalking(void);
 void jkRoleplay_SetWalking(SithThing* pPlayer, int enabled);
 int jkRoleplay_IsLocalHolstered(void);

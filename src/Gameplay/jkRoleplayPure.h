@@ -16,6 +16,13 @@ extern "C" {
 #define JKRP_SLEEP_BACK_Z       (-0.120f)
 #define JKRP_FLOOR_CONTACT_Z    (-0.120f)
 
+/* 16th RP keyframe: lower-body-only armed sit (TYPE 0x0070) layering beneath stock gun anims */
+#define JKRP_KEY_SIT_ARMED      "rp_sit_armed.key"
+#define JKRP_SIT_ARMED_LOW_PRI  2
+#define JKRP_SIT_ARMED_HIGH_PRI 6
+#define JKRP_SIT_ARMED_FLAGS    0x04
+#define JKRP_SEATED_HEAD_YAW_MAX 90.0f
+
 typedef enum jkRpPoseId {
     JKRP_POSE_NONE      = 0,
     JKRP_POSE_SIT       = 1,
@@ -254,6 +261,10 @@ int jkRoleplay_LockTableSetLocked(jkRpDoorLockTable* table, int thingIdx, uint32
 void jkRoleplay_CreditsInit(jkRpCreditAccount* acct, int initialBalance);
 int jkRoleplay_CreditsAdd(jkRpCreditAccount* acct, int delta);
 int jkRoleplay_CreditsTrySpend(jkRpCreditAccount* acct, int amount);
+
+/* Seated gunplay & torso swivel helpers */
+int jkRoleplay_IsSeatedGunWeapon(int weaponBin, int isHolstered, int isMots);
+float jkRoleplay_ClampSeatedHeadYaw(float yawDeg);
 
 /* Case-insensitive ASCII substring helper */
 int jkRoleplay_StrContainsCaseInsensitive(const char* haystack, const char* needle);
