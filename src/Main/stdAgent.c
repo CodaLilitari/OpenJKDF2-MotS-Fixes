@@ -1,5 +1,6 @@
 #define _GNU_SOURCE
 #include "Main/stdAgent.h"
+#include "Main/stdAgentJson.h"
 #include "Main/stdAgentSession.h"
 #include "SDL2_helper.h"
 #include "globals.h"
@@ -166,26 +167,6 @@ static void respond(const stdAgentCommand* command, const char* result, const ch
     }
 }
 
-static void json_number(FILE* file, double value)
-{ if (isfinite(value)) fprintf(file, "%.9g", value); else fputs("null", file); }
-
-static void json_vector(FILE* file, const rdVector3* vector)
-{
-    fputc('[', file); json_number(file, vector->x); fputc(',', file);
-    json_number(file, vector->y); fputc(',', file); json_number(file, vector->z); fputc(']', file);
-}
-
-static void json_name(FILE* file, const char* name, size_t capacity)
-{
-    fputc('"', file);
-    for (size_t i = 0; i < capacity && name[i]; ++i) {
-        unsigned char c = (unsigned char)name[i];
-        if (c < 32 || c >= 127 || c == '"' || c == '\\') fprintf(file, "\\u%04x", c);
-        else fputc(c, file);
-    }
-    fputc('"', file);
-}
-
 static int array_member(const void* entry, const void* array, size_t count, size_t stride)
 {
     if (!entry || !array || !count || count > SIZE_MAX/stride) return 0;
@@ -221,6 +202,7 @@ static void state_response(const stdAgentCommand* command, uint64_t now)
         json_name(file, world->map_jkl_fname, sizeof(world->map_jkl_fname));
         fprintf(file, ",\"thingCapacity\":%d,\"sectorCount\":%d", world->numThingsLoaded, world->numSectors);
     } else fputs("null,\"thingCapacity\":null,\"sectorCount\":null", file);
+    stdAgent_JsonWorldObservations(file, worldReady && !sithNet_isMulti ? world : NULL);
     /* The last presented world frame's draw counts and their peaks since this
        world loaded, against retail JK 1.01's limits and this build's own. */
     if (worldReady && renderStats.world == (const void*)world && renderStats.frames) {

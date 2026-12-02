@@ -237,6 +237,7 @@ list(REMOVE_ITEM ENGINE_SOURCE_FILES ${PROJECT_SOURCE_DIR}/src/main.c)
 if(NOT OPENJKDF2_AGENT_HOOKS)
     list(REMOVE_ITEM ENGINE_SOURCE_FILES
         ${PROJECT_SOURCE_DIR}/src/Main/stdAgent.c
+        ${PROJECT_SOURCE_DIR}/src/Main/stdAgentJson.c
         ${PROJECT_SOURCE_DIR}/src/Main/stdAgentProtocol.c
         ${PROJECT_SOURCE_DIR}/src/Main/stdAgentSession.c)
 endif()

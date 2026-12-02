@@ -29,6 +29,7 @@ def main():
         ("agent_protocol_test", [], ["Main/stdAgentProtocol.c"]),
         ("agent_protocol_test", ["lease"], ["Main/stdAgentProtocol.c"]),
         ("agent_session_test", [], ["Main/stdAgentProtocol.c", "Main/stdAgentSession.c"]),
+        ("agent_observations_test", [], ["Main/stdAgentJson.c"]),
     ]
     logs = []
     with tempfile.TemporaryDirectory(prefix="openjk-agent-tests-") as directory:
@@ -37,7 +38,7 @@ def main():
             executable = Path(directory) / name
             if name not in compiled:
                 subprocess.run(
-                    [args.cc, *flags, "-I", str(ROOT), str(ROOT / "Tests" / f"{name}.c"),
+                    [args.cc, *flags, "-DLINUX", "-DSTDSOUND_NULL", "-I", str(ROOT), str(ROOT / "Tests" / f"{name}.c"),
                      *[str(ROOT / source) for source in sources], "-o", str(executable)],
                     check=True, timeout=90,
                 )
@@ -50,7 +51,8 @@ def main():
             logs.append({"test": " ".join([name, *arguments]), "stdout": completed.stdout,
                          "stderr": completed.stderr})
     sources = ["Main/stdAgentProtocol.c", "Main/stdAgentProtocol.h", "Main/stdAgentSession.c",
-               "Main/stdAgentSession.h", "Tests/agent_protocol_test.c", "Tests/agent_session_test.c"]
+               "Main/stdAgentSession.h", "Tests/agent_protocol_test.c", "Tests/agent_session_test.c",
+               "Main/stdAgentJson.c", "Main/stdAgentJson.h", "Tests/agent_observations_test.c"]
     receipt = {"schemaVersion": 1, "gameLaunched": False, "windowSystemLinked": False,
                "testGroupsPassed": len(logs), "sanitizers": [] if args.no_sanitizers else ["address", "undefined"],
                "sources": {name: hashlib.sha256((ROOT / name).read_bytes()).hexdigest() for name in sources},
