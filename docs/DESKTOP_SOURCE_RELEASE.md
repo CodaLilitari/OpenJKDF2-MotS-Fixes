@@ -46,7 +46,7 @@ For Jedi Knight, set `OPENJKDF2_ROOT` to that game's data and omit `-motsCompat`
 Install Xcode Command Line Tools (`xcode-select --install` if needed) and Homebrew for your Mac’s native architecture. Open a native terminal. The checks build an arm64 app on Apple Silicon and an x86_64 app on Intel.
 
 ```sh
-brew install cmake imagemagick openal-soft glew libmodplug libpng openssl@3 protobuf
+brew install cmake imagemagick openal-soft glew libmodplug libpng openssl@3
 python3 -m venv ../openjkdf2-build-python
 . ../openjkdf2-build-python/bin/activate
 python -m pip install cogapp==3.6.0 Pillow==12.3.0 generate-iconset==1.2.0

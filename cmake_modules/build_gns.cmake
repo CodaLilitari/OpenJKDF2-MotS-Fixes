@@ -7,7 +7,14 @@ endif()
 
 # Kinda hacky
 if(TARGET_MACOS)
-    set(GAMENETWORKINGSOCKETS_EXTRA_ARGS "-DIOS:BOOL=TRUE")
+    # GNS must compile against the same protobuf revision as its generated
+    # sources and static library. Intel Homebrew can put another release in
+    # /usr/local/include ahead of imported -isystem search directories.
+    set(GAMENETWORKINGSOCKETS_EXTRA_ARGS
+        -DIOS:BOOL=TRUE
+        -DProtobuf_INCLUDE_DIR:PATH=${Protobuf_ROOT}/include
+        -DCMAKE_NO_SYSTEM_FROM_IMPORTED:BOOL=ON
+    )
     message(STATUS "Protobuf_ROOT=${Protobuf_ROOT}")
 elseif(TARGET_LINUX)
     set(GAMENETWORKINGSOCKETS_EXTRA_ARGS "-DLINUX:BOOL=TRUE")

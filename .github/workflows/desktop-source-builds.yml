@@ -20,7 +20,7 @@ jobs:
             runner: ubuntu-24.04
             arch: x86_64
           - target: macos-arm64
-            runner: macos-15
+            runner: macos-latest
             arch: arm64
           - target: macos-x64
             runner: macos-15-intel
@@ -59,7 +59,7 @@ jobs:
         if: runner.os == 'macOS'
         env:
           HOMEBREW_NO_AUTO_UPDATE: '1'
-        run: brew install cmake imagemagick openal-soft glew libmodplug libpng openssl@3 protobuf
+        run: brew install cmake imagemagick openal-soft glew libmodplug libpng openssl@3
       - name: Install source generators
         shell: bash
         run: |
