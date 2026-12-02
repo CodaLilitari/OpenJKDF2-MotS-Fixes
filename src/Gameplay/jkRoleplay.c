@@ -45,6 +45,11 @@
 #include "World/sithWeapon.h"
 #include "World/sithWorld.h"
 
+#ifdef PLATFORM_WSRELAY
+#include "Gameplay/sithDuelCombat.h"
+#include "Platform/Networking/WSRelay/stdComm_WSRelay.h"
+#endif
+
 #include <ctype.h>
 #include <math.h>
 #include <stdio.h>
@@ -174,8 +179,6 @@ static struct {
 } s_rp;
 
 static jkRpStandaloneKey s_standaloneKeys[JKRP_MAX_STANDALONE_KEYS];
-static int s_cvarsRegistered = 0;
-static int s_cmdsRegistered = 0;
 
 /* =========================================================================
  * Utility Helpers
@@ -183,12 +186,27 @@ static int s_cmdsRegistered = 0;
 
 static SithThing* rp_get_local_player(void)
 {
+#ifdef PLATFORM_WSRELAY
+    if (stdComm_WSRelay_bViewer)
+        return NULL;
+#endif
     if (!sith_bOpen || !sithWorld_bLoaded || !sithWorld_g_pCurrentWorld)
         return NULL;
     SithThing* p = sithPlayer_g_pLocalPlayerThing;
     if (!p || p->type != SITH_THING_PLAYER)
         return NULL;
     return p;
+}
+
+static int rp_is_in_duel(const SithThing* pPlayer)
+{
+#ifdef PLATFORM_WSRELAY
+    if (pPlayer && sithDuelCombat_Phase(pPlayer) != 0)
+        return 1;
+#else
+    (void)pPlayer;
+#endif
+    return 0;
 }
 
 static SithThing* rp_validate_thing_ref(int idx, uint32_t sig)
@@ -344,7 +362,7 @@ static rdKeyframe* rp_load_keyframe_exact(const char* filename)
             snprintf(fpath, sizeof(fpath), "3do\\key\\%s", filename);
             memset(&s_standaloneKeys[i].keyframe, 0, sizeof(rdKeyframe));
             if (rdKeyframe_LoadEntry(fpath, &s_standaloneKeys[i].keyframe)) {
-                s_standaloneKeys[i].keyframe.id = -1; /* standalone: do not send invalid DSS id */
+                s_standaloneKeys[i].keyframe.id = (uint32_t)-1; /* standalone: do not send invalid DSS id */
                 snprintf(s_standaloneKeys[i].name, sizeof(s_standaloneKeys[i].name), "%s", filename);
                 s_standaloneKeys[i].loaded = 1;
                 return &s_standaloneKeys[i].keyframe;
@@ -485,7 +503,7 @@ static int rp_play_keyframe_on_thing(
         int guid = pup->aTracks[track].field_130;
         if (outGuid) *outGuid = guid;
         /* Sync over MP DSS_PLAYKEY when keyframe has a valid static/world ID */
-        if (sithMessage_g_outputstream && pKey->id >= 0) {
+        if (sithMessage_g_outputstream && pKey->id != (uint32_t)-1) {
             sithDSSThing_PlayKey(pThing, pKey, flags, (int16_t)lowPri, guid, -1, 255);
         }
     }
@@ -814,7 +832,7 @@ static void rp_place_player_locked(SithThing* pPlayer, const rdVector3* pPos, co
 
 static int rp_enter_floor_pose(SithThing* pPlayer, const jkRpEmoteSpec* spec, int announce, int preserveFurniturePlacement)
 {
-    if (!pPlayer || !spec || !rp_is_player_alive(pPlayer)) return 0;
+    if (!pPlayer || !spec || !rp_is_player_alive(pPlayer) || rp_is_in_duel(pPlayer)) return 0;
 
     if (pPlayer == rp_get_local_player()) {
         rp_save_standing_state(pPlayer);
@@ -904,7 +922,7 @@ static int rp_enter_floor_pose(SithThing* pPlayer, const jkRpEmoteSpec* spec, in
 
 static int rp_sit_on_ledge(SithThing* pPlayer, const rdVector3* pHitPos, const rdVector3* pApproachPos)
 {
-    if (!pPlayer || !pHitPos || !rp_is_player_alive(pPlayer)) return 0;
+    if (!pPlayer || !pHitPos || !rp_is_player_alive(pPlayer) || rp_is_in_duel(pPlayer)) return 0;
     rp_save_standing_state(pPlayer);
 
     rp_stop_track(pPlayer, &s_rp.emoteTrack, &s_rp.emoteTrackGuid, 0.0f);
@@ -945,7 +963,8 @@ static int rp_sit_on_ledge(SithThing* pPlayer, const rdVector3* pHitPos, const r
 
 int jkRoleplay_SitOnThing(SithThing* pPlayer, SithThing* pTarget, const rdVector3* pWorldHitPos)
 {
-    if (!pPlayer || !pTarget || !rp_is_player_alive(pPlayer)) return 0;
+    if (!s_cvarEnabled) return 0;
+    if (!pPlayer || !pTarget || !rp_is_player_alive(pPlayer) || rp_is_in_duel(pPlayer)) return 0;
 
     jkRpFurnitureClass fclass = rp_classify_thing(pTarget);
     if (fclass == JKRP_FURN_NONE) {
@@ -1144,6 +1163,7 @@ int jkRoleplay_StandUp(SithThing* pPlayer)
 
 int jkRoleplay_GetPose(SithThing* pThing)
 {
+    if (!s_cvarEnabled) return JKRP_POSE_NONE;
     if (!pThing || pThing == rp_get_local_player())
         return s_rp.pose;
     return JKRP_POSE_NONE;
@@ -1151,6 +1171,7 @@ int jkRoleplay_GetPose(SithThing* pThing)
 
 int jkRoleplay_SetPose(SithThing* pThing, int poseId)
 {
+    if (!s_cvarEnabled) return 0;
     if (!pThing) pThing = rp_get_local_player();
     if (!pThing) return 0;
 
@@ -1168,8 +1189,9 @@ int jkRoleplay_SetPose(SithThing* pThing, int poseId)
 
 int jkRoleplay_PlayEmote(SithThing* pThing, int emoteId)
 {
+    if (!s_cvarEnabled) return 0;
     if (!pThing) pThing = rp_get_local_player();
-    if (!pThing || !rp_is_player_alive(pThing)) return 0;
+    if (!pThing || !rp_is_player_alive(pThing) || rp_is_in_duel(pThing)) return 0;
 
     const jkRpEmoteSpec* spec = jkRoleplay_GetEmoteSpec(emoteId);
     if (!spec) return 0;
@@ -1424,7 +1446,8 @@ int jkRoleplay_TryActivateFallback(
     SithSector* pEyeSector
 )
 {
-    if (!s_cvarEnabled || !pPlayer || pPlayer != rp_get_local_player() || !rp_is_player_alive(pPlayer))
+    if (!s_cvarEnabled || !pPlayer || pPlayer != rp_get_local_player() ||
+        !rp_is_player_alive(pPlayer) || rp_is_in_duel(pPlayer))
         return 0;
 
     /* 1. Direct furniture hit from the stock Activate ray */
@@ -1496,17 +1519,30 @@ int jkRoleplay_ShouldBlockWeaponFire(SithThing* pPlayer)
 {
     if (!s_cvarEnabled || !pPlayer) return 0;
     if (jkRoleplay_IsHolstered(pPlayer)) return 1;
-    if (pPlayer == rp_get_local_player() && s_rp.pose == JKRP_POSE_SLEEP) return 1;
+    if (pPlayer == rp_get_local_player()) {
+        if (s_rp.pose == JKRP_POSE_SLEEP ||
+            s_rp.pose == JKRP_POSE_MEDITATE ||
+            s_rp.pose == JKRP_POSE_KNEEL ||
+            s_rp.pose == JKRP_POSE_LEAN ||
+            s_rp.pose == JKRP_POSE_SURRENDER)
+            return 1;
+        /* While seated, ranged guns (2..9) fire freely; block melee punch/saber audio */
+        if ((s_rp.pose == JKRP_POSE_SIT || s_rp.pose == JKRP_POSE_SITGROUND) && !rp_is_seated_gun(pPlayer))
+            return 1;
+    }
     return 0;
 }
 
 int jkRoleplay_IsLocalWalking(void)
 {
-    return s_cvarEnabled && s_rp.walkMode;
+    if (!s_cvarEnabled || !s_rp.walkMode) return 0;
+    if (rp_is_in_duel(rp_get_local_player())) return 0;
+    return 1;
 }
 
 void jkRoleplay_SetWalking(SithThing* pPlayer, int enabled)
 {
+    if (!s_cvarEnabled && enabled) return;
     if (pPlayer && pPlayer != rp_get_local_player()) return;
     s_rp.walkMode = enabled ? 1 : 0;
     rp_notify_local(s_rp.walkMode ? "RP Walk mode ON." : "RP Walk mode OFF.");
@@ -1525,8 +1561,10 @@ int jkRoleplay_IsHolstered(SithThing* pPlayer)
 
 void jkRoleplay_SetHolster(SithThing* pPlayer, int enabled)
 {
+    if (!s_cvarEnabled && enabled) return;
     if (!pPlayer) pPlayer = rp_get_local_player();
     if (!pPlayer || pPlayer != rp_get_local_player()) return;
+    if (enabled && rp_is_in_duel(pPlayer)) return;
 
     int want = enabled ? 1 : 0;
     if (want == s_rp.holstered) return;
@@ -1546,7 +1584,7 @@ void jkRoleplay_SetHolster(SithThing* pPlayer, int enabled)
         rp_notify_local("Weapon holstered.");
     } else {
         s_rp.holstered = 0;
-        pPlayer->flags |= SITH_TF_RENDERWEAPON;
+        pPlayer->flags = (pPlayer->flags & ~SITH_TF_RENDERWEAPON) | s_rp.savedRenderWeaponFlag;
         if (pPlayer->puppet) {
             int curWeap = sithInventory_GetCurrentWeapon(pPlayer);
             int armedMode = 0;
@@ -1567,22 +1605,27 @@ void jkRoleplay_SetHolster(SithThing* pPlayer, int enabled)
 
 int jkRoleplay_IsPeaceMode(void)
 {
-    return s_cvarEnabled && s_rp.peaceMode;
+    return s_cvarEnabled && s_rp.peaceMode && (!sithNet_isMulti || sithNet_isServer);
 }
 
 void jkRoleplay_SetPeaceMode(int enabled)
 {
+    if (!s_cvarEnabled || (sithNet_isMulti && !sithNet_isServer)) return;
     s_rp.peaceMode = enabled ? 1 : 0;
     rp_notify(s_rp.peaceMode ? "RP Peace Mode ON (combat damage disabled)." : "RP Peace Mode OFF.", 0);
 }
 
 int jkRoleplay_ShouldBlockDamage(SithThing* pActor, SithThing* pAttackerOrWeapon)
 {
-    if (!s_cvarEnabled || !s_rp.peaceMode || !pActor) return 0;
+    if (!jkRoleplay_IsPeaceMode() || !pActor) return 0;
+    if (rp_is_in_duel(pActor)) return 0;
     if (pActor->type == SITH_THING_PLAYER) return 1;
     if (pAttackerOrWeapon) {
         SithThing* src = sithThing_GetThingParent(pAttackerOrWeapon);
-        if (src && src->type == SITH_THING_PLAYER) return 1;
+        if (src && src->type == SITH_THING_PLAYER) {
+            if (rp_is_in_duel(src)) return 0;
+            return 1;
+        }
     }
     return 0;
 }
@@ -1875,6 +1918,7 @@ static int rp_apply_time_preset(const jkRpTimePreset* preset)
 
 int jkRoleplay_SetTimeOfDayFloat(float hour)
 {
+    if (!s_cvarEnabled) return 0;
     jkRpTimePreset preset;
     if (hour < 0.0f) {
         memset(&preset, 0, sizeof(preset));
@@ -1943,6 +1987,10 @@ static SithThing* rp_find_nearby_door(SithThing* pPlayer)
 
 static void rp_cmd_door_lock(int lockState)
 {
+    if (sithNet_isMulti && !sithNet_isServer) {
+        rp_notify_local("Only the room host can lock or unlock doors in multiplayer.");
+        return;
+    }
     SithThing* pPlayer = rp_get_local_player();
     if (!pPlayer) return;
     SithThing* door = rp_find_nearby_door(pPlayer);
@@ -2004,7 +2052,7 @@ static void rp_load_skins_list(void)
 static void rp_cmd_skin(const char* arg)
 {
     SithThing* pPlayer = rp_get_local_player();
-    if (!pPlayer) return;
+    if (!pPlayer || rp_is_in_duel(pPlayer)) return;
     rp_load_skins_list();
 
     if (arg && !__strcmpi(arg, "list")) {
@@ -2094,8 +2142,12 @@ static SithThing* rp_find_prop_template(const char* name)
 
 static void rp_cmd_spawnprop(const char* arg)
 {
+    if (sithNet_isMulti && !sithNet_isServer) {
+        rp_notify_local("Only the room host can spawn props in multiplayer.");
+        return;
+    }
     SithThing* pPlayer = rp_get_local_player();
-    if (!pPlayer) return;
+    if (!pPlayer || rp_is_in_duel(pPlayer)) return;
 
     if (!arg || !*arg || !__strcmpi(arg, "list")) {
         rp_notify_local("Props: chair, sofa, bed, barstool, bench, table (or any loaded template).");
@@ -2144,6 +2196,10 @@ static void rp_cmd_spawnprop(const char* arg)
 
 static void rp_cmd_delprop(void)
 {
+    if (sithNet_isMulti && !sithNet_isServer) {
+        rp_notify_local("Only the room host can delete spawned props in multiplayer.");
+        return;
+    }
     while (s_rp.numSpawnedProps > 0) {
         jkRpSpawnedPropRef* top = &s_rp.spawnedProps[--s_rp.numSpawnedProps];
         if (!top->inUse) continue;
@@ -2200,6 +2256,7 @@ int jkRoleplay_GetCredits(SithThing* pPlayer)
 
 int jkRoleplay_AddCredits(SithThing* pPlayer, int delta)
 {
+    if (!s_cvarEnabled) return jkRoleplay_GetCredits(pPlayer);
     int isLocal = 0;
     jkRpCreditAccount* wallet = rp_get_wallet_for_player(pPlayer, &isLocal);
     if (!wallet) return 0;
@@ -2211,31 +2268,48 @@ int jkRoleplay_AddCredits(SithThing* pPlayer, int delta)
     return bal;
 }
 
-static void rp_cmd_pay(const char* args)
+static void rp_cmd_whisper(const char* args, const char* displayName)
 {
-    if (!args || !*args) {
-        rp_notify_local("Usage: /pay <name> <amount>");
+    const char* colon = strchr(args, ':');
+    if (!colon || colon == args || colon - args > 31) {
+        rp_notify_local("Usage: /w <player name>: <message>");
         return;
     }
-    char target[64];
-    int amount = 0;
-    if (sscanf(args, "%63s %d", target, &amount) != 2 || amount <= 0) {
-        rp_notify_local("Usage: /pay <name> <amount>");
+    const char* text = colon + 1;
+    while (isspace((unsigned char)*text)) ++text;
+    if (!*text) {
+        rp_notify_local("Enter a message after the player's name.");
         return;
     }
-    if (!jkRoleplay_CreditsTrySpend(&s_rp.credits, amount)) {
-        char msg[128];
-        snprintf(msg, sizeof(msg), "Insufficient credits (balance: %d cr).", s_rp.credits.balance);
-        rp_notify_local(msg);
-        return;
-    }
-    s_cvarCredits = s_rp.credits.balance;
-    sithCvar_SetInt("rp_credits", s_cvarCredits);
+    char name[32];
+    memcpy(name, args, (size_t)(colon - args));
+    name[colon - args] = 0;
+    char16_t wideName[32];
+    stdString_CharToWchar(wideName, name, 32);
 
-    char nameBuf[96], msg[256];
-    rp_get_display_name(nameBuf, sizeof(nameBuf));
-    snprintf(msg, sizeof(msg), "* %s pays %s %d credits. *", nameBuf, target, amount);
-    rp_notify(msg, 1);
+    SithPlayer* target = NULL;
+    for (uint32_t i = 0; i < jkPlayer_maxPlayers && i < JKPLAYER_NUM_INFOS; ++i) {
+        SithPlayer* player = &jkPlayer_playerInfos[i];
+        if (!(player->flags & 1) || __wcsicmp(player->player_name, wideName)) continue;
+        if (target) {
+            rp_notify_local("Multiple players have that name. Whisper was not sent.");
+            return;
+        }
+        target = player;
+    }
+    if (!target || target == sithPlayer_g_pLocalPlayer || !target->playerNetId ||
+        target->playerNetId == UINT32_MAX) {
+        rp_notify_local("Choose another connected player by their in-game name.");
+        return;
+    }
+
+    char line[128]; /* DSS_CHAT includes the terminating byte in its 128-byte limit. */
+    if (snprintf(line, sizeof(line), "[Whisper] %s: %s", displayName, text) >= (int)sizeof(line)) {
+        rp_notify_local("Whisper is too long. Shorten the message and try again.");
+        return;
+    }
+    sithMulti_SendChatTo(line, -1, -1, target->playerNetId);
+    rp_notify_local(line);
 }
 
 /* =========================================================================
@@ -2244,16 +2318,18 @@ static void rp_cmd_pay(const char* args)
 
 static void rp_apply_default_binds(void)
 {
-    sithCommand_AddBind('x', "rp_sit");
+    /* All 9 keys are unbound by default in retail JK/MotS and JKWeb (leaving K free for Duels,
+     * X for Jump, Z for Fire2, V for MLook, and WASD/Q/E/R/F/G/T/C untouched). */
+    sithCommand_AddBind('n', "rp_sit");
     sithCommand_AddBind('b', "rp_sleep");
-    sithCommand_AddBind('z', "rp_walk");
+    sithCommand_AddBind('m', "rp_walk");
     sithCommand_AddBind('h', "rp_holster");
-    sithCommand_AddBind('v', "rp_cam");
+    sithCommand_AddBind('p', "rp_cam");
     sithCommand_AddBind('j', "rp_emote bow");
-    sithCommand_AddBind('k', "rp_emote meditate");
+    sithCommand_AddBind('i', "rp_emote meditate");
     sithCommand_AddBind('l', "rp_emote dance");
     sithCommand_AddBind('u', "rp_emote wave");
-    rp_notify_local("RP binds set: X=sit B=sleep Z=walk H=holster V=cam J=bow K=meditate L=dance U=wave");
+    rp_notify_local("RP binds set: N=sit B=sleep M=walk H=holster P=cam J=bow I=meditate L=dance U=wave");
 }
 
 static void rp_print_help(void)
@@ -2368,9 +2444,11 @@ static int rp_execute_parsed(const jkRpSlashParsed* p)
             return 1;
 
         case JKRP_CMD_WHISPER:
-            if (!p->args[0]) { rp_notify_local("Usage: /w <text>"); return 1; }
-            snprintf(msg, sizeof(msg), "[Whisper] %s: %s", nameBuf, p->args);
-            rp_notify(msg, 1);
+            if (!sithNet_isMulti || !pPlayer) {
+                rp_notify_local("Join a multiplayer game to send a whisper.");
+                return 1;
+            }
+            rp_cmd_whisper(p->args, nameBuf);
             return 1;
 
         case JKRP_CMD_SHOUT:
@@ -2429,6 +2507,10 @@ static int rp_execute_parsed(const jkRpSlashParsed* p)
             return 1;
 
         case JKRP_CMD_PEACE:
+            if (sithNet_isMulti && !sithNet_isServer) {
+                rp_notify_local("Only the room host can toggle /peace in multiplayer.");
+                return 1;
+            }
             if (p->args[0]) {
                 int en = (!__strcmpi(p->args, "1") || !__strcmpi(p->args, "on") || !__strcmpi(p->args, "true"));
                 jkRoleplay_SetPeaceMode(en);
@@ -2467,7 +2549,7 @@ static int rp_execute_parsed(const jkRpSlashParsed* p)
             return 1;
 
         case JKRP_CMD_PAY:
-            rp_cmd_pay(p->args);
+            rp_notify_local("Player-to-player credit transfers are unavailable. Your balance has not changed.");
             return 1;
 
         case JKRP_CMD_GIVECREDITS:
@@ -2529,13 +2611,25 @@ static int rp_execute_parsed(const jkRpSlashParsed* p)
 
 int jkRoleplay_TrySlashChat(const char* pText)
 {
-    if (!s_cvarEnabled || !pText) return 0;
+    if (!pText) return 0;
     while (*pText && isspace((unsigned char)*pText)) ++pText;
     if (*pText != '/') return 0;
 
     jkRpSlashParsed parsed;
     if (!jkRoleplay_ParseSlashCommand(pText, &parsed))
         return 0;
+    if (!s_cvarEnabled
+#ifdef PLATFORM_WSRELAY
+        || stdComm_WSRelay_bViewer
+#endif
+    ) {
+        // A private command must never fall through to the ordinary room chat.
+        if (parsed.cmdId == JKRP_CMD_WHISPER) {
+            rp_notify_local("Whisper was not sent. It requires roleplay in an active game.");
+            return 1;
+        }
+        return 0;
+    }
     return rp_execute_parsed(&parsed);
 }
 
@@ -2618,7 +2712,7 @@ static void rpCog_SitOnThing(sithCog* ctx)
 static void rpCog_StandUp(sithCog* ctx)
 {
     SithThing* pPlayer = sithCogExec_PopThing(ctx);
-    sithCogExec_PushInt(ctx, jkRoleplay_StandUp(pPlayer));
+    sithCogExec_PushInt(ctx, s_cvarEnabled && jkRoleplay_StandUp(pPlayer));
 }
 
 static void rpCog_IsHolstered(sithCog* ctx)
@@ -2637,8 +2731,7 @@ static void rpCog_SetHolster(sithCog* ctx)
 static void rpCog_IsWalking(sithCog* ctx)
 {
     SithThing* pPlayer = sithCogExec_PopThing(ctx);
-    (void)pPlayer;
-    sithCogExec_PushInt(ctx, jkRoleplay_IsLocalWalking());
+    sithCogExec_PushInt(ctx, pPlayer && pPlayer == rp_get_local_player() && jkRoleplay_IsLocalWalking());
 }
 
 static void rpCog_SetWalk(sithCog* ctx)
@@ -2696,9 +2789,6 @@ void jkRoleplay_RegisterCogVerbs(void)
 
 void jkRoleplay_StartupCvars(void)
 {
-    if (s_cvarsRegistered) return;
-    s_cvarsRegistered = 1;
-
     sithCvar_RegisterBool("rp_enabled", 1, &s_cvarEnabled, CVARFLAG_GLOBAL);
     sithCvar_RegisterBool("rp_auto_thirdperson", 1, &s_cvarAutoThirdPerson, CVARFLAG_GLOBAL);
     sithCvar_RegisterBool("rp_hud_prompts", 1, &s_cvarHudPrompts, CVARFLAG_GLOBAL);
@@ -2787,9 +2877,6 @@ void jkRoleplay_AfterSave(void)
 
 void jkRoleplay_StartupCommands(void)
 {
-    if (s_cmdsRegistered) return;
-    s_cmdsRegistered = 1;
-
     static const char* const kConsoleCmds[] = {
         "rp_sit", "rp_sitground", "rp_sleep", "rp_stand",
         "rp_emote", "rp_me", "rp_ooc", "rp_say", "rp_whisper", "rp_shout", "rp_pa",
@@ -2820,7 +2907,6 @@ void jkRoleplay_OnLevelReset(void)
     jkRoleplay_LockTableClear(&s_rp.doorLocks);
 
     int keepWalk = s_rp.walkMode;
-    int keepPeace = s_rp.peaceMode;
     int keepCredits = s_rp.credits.balance;
 
     memset(&s_rp, 0, sizeof(s_rp));
@@ -2829,7 +2915,6 @@ void jkRoleplay_OnLevelReset(void)
     s_rp.targetThingIdx = -1;
     s_rp.timeHour = -1.0f;
     s_rp.walkMode = keepWalk;
-    s_rp.peaceMode = keepPeace;
     rp_ensure_player_wallets();
     jkRoleplay_CreditsInit(&s_rp.credits, keepCredits > 0 ? keepCredits : s_cvarCredits);
 }
@@ -2837,7 +2922,6 @@ void jkRoleplay_OnLevelReset(void)
 void jkRoleplay_OnStaticWorldFree(void)
 {
     rp_free_standalone_keys();
-    s_cmdsRegistered = 0;
 }
 
 void jkRoleplay_OnPlayerDeath(SithThing* pPlayer)
@@ -2852,7 +2936,7 @@ void jkRoleplay_OnPlayerDeath(SithThing* pPlayer)
         rdVector_Copy3(&pPlayer->actorParams.eyeOffset, &s_rp.savedEyeOffset);
     }
     if (s_rp.holstered) {
-        pPlayer->flags |= SITH_TF_RENDERWEAPON;
+        pPlayer->flags = (pPlayer->flags & ~SITH_TF_RENDERWEAPON) | s_rp.savedRenderWeaponFlag;
         s_rp.holstered = 0;
     }
     s_rp.pose = JKRP_POSE_NONE;
@@ -2876,11 +2960,29 @@ void jkRoleplay_OnPlayerRespawn(SithThing* pPlayer)
     jkRoleplay_OnPlayerDeath(pPlayer);
 }
 
+static void rp_release_overrides(void)
+{
+    // The pose owns real physics, camera and render state until released.
+    SithThing* player = rp_get_local_player();
+    if (player) {
+        if (s_rp.orbitCam) rp_set_orbit_cam(player, 0);
+        if (s_rp.pose != JKRP_POSE_NONE || s_rp.hasSavedState) jkRoleplay_StandUp(player);
+        if (s_rp.holstered) jkRoleplay_SetHolster(player, 0);
+    }
+    if (s_rp.photoMode) rp_set_photo_mode(0);
+    if (s_rp.timeActive) {
+        rp_restore_time_snapshot_in_place();
+        rp_free_time_snapshot();
+    }
+    s_rp.peaceMode = 0;
+    s_rp.promptText[0] = '\0';
+}
+
 void jkRoleplay_Tick(flex_t deltaSecs)
 {
     (void)deltaSecs;
     if (!s_cvarEnabled) {
-        s_rp.promptText[0] = '\0';
+        rp_release_overrides();
         return;
     }
 
@@ -2891,6 +2993,17 @@ void jkRoleplay_Tick(flex_t deltaSecs)
 
     SithThing* pPlayer = rp_get_local_player();
     if (!pPlayer || (pPlayer->flags & SITH_TF_DEAD)) {
+        s_rp.promptText[0] = '\0';
+        return;
+    }
+
+    if (rp_is_in_duel(pPlayer)) {
+        if (jkRoleplay_IsLockedPoseId(s_rp.pose))
+            jkRoleplay_StandUp(pPlayer);
+        if (s_rp.holstered)
+            jkRoleplay_SetHolster(pPlayer, 0);
+        if (s_rp.orbitCam)
+            rp_set_orbit_cam(pPlayer, 0);
         s_rp.promptText[0] = '\0';
         return;
     }

@@ -30,6 +30,7 @@
 #include "Platform/stdControl.h"
 #include "Platform/Common/stdUpdater.h"
 #include "Gameplay/sithPlayerActions.h"
+#include "Gameplay/jkRoleplay.h"
 #include "Main/sithCvar.h"
 #include "Dw/dwConsoleAssets.h"
 #include "../jk.h"
@@ -558,6 +559,11 @@ int jkQuakeConsole_AutocompleteTemplates()
 
 void jkQuakeConsole_ExecuteCommand(const char* pCmd)
 {
+    if (jkRoleplay_TrySlashChat(pCmd)) return;
+    if (!__strnicmp(pCmd, "rp_", 3)) {
+        sithConsole_ExeCommand(pCmd);
+        return;
+    }
     if ( jkHud_dword_552D10 == -1 && sithNet_isMulti )
     {
         _sprintf(std_g_genBuffer, "You say, '%s'", pCmd);

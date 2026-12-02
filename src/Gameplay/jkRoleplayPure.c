@@ -1112,9 +1112,9 @@ int jkRoleplay_IsSeatedGunWeapon(int weaponBin, int isHolstered, int isMots)
 {
     if (isHolstered) return 0;
     if (isMots) {
-        /* MotS: 121 = Fists, 131 = Lightsaber, 122..140 (excl. 131) = ranged/guns */
+        /* MotS: 121 = Fists, 131 = Lightsaber, 135 = Tusken Prod (melee), rest of 122..140 = ranged/guns */
         if (weaponBin >= 120) {
-            return (weaponBin >= 122 && weaponBin <= 140 && weaponBin != 131) ? 1 : 0;
+            return (weaponBin >= 122 && weaponBin <= 140 && weaponBin != 131 && weaponBin != 135) ? 1 : 0;
         }
     }
     /* JK1: 1 = Fists, 10 = Lightsaber, 2..9 = Bryar Pistol through Concussion Rifle */

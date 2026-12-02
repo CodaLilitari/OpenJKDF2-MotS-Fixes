@@ -428,6 +428,7 @@ static int test_seated_gunplay_and_swivel(void)
     CHECK(jkRoleplay_IsSeatedGunWeapon(123, 0, 1));  /* MotS Stormtrooper Rifle */
     CHECK(!jkRoleplay_IsSeatedGunWeapon(131, 0, 1)); /* MotS Lightsaber */
     CHECK(jkRoleplay_IsSeatedGunWeapon(132, 0, 1));  /* MotS Blastech */
+    CHECK(!jkRoleplay_IsSeatedGunWeapon(135, 0, 1)); /* MotS Tusken Prod (melee) */
     CHECK(!jkRoleplay_IsSeatedGunWeapon(122, 1, 1)); /* Holstered */
 
     /* Smooth ±90 deg seated torso swivel clamp */

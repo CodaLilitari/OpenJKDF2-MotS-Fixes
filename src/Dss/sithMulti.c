@@ -39,6 +39,11 @@ void sithMulti_SetHandleridk(sithMultiHandler_t a1)
 
 void sithMulti_SendChat(const char *pStr, int arg0, int arg1)
 {
+    sithMulti_SendChatTo(pStr, arg0, arg1, -1);
+}
+
+void sithMulti_SendChatTo(const char *pStr, int arg0, int arg1, int idTo)
+{
     uint32_t pStr_len; // esi
 
     pStr_len = strlen(pStr) + 1;
@@ -54,7 +59,7 @@ void sithMulti_SendChat(const char *pStr, int arg0, int arg1)
 
     NETMSG_END(DSS_CHAT);
 
-    sithComm_SendMsgToPlayer(&sithComm_netMsgTmp, -1, 1, 1);
+    sithComm_SendMsgToPlayer(&sithComm_netMsgTmp, idTo, 1, 1);
 }
 
 // MOTS altered

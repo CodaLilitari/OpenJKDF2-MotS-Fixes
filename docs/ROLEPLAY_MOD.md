@@ -18,9 +18,9 @@ Because the universal map-agnostic features rely on C hooks (Activate fallback, 
 
 | Client / Target | Universal Engine RP Features (`/sit`, Activate furniture, seated gunplay, `/me`, `/time`, 13 `rp*` verbs) | Pure Stock-JK Assets in `rp_mod.gob` (`rp_jukebox.cog`, `rp_wardrobe.cog`, 16 `rp_*.key` files) | Multiplayer Cross-Play With `feat/roleplay-mod` Peers |
 | :--- | :--- | :--- | :--- |
-| **`OpenJKDF2-MotS-Fixes` (`feat/roleplay-mod` — Windows x64, Linux x64, macOS)** | **Full support** (Windows x64 MinGW & Linux x64 Release verified; 0 warnings, 16/16 host regressions pass) | **Full support** (auto-mounted via `mods/rp_mod.gob` or `-path`) | **Full parity** (poses, seated gunplay, RP chat, and `rp*` COGs all sync) |
+| **`OpenJKDF2-MotS-Fixes` (fork main — Windows, Linux, macOS)** | **Full support** (Windows x64 MinGW & Linux x64 Release verified; 0 warnings, 16/16 host regressions pass) | **Full support** (auto-mounted via `mods/rp_mod.gob` or `-path`) | Uses existing multiplayer messages. Live two-client whisper and duel acceptance remains open. |
 | **JKDF2Web / Emscripten WASM compiled *from* `feat/roleplay-mod`** | **Portable C support** (`jkRoleplay*.c` uses zero Win32/POSIX-only APIs; WASM build from this branch is not yet live smoke-tested) | **Full support** (when `rp_mod.gob` / keys are bundled in virtual FS) | **Full parity** when running the `feat/roleplay-mod` WASM build |
-| **Unmodified Upstream OpenJKDF2 / `main` / Upstream JKDF2Web** | **Not active** (C hooks & `rp*` verbs are absent; `mods/rp_mod.gob` mounts harmlessly without crashing) | **Reusable** — `rp_jukebox.cog`, `rp_wardrobe.cog`, and all 16 `rp_*.key` files work if referenced by a map/JKL | **Safe partial cross-play** — RP chat (`/me`, `/ooc`, `/roll`, `/pa`), positions, and seated blaster projectiles (`DSS_FIRE`) work cleanly; `sithKeyFrame_GetByIdx()` safely returns `NULL` on unknown static `rp_*.key` IDs (no crash, remote peers just stay in stock standing pose) |
+| **Unmodified upstream OpenJKDF2 / upstream JKDF2Web** | **Not active** (C hooks & `rp*` verbs are absent; `mods/rp_mod.gob` mounts harmlessly without crashing) | **Reusable** — `rp_jukebox.cog`, `rp_wardrobe.cog`, and all 16 `rp_*.key` files work if referenced by a map/JKL | **Safe partial cross-play** — RP chat (`/me`, `/ooc`, `/roll`, `/pa`), positions, and seated blaster projectiles (`DSS_FIRE`) work cleanly; `sithKeyFrame_GetByIdx()` safely returns `NULL` on unknown static `rp_*.key` IDs (no crash, remote peers just stay in stock standing pose) |
 | **Vanilla / Retail `JediKnight.EXE` 1.01** | **Not compatible** (requires `feat/roleplay-mod` engine binary; the 4 `rp*`-verb toolkit COGs require OpenJKDF2) | **Reusable** — `rp_jukebox.cog` & `rp_wardrobe.cog` compile with 0 errors/0 warnings in strict retail JK mode; all 16 `rp_*.key` files use standard 18-node `ky.3do` `.KEY` syntax if wired in a retail JKL | **Safe partial cross-play** (via `jk-cross-server` / DirectPlay): sees RP chat lines and gunfire cleanly; unknown static `DSS_PLAYKEY` indices are safely ignored |
 
 ### Why Core RP Lives in OpenJKDF2 C
@@ -31,7 +31,7 @@ Instead, the OpenJKDF2 Roleplay Mod splits cleanly into two layers:
 2. **Companion Asset Pack (`rp_mod.gob` / `mods/roleplay/`)**: 16 custom `3do\key\rp_*.key` animations for the stock 18-node `ky.3do` rig (compatible with all 28 `misc/models.dat` multiplayer skins), 6 drop-in mapper toolkit COGs (`cog\rp_*.cog`), and ergonomic keybind presets (`rp_binds.cfg`).
 
 ### Installing & Running
-- **Recommended (`mods/` auto-load):** Build `rp_mod.gob` (or use the release archive) and place `rp_mod.gob` into your OpenJKDF2 `mods/` folder. OpenJKDF2 automatically mounts `mods/*.gob` ahead of `resource/*.gob` on every level without modifying base game files.
+- **Players:** Start the engine with your licensed game data. The build embeds all 16 KEY animations. Mappers can build the optional `mods/roleplay/rp_mod.gob` and place it in the game’s `mods/` directory to load the six toolkit COGs.
 - **Loose development folder (`-path`):** Pass `-path mods/roleplay` (pointing to the folder containing `3do/key/rp_*.key` and `cog/rp_*.cog`).
 - **Disabling at runtime:** Run `rp_enabled 0` in the console (`~`) or set `"rp_enabled": false` in `openjkdf2_cvars.json`.
 - **Quick-bind RP hotkeys in-game:** Press `T` (chat) and type `/rpbinds` (or open the Quake console with `~` and type `rp_binds`).
@@ -90,7 +90,7 @@ Type `/command` in **in-game chat (`T`)** (works in both single-player and multi
 | :--- | :--- | :--- |
 | `/me <action>` | `rp_me <action>` | Third-person narrative action (`* <RPName> <action> *`), broadcast cleanly via `DSS_CHAT` (`arg1=-1`). |
 | `/say <text>` | `rp_say <text>` | In-character local speech (`<RPName> says: "<text>"`). |
-| `/w <text>` / `/whisper <text>` | `rp_whisper <text>` | Quiet close-range whisper (`[Whisper] <RPName>: <text>`). |
+| `/w <player name>: <text>` / `/whisper <player name>: <text>` | `rp_whisper <player name>: <text>` | Send a whisper to one connected player using their in-game name. Names containing spaces are supported. |
 | `/shout <text>` | `rp_shout <text>` | Loud wide-area shout (`[Shout] <RPName>: <text>`). |
 | `/ooc <text>` | `rp_ooc <text>` | Out-of-character chat (`[OOC] <RPName>: <text>`). |
 | `/pa <text>` | `rp_pa <text>` | Drazen-style Public Announcement broadcast (`[PA] <RPName>: <text>`). |
@@ -110,7 +110,7 @@ Type `/command` in **in-game chat (`T`)** (works in both single-player and multi
 | `/knock` | `rp_knock` | Knock on a door with audible/narrative feedback (`* <RPName> knocks on the door *`). |
 | `/skin [name\|next\|list]` | `rp_skin [...]` | Cycle through `misc/models.dat` multiplayer skins or switch to a named `ky*.3do` live in-game. |
 | `/credits` | `rp_credits` | Display your persisted RP credit balance. |
-| `/pay <name> <amount>` | `rp_pay <name> <amt>` | Pay credits to another player. |
+| `/pay <name> <amount>` | `rp_pay <name> <amt>` | Reports that transfers are unavailable. Each peer stores its own wallet, so this command leaves both balances intact. |
 | `/givecredits <amount>` | `rp_givecredits <amt>` | Adjust/grant credits (GM / sandbox economy helper). |
 | `/time <preset\|0..24\|reset>` | `rp_time <arg>` | Real-time Day/Night ambient & tint controller (`dawn`, `day`, `dusk`, `night`, hour `0..24`, or `reset` to restore original level lighting). Makes **Drazen Isle at Night** work live! |
 | `/spawnprop <type\|list>` | `rp_spawnprop <type>` | Spawn furniture/props (`chair`, `sofa`, `bed`, `barstool`, `bench`, `table`, or loaded template) in front of you. |
@@ -122,22 +122,22 @@ Type `/command` in **in-game chat (`T`)** (works in both single-player and multi
 
 ## 4. Default Hotkeys (`rp_binds.cfg`)
 
-Running `/rpbinds` (or `rp_binds` in console) binds the ergonomic single-character defaults from [`mods/roleplay/rp_binds.cfg`](../mods/roleplay/rp_binds.cfg):
+Running `/rpbinds` (or `rp_binds` in console) replaces any custom bindings on the nine shortcut keys with the defaults from [`mods/roleplay/rp_binds.cfg`](../mods/roleplay/rp_binds.cfg):
 
 | Key | Command | Action |
 | :---: | :--- | :--- |
 | **`Space`** *(stock)* | `Activate` | Context-aware Sit on Chair/Sofa/Bench/Ledge or Sleep on Bed (press again or move to stand up) |
-| **`X`** | `rp_sit` | Sit on nearby furniture or cross-legged on ground |
+| **`N`** | `rp_sit` | Sit on nearby furniture or cross-legged on ground |
 | **`B`** | `rp_sleep` | Lie down on nearby bed or ground |
-| **`Z`** | `rp_walk` | Toggle persistent RP walk speed |
+| **`M`** | `rp_walk` | Toggle persistent RP walk speed |
 | **`H`** | `rp_holster` | Toggle weapon holster / unarmed stance |
-| **`V`** | `rp_cam` | Toggle 3rd-person orbit camera |
+| **`P`** | `rp_cam` | Toggle 3rd-person orbit camera |
 | **`J`** | `rp_emote bow` | Respectful Jedi bow |
-| **`K`** | `rp_emote meditate` | Lotus meditation pose |
+| **`I`** | `rp_emote meditate` | Lotus meditation pose |
 | **`L`** | `rp_emote dance` | Cantina dance loop |
 | **`U`** | `rp_emote wave` | Friendly wave (layers cleanly while seated!) |
 
-> **Note:** OpenJKDF2's built-in `bind <key> <command>` accepts single-character keys (excluding `,`, which `sithCommand_CmdBind` treats as a token delimiter) and automatically persists them in `openjkdf2_binds.json`. See [`mods/roleplay/rp_binds.cfg`](../mods/roleplay/rp_binds.cfg) for additional optional binds (`g`, `n`, `m`, `y`, `o`, `i`, `p`, `[`, `]`, `.`).
+> **Note:** OpenJKDF2's built-in `bind <key> <command>` accepts single-character keys (excluding `,`, which `sithCommand_CmdBind` treats as a token delimiter) and automatically persists them in `openjkdf2_binds.json`. See [`mods/roleplay/rp_binds.cfg`](../mods/roleplay/rp_binds.cfg) for additional optional binds (see the commented examples in the file).
 
 ---
 
@@ -242,7 +242,7 @@ python3 mods/roleplay/build_rp_gob.py --manifest mods/roleplay/rp_mod.gob.manife
 
 # Verify an existing GOB (checks GOB v0x14 header, canonical backslash paths,
 # non-overlapping spans, SHA-256 roundtrip, plus red-agent archive cross-check)
-python3 mods/roleplay/build_rp_gob.py --verify-only mods/rp_mod.gob
+python3 mods/roleplay/build_rp_gob.py --verify-only mods/roleplay/rp_mod.gob
 
 # Partial COG-only build during development before .key files exist
 python3 mods/roleplay/build_rp_gob.py --allow-missing-keys --output /tmp/rp_cogs_only.gob
