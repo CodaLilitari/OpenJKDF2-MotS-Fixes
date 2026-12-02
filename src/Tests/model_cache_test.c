@@ -63,6 +63,8 @@ static void stdHashtbl_Free(tHashTable *hash) {
     for (unsigned i = 0; i < 1024; ++i)
         while (hash->buckets[i]) { Entry *e = hash->buckets[i]; hash->buckets[i] = e->next; free(e); }
 }
+/* The model-store fixture has no renderer. */
+static void rdModel3_PreloadMaterials(rdModel3 *model) { (void)model; }
 static int rdModel3_LoadEntry(char *path, rdModel3 *model) {
     memset(model, 0, sizeof(*model));
     const char *name = strrchr(path, '\\'); assert(name); ++name;
