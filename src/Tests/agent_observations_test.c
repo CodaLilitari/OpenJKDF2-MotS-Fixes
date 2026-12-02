@@ -61,6 +61,16 @@ int main(void)
                          "\"script\":\"gb_test.cog\",\"symbols\":{\"x\\u0022y\":-2,\"time\":null,\"ready\":1.25}}]"));
     free(text);
 
+    strcpy(script.aName, "sub/gb_test.cog");
+    strcpy(other.aName, "gb_ignored/other.cog");
+    text = serialize(&world);
+    assert(occurrences(text, "\"index\":") == 1 && strstr(text, "sub/gb_test.cog"));
+    free(text);
+    strcpy(script.aName, "nested\\gb_test.cog");
+    text = serialize(&world);
+    assert(occurrences(text, "\"index\":") == 1 && strstr(text, "nested\\u005cgb_test.cog"));
+    free(text);
+
     world.numThingsLoaded = world.sizeCogs = 35;
     table.numUsedSymbols = table.tableSize = 67;
     char names[67][8];

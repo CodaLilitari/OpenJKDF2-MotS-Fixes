@@ -150,7 +150,7 @@ assuming every query is in play.
 In a loaded single-player level, `paths` lists up to 32 active PATH movers in
 thing-slot order. Each entry includes `idx`, `signature`, `position`, the forward
 vector `lvec`, `trackFlags`, `curframe`, and `progress`. The `cogs` array lists up
-to 32 level COG instances whose script name begins with `gb_`, in instance order.
+to 32 level COG instances whose script filename begins with `gb_`, including scripts in subdirectories, in instance order.
 Each entry gives its `index`, `script`, and up to 64 named int/flex `symbols`.
 Names longer than 63 bytes are omitted and non-finite numbers are JSON null.
 Both arrays are empty outside a loaded single-player level.

@@ -1,6 +1,20 @@
 #include "Main/stdAgentJson.h"
 #include <string.h>
 
+#if defined(SITH_DEBUG_STRUCT_NAMES) && !defined(COG_CRC32_SYMBOL_NAMES)
+static int observable_script(const SithCogScript* script)
+{
+    const char* name = script->aName;
+    size_t basename = 0;
+    size_t length = 0;
+    while (length < sizeof(script->aName) && name[length]) {
+        if (name[length] == '/' || name[length] == '\\') basename = length + 1;
+        ++length;
+    }
+    return length - basename >= 3 && !memcmp(name + basename, "gb_", 3);
+}
+#endif
+
 /* Restore the Red workspace's PATH and gb_* observations in the private state
    response. Bounds keep even escaped names within the client's 1 MiB reply. */
 void stdAgent_JsonWorldObservations(FILE* file, const SithWorld* world)
@@ -29,7 +43,7 @@ void stdAgent_JsonWorldObservations(FILE* file, const SithWorld* world)
         for (int i = 0; i < world->numCogs && i < world->sizeCogs && ncogs < 32; ++i) {
             const sithCog* cog = &world->aCogs[i];
             const SithCogSymbolTable* table = cog->pSymbolTable;
-            if (!cog->pScript || !table || !table->aSymbols || strncmp(cog->pScript->aName, "gb_", 3)) continue;
+            if (!cog->pScript || !table || !table->aSymbols || !observable_script(cog->pScript)) continue;
             fprintf(file, "%s{\"index\":%d,\"script\":", ncogs++ ? "," : "", i);
             json_name(file, cog->pScript->aName, sizeof(cog->pScript->aName));
             fputs(",\"symbols\":{", file);
