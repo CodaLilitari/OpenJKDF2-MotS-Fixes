@@ -28,11 +28,14 @@ The gate preserves the existing tests and their sanitizer settings:
 | Item take behavior | ASan + UBSan |
 | Capture contract and UI stubs | ASan + UBSan; no window system linked |
 | Render-probe options | ASan + UBSan |
+| Model texture preloads | ASan + UBSan on solid, shared and full-cache cases |
+| Replacement signatures | ASan + UBSan on registration and selection |
 | Packed material rows | ASan + UBSan |
 | Version overrides | Actual CMake version logic and temporary Git fixtures |
 | Model-workaround tools | Four synthetic Python tool suites |
-| Pixel unpack | Real surfaceless EGL byte readback with software GL |
+| Pixel unpack | Production texture upload and surfaceless EGL byte readback with software GL |
 | Linux agent workspace | ASan + UBSan protocol/session tests; Python staging, client and process-lifecycle tests |
+| Roleplay | ASan + UBSan host behavior and ordinary chat routing |
 
 The complete gate has a 15-minute deadline and a 5-minute limit per outer
 command; individual existing runners retain their shorter internal limits.
@@ -47,7 +50,7 @@ capture contract's JSON receipt is retained without its pixel file.
 The `Fork host regressions` workflow runs on pull requests to main, main pushes,
 and manual dispatch. It has a 20-minute job limit, read-only repository
 permissions, and cancels superseded runs on the same PR/ref. The existing
-Windows fidelity workflow invokes the same 15-group runner before cross
+Windows fidelity workflow invokes the same host runner before cross
 compilation. Its architecture, import-closure, and packaging checks remain
 separate. Branch protection is a maintainer setting and is not changed here.
 

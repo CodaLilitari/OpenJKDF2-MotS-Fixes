@@ -27,6 +27,8 @@ GROUPS = (
     ("takeitem", "Item take behavior", ["address", "undefined"]),
     ("capture-contract", "Capture contract and UI stubs", ["address", "undefined"]),
     ("render-probe-options", "Render-probe options", ["address", "undefined"]),
+    ("render-preload", "Model texture preloading", ["address", "undefined"]),
+    ("replacement-signatures", "Replacement material registration and matching", ["address", "undefined"]),
     ("material-rows", "Packed material rows", ["address", "undefined"]),
     ("version-overrides", "Release version overrides", []),
     ("model-tools", "Model-workaround tools (four suites)", []),
@@ -85,6 +87,8 @@ def command_plan(work, cc, cxx):
                                        str(work / "capture-contract")]],
         "render-probe-options": compiled(cc, ["-std=c99", *c_flags],
                                          "tests/render_probe_options.c", "render-probe-options"),
+        "replacement-signatures": [python + ["src/Tests/run_replacement_signatures_test.py",
+                                              "--cxx", cxx, "--sanitize"]],
         "material-rows": compiled(cc, ["-std=c11", *c_flags],
                                   "tests/test_rdMaterialIO.c", "material-rows"),
         "version-overrides": [python + ["src/Tests/test_version_override.py"]],
@@ -104,6 +108,7 @@ def command_plan(work, cc, cxx):
         ("backpack", "backpack", ["--ubsan"]),
         ("team-model", "team_model", ["--ubsan"]),
         ("bitmap", "bitmap", []),
+        ("render-preload", "render_preload", ["--sanitize"]),
         ("mots-lighting", "mots_lighting", ["--sanitize"]),
         ("pov-lighting", "pov_lighting", ["--sanitize"]),
         ("takeitem", "takeitem", ["--sanitize"]),
@@ -274,7 +279,7 @@ def collect_evidence(host_results, output, source_records=None, package=None, jo
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
-    run = sub.add_parser("run", help="run all 14 required groups; output directory must be new")
+    run = sub.add_parser("run", help="run all required groups in a new output directory")
     run.add_argument("--output", type=Path, required=True)
     run.add_argument("--cc", default="gcc", help="native C compiler, not a cross compiler")
     run.add_argument("--cxx", default="g++", help="native C++ compiler, not a cross compiler")
