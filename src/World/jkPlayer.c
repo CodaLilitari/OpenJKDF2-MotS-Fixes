@@ -29,7 +29,6 @@
 #include "World/sithWorld.h"
 #include "World/sithSector.h"
 #include "Primitives/rdMatrix.h"
-#include "Primitives/rdModel3.h" // Added: DK Mode POV rendering flag
 #include "Devices/sithControl.h"
 #include "Main/jkHudInv.h"
 #include "Main/jkGame.h"
@@ -1058,10 +1057,11 @@ void jkPlayer_DrawPov()
         }
 #endif
         
-        // Added: Identify first-person rendering
-        rdModel3_bRenderingPOV = 1;
+        //printf("pov in\n");
+        //jkPlayer_checkPov = 1;
         rdThing_Draw(&playerThings[playerThingIdx].povModel, &orient);
-        rdModel3_bRenderingPOV = 0;
+        //jkPlayer_checkPov = 0;
+        //printf("pov done\n");
 
         // DSi doesn't really have Z buffer stuff so just batch everything
 #ifndef TARGET_TWL
@@ -1130,13 +1130,6 @@ void jkPlayer_renderSaberWeaponMesh(SithThing *thing)
 
     rdMatrix34* primaryMat = &thing->renderData.paJointMatrices[primary_mesh];
     rdMatrix34* secondaryMat = &thing->renderData.paJointMatrices[secondary_mesh];
-
-    // Added: DK Mode - attach replacement hand to adjusted wrist
-    rdMatrix34 dkPrimaryMat;
-
-    if (rdModel3_GetDKHandMatrix(&thing->renderData, primary_mesh, &dkPrimaryMat)) {
-        primaryMat = &dkPrimaryMat;
-    }
 
     if (thing->jkFlags & JKFLAG_PERSUASION)
     {
@@ -2234,14 +2227,14 @@ void jkPlayer_DisallowOtherSide(int rank)
     {
         if ( align >= 0.0 )
         {
-            for (int i = SITHBIN_F_THROW; i < SITHBIN_F_DESTRUCTION; i++)
+            for (int i = SITHBIN_F_THROW; i <= SITHBIN_F_DESTRUCTION; i++)
                 sithPlayer_SetInvItemAvailable(i, 1);
             for (int k = SITHBIN_F_HEALING; k <= SITHBIN_F_ABSORB; ++k )
                 sithPlayer_SetInvItemAvailable(k, 1);
         }
         else
         {
-            for (int i = SITHBIN_F_THROW; i < SITHBIN_F_DESTRUCTION; i++)
+            for (int i = SITHBIN_F_THROW; i <= SITHBIN_F_DESTRUCTION; i++)
                 sithPlayer_SetInvItemAvailable(i, 1);
             for (int l = SITHBIN_F_HEALING; l <= SITHBIN_F_ABSORB; ++l )
                 sithPlayer_SetInvItemAvailable(l, 0);
