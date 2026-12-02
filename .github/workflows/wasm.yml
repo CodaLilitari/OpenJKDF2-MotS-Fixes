@@ -174,8 +174,7 @@ jobs:
       - name: Test keys and default binds
         run: node packaging/wasm/test/keys-test.mjs
       # Per-game save isolation (jk1 vs mots), /controls persistence and
-      # migration, and the dual-game saved-files prompt, with made-up tabs and
-      # storage.
+      # migration, failed-load recovery and saved-game selection, with made-up tabs and storage.
       - name: Test JK and MotS save isolation and control sets
         run: node packaging/wasm/test/mots-persistence-test.mjs
       # Frame times read from the game, the slow-frame note and ?bench, with
@@ -244,6 +243,14 @@ jobs:
           cc -std=c11 -O2 -Wall -Werror -o motion-test packaging/wasm/test/motion-test.c \
              src/Platform/Networking/WSRelay/stdComm_WSRelayPlayout.c -lm
           ./motion-test
+      # One frame's sudden jump in the mouse's movement: left out, while real
+      # flicks (held a frame at most), fast steady turning and the frame after
+      # a stall are all used, with made-up movement.
+      - name: Test leaving out sudden mouse jumps
+        run: |
+          cc -std=c11 -O2 -Wall -Werror -o mouse-spikes-test packaging/wasm/test/mouse-spikes-test.c \
+             src/Platform/SDL2/stdMouseSpikes.c -lm
+          ./mouse-spikes-test
       # The resend buffer for reliable game messages, in C with the tree's
       # own code and made-up games and network: acks for every message id,
       # the count of messages waiting, resends and when they stop, a player

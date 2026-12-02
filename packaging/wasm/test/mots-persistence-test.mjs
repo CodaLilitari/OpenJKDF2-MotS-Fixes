@@ -1,5 +1,5 @@
 // Regression tests for JK-vs-MotS web persistence isolation, /controls IDBFS
-// import/migration, and the dual-game "Play JKDF2" saved-files picker in
+// import/migration and recovery from a failed save load in
 // packaging/wasm/index.html and packaging/wasm/move-out.html.
 //
 //   node packaging/wasm/test/mots-persistence-test.mjs
@@ -22,12 +22,6 @@ const savesCode = cut(html, '      var SAVE_DIRS = ', '      // ---- Mods: folde
 const rawMouseCode = cut(html, '      var RAW_MOUSE_PLAYED = ', '      // Where page zoom changes');
 const moveLabelsCode = cut(html, '      var MOVE_LABELS = {', '      function moveLabels(');
 const moveOutCode = cut(moveOutHtml, '      var KNOWN_DBS = ', '      // The databases to move.');
-const pickerSavedCode =
-    cut(html, '      var savedNote = ', '      try { saveOption.checked = ') +
-    cut(html, '      function forgetSaved(', '      // Asks for a folder to keep') +
-    cut(html, '      function hideSaved() {', '      function startSaved(') +
-    cut(html, "      playSaved.addEventListener('click'", '      // Play JKDF2 opens the folder prompt');
-
 // In-memory BroadcastChannel hub shared across simulated tabs.
 function createBroadcastHub() {
     const channels = new Map();
@@ -337,119 +331,27 @@ test('Bug 1E: splitPickedControls + importControls mounts IDBFS cleanly and pres
     assert.equal(new TextDecoder().decode(idb.get('/mots/controls').get('CH FLIGHTSTICK PRO.CTM')), 'retail-flightstick', 'imported CTM persisted to IDBFS');
 });
 
-test('Bug 3C: Play JKDF2 offers launch buttons for both saved games when jk1 and mots are both saved', async () => {
-    function makeEl(text = '') {
-        const listeners = {};
-        const classes = new Set();
-        return {
-            hidden: true,
-            disabled: false,
-            textContent: text,
-            focused: false,
-            classList: {
-                add: c => classes.add(c),
-                remove: c => classes.delete(c),
-                toggle: (c, on) => { if (on) classes.add(c); else classes.delete(c); },
-                contains: c => classes.has(c),
-            },
-            addEventListener: (type, fn) => { listeners[type] = fn; },
-            click: () => { if (listeners.click) listeners.click(); },
-            focus: function() { this.focused = true; },
-        };
-    }
+test('The main menu offers both saved games to the cards, while a MotS room starts only MotS', async () => {
+    // game-choice-test.mjs covers the rendered cards. Keep the per-game selection
+    // covered by the persistence suite too, using the same saved records for both paths.
+    const records = { jk1: { game: 'jk1', time: 2 }, mots: { game: 'mots', time: 1 } };
+    const queried = [], shown = [], started = [];
+    const gameFiles = { async info(game) { queried.push(game); return records[game]; } };
+    const picker = { open: true, classList: { remove() {} }, querySelector() { return { hidden: false }; } };
+    const code = cut(html, '      async function offerSaved(', '      function startSaved(');
+    const offer = new Function('gameFiles', 'picker', 'showGames', 'startSaved',
+        'let savedAsked = 0, savedKnown = {}, keptReady = Promise.resolve(), readingFolder = false; ' +
+        'const modChoice = { hidden: true }; function hideSaved() {}\n' + code + '\nreturn offerSaved;'
+    )(gameFiles, picker, games => shown.push(games.map(info => info.game)), game => started.push(game));
 
-    function harness(initialSaved) {
-        const saved = { ...initialSaved };
-        const forgotten = [];
-        const started = [];
-        const savedText = makeEl();
-        const removeBtn = makeEl('Remove them');
-        const savedNote = {
-            ...makeEl(),
-            querySelector(sel) { return sel === '.saved-text' ? savedText : removeBtn; },
-        };
-        const playSaved = makeEl('Play with saved files');
-        const playSavedOther = makeEl('Play with saved files');
-        const chooseButton = makeEl('Choose game folder');
-        const actions = { hidden: false };
-        const pickerTitle = makeEl();
-        const picker = {
-            open: true,
-            classList: makeEl().classList,
-            querySelector(sel) { assert.equal(sel, '.actions.picker-intro'); return actions; },
-        };
-        const gameFiles = {
-            async info(game) { return saved[game] || null; },
-            async forget(game) { delete saved[game]; forgotten.push(game); },
-        };
-        const document = {
-            getElementById(id) {
-                if (id === 'saved-files') return savedNote;
-                if (id === 'play-saved') return playSaved;
-                if (id === 'play-saved-other') return playSavedOther;
-                throw new Error('unexpected id: ' + id);
-            },
-        };
-        const fn = new Function(
-            'document', 'chooseButton', 'keptReady', 'keptFolder', 'keptStore', 'gameFiles',
-            'picker', 'readingFolder', 'modChoice', 'pickerTitle', 'GAME_NAMES',
-            'megabytes', 'savedDay', 'startSaved',
-            pickerSavedCode + '\nreturn { offerSaved, hideSaved, forgetSaved };'
-        );
-        const api = fn(
-            document, chooseButton, Promise.resolve(), {}, { remove: async () => {} }, gameFiles,
-            picker, false, { hidden: true }, pickerTitle, GAME_NAMES,
-            b => Math.round(b / 1048576) + ' MB', () => 'today', game => started.push(game)
-        );
-        return { ...api, playSaved, playSavedOther, savedNote, savedText, removeBtn, chooseButton, started, forgotten };
-    }
-
-    // Case 1: Both jk1 (newer) and mots (older) are saved; user clicks "Play JKDF2" (want = null).
-    const both = harness({
-        jk1: { game: 'jk1', time: 2000, bytes: 250 * 1048576 },
-        mots: { game: 'mots', time: 1000, bytes: 500 * 1048576 },
-    });
-    await both.offerSaved(null, false);
-    assert.equal(both.playSaved.hidden, false);
-    assert.equal(both.playSavedOther.hidden, false);
-    assert.equal(both.playSaved.textContent, 'Play Jedi Knight');
-    assert.equal(both.playSavedOther.textContent, 'Play Mysteries of the Sith');
-    assert.ok(both.savedText.textContent.includes('Jedi Knight') && both.savedText.textContent.includes('Mysteries of the Sith'));
-
-    // Clicking the second button launches Mysteries of the Sith Main Menu directly!
-    both.playSavedOther.click();
-    assert.deepEqual(both.started, ['mots']);
-    both.playSaved.click();
-    assert.deepEqual(both.started, ['mots', 'jk1']);
-
-    // Clicking "Remove them" removes both saved games and hides both buttons.
-    both.removeBtn.click();
-    assert.deepEqual(both.forgotten, ['jk1', 'mots']);
-    assert.equal(both.playSaved.hidden, true);
-    assert.equal(both.playSavedOther.hidden, true);
-
-    // Case 2: Only MotS is saved (want = null).
-    const motsOnly = harness({
-        mots: { game: 'mots', time: 3000, bytes: 500 * 1048576 },
-    });
-    await motsOnly.offerSaved(null, false);
-    assert.equal(motsOnly.playSaved.hidden, false);
-    assert.equal(motsOnly.playSavedOther.hidden, true);
-    assert.equal(motsOnly.playSaved.textContent, 'Play Mysteries of the Sith');
-    motsOnly.playSaved.click();
-    assert.deepEqual(motsOnly.started, ['mots']);
-
-    // Case 3: Room-specific folderOnly prompt (want = { game: 'mots' }, start = false) with both saved.
-    const roomOnly = harness({
-        jk1: { game: 'jk1', time: 5000, bytes: 250 * 1048576 },
-        mots: { game: 'mots', time: 1000, bytes: 500 * 1048576 },
-    });
-    await roomOnly.offerSaved({ game: 'mots', room: 'Sith: Asteroid' }, false);
-    assert.equal(roomOnly.playSaved.hidden, false);
-    assert.equal(roomOnly.playSavedOther.hidden, true);
-    assert.equal(roomOnly.playSaved.textContent, 'Play with saved files');
-    roomOnly.playSaved.click();
-    assert.deepEqual(roomOnly.started, ['mots']);
+    await offer(null, false);
+    assert.deepEqual(shown, [['jk1', 'mots']]);
+    assert.deepEqual(started, []);
+    queried.length = 0;
+    await offer({ game: 'mots' }, true);
+    assert.deepEqual(queried, ['mots']);
+    assert.deepEqual(started, ['mots']);
+    assert.deepEqual(shown, [['jk1', 'mots']]);
 });
 
 let failed = 0;

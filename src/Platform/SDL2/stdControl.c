@@ -341,6 +341,19 @@ void stdControl_IgnoreHeldKeys()
 #endif
 }
 
+// Added: the game leaves one key (an SDL scancode) alone until it's let go
+// and pressed again. Window_SdlUpdate calls this for the key that just opened
+// or closed the console, so that press isn't also read as a game key.
+void stdControl_IgnoreKeyUntilReleased(int scancode)
+{
+    if (scancode < 0 || scancode >= 256)
+        return;
+    stdControl_aDebounce[scancode] = 1;
+#ifdef ARCH_WASM
+    stdControl_aKeyLatch[scancode] = 0;
+#endif
+}
+
 #ifdef ARCH_WASM
 // Added: for the page's key check (index.html?keycheck). The game key a key
 // (as an SDL scancode) turns into, 0 if the game ignores it, plus 0x100 while
@@ -1185,6 +1198,10 @@ void stdControl_ReadMouse()
     stdControl_aAxes[AXIS_MOUSE_Y].dwXoffs = (2 * stdControl_aAxes[AXIS_MOUSE_Y].uMaxVal + 1) / 2 - stdControl_aAxes[AXIS_MOUSE_Y].uMaxVal;
     stdControl_aAxes[AXIS_MOUSE_Y].fRangeConversion = 1.0 / (flex_d_t)(stdControl_aAxes[AXIS_MOUSE_Y].uMaxVal - stdControl_aAxes[AXIS_MOUSE_Y].dwXoffs);
 
+#ifdef ARCH_WASM
+    // Added (kit 249): leave out a sudden jump in the mouse's movement
+    Window_WasmFilterMouseSpikes(&Window_lastXRel, &Window_lastYRel, stdControl_curReadTime, stdControl_readDeltaTime);
+#endif
     stdControl_aAxisStates[AXIS_MOUSE_Z] = Window_mouseWheelY; // TODO
     stdControl_aAxisStates[AXIS_MOUSE_X] = Window_lastXRel; // TODO
     stdControl_aAxisStates[AXIS_MOUSE_Y] = Window_lastYRel; // TODO
