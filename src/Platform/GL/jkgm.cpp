@@ -60,7 +60,7 @@ void jkgm_aligned_free(void* p)
 #ifdef SDL2_RENDER
 #if defined(TARGET_CAN_JKGM)
 
-#include "Platform/GL/jkgm_pixel_unpack.hpp"
+#include "Platform/GL/jkgm_texture_upload.hpp"
 
 extern "C" {
 
@@ -641,7 +641,7 @@ void jkgm_populate_shortcuts(tVBuffer *vbuf, rdDDrawSurface *texture, rdMaterial
 
     if (!jkGuiBuildMulti_bRendering && jkPlayer_bEnableTexturePrecache) {
         //printf("PreInit %s %x %x %p %x\n", material->mat_fpath, texture->texture_id, texture->texture_loaded, vbuf, std3D_loadedTexturesAmt);
-        if (!jkgm_std3D_AddToTextureCache(vbuf, texture, is_alpha_tex, 0, material, cel)) {
+        if (!jkgm_std3D_AddToTextureCache(vbuf, texture, is_alpha_tex, 0, material, pRdTexture, cel)) {
             //printf("PreInit2 %s %x %x %p %x\n", material->mat_fpath, texture->texture_id, texture->texture_loaded, vbuf, std3D_loadedTexturesAmt);
             std3D_AddToTextureCache(vbuf, texture, is_alpha_tex, 0);
         }
@@ -649,12 +649,14 @@ void jkgm_populate_shortcuts(tVBuffer *vbuf, rdDDrawSurface *texture, rdMaterial
     }
 }
 
-int jkgm_std3D_AddToTextureCache(tVBuffer *vbuf, rdDDrawSurface *texture, int is_alpha_tex, int no_alpha, rdMaterial* material, int cel)
+int jkgm_std3D_AddToTextureCache(tVBuffer *vbuf, rdDDrawSurface *texture, int is_alpha_tex, int no_alpha, rdMaterial* material, rdTexture* pRdTexture, int cel)
 {
     if (Main_bHeadless) return 0;
+    if (!std3D_IsReady()) return 0;
     if (texture->texture_loaded) return 1;
 
-    rdTexture *pRdTexture = &material->textures[cel];
+    // A MAT cel can refer to a different texture record, or share one.
+    // Update the record that owns this surface.
 
     //printf("Cache %s\n", material->mat_full_fpath);
 
@@ -740,10 +742,6 @@ int jkgm_std3D_AddToTextureCache(tVBuffer *vbuf, rdDDrawSurface *texture, int is
 
     if (found_replace) // saberpurple0.mat
     {
-        // PNG rows are tight even when width * channels is not divisible by 4.
-        // This scope covers albedo, emissive and displacement uploads, and
-        // restores the caller's unpack state on every exit path.
-        const JkgmScopedPixelUnpack pixel_unpack;
         GLuint image_texture;
         glGenTextures(1, &image_texture);
         glActiveTexture(GL_TEXTURE0);
@@ -786,7 +784,9 @@ int jkgm_std3D_AddToTextureCache(tVBuffer *vbuf, rdDDrawSurface *texture, int is
                 //glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, width, height, entry->albedo_hasAlpha ? GL_RGBA : GL_RGB, GL_UNSIGNED_INT_8_8_8_8_REV, data);
                 glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_BASE_LEVEL, 0);
                 glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, 0);
-                glTexImage2D(GL_TEXTURE_2D, 0, entry->albedo_hasAlpha ? GL_RGBA8 : GL_RGB8, entry->albedo_width, entry->albedo_height, 0,  entry->albedo_hasAlpha ?  GL_BGRA : GL_BGR,     GL_UNSIGNED_BYTE, data);
+                jkgm_upload_texture_2d(entry->albedo_hasAlpha ? GL_RGBA8 : GL_RGB8,
+                    entry->albedo_width, entry->albedo_height,
+                    entry->albedo_hasAlpha ? GL_BGRA : GL_BGR, data);
                 //glGetTexImage(GL_TEXTURE_2D, 0, entry->albedo_hasAlpha ? GL_BGRA : GL_BGR, GL_UNSIGNED_BYTE, data);
                 //printf("%x\n", *(uint32_t*)data);
                 texture->texture_id = image_texture;
@@ -883,7 +883,9 @@ int jkgm_std3D_AddToTextureCache(tVBuffer *vbuf, rdDDrawSurface *texture, int is
                 //glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, width, height, entry->emissive_hasAlpha ? GL_RGBA : GL_RGB, GL_UNSIGNED_INT_8_8_8_8_REV, data);
                 glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_BASE_LEVEL, 0);
                 glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, 0);
-                glTexImage2D(GL_TEXTURE_2D, 0, entry->emissive_hasAlpha ? GL_RGBA8 : GL_RGB8, entry->emissive_width, entry->emissive_height, 0,  entry->emissive_hasAlpha ? GL_RGBA : GL_RGB,     GL_UNSIGNED_BYTE, data);
+                jkgm_upload_texture_2d(entry->emissive_hasAlpha ? GL_RGBA8 : GL_RGB8,
+                    entry->emissive_width, entry->emissive_height,
+                    entry->emissive_hasAlpha ? GL_RGBA : GL_RGB, data);
                 //glGetTexImage(GL_TEXTURE_2D, 0, entry->emissive_hasAlpha ? GL_BGRA : GL_BGR, GL_UNSIGNED_BYTE, data);
                 //printf("%x\n", *(uint32_t*)data);
                 texture->emissive_texture_id = emiss_texture;
@@ -936,7 +938,9 @@ int jkgm_std3D_AddToTextureCache(tVBuffer *vbuf, rdDDrawSurface *texture, int is
                 //glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, width, height, entry->displacement_hasAlpha ? GL_RGBA : GL_RGB, GL_UNSIGNED_INT_8_8_8_8_REV, data);
                 glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_BASE_LEVEL, 0);
                 glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, 0);
-                glTexImage2D(GL_TEXTURE_2D, 0, entry->displacement_hasAlpha ? GL_RGBA8 : GL_RGB8, entry->displacement_width, entry->displacement_height, 0,  entry->displacement_hasAlpha ? GL_RGBA : GL_RGB,     GL_UNSIGNED_BYTE, data);
+                jkgm_upload_texture_2d(entry->displacement_hasAlpha ? GL_RGBA8 : GL_RGB8,
+                    entry->displacement_width, entry->displacement_height,
+                    entry->displacement_hasAlpha ? GL_RGBA : GL_RGB, data);
                 //glGetTexImage(GL_TEXTURE_2D, 0, entry->displacement_hasAlpha ? GL_BGRA : GL_BGR, GL_UNSIGNED_BYTE, data);
                 //printf("%x\n", *(uint32_t*)data);
                 texture->displacement_texture_id = displace_texture;

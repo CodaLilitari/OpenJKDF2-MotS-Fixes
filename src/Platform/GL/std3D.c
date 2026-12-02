@@ -21,6 +21,11 @@
 #include <stdlib.h>
 #include "Platform/GL/shader_utils.h"
 #include "Platform/GL/jkgm.h"
+#include "Platform/GL/std3D_readback.h"
+#include "Main/stdCapture.h"
+#if defined(TARGET_CAN_JKGM) && !defined(TARGET_IOS) && !defined(TARGET_ANDROID) && !defined(ARCH_WASM)
+#include "Platform/GL/render_probe_output.h"
+#endif
 
 #include "SDL2_helper.h"
 #include "General/stdString.h"
@@ -3290,7 +3295,8 @@ void std3D_DrawRenderList()
                 glDrawElements(GL_TRIANGLES, num_tris_batch * 3, GL_UNSIGNED_SHORT, (GLvoid*)((intptr_t)&world_data_elements[last_tex_idx * 3] - (intptr_t)&world_data_elements[0]));
             }
 
-            std3D_DoTex(tex, &tris[j], GL_tmpTrisAmt-j);
+            if (j == 0 || tex != last_tex)
+                std3D_DoTex(tex, &tris[j], GL_tmpTrisAmt-j);
             
             int changed_flags = (last_flags ^ tris[j].flags);
 
@@ -3520,6 +3526,7 @@ int std3D_ClearZBuffer()
 int std3D_AddToTextureCache(tVBuffer *vbuf, rdDDrawSurface *texture, int is_alpha_tex, int no_alpha)
 {
     if (Main_bHeadless) return 1;
+    if (!has_initted) return 0;
     if (!vbuf || !texture) return 1;
     if (texture->texture_loaded) return 1;
 
@@ -4118,65 +4125,44 @@ int std3D_RenderProbeCapture(const char* path, int requestedW, int requestedH, i
     if (!Window_bRenderProbe || w < 1 || h < 1 || w > 4096 || h > 2160) return 0;
     char infoPath[800];
     if (snprintf(infoPath, sizeof(infoPath), "%s.txt", path) >= sizeof(infoPath)) return 0;
-    FILE* existing = fopen(path, "rb");
-    if (existing) { fclose(existing); return 0; }
-    existing = fopen(infoPath, "rb");
-    if (existing) { fclose(existing); return 0; }
-    FILE* info = fopen(infoPath, "w");
+    FILE* info = stdCapture_CreateOutput(infoPath);
     if (!info) return 0;
     uint8_t* pixels = malloc((size_t)w * (size_t)h * 3);
-    if (!pixels) { fclose(info); return 0; }
+    if (!pixels) { fclose(info); remove(infoPath); return 0; }
 
-    GLint oldReadFbo, oldReadBuffer, oldPack, oldRow, oldSkipRows, oldSkipPixels, oldPbo;
-    glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &oldReadFbo);
-    glGetIntegerv(GL_READ_BUFFER, &oldReadBuffer);
-    glGetIntegerv(GL_PACK_ALIGNMENT, &oldPack);
-    glGetIntegerv(GL_PACK_ROW_LENGTH, &oldRow);
-    glGetIntegerv(GL_PACK_SKIP_ROWS, &oldSkipRows);
-    glGetIntegerv(GL_PACK_SKIP_PIXELS, &oldSkipPixels);
-    glGetIntegerv(GL_PIXEL_PACK_BUFFER_BINDING, &oldPbo);
-    GLenum priorError = glGetError();
-    glBindFramebuffer(GL_READ_FRAMEBUFFER, std3D_windowFbo);
-    glReadBuffer(GL_BACK);
-    glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
-    glPixelStorei(GL_PACK_ALIGNMENT, 1);
-    glPixelStorei(GL_PACK_ROW_LENGTH, 0);
-    glPixelStorei(GL_PACK_SKIP_ROWS, 0);
-    glPixelStorei(GL_PACK_SKIP_PIXELS, 0);
-    glReadPixels(0, 0, w, h, GL_RGB, GL_UNSIGNED_BYTE, pixels);
-    GLenum captureError = glGetError();
-    glBindFramebuffer(GL_READ_FRAMEBUFFER, oldReadFbo);
-    glReadBuffer(oldReadBuffer);
-    glBindBuffer(GL_PIXEL_PACK_BUFFER, oldPbo);
-    glPixelStorei(GL_PACK_ALIGNMENT, oldPack);
-    glPixelStorei(GL_PACK_ROW_LENGTH, oldRow);
-    glPixelStorei(GL_PACK_SKIP_ROWS, oldSkipRows);
-    glPixelStorei(GL_PACK_SKIP_PIXELS, oldSkipPixels);
+    unsigned int priorError, captureError;
+    int readOk = std3D_ReadbackRgb(std3D_windowFbo, w, h, pixels, (size_t)w * (size_t)h * 3, 1,
+        &priorError, &captureError);
 
-    fprintf(info, "capture=post-composite-back-buffer-before-swap\nframe=%d\nrequested_width=%d\nrequested_height=%d\ndrawable_width=%d\ndrawable_height=%d\nwindow_width=%d\nwindow_height=%d\nscene_fbo_width=%d\nscene_fbo_height=%d\nscene_fbo_extra=%d\nbloom=%d\nssao=%d\nssaa=%.9g\ntexture_filter=%d\ngamma=%.9g\nwindow_flags=%llu\ngl_vendor=%s\ngl_renderer=%s\ngl_version=%s\nprior_gl_error=%u\ncapture_gl_error=%u\n",
+    int infoOk = fprintf(info, "capture=post-composite-back-buffer-before-swap\nframe=%d\nrequested_width=%d\nrequested_height=%d\ndrawable_width=%d\ndrawable_height=%d\nwindow_width=%d\nwindow_height=%d\nscene_fbo_width=%d\nscene_fbo_height=%d\nscene_fbo_extra=%d\nbloom=%d\nssao=%d\nssaa=%.9g\ntexture_filter=%d\ngamma=%.9g\nwindow_flags=%llu\ngl_vendor=%s\ngl_renderer=%s\ngl_version=%s\nprior_gl_error=%u\ncapture_gl_error=%u\n",
         frame, requestedW, requestedH, w, h, windowW, windowH,
         std3D_pFb ? std3D_pFb->w : 0, std3D_pFb ? std3D_pFb->h : 0,
         std3D_pFb ? std3D_pFb->enable_extra : 0, jkPlayer_enableBloom, jkPlayer_enableSSAO,
         (double)jkPlayer_ssaaMultiple, jkPlayer_enableTextureFilter, (double)jkPlayer_gamma,
         (unsigned long long)SDL_GetWindowFlags(probeWindow),
         (const char*)glGetString(GL_VENDOR), (const char*)glGetString(GL_RENDERER),
-        (const char*)glGetString(GL_VERSION), (unsigned)priorError, (unsigned)captureError);
-    fprintf(info, "draw_bloom=%d\ndraw_ssao=%d\nsoftware_renderer=%d\n", std3D_probeDrawBloom, std3D_probeDrawSSAO,
+        (const char*)glGetString(GL_VERSION), (unsigned)priorError, (unsigned)captureError) >= 0;
+    if (fprintf(info, "draw_bloom=%d\ndraw_ssao=%d\nsoftware_renderer=%d\n", std3D_probeDrawBloom, std3D_probeDrawSSAO,
 #ifdef RDRASTER_SOFTWARE_RENDERER
         rdroid_bSoftwareRenderer
 #else
         0
 #endif
-    );
-    fclose(info);
-    if (captureError != GL_NO_ERROR) { free(pixels); return 0; }
-    jkgm_write_png(path, w, h, pixels);
+    ) < 0) infoOk = 0;
+    infoOk = RenderProbe_CloseOutput(info, infoOk);
+    if (!infoOk || !readOk) {
+        free(pixels);
+        remove(infoPath);
+        return 0;
+    }
+    FILE* image = stdCapture_CreateOutput(path);
+    int ok = image && RenderProbe_WritePng(image, w, h, pixels);
     free(pixels);
-    unsigned char signature[8];
-    FILE* check = fopen(path, "rb");
-    int ok = check && fread(signature, 1, sizeof(signature), check) == sizeof(signature)
-        && !memcmp(signature, "\x89PNG\r\n\x1a\n", 8);
-    if (check) fclose(check);
+    if (!ok) {
+        if (image) remove(path);
+        remove(infoPath);
+        return 0;
+    }
     printf("RENDERPROBE_CAPTURE frame=%d drawable=%dx%d scene_fbo=%dx%d bloom=%d ssao=%d ssaa=%.9g file=%s\n", frame, w, h,
         std3D_pFb ? std3D_pFb->w : 0, std3D_pFb ? std3D_pFb->h : 0,
         jkPlayer_enableBloom, jkPlayer_enableSSAO, (double)jkPlayer_ssaaMultiple, path);
@@ -4212,16 +4198,15 @@ void std3D_Screenshot(const char* pFpath)
 {
 #ifdef TARGET_CAN_JKGM
     int w = Window_xSize, h = Window_ySize;
-    if (w <= 0 || h <= 0) return;
+    size_t bytes;
+    if (!std3D_ReadbackSize(w, h, &bytes)) return;
 
     std3D_ScreenshotJob* pJob = (std3D_ScreenshotJob*)malloc(sizeof(std3D_ScreenshotJob));
-    uint8_t* data = (uint8_t*)malloc(w * h * 3 * sizeof(uint8_t));
+    uint8_t* data = (uint8_t*)malloc(bytes);
     if (!pJob || !data) { free(pJob); free(data); return; }
-    glBindFramebuffer(GL_FRAMEBUFFER, std3D_windowFbo);
-    if (!std3D_windowFbo) glReadBuffer(GL_BACK);
-    glPixelStorei(GL_PACK_ALIGNMENT, 1); // Fixed: rows are tight, widths like 1366 overflowed
-    glReadPixels(0, 0, w, h, GL_RGB, GL_UNSIGNED_BYTE, data);
-    glPixelStorei(GL_PACK_ALIGNMENT, 4);
+    if (!std3D_ReadbackRgb(std3D_windowFbo, w, h, data, bytes, 0, NULL, NULL)) {
+        free(pJob); free(data); return;
+    }
 
     stdString_SafeStrCopy(pJob->aPath, pFpath, sizeof(pJob->aPath));
     pJob->w = w;
@@ -4250,32 +4235,10 @@ int std3D_ReadWindowRgb(unsigned char** pixels, int* width, int* height)
     if (w < 1 || h < 1 || w > 4096 || h > 2160) return 0;
     unsigned char* data = (unsigned char*)malloc((size_t)w * (size_t)h * 3);
     if (!data) return 0;
-    GLint oldReadFbo, oldReadBuffer, oldPack, oldRow, oldSkipRows, oldSkipPixels, oldPbo;
-    glGetIntegerv(GL_READ_FRAMEBUFFER_BINDING, &oldReadFbo);
-    glGetIntegerv(GL_READ_BUFFER, &oldReadBuffer);
-    glGetIntegerv(GL_PACK_ALIGNMENT, &oldPack);
-    glGetIntegerv(GL_PACK_ROW_LENGTH, &oldRow);
-    glGetIntegerv(GL_PACK_SKIP_ROWS, &oldSkipRows);
-    glGetIntegerv(GL_PACK_SKIP_PIXELS, &oldSkipPixels);
-    glGetIntegerv(GL_PIXEL_PACK_BUFFER_BINDING, &oldPbo);
-    GLenum priorError = glGetError();
-    glBindFramebuffer(GL_READ_FRAMEBUFFER, std3D_windowFbo);
-    glReadBuffer(std3D_windowFbo ? GL_COLOR_ATTACHMENT0 : GL_BACK);
-    glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
-    glPixelStorei(GL_PACK_ALIGNMENT, 1);
-    glPixelStorei(GL_PACK_ROW_LENGTH, 0);
-    glPixelStorei(GL_PACK_SKIP_ROWS, 0);
-    glPixelStorei(GL_PACK_SKIP_PIXELS, 0);
-    glReadPixels(0, 0, w, h, GL_RGB, GL_UNSIGNED_BYTE, data);
-    GLenum captureError = glGetError();
-    glBindFramebuffer(GL_READ_FRAMEBUFFER, oldReadFbo);
-    glReadBuffer(oldReadBuffer);
-    glBindBuffer(GL_PIXEL_PACK_BUFFER, oldPbo);
-    glPixelStorei(GL_PACK_ALIGNMENT, oldPack);
-    glPixelStorei(GL_PACK_ROW_LENGTH, oldRow);
-    glPixelStorei(GL_PACK_SKIP_ROWS, oldSkipRows);
-    glPixelStorei(GL_PACK_SKIP_PIXELS, oldSkipPixels);
-    if (priorError != GL_NO_ERROR || captureError != GL_NO_ERROR) { free(data); return 0; }
+    if (!std3D_ReadbackRgb(std3D_windowFbo, w, h, data, (size_t)w * (size_t)h * 3, 1, NULL, NULL)) {
+        free(data);
+        return 0;
+    }
     *pixels = data; *width = w; *height = h;
     return 1;
 }
@@ -4287,51 +4250,30 @@ int std3D_CaptureInspectionFrame(void)
     if (!stdCapture_IsActive() || !displayWindow || !std3D_pFb) return 0;
     int w = Window_xSize, h = Window_ySize;
     if (w != stdCapture_request.width || h != stdCapture_request.height) return 0;
-    size_t bytes = (size_t)w*h*3;
+    size_t bytes;
+    if (!std3D_ReadbackSize(w, h, &bytes)) return 0;
     uint8_t* data = (uint8_t*)malloc(bytes);
     if (!data) return 0;
-    GLint oldFbo, oldPack, oldRow, oldSkipRows, oldSkipPixels, oldBuffer;
-    glGetIntegerv(GL_FRAMEBUFFER_BINDING, &oldFbo);
-    glGetIntegerv(GL_PACK_ALIGNMENT, &oldPack);
-    glGetIntegerv(GL_PACK_ROW_LENGTH, &oldRow);
-    glGetIntegerv(GL_PACK_SKIP_ROWS, &oldSkipRows);
-    glGetIntegerv(GL_PACK_SKIP_PIXELS, &oldSkipPixels);
-    glGetIntegerv(GL_PIXEL_PACK_BUFFER_BINDING, &oldBuffer);
-    if (glGetError() != GL_NO_ERROR) { free(data); return 0; }
-    glBindFramebuffer(GL_FRAMEBUFFER, std3D_windowFbo);
-    glBindBuffer(GL_PIXEL_PACK_BUFFER, 0);
-    glReadBuffer(GL_BACK);
-    glPixelStorei(GL_PACK_ALIGNMENT, 1);
-    glPixelStorei(GL_PACK_ROW_LENGTH, 0);
-    glPixelStorei(GL_PACK_SKIP_ROWS, 0);
-    glPixelStorei(GL_PACK_SKIP_PIXELS, 0);
-    glReadPixels(0, 0, w, h, GL_RGB, GL_UNSIGNED_BYTE, data);
-    int ok = glGetError() == GL_NO_ERROR;
-    glPixelStorei(GL_PACK_ALIGNMENT, oldPack);
-    glPixelStorei(GL_PACK_ROW_LENGTH, oldRow);
-    glPixelStorei(GL_PACK_SKIP_ROWS, oldSkipRows);
-    glPixelStorei(GL_PACK_SKIP_PIXELS, oldSkipPixels);
-    glBindBuffer(GL_PIXEL_PACK_BUFFER, oldBuffer);
-    glBindFramebuffer(GL_FRAMEBUFFER, oldFbo);
-    if (glGetError() != GL_NO_ERROR) ok = 0;
+    int ok = std3D_ReadbackRgb(std3D_windowFbo, w, h, data, bytes, 1, NULL, NULL);
     if (ok) ok = stdCapture_WriteRgb(data, w, h);
     free(data);
     return ok;
 }
 
 #ifdef RDRASTER_SOFTWARE_RENDERER
-// Capture the presented WINDOW framebuffer (what the user actually sees, including the software
-// world present + HUD overlay), unlike std3D_Screenshot which reads the pre-composite scene FBO.
+// Capture the presented window, including the software world and HUD overlay.
 // Used for headless verification of the software-renderer full-window present.
 void std3D_ScreenshotWindow(const char* pFpath)
 {
 #ifdef TARGET_CAN_JKGM
     int w = Window_xSize, h = Window_ySize;
-    if (w <= 0 || h <= 0) return;
-    uint8_t* data = (uint8_t*)malloc(w * h * 3 * sizeof(uint8_t));
-    glBindFramebuffer(GL_FRAMEBUFFER, std3D_windowFbo);
-    glReadBuffer(GL_BACK);
-    glReadPixels(0, 0, w, h, GL_RGB, GL_UNSIGNED_BYTE, data);
+    size_t bytes;
+    if (!std3D_ReadbackSize(w, h, &bytes)) return;
+    uint8_t* data = (uint8_t*)malloc(bytes);
+    if (!data) return;
+    if (!std3D_ReadbackRgb(std3D_windowFbo, w, h, data, bytes, 0, NULL, NULL)) {
+        free(data); return;
+    }
     // jkgm_write_png already emits rows bottom-to-top, matching glReadPixels' bottom-left origin, so
     // pass the raw buffer (no manual flip) — exactly like std3D_Screenshot.
     jkgm_write_png(pFpath, w, h, data);
