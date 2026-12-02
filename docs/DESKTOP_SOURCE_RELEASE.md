@@ -72,20 +72,20 @@ python3 -m venv ../openjkdf2-build-python
 python -m pip install cogapp==3.6.0 Pillow==12.3.0
 src=$(pwd -P)
 out=$(cd .. && pwd -P)/build_win64
+records=$(cd .. && pwd -P)/openjkdf2-windows-receipts
+stage=$(cd .. && pwd -P)/openjkdf2-windows-x64
+python3 -B scripts/ci/windows_x64_verification.py before --source "$src" --records "$records"
 cmake -S "$src" -B "$out" --toolchain "$src/cmake_modules/toolchain_mingw.cmake" \
   -DCMAKE_BUILD_TYPE=Release -DOPENJKDF2_AGENT_HOOKS=OFF
 cmake --build "$out" --target PROTOBUF --parallel 2
 cmake --build "$out" --target PROTOC --parallel 2
 cmake --build "$out" --target openjkdf2-64 --parallel 2
-stage=$(cd .. && pwd -P)/openjkdf2-windows-x64
-mkdir -p "$stage"
-(cd "$(dirname "$out")" && zsh "$src/scripts/helper_CopyMinGWDLLs.sh") || true
-cp "$out/openjkdf2-64.exe" "$out"/*.dll "$stage/"
-cp "$(find "$out/freeglut" -type f -iname '*freeglut.dll' -print -quit)" "$stage/"
-file "$stage"/*.exe "$stage"/*.dll
+python3 -B scripts/ci/windows_x64_verification.py after --source "$src" --records "$records"
+python3 -B scripts/ci/windows_x64_verification.py verify \
+  --source "$src" --records "$records" --build "$out" --stage "$stage"
 ```
 
-The legacy DLL helper can return a nonzero status when its final import is a Windows system library. Confirm that `OpenAL32.dll`, `libGameNetworkingSockets.dll`, and the freeglut DLL are staged. For a full architecture and dependency-closure audit, use the [Windows x64 workflow](../.github/workflows/windows-x64-retail-fidelity.yml). Copy the staging directory to Windows and start PowerShell inside it.
+Use a fresh staging directory for each build. The verifier collects the executable and required DLLs, checks the x64 PE headers and transitive dependencies, and writes a hash manifest and dependency notices to the receipts directory. Copy the staging directory to Windows and start PowerShell inside it.
 
 ```powershell
 $env:OPENJKMOTS_ROOT = 'C:\Games\Mysteries of the Sith'
