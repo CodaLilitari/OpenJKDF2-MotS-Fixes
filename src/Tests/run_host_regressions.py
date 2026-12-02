@@ -34,6 +34,7 @@ GROUPS = (
     ("model-tools", "Model-workaround tools (four suites)", []),
     ("pixel-unpack-gl", "Surfaceless EGL pixel-unpack readback", []),
     ("agent-workspace", "Linux agent protocol, sessions and mod workflows", ["address", "undefined"]),
+    ("native-controls", "Native MotS control and profile behavior", ["address", "undefined"]),
     ("roleplay-mod", "Roleplay mod pure host tests", ["address", "undefined"]),
 )
 SOURCE_RECORDS = (
@@ -108,6 +109,7 @@ def command_plan(work, cc, cxx):
         ("backpack", "backpack", ["--ubsan"]),
         ("team-model", "team_model", ["--ubsan"]),
         ("bitmap", "bitmap", []),
+        ("native-controls", "native_controls", ["--sanitize"]),
         ("render-preload", "render_preload", ["--sanitize"]),
         ("mots-lighting", "mots_lighting", ["--sanitize"]),
         ("pov-lighting", "pov_lighting", ["--sanitize"]),

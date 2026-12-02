@@ -35,6 +35,7 @@ The gate preserves the existing tests and their sanitizer settings:
 | Model-workaround tools | Four synthetic Python tool suites |
 | Pixel unpack | Production texture upload and surfaceless EGL byte readback with software GL |
 | Linux agent workspace | ASan + UBSan protocol/session tests; Python staging, client and process-lifecycle tests |
+| Native controls | ASan + UBSan on key capture, presets and restart behavior |
 | Roleplay | ASan + UBSan host behavior and ordinary chat routing |
 
 The complete gate has a 15-minute deadline and a 5-minute limit per outer

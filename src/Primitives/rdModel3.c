@@ -1460,7 +1460,7 @@ int rdModel3_Draw(rdThing *pThing, rdMatrix34 *pPlacement)
             }
         }
     }
-    
+
     // JKDF2 inlined
     rdModel3_DrawHNode(pCurModel3->aHierarchyNodes);
 #if 0

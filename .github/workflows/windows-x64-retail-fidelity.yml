@@ -14,16 +14,18 @@ jobs:
   build:
     runs-on: ubuntu-24.04
     timeout-minutes: 90
-    env:
-      BUILD_DIR: ${{ github.workspace }}/build_win64
-      PACKAGE_DIR: ${{ github.workspace }}/package_win64
-      ARCHIVE_PATH: ${{ github.workspace }}/OpenJKDF2-retail-fidelity-windows-x64-evaluation.zip
-
     steps:
+      - name: Set out-of-tree build directories
+        run: |
+          echo "BUILD_DIR=$RUNNER_TEMP/build_win64" >> "$GITHUB_ENV"
+          echo "PACKAGE_DIR=$RUNNER_TEMP/package_win64" >> "$GITHUB_ENV"
+          echo "ARCHIVE_PATH=$RUNNER_TEMP/OpenJKDF2-retail-fidelity-windows-x64-evaluation.zip" >> "$GITHUB_ENV"
+
       - name: Check out exact source and submodules
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           submodules: recursive
+          persist-credentials: false
 
       - name: Install x86-64 MinGW build tools
         run: |
@@ -60,6 +62,7 @@ jobs:
 
       - name: Record pristine source provenance
         run: |
+          python3 -B scripts/ci/windows_x64_verification.py before --source . --records "$RUNNER_TEMP/pe-records"
           git status --porcelain=v1 > "$RUNNER_TEMP/SOURCE_STATUS_BEFORE_BUILD.txt"
           test ! -s "$RUNNER_TEMP/SOURCE_STATUS_BEFORE_BUILD.txt"
           git rev-parse HEAD > "$RUNNER_TEMP/SOURCE_COMMIT.txt"
@@ -100,22 +103,14 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          zsh scripts/helper_CopyMinGWDLLs.sh || true
+          python3 -B scripts/ci/windows_x64_verification.py after --source . --records "$RUNNER_TEMP/pe-records"
+          python3 -B scripts/ci/windows_x64_verification.py verify --source . --records "$RUNNER_TEMP/pe-records" \
+            --build "$BUILD_DIR" --stage "$PACKAGE_DIR"
           mkdir -p "$PACKAGE_DIR/licenses"
-          cp "$BUILD_DIR/openjkdf2-64.exe" "$PACKAGE_DIR/"
           cp README.md "$PACKAGE_DIR/README-OpenJKDF2.md"
           cp CHANGELOG_FORK.md "$PACKAGE_DIR/"
           cp RETAIL_FIDELITY.md "$PACKAGE_DIR/README-RETAIL-FIDELITY.md"
           cp THIRD_PARTY_NOTICES.md "$PACKAGE_DIR/"
-          shopt -s nullglob
-          for dll in "$BUILD_DIR"/*.dll; do
-            cp "$dll" "$PACKAGE_DIR/"
-          done
-          freeglut_dll="$(
-            find "$BUILD_DIR/freeglut" -type f -iname '*freeglut.dll' -print -quit
-          )"
-          test -n "$freeglut_dll"
-          cp "$freeglut_dll" "$PACKAGE_DIR/"
           test -f "$PACKAGE_DIR/OpenAL32.dll"
           test -f "$PACKAGE_DIR/libGameNetworkingSockets.dll"
           copy_license() {
@@ -225,7 +220,8 @@ jobs:
           python3 - <<'PY'
           from pathlib import Path
 
-          package = Path("package_win64")
+          import os
+          package = Path(os.environ["PACKAGE_DIR"])
           paths = sorted(
               path
               for path in package.rglob("*")

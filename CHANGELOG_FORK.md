@@ -9,6 +9,7 @@ the fork-specific delta and the evidence used to justify it.
 - Merged Shiny’s `master` through `81a6de8995ca`. The fixed-step clock now carries fractional milliseconds while giving control handlers, events and COGs the same simulated time.
 - Integrated the renderer self-PR. Models preload their textured material cels, respect the texture-cache limit and preserve shared texture selection. Render probes preserve caller GL state and existing output files.
 - Ported model and sound header validation, COG resource lifetime and relative-path fixes, and per-mesh validation in the texture-mode authoring tool.
+- Repaired native control rebinding, second-joystick button masks, CTM and legacy preset handling, and MotS profile selection across restarts.
 - Integrated the native roleplay branch with all 16 custom animations embedded. Optional mapper COGs and a GOB builder are in `mods/roleplay`. Whisper routing and default key bindings use the fork’s native chat and control paths.
 - The opt-in Linux agent can observe moving PATH objects and selected COG scalars in a private session, alongside inventory and roleplay state. The standard desktop builds keep agent hooks disabled.
 - Added production build checks and platform instructions for Windows x64, Linux x86-64 and both Mac architectures. [Desktop source release guide](docs/DESKTOP_SOURCE_RELEASE.md)
