@@ -217,6 +217,7 @@ typedef struct jkRpCreditAccount {
 const char* jkRoleplay_GetPoseName(int poseId);
 int jkRoleplay_IsLockedPoseId(int poseId);
 const jkRpEmoteSpec* jkRoleplay_GetEmoteSpec(int emoteId);
+int jkRoleplay_PersistentKeyFlags(const char* keyFilename);
 const jkRpEmoteSpec* jkRoleplay_FindEmoteByName(const char* name);
 const jkRpEmoteSpec* jkRoleplay_GetSpecForPose(int poseId);
 

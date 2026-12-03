@@ -169,6 +169,7 @@
 #include "Gameplay/sithPlayer.h"
 #include "Gameplay/sithTime.h"
 #include "Gameplay/sithDuel.h"
+#include "Gameplay/jkRoleplay.h"
 #include "General/stdPalEffects.h"
 #include "General/stdMath.h"
 #include "Main/jkHud.h"
@@ -4160,6 +4161,54 @@ static uint8_t wsrelay_aViewLooks[WSRELAY_VIEW_LOOKS_MAX];
 static int wsrelay_viewLooksLen = 0;
 static int wsrelay_viewLooksAt = -1; // the next to play again, -1 until due
 
+// Each player can hold one RP pose. Keep its ordinary PLAYKEY through catch-up,
+// including its track GUID so a later live STOPKEY releases the restored pose.
+// The optional presentation timestamp belongs to the old timeline.
+typedef struct wsrelayViewPose {
+    uint8_t play[22]; // DSS_PLAYKEY header and payload, without its optional time
+    int from;
+    uint32_t owner;
+    int32_t trackGuid;
+} wsrelayViewPose;
+static wsrelayViewPose wsrelay_viewPoses[JKPLAYER_NUM_INFOS];
+
+static void wsrelay_ViewerUpdatePose(int id, const uint8_t* msg, int len, int from)
+{
+    if ((id != DSS_PLAYKEY || len < 22) && (id != DSS_STOPKEY || len < 16) &&
+        (id != DSS_PLAYKEYMODE || len < 14) && (id != DSS_DEATH || len < 13))
+        return;
+    if (!sithWorld_g_pCurrentWorld || !jkRoleplay_IsOn())
+        return;
+    int32_t thingGuid, trackGuid;
+    memcpy(&thingGuid, msg + 4, 4);
+    int slot = wsrelay_PlayerSlot(sithThing_GetGuidThing(thingGuid));
+    if (slot < 0)
+        return;
+    wsrelayViewPose* pose = &wsrelay_viewPoses[slot];
+    if (id == DSS_DEATH) {
+        pose->from = 0;
+        return;
+    }
+    memcpy(&trackGuid, msg + (id == DSS_PLAYKEY ? 18 : 8), 4);
+    // A different animation can reuse the same track GUID.
+    if (pose->trackGuid == trackGuid)
+        pose->from = 0;
+    if (id != DSS_PLAYKEY)
+        return;
+    int32_t keyId;
+    memcpy(&keyId, msg + 8, 4);
+    if ((keyId & 0x8000) && !sithWorld_g_pStaticWorld)
+        return;
+    rdKeyframe* key = sithKeyFrame_GetByIdx(keyId);
+    if (!key || jkRoleplay_PersistentKeyFlags(key->name) < 0)
+        return;
+    memcpy(pose->play, msg, sizeof(pose->play));
+    memset(pose->play + 2, 0, 2); // This replay has no resend ID.
+    pose->trackGuid = trackGuid;
+    pose->from = from;
+    pose->owner = jkPlayer_playerInfos[slot].playerNetId;
+}
+
 // Full: the looping sounds stopped since go, to make room.
 static void wsrelay_ViewerPackLooks()
 {
@@ -4332,6 +4381,23 @@ static int wsrelay_ViewerNextLooks(int* pIdOut, int* pMsgIdOut, int* pLenOut, in
         *pLenOut = len16;
         return 0;
     }
+    // Reapply held poses after all model changes and before live animations.
+    for (int slot = 0; slot < JKPLAYER_NUM_INFOS; ++slot) {
+        wsrelayViewPose* pose = &wsrelay_viewPoses[slot];
+        int from = pose->from;
+        if (!from)
+            continue;
+        pose->from = 0;
+        SithPlayer* info = &jkPlayer_playerInfos[slot];
+        if (!jkRoleplay_IsOn() || (int)sizeof(pose->play) > maxLen ||
+            !(info->flags & 1) || info->playerNetId != pose->owner || !info->pLocalPlayer ||
+            (info->pLocalPlayer->flags & (SITH_TF_DEAD | SITH_TF_DISABLED)))
+            continue;
+        memcpy(pMsgIdOut, pose->play, sizeof(pose->play));
+        *pIdOut = from;
+        *pLenOut = sizeof(pose->play);
+        return 0;
+    }
     wsrelay_viewLooksLen = 0;
     wsrelay_viewLooksAt = -1;
     return -1;
@@ -4382,6 +4448,7 @@ int stdComm_WSRelay_ViewerOpen(char* pEpisode, int episodeLen, char* pMap, int m
     wsrelay_bViewEnded = 0;
     wsrelay_viewLooksLen = 0;
     wsrelay_viewLooksAt = -1;
+    memset(wsrelay_viewPoses, 0, sizeof(wsrelay_viewPoses));
     // For the page's touch controls, whose message box starts with it.
     wsrelay_js_view_profile_name(jkPlayer_playerShortName);
     if (!wsrelay_js_view_open(wsrelay_viewRoom))
@@ -4599,8 +4666,11 @@ static int wsrelay_ViewerReceive(int* pIdOut, int* pMsgIdOut, int* pLenOut, int 
         // games, and nothing a viewer takes part in.
         if (id == STDCOMM_WSRELAY_HITS_MSG || (bSync && wsrelay_ViewerKeepLoop(wsrelay_recvBuf, len, from)))
             continue;
-        if (bSync && wsrelay_ViewerSkipsWhileSyncing(id))
-            continue;
+        if (bSync) {
+            wsrelay_ViewerUpdatePose(id, wsrelay_recvBuf, len, from);
+            if (wsrelay_ViewerSkipsWhileSyncing(id))
+                continue;
+        }
         if (bSync && (id == DSS_SABERINFO1 || id == DSS_SABERINFO2 || id == DSS_SABERINFO3))
             wsrelay_ViewerKeepLooks(wsrelay_recvBuf, len, from);
         memcpy(pMsgIdOut, wsrelay_recvBuf, len);

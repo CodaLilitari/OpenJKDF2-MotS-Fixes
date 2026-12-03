@@ -105,6 +105,19 @@ const jkRpEmoteSpec* jkRoleplay_GetEmoteSpec(int emoteId)
     return &s_emoteSpecs[emoteId - 1];
 }
 
+// A negative result leaves stock keys and one-shot gestures out of Watch snapshots.
+int jkRoleplay_PersistentKeyFlags(const char* keyFilename)
+{
+    if (str_eq_ci(keyFilename, JKRP_KEY_SIT_ARMED))
+        return JKRP_SIT_ARMED_FLAGS;
+    for (int i = 0; i < JKRP_EMOTE_MAX; ++i) {
+        const jkRpEmoteSpec* spec = &s_emoteSpecs[i];
+        if (spec->isLockedPose && str_eq_ci(keyFilename, spec->keyFilename))
+            return spec->playFlags;
+    }
+    return -1;
+}
+
 const jkRpEmoteSpec* jkRoleplay_FindEmoteByName(const char* name)
 {
     if (!name || !*name) return NULL;

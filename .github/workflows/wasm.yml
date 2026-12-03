@@ -263,6 +263,9 @@ jobs:
         run: sh packaging/wasm/test/duelcombat-test.sh
       - name: Test private duel body-update authority
         run: sh packaging/wasm/test/duel-mutations-test.sh
+
+      - name: Roleplay poses in Watch and player aiming
+        run: sh packaging/wasm/test/roleplay-watch-test.sh
       - name: Test private duels across three independent peers
         run: sh packaging/wasm/test/duel-integration-test.sh
       - name: Test several private duels at once and the host's box

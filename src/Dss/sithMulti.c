@@ -1,6 +1,7 @@
 #include "sithMulti.h"
 #ifdef PLATFORM_WSRELAY
 #include "Gameplay/sithDuel.h"
+#include "Gameplay/jkRoleplay.h"
 #include "Platform/Networking/Imperial/stdComm_Imperial.h"
 #endif
 
@@ -1662,6 +1663,27 @@ void sithMulti_Update(int msecDeltaTime)
 }
 
 #ifdef PLATFORM_WSRELAY
+// Snapshot the actual player puppet so this also covers poses started by a guest.
+static void sithMulti_FeedPlayerPose(SithThing* player, int idTo)
+{
+    rdPuppet* puppet = player->renderData.puppet;
+    if (!jkRoleplay_IsOn() || player->type != SITH_THING_PLAYER ||
+        (player->flags & (SITH_TF_DEAD | SITH_TF_DISABLED)) || !puppet)
+        return;
+    for (int i = 0; i < RDPUPPET_MAX_TRACKS; ++i) {
+        rdPuppetTrack* track = &puppet->aTracks[i];
+        if (!track->status || (track->status & 8) || !track->keyframe ||
+            track->keyframe->id == (uint32_t)-1)
+            continue;
+        int flags = jkRoleplay_PersistentKeyFlags(track->keyframe->name);
+        if (flags >= 0) {
+            // The feed can send a new snapshot to an already connected viewer.
+            sithDSSThing_PlayKey(player, track->keyframe, flags | RDKEYFRAME_RESTART_ACTIVE,
+                                 track->lowPri, track->field_130, idTo, 1);
+        }
+    }
+}
+
 // Added: a keyframe for the room's feed (spectator mode): the world as the big
 // sync above sends it to a player joining now, all at once, to idTo (an id no
 // player has, which DirectPlay_Send hands to the feed instead of the network).
@@ -1717,8 +1739,11 @@ void sithMulti_FeedKeyframe(int idTo)
     // joins (jkDSS_idk4); the host's game has them all.
     for (uint32_t i = 0; i < jkPlayer_maxPlayers && i < JKPLAYER_NUM_INFOS; i++)
     {
-        if ((jkPlayer_playerInfos[i].flags & 1) && jkPlayer_playerInfos[i].pLocalPlayer)
-            jkDSS_SendPlayerLooksTo(jkPlayer_playerInfos[i].pLocalPlayer, idTo);
+        SithThing* player = jkPlayer_playerInfos[i].pLocalPlayer;
+        if ((jkPlayer_playerInfos[i].flags & 1) && player) {
+            jkDSS_SendPlayerLooksTo(player, idTo);
+            sithMulti_FeedPlayerPose(player, idTo);
+        }
     }
 
     // And the looping sounds playing where they can be heard from: on a
