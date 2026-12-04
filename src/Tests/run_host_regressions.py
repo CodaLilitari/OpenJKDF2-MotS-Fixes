@@ -25,6 +25,7 @@ GROUPS = (
     ("mots-lighting", "MotS lighting and placed-thing loader", ["address", "undefined"]),
     ("pov-lighting", "POV lighting", ["address", "undefined"]),
     ("takeitem", "Item take behavior", ["address", "undefined"]),
+    ("fire-template", "Multiplayer projectile template lookup", ["undefined"]),
     ("capture-contract", "Capture contract and UI stubs", ["address", "undefined"]),
     ("render-probe-options", "Render-probe options", ["address", "undefined"]),
     ("render-preload", "Model texture preloading", ["address", "undefined"]),
@@ -114,6 +115,7 @@ def command_plan(work, cc, cxx):
         ("mots-lighting", "mots_lighting", ["--sanitize"]),
         ("pov-lighting", "pov_lighting", ["--sanitize"]),
         ("takeitem", "takeitem", ["--sanitize"]),
+        ("fire-template", "fire_template", ["--ubsan"]),
     ):
         commands[group] = [python + [f"src/Tests/run_{stem}_test.py", "--cc", cc, *extra]]
     return [{"id": name, "name": label, "sanitizers": sanitizers,

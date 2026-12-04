@@ -35,6 +35,18 @@ port. Enhancement compilations can replace gameplay scripts and assets:
 explicitly warn against combining it with other MotS mods by default. Test such
 combinations separately from the original SBX/Manowar packages.
 
+## Multiplayer projectiles from startup mods
+
+Mod authors can add `0x4000` (`SITH_FIRE_SYNC_STATIC_TEMPLATE`) to the
+`scaleFlags` argument of an ordinary or extended projectile shot when the
+projectile template lives in the startup static world. For example, `0x30`
+becomes `0x4030` to retain the two existing flags. Set the bit on the firing
+peer when it relies on the engine to reproduce that shot on other peers.
+A COG that already creates the projectile independently on every peer from
+a shared trigger should keep its original flags. Existing level-template shots
+keep their usual behavior. All peers need a build supporting this flag to see
+startup-template shots sent with it. The network message layout is unchanged.
+
 ## Audited packages
 
 | Package | Primary archive | ZIP SHA-256 | Activation entries |
