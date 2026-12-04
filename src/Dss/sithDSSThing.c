@@ -648,7 +648,9 @@ static SithThing* sithDSSThing_GetFireTemplate(int16_t templateIdx, int16_t scal
 {
     // Added: Older mods may already fire on every peer from their own broadcast COG.
     // Resolve static templates on the firing message only when the author opts in.
-    if (templateIdx == -1 || (templateIdx < 0 && !(scaleFlags & SITH_FIRE_SYNC_STATIC_TEMPLATE)))
+    if (templateIdx == -1)
+        return NULL;
+    if (templateIdx < 0 && ((uint16_t)scaleFlags & 0xff00u) != SITH_FIRE_SYNC_STATIC_TEMPLATE)
         return NULL;
     return sithTemplate_GetTemplateByIndex((uint16_t)templateIdx);
 }

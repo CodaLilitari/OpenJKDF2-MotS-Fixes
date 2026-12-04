@@ -37,10 +37,12 @@ combinations separately from the original SBX/Manowar packages.
 
 ## Multiplayer projectiles from startup mods
 
-Mod authors can add `0x4000` (`SITH_FIRE_SYNC_STATIC_TEMPLATE`) to the
-`scaleFlags` argument of an ordinary or extended projectile shot when the
-projectile template lives in the startup static world. For example, `0x30`
-becomes `0x4030` to retain the two existing flags. Set the bit on the firing
+Mod authors can set the high byte of the ordinary or extended projectile
+shot's `scaleFlags` argument to `0x40` (`SITH_FIRE_SYNC_STATIC_TEMPLATE`)
+when the projectile template lives in the startup static world. The low byte
+retains all its existing flags. For example, `0x30` becomes `0x4030`.
+Only values from `0x4000` to `0x40ff` request this extension, including any
+such values already used by older scripts. Set this tag on the firing
 peer when it relies on the engine to reproduce that shot on other peers.
 A COG that already creates the projectile independently on every peer from
 a shared trigger should keep its original flags. Existing level-template shots

@@ -48,6 +48,14 @@ int main(void)
     fails += expect((int16_t)0x8001u, 0x30, NULL, "legacy broadcast helper");
     fails += expect((int16_t)0x8002u, 0, NULL, "unflagged static template");
 
+    fails += expect((int16_t)0x8001u, -1, NULL, "legacy all-bits flags");
+    fails += expect((int16_t)0x8001u, (int16_t)0xc030u, NULL, "negative high byte with tag bit set");
+    fails += expect((int16_t)0x8001u, 0x4130, NULL, "unrelated combined high byte");
+    fails += expect(2, -1, &levelTemplates[2], "ordinary template with legacy all-bits flags");
+    for (int low = 0; low <= 0xff; ++low)
+        fails += expect((int16_t)0x8001u, SITH_FIRE_SYNC_STATIC_TEMPLATE | low,
+                        &staticTemplates[1], "opted-in static template with original low byte");
+
     sithWorld_g_pStaticWorld = NULL;
     fails += expect((int16_t)0x8001u, SITH_FIRE_SYNC_STATIC_TEMPLATE, NULL, "unloaded static world");
     sithWorld_g_pCurrentWorld = NULL;
