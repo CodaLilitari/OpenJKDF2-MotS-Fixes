@@ -399,6 +399,8 @@ void sithActor_SetHeadPYR(SithThing *pThing, const rdVector3 *headAngles)
     v4 = pThing->renderData.hierarchyNodes2;
     if (v4)
     {
+        int lockTorsoPitch = jkRoleplay_ShouldLockTorsoPitch(pThing);
+        int seatedSwivel = jkRoleplay_IsSeatedSwivelAllowed(pThing);
         torsoIdx = pAnimClass->aJoints[JOINTTYPE_TORSO];
         primaryWeapJointIdx = pAnimClass->aJoints[JOINTTYPE_PRIMARYWEAPJOINT];
         v7 = pThing->renderData.model3->numHNodes;
@@ -415,10 +417,10 @@ void sithActor_SetHeadPYR(SithThing *pThing, const rdVector3 *headAngles)
         }
         if ( v11 ) {
             v4[neckIdx].x = headAngles->x * 0.5;
-            if ( jkRoleplay_ShouldLockTorsoPitch(pThing) ) {
+            if (lockTorsoPitch) {
                 v4[neckIdx].x = stdMath_Clamp(v4[neckIdx].x, -12.0f, 12.0f);
                 v4[neckIdx].y = 0.0f;
-            } else if ( headAngles->y != 0.0f || jkRoleplay_IsSeatedSwivelAllowed(pThing) ) {
+            } else if (seatedSwivel) {
                 v4[neckIdx].y = headAngles->y * 0.25f;
             }
         }
@@ -429,12 +431,12 @@ void sithActor_SetHeadPYR(SithThing *pThing, const rdVector3 *headAngles)
             v12 = torsoIdx <= v10;
         }
         if ( v12 ) {
-            if ( jkRoleplay_ShouldLockTorsoPitch(pThing) ) {
+            if (lockTorsoPitch) {
                 v4[torsoIdx].x = 0.0f;
                 v4[torsoIdx].y = 0.0f;
             } else {
                 v4[torsoIdx].x = headAngles->x * 0.5;
-                if ( headAngles->y != 0.0f || jkRoleplay_IsSeatedSwivelAllowed(pThing) ) {
+                if (seatedSwivel) {
                     v4[torsoIdx].y = headAngles->y * 0.75f;
                 }
             }

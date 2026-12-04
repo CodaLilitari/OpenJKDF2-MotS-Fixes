@@ -103,7 +103,8 @@ def command_plan(work, cc, cxx):
                             python + ["src/Tests/test_agent_workspace.py"],
                             python + ["src/Tests/test_agent_scenario.py"],
                             python + ["src/Tests/test_agent_report.py"]],
-        "roleplay-mod": [python + ["src/Tests/run_roleplay_tests.py", "--cc", cc]],
+        "roleplay-mod": [python + ["src/Tests/run_roleplay_tests.py", "--cc", cc],
+                         python + ["src/Tests/test_roleplay_aim.py", "--cc", cc]],
     }
     for group, stem, extra in (
         ("cog-locality", "cog_locality", ["--ubsan"]),
