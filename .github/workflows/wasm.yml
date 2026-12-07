@@ -217,8 +217,7 @@ jobs:
       # Dynamic multiplayer pickups (backpacks and Force-Pulled guns) cut out of
       # src/: out-of-sector destruction and sync-queue eviction in multi-step
       # frames, late state-sync resurrection, out-of-order removals before
-      # creation, host/client expiry, stale take cleanup, and 0x8000 static-world
-      # template/COG indices.
+      # creation, host/client expiry, bystander copies, and stale take cleanup.
       - name: Test ghost backpacks and pulled guns
         run: sh packaging/wasm/test/ghost-items-test.sh
       # A host's map upload to a player joining mid-match, over a modelled
