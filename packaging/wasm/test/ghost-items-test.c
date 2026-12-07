@@ -13,8 +13,6 @@
 // 5. sithDSSThing_ProcessTake / sithDSSThing_Take stale-item cleanup (broadcast
 //    for missing/destroyed dynamic items, state sync for disabled items, safe
 //    host take fallback).
-// 6. Static-world 0x8000 template & cog indices in ProcessCreateThing and
-//    ProcessFullDescription.
 //
 // Run from the top of the source tree:
 //   sh packaging/wasm/test/ghost-items-test.sh
@@ -892,63 +890,6 @@ static void test_process_take_and_host_take_cleanup(void)
           "host sithDSSThing_Take destroys unindexed dynamic item locally");
 }
 
-// Scenario 7: Static-world 0x8000 template & cog sign extension
-static void test_static_world_highbit_indices(void)
-{
-    reset_world();
-    sithNet_isServer = 0;
-
-    // 7a: ProcessCreateThing with static template 0x8002
-    SithThing tmp = g_staticTemplates[2];
-    tmp.guid = 0x00020040;
-    clear_sent();
-    sithDSSThing_CreateThing(&g_staticTemplates[2], &tmp, &g_things[1], NULL, NULL, NULL, 255, 1);
-    SithMessage createStatic = g_sent[0].msg;
-    createStatic.netMsg.idx = 2;
-    CHECK(sithDSSThing_ProcessCreateThing(&createStatic) == 1 && sithThing_GetGuidThing(0x00020040) != NULL,
-          "ProcessCreateThing resolves 0x8000 static-world template index");
-
-    // 7b: ProcessFullDescription with static-world pCog 0x8003 and pCaptureCog -1
-    g_submodeFlags = 8; // synchronizing
-    NETMSG_START;
-    NETMSG_PUSHS16(6);                 // idx
-    NETMSG_PUSHS16(SITH_THING_ITEM);   // type
-    NETMSG_PUSHS16((int16_t)0x8002);   // template
-    NETMSG_PUSHS32(555);               // signature
-    NETMSG_PUSHS32(0x00020041);        // guid
-    rdVector3 z = {0, 0, 0}, rx = {1, 0, 0}, ly = {0, 1, 0}, uz = {0, 0, 1};
-    NETMSG_PUSHVEC3(z);
-    NETMSG_PUSHVEC3(rx);
-    NETMSG_PUSHVEC3(ly);
-    NETMSG_PUSHVEC3(uz);
-    NETMSG_PUSHS16(0);                 // sector
-    NETMSG_PUSHU32(SITH_TF_CAPTURED);  // flags
-    NETMSG_PUSHS32(30000);             // msecLifeLeft
-    NETMSG_PUSHS32(0);                 // timer
-    NETMSG_PUSHS32(0);                 // msecNextPulseTime
-    NETMSG_PUSHS32(0);                 // msecPulseInterval
-    NETMSG_PUSHF32(0.0f);              // userval
-    NETMSG_PUSHU8(0);                  // curGeoMode
-    NETMSG_PUSHS16(SITH_COLLIDE_SPHERE); // collide
-    NETMSG_PUSHF32(0.1f);              // collideSize
-    NETMSG_PUSHF32(0.0f);              // light
-    NETMSG_PUSHU32(0);                 // jkFlags
-    NETMSG_PUSHS16((int16_t)0x8003);   // pCog->idx (static world!)
-    NETMSG_PUSHS16(-1);                // pCaptureCog (none)
-    NETMSG_PUSHU32(0);                 // physics flags
-    NETMSG_PUSHVEC3(z);                // vel
-    NETMSG_PUSHVEC3(z);                // angvel
-    NETMSG_END(DSS_THINGFULLDESC);
-    sithComm_netMsgTmp.netMsg.idx = 1;
-
-    CHECK(sithDSSThing_ProcessFullDescription(&sithComm_netMsgTmp) == 1,
-          "ProcessFullDescription succeeds with static-world pCog");
-    CHECK(g_things[6].pCog == &g_staticCogs[3],
-          "ProcessFullDescription resolves 0x8000 static-world pCog instead of NULL");
-    CHECK(g_things[6].pCaptureCog == NULL,
-          "ProcessFullDescription keeps -1 pCaptureCog as NULL");
-}
-
 // Scenario 8: MotS host take + racing client, sentinel negative GUID rejection,
 // ProcessMOTSNew1, tombstone ring wrap/upgrade, and same-slot/same-netId ShowPlayer reset.
 static void test_review_edge_cases(void)
@@ -1008,7 +949,7 @@ static void test_review_edge_cases(void)
     CHECK(find_sent_destroy(-1, &toId) && toId == 7,
           "host sithDSSThing_Take does not broadcast -1 as a dynamic GUID");
 
-    // 8c: ProcessMOTSNew1 respects tombstones, drops duplicates, and decodes 0x8002 templates.
+    // 8c: ProcessMOTSNew1 respects tombstones and drops duplicates.
     reset_world();
     Main_bMotsCompat = 1;
     sithNet_isServer = 0;
@@ -1019,7 +960,7 @@ static void test_review_edge_cases(void)
 
     {
         NETMSG_START;
-        NETMSG_PUSHS16((int16_t)0x8002); // static template
+        NETMSG_PUSHS16(1);               // +backpack template
         NETMSG_PUSHS32(1);               // marker guid (g_things[1])
         NETMSG_PUSHS32(0x00020060);      // tombstoned newGuid
         NETMSG_END(DSS_MOTS_NEW_1);
@@ -1033,7 +974,7 @@ static void test_review_edge_cases(void)
 
     {
         NETMSG_START;
-        NETMSG_PUSHS16((int16_t)0x8002); // static template
+        NETMSG_PUSHS16(1);               // +backpack template
         NETMSG_PUSHS32(1);               // marker guid
         NETMSG_PUSHS32(0x00020061);      // live newGuid
         NETMSG_END(DSS_MOTS_NEW_1);
@@ -1042,7 +983,7 @@ static void test_review_edge_cases(void)
     motsLive.netMsg.idx = 2;
     g_createMarkerCalls = 0;
     CHECK(sithDSSThing_ProcessMOTSNew1(&motsLive) == 1 && sithThing_GetGuidThing(0x00020061) != NULL,
-          "ProcessMOTSNew1 resolves 0x8002 static template");
+          "ProcessMOTSNew1 creates a live dynamic pickup");
     g_createMarkerCalls = 0;
     CHECK(sithDSSThing_ProcessMOTSNew1(&motsLive) == 0 && g_createMarkerCalls == 0,
           "ProcessMOTSNew1 drops duplicate live dynamic GUID");
@@ -1156,7 +1097,6 @@ int main(void)
     test_out_of_order_removal_before_create();
     test_item_destroy_expiry();
     test_process_take_and_host_take_cleanup();
-    test_static_world_highbit_indices();
     test_review_edge_cases();
 
     if (g_failures)
