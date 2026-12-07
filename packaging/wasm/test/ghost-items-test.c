@@ -107,6 +107,7 @@ sithCollisionHitHandler_t sithCollision_aThingSurfaceCollideResults[12];
 static SentRecord g_sent[MAX_SENT_MSGS];
 static int g_sentCount = 0;
 static int g_sphereInSectorReturn = 1;
+static SithSector *g_sphereInSectorOnly = NULL; // when set, only this sector contains anything
 static int g_createAtPosCalls = 0;
 static int g_createMarkerCalls = 0;
 
@@ -214,7 +215,9 @@ void sithCog_ThingSendMessage(SithThing *pThing, SithThing *pSrc, int msg)
 }
 int sithIntersect_IsSphereInSector(const rdVector3 *pos, flex_t radius, SithSector *sector)
 {
-    (void)pos; (void)radius; (void)sector;
+    (void)pos; (void)radius;
+    if (g_sphereInSectorOnly)
+        return sector == g_sphereInSectorOnly;
     return g_sphereInSectorReturn;
 }
 flex_t sithCollision_SearchForCollisions(SithSector *pSec, SithThing *pThing, const rdVector3 *s, const rdVector3 *n, flex_t d, flex_t r, int f)
@@ -398,6 +401,7 @@ static void reset_world(void)
     sithNet_syncIdx = 0;
     sithNet_thingsIdx = 0;
     g_sphereInSectorReturn = 1;
+    g_sphereInSectorOnly = NULL;
     g_createAtPosCalls = 0;
     g_createMarkerCalls = 0;
     clear_sent();
@@ -505,6 +509,10 @@ static void test_host_out_of_sector_backpack_and_guards(void)
     sithCollision_MoveThing(remoteBp, &dir, 0.02f, 0);
     CHECK(!find_sent_destroy(0x00030002, NULL),
           "non-owner client does not broadcast DSS_DESTROYTHING for remote item");
+    CHECK((remoteBp->flags & SITH_TF_DESTROYED) == 0 && remoteBp->type == SITH_THING_ITEM,
+          "bystander keeps its copy of a remote pickup that left its sector");
+    CHECK(remoteBp->position.x == 1 && remoteBp->position.z == 0 && remoteBp->sector == &g_sectors[0],
+          "bystander's pickup is put back where the step started");
 
     // 2c: Late-joined host-created item (no SITH_TF_INVULN on late join) must NOT broadcast from non-owner client
     reset_world();
@@ -517,6 +525,51 @@ static void test_host_out_of_sector_backpack_and_guards(void)
     sithCollision_MoveThing(lateHostBp, &dir, 0.02f, 0);
     CHECK(!find_sent_destroy(0x00010002, NULL),
           "non-owner client does not broadcast DSS_DESTROYTHING for late-joined host item without SITH_TF_INVULN");
+
+    // 2c': Bystander's pulled gun is still outside its sector after the step is undone
+    // (it flew through a wall while collide==0): it returns to where it was created.
+    reset_world();
+    sithNet_isServer = 0;
+    playerThingIdx = 1;
+    SithThing *strayGun = alloc_thing_slot(&g_curTemplates[2], &g_sectors[0], &(rdVector3){9, 9, 9});
+    strayGun->guid = 0x00030003;
+    strayGun->flags = SITH_TF_CAPTURED | SITH_TF_INVULN;
+    strayGun->collide = SITH_COLLIDE_SPHERE;
+    strayGun->itemParams.position = (rdVector3){2, 3, 4};
+    strayGun->itemParams.sector = &g_sectors[1];
+    strayGun->physicsParams.vel = (rdVector3){5, 0, 0};
+    g_sphereInSectorOnly = &g_sectors[1]; // only the spawn sector contains anything
+    sithCollision_MoveThing(strayGun, &dir, 0.02f, 0);
+    CHECK((strayGun->flags & SITH_TF_DESTROYED) == 0 && !find_sent_destroy(0x00030003, NULL),
+          "bystander keeps a pulled gun that is outside its sector and does not broadcast");
+    CHECK(strayGun->sector == &g_sectors[1] && strayGun->position.x == 2 && strayGun->position.y == 3 && strayGun->position.z == 4,
+          "bystander's stray pulled gun returns to where it was created");
+    CHECK(strayGun->physicsParams.vel.x == 0,
+          "returned pickup is stopped");
+
+    // 2c'': No valid spawn point either: the bystander still keeps its copy.
+    reset_world();
+    sithNet_isServer = 0;
+    playerThingIdx = 1;
+    SithThing *lostGun = alloc_thing_slot(&g_curTemplates[2], &g_sectors[0], &(rdVector3){9, 9, 9});
+    lostGun->guid = 0x00030004;
+    lostGun->collide = SITH_COLLIDE_SPHERE;
+    g_sphereInSectorReturn = 0;
+    sithCollision_MoveThing(lostGun, &dir, 0.02f, 0);
+    CHECK((lostGun->flags & SITH_TF_DESTROYED) == 0 && lostGun->sector == &g_sectors[0] && !find_sent_destroy(0x00030004, NULL),
+          "bystander keeps a pickup with no valid spawn point");
+
+    // 2c''': A bystander still destroys its own out-of-sector things that are not pickups.
+    reset_world();
+    sithNet_isServer = 0;
+    playerThingIdx = 1;
+    SithThing *debris = alloc_thing_slot(&g_curTemplates[1], &g_sectors[0], &(rdVector3){1, 0, 0});
+    debris->guid = 0x00030005;
+    debris->type = SITH_THING_DEBRIS;
+    g_sphereInSectorReturn = 0;
+    sithCollision_MoveThing(debris, &dir, 0.02f, 0);
+    CHECK((debris->flags & SITH_TF_DESTROYED) != 0 && !find_sent_destroy(0x00030005, NULL),
+          "non-pickup things are still destroyed locally when they leave their sector");
 
     // 2d: Static respawning powerup must NOT broadcast DSS_DESTROYTHING
     reset_world();
@@ -712,6 +765,21 @@ static void test_item_destroy_expiry(void)
     CHECK((visibleBp->flags & SITH_TF_DESTROYED) == 0 && visibleBp->msecLifeLeft == 3000,
           "host still extends pickupable visible backpack by 3000ms");
 
+    // Single player keeps the original rule (JK.EXE 1.01 @ 0x4FC26A): any item in
+    // view is extended, even one that cannot be picked up.
+    reset_world();
+    sithNet_isMulti = 0;
+    sithNet_isServer = 0;
+    sithMessage_g_outputstream = 0;
+    jkPlayer_currentTickIdx = 500;
+    SithThing *spItem = alloc_thing_slot(&g_curTemplates[2], &g_sectors[0], &(rdVector3){1, 1, 1});
+    spItem->guid = 0x00010023;
+    spItem->collide = SITH_COLLIDE_NONE;
+    spItem->renderFrame = 499;
+    sithItem_DestroyItem(spItem);
+    CHECK((spItem->flags & SITH_TF_DESTROYED) == 0 && spItem->msecLifeLeft == 3000,
+          "single player still extends a visible collide==0 item by 3000ms");
+
     // 5c: Client orphan-expiry fallback for dynamic non-respawning items,
     // reset on host extension, and disabled for static respawning powerups.
     reset_world();
@@ -720,8 +788,8 @@ static void test_item_destroy_expiry(void)
     orphanBp->guid = 0x00020023;
     orphanBp->msecLifeLeft = 0;
     sithItem_DestroyItem(orphanBp);
-    CHECK((orphanBp->flags & SITH_TF_DESTROYED) == 0 && orphanBp->msecLifeLeft == 2000,
-          "client gives host 2000ms grace before destroying orphaned dynamic item");
+    CHECK((orphanBp->flags & SITH_TF_DESTROYED) == 0 && orphanBp->msecLifeLeft == 5000,
+          "client gives host 5000ms grace before destroying orphaned dynamic item");
 
     // If host extends it via DSS_SYNCTHING(msecLifeLeft=3000), grace resets!
     SithThing ext = *orphanBp;
@@ -735,7 +803,7 @@ static void test_item_destroy_expiry(void)
 
     // Next expiry starts a fresh grace window, and silence after grace destroys the orphan
     sithItem_DestroyItem(orphanBp);
-    CHECK((orphanBp->flags & SITH_TF_DESTROYED) == 0 && orphanBp->msecLifeLeft == 2000,
+    CHECK((orphanBp->flags & SITH_TF_DESTROYED) == 0 && orphanBp->msecLifeLeft == 5000,
           "grace window was reset by host extension");
     sithItem_DestroyItem(orphanBp);
     CHECK((orphanBp->flags & SITH_TF_DESTROYED) != 0,
