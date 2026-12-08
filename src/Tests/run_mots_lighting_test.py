@@ -8,6 +8,9 @@ The opaque-pass setup block is executed before those cache blocks. A separate
 fixture compiles the complete vertex-light calculator without JKM_LIGHTING.
 Also executes the placed-thing loader, template copy/reset and argument tokenizer
 with original text fixtures, in builds with and without JKM_LIGHTING.
+Both world passes take their color mode from the extracted stored-color
+predicate, so a JK-mode level with four-channel surface rows is covered beside
+MotS; a further fixture runs the level scan and complete sithRender_Open/Close.
 This is CPU data-path validation, not a renderer screenshot or retail parity test.
 """
 import argparse
@@ -28,7 +31,8 @@ PATHS = ('src/Engine/sithRender.c', 'src/Raster/rdCache.c',
          'src/Primitives/rdPrimit3.c', 'src/Engine/rdClip.c',
          'src/types.h', 'src/types_enums.h', 'src/Engine/rdLight.c',
          'src/Primitives/rdModel3.c', 'src/World/sithThing.c',
-         'src/General/stdConffile.c', 'src/Engine/sithRenderArchLighting.h')
+         'src/General/stdConffile.c', 'src/Engine/sithRenderArchLighting.h',
+         'src/World/sithSurface.h', 'src/Engine/sithRender.h')
 
 
 def between(text, start, end):
@@ -51,22 +55,54 @@ def prepare(work):
         raise RuntimeError('Opaque setup block changed')
     opaque_setup = setup_matches[0].group()
     write('actual_opaque_setup.inc', opaque_setup)
-    reset = 'rdSetVertexColorMode((sithRender_renderflags & 0x80) != 0);'
-    if opaque_setup.count(reset) != 1 or opaque_setup.count('rdSetVertexColorMode(0);') != 1:
+    stored_mode = 'rdSetVertexColorMode(sithRender_WorldDrawsStoredRGB());'
+    if opaque_setup.count(stored_mode) != 1 or opaque_setup.count('rdSetVertexColorMode(0);') != 1:
         raise RuntimeError('Opaque mode controls changed')
     write('old_opaque_accelerated.inc', opaque_setup.replace(
-        reset, 'if (sithRender_renderflags & 0x80) rdSetVertexColorMode(1);'))
+        stored_mode, 'if (sithRender_WorldDrawsStoredRGB()) rdSetVertexColorMode(1);'))
     write('old_opaque_software.inc', opaque_setup.replace('rdSetVertexColorMode(0);', '(void)0;'))
     alpha = extract_block(render, r'^void sithRender_RenderAlphaAdjoins\(', 'alpha pass')
     write('actual_alpha.inc', alpha)
     write('actual_arch.inc', src[PATHS[10]])
     # Independent controls preserve the production body and remove only each
     # repaired decision. They must be rejected by behavioral expectations.
-    old_alpha = alpha.replace('rdSetVertexColorMode(rdroid_curAcceleration && (sithRender_renderflags & 0x80));',
-                              'rdSetVertexColorMode(0);')
-    if old_alpha == alpha:
+    if alpha.count(stored_mode) != 1:
         raise RuntimeError('Alpha mode control changed')
-    write('old_alpha.inc', old_alpha)
+    write('old_alpha.inc', alpha.replace(stored_mode, 'rdSetVertexColorMode(0);'))
+    # Both world passes share one stored-color decision. Its control is the
+    # earlier decision: MotS render flag 0x80 alone, without a JK level's rows.
+    stored = extract_block(render, r'^static int sithRender_WorldDrawsStoredRGB\(', 'stored-color predicate')
+    write('actual_stored_rgb.inc', stored)
+    level_term = ' || sithRender_bLevelSurfaceRGB'
+    if stored.count(level_term) != 1:
+        raise RuntimeError('Stored-color control changed')
+    write('old_stored_rgb.inc', stored.replace(level_term, ''))
+    scan = extract_block(render, r'^static int sithRender_LevelStoresSurfaceRGB\(', 'level surface-color scan')
+    write('actual_level_scan.inc', scan)
+    mots_guard = 'Main_bMotsCompat || '
+    if scan.count(mots_guard) != 1:
+        raise RuntimeError('Level scan MotS control changed')
+    write('old_level_scan.inc', scan.replace(mots_guard, ''))
+    render_open = extract_block(render, r'^int sithRender_Open\(', 'render open')
+    level_set = 'sithRender_bLevelSurfaceRGB = sithRender_LevelStoresSurfaceRGB(sithWorld_g_pCurrentWorld);'
+    if render_open.count(level_set) != 1:
+        raise RuntimeError('Render open level control changed')
+    write('actual_render_open.inc', render_open)
+    write('old_render_open.inc', render_open.replace(level_set, '(void)0;'))
+    render_close = extract_block(render, r'^void sithRender_Close\(', 'render close')
+    level_clear = 'sithRender_bLevelSurfaceRGB = 0;'
+    if render_close.count(level_clear) != 1:
+        raise RuntimeError('Render close level control changed')
+    write('actual_render_close.inc', render_close)
+    write('old_render_close.inc', render_close.replace(level_clear, '(void)0;'))
+    surface_constants = []
+    for path, name in ((PATHS[11], 'SITH_SURFACE_1000000'), (PATHS[12], 'SITHREND_NUM_LIGHTS')):
+        matches = re.findall(r'^\s*(?:#define\s+)?' + name + r'\s*=?\s*\(?(0x[0-9a-fA-F]+|[0-9]+)\)?',
+                             src[path], re.M)
+        if len(matches) != 1:
+            raise RuntimeError('Constant changed: ' + name)
+        surface_constants.append('enum { ' + name + ' = ' + matches[0] + ' };')
+    write('actual_surface_constants.inc', '\n'.join(surface_constants))
     primitive = extract_block(src[PATHS[2]], r'^void rdPrimit3_ClipFaceRGBLevel\b', 'world RGB primitive')
     write('actual_primitive.inc', primitive)
     write('actual_model_primitive.inc', '\n'.join(extract_block(src[PATHS[2]],
@@ -150,7 +186,8 @@ def prepare(work):
     enums = src[PATHS[5]]
     constants = []
     for name in ('RD_GEOMETRY_SOLID', 'RD_GEOMETRY_FULL', 'RD_LIGHTMODE_FULLYLIT', 'RD_LIGHTMODE_NOTLIT',
-                 'RD_LIGHTMODE_DIFFUSE', 'RD_LIGHTMODE_GOURAUD', 'RD_ZBUFFER_READ_NOWRITE',
+                 'RD_LIGHTMODE_DIFFUSE', 'RD_LIGHTMODE_GOURAUD', 'RD_TEXTUREMODE_PERSPECTIVE',
+                 'RD_ZBUFFER_READ_NOWRITE',
                  'RD_ZBUFFER_READ_WRITE', 'RD_ZBUFFER_NOREAD_WRITE',
                  'SPHERE_FULLY_INSIDE', 'SPHERE_FULLY_OUTSIDE', 'SPHERE_CLIPPING_EDGE',
                  'CLIPSTAT_LEFT', 'CLIPSTAT_RIGHT', 'CLIPSTAT_NONE_VISIBLE', 'RD_THING_MODEL3',
@@ -163,6 +200,7 @@ def prepare(work):
     shutil.copyfile(Path(__file__).with_name('mots_lighting_test.c'), work / 'mots_lighting_test.c')
     shutil.copyfile(Path(__file__).with_name('mots_scalar_lighting_test.c'), work / 'mots_scalar_lighting_test.c')
     shutil.copyfile(Path(__file__).with_name('mots_thing_loader_test.c'), work / 'mots_thing_loader_test.c')
+    shutil.copyfile(Path(__file__).with_name('jk_level_surface_rgb_test.c'), work / 'jk_level_surface_rgb_test.c')
     return inputs
 
 
@@ -190,7 +228,9 @@ def run(cc, sanitize):
             ('missing-opaque-software-reset', ['-DOLD_OPAQUE_SOFTWARE'], 'opaque'),
             ('old-scale', ['-DOLD_SCALE'], 'solid'), ('old-channels', ['-DOLD_CHANNELS'], 'solid'),
             ('old-vertex-base', ['-DOLD_VERTEX_BASE'], 'model'),
-            ('old-double-base', ['-DOLD_DOUBLE_BASE'], 'model')):
+            ('old-double-base', ['-DOLD_DOUBLE_BASE'], 'model'),
+            ('old-stored-rgb-opaque', ['-DOLD_STORED_RGB'], 'opaque'),
+            ('old-stored-rgb-alpha', ['-DOLD_STORED_RGB'], 'alpha')):
             binary = work / (name + ('.exe' if os.name == 'nt' else ''))
             built = execute([cc, *flags, *defines, 'mots_lighting_test.c', '-lm', '-o', str(binary)], work, env)
             if built.returncode:
@@ -236,6 +276,25 @@ def run(cc, sanitize):
                 print('PASS rejected old-thing-loader by independent placed ARCH expectation')
             elif result.returncode:
                 raise RuntimeError('Production loader failure:\n' + result.stdout + result.stderr)
+            else:
+                print(result.stdout, end='')
+        for name, defines, control in (
+            ('jk-level-surface-rgb', [], False),
+            ('old-level-scan', ['-DOLD_LEVEL_SCAN'], True),
+            ('old-render-open', ['-DOLD_RENDER_OPEN'], True),
+            ('old-render-close', ['-DOLD_RENDER_CLOSE'], True)):
+            binary = work / (name + ('.exe' if os.name == 'nt' else ''))
+            built = execute([cc, *flags, *defines, 'jk_level_surface_rgb_test.c', '-o', str(binary)], work, env)
+            if built.returncode:
+                raise RuntimeError('Compile ' + name + ':\n' + built.stdout + built.stderr)
+            result = execute([str(binary)], work, env)
+            if control:
+                if result.returncode != 1 or 'FAIL surface-rgb' not in result.stderr:
+                    raise RuntimeError('JK-level surface-color control was not rejected: ' + name + '\n'
+                                       + result.stdout + result.stderr)
+                print('PASS rejected ' + name + ' by independent JK-level surface-color expectation')
+            elif result.returncode:
+                raise RuntimeError('Production JK-level surface-color failure:\n' + result.stdout + result.stderr)
             else:
                 print(result.stdout, end='')
         for name, data in inputs.items():

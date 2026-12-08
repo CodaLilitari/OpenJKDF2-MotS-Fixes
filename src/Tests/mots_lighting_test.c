@@ -1,6 +1,9 @@
 /* Complete extracted alpha/ARCH functions and RGB primitive/clippers, plus
  * exact opaque setup and solid-cache normalization/encoding blocks. Camera projection, cache
  * submission and unrelated mono/non-Gouraud clippers are explicit stubs.
+ * Both world passes call the extracted stored-color predicate, so MotS (render
+ * flag 0x80) and a JK-mode level with four-channel surface rows are covered;
+ * jk_level_surface_rgb_test.c covers how sithRender_Open sets the level flag.
  * Public lighting records are extracted; world/model fixtures contain only
  * the fields accessed here and do not assert the complete engine ABI.
  * No proprietary assets, window, GL context or game process is used.
@@ -148,6 +151,14 @@ static int rdClip_g_faceStatus;
 #include "actual_primitive.inc"
 static void rdVector_Add2Acc(rdVector2* a, const rdVector2* b) { a->x+=b->x; a->y+=b->y; }
 #include "actual_model_primitive.inc"
+// Production decision shared by the opaque and translucent world passes. The level
+// flag is what sithRender_Open sets for a JK-mode level with four-channel rows.
+static int sithRender_bLevelSurfaceRGB;
+#ifdef OLD_STORED_RGB
+#include "old_stored_rgb.inc"
+#else
+#include "actual_stored_rgb.inc"
+#endif
 #ifdef OLD_ALPHA
 #include "old_alpha.inc"
 #else
@@ -251,13 +262,17 @@ static void test_opaque(void) {
     table[31*256+7]=4; map.colors[4]=(rdColor24){22,44,66};
     for (int accelerated=0; accelerated<2; ++accelerated)
     for (int rgb=0; rgb<2; ++rgb)
+    for (int levelRgb=0; levelRgb<2; ++levelRgb)
     for (int occlusionOff=0; occlusionOff<2; ++occlusionOff)
     for (int prior=0; prior<2; ++prior) {
         rdroid_curAcceleration=accelerated;
         sithRender_renderflags=(rgb ? 0x80 : 0) | (occlusionOff ? 0x20 : 0);
+        // A JK-mode level with four-channel surface rows (no render flag 0x80).
+        sithRender_bLevelSurfaceRGB=levelRgb;
         colorMode=prior; zbuffer=sorting=occlusion=-1;
         begin_opaque();
-        CHECK(colorMode == (accelerated && rgb));
+        int stored = accelerated && (rgb || levelRgb);
+        CHECK(colorMode == stored);
         CHECK(zbuffer == (accelerated ? RD_ZBUFFER_READ_WRITE : RD_ZBUFFER_NOREAD_WRITE));
         CHECK(sorting == 0);
         CHECK(occlusion == (accelerated ? -1 : !occlusionOff));
@@ -267,9 +282,10 @@ static void test_opaque(void) {
         rdProcEntry e={.numVertices=1,.paRedIntensities=&r,.paGreenIntensities=&g,.paBlueIntensities=&b,
             .vertexIntensities=&mono,.colormap=&map};
         rdColor24 got=solid(&e,3,0,7);
-        if (accelerated && rgb) CHECK(got.r==35 && got.g==80 && got.b==146);
+        if (stored) CHECK(got.r==35 && got.g==80 && got.b==146);
         else CHECK(got.r==22 && got.g==44 && got.b==66);
     }
+    sithRender_bLevelSurfaceRGB=0;
 }
 
 static rdVector3 vertices[9], transformed[9];
@@ -304,7 +320,7 @@ static void setup_alpha(void) {
     entry.paRedIntensities=outR; entry.paGreenIntensities=outG; entry.paBlueIntensities=outB;
     sithRender_aAlphaAdjoins[0]=&surface; sithRender_numAlphaAdjoins=1; sithRender_lastRenderTick=7;
     sithRender_renderflags=0x80; rdroid_curAcceleration=1; colorMode=0; sphereResult=SPHERE_FULLY_INSIDE;
-    submitted=flushes=monoClipCalls=0; sithRender_008d4098=.1f;
+    submitted=flushes=monoClipCalls=0; sithRender_008d4098=.1f; sithRender_bLevelSurfaceRGB=0;
 }
 
 static void render_alpha(void) {
@@ -329,6 +345,19 @@ static void test_alpha(void) {
     setup_alpha(); sithRender_renderflags=0; colorMode=1; render_alpha();
     CHECK(colorMode==0); CHECK(monoClipCalls==1);
     setup_alpha(); rdroid_curAcceleration=0; render_alpha(); CHECK(colorMode==0);
+    // A JK-mode level (render flags 0x2a, no 0x80) with four-channel surface rows draws
+    // its translucent faces from the same stored red, green and blue as MotS.
+    for(int clipped=0;clipped<2;++clipped) {
+        setup_alpha(); sithRender_renderflags=0x2a; sithRender_bLevelSurfaceRGB=1;
+        sphereResult=clipped?SPHERE_CLIPPING_EDGE:SPHERE_FULLY_INSIDE; render_alpha();
+        CHECK(submitted==1); CHECK(colorMode==1); CHECK(monoClipCalls==0); CHECK(entry.lightingMode==3);
+        for(int i=0;i<3;++i) { NEAR(outR[i],.2+.1*i); NEAR(outG[i],.3+.1*i); NEAR(outB[i],.4+.1*i); }
+    }
+    // A stock JK level keeps single-channel faces, and the software renderer is unchanged.
+    setup_alpha(); sithRender_renderflags=0x2a; colorMode=1; render_alpha();
+    CHECK(colorMode==0); CHECK(monoClipCalls==1);
+    setup_alpha(); sithRender_renderflags=0x2a; sithRender_bLevelSurfaceRGB=1; rdroid_curAcceleration=0;
+    render_alpha(); CHECK(colorMode==0);
     setup_alpha(); sphereResult=SPHERE_FULLY_OUTSIDE; render_alpha(); CHECK(submitted==0);
     // A triangle crossing the near plane produces two new interpolated corners.
     setup_alpha(); sphereResult=SPHERE_CLIPPING_EDGE;

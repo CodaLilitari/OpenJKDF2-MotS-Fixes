@@ -200,6 +200,37 @@ int sithRender_Startup()
     return 1;
 }
 
+// Added: a JK level's own colored surface light. Set at sithRender_Open when a JK-mode level
+// stores red, green and blue light for its surface corners (MotS-style four-channel rows),
+// so its walls are drawn in that color, as its ARCHLIGHTING models then are.
+static int sithRender_bLevelSurfaceRGB = 0;
+
+#ifdef JKM_LIGHTING
+// Added: whether a JK-mode world stores red, green and blue light for its surface corners
+// (MotS-style four-channel rows, which sithSurface marks SITH_SURFACE_1000000). Stock JK
+// levels store one value per corner. MotS draws its stored color through render flag 0x80.
+static int sithRender_LevelStoresSurfaceRGB(const SithWorld* pWorld)
+{
+    if (Main_bMotsCompat || !pWorld || !pWorld->surfaces)
+        return 0;
+
+    for (int32_t i = 0; i < pWorld->numSurfaces; i++)
+    {
+        if (pWorld->surfaces[i].flags & SITH_SURFACE_1000000)
+            return 1;
+    }
+    return 0;
+}
+#endif
+
+// Added: whether accelerated world surfaces are drawn from their stored red, green and blue
+// light: always for MotS (render flag 0x80), and for a JK-mode level that stores its own
+// colored surface light. The opaque and translucent world passes share this decision.
+static int sithRender_WorldDrawsStoredRGB(void)
+{
+    return LIKELY(rdroid_curAcceleration) && ((sithRender_renderflags & 0x80) || sithRender_bLevelSurfaceRGB);
+}
+
 // MOTS altered
 int sithRender_Open()
 {
@@ -230,8 +261,13 @@ int sithRender_Open()
     sithRender_008d4094 = 0;
     sithRender_008d4098 = 0.0;
     sithRender_008d409c = 0.0;
+
+    // Added: a JK level's own colored surface light. MotS levels already draw their walls in
+    // color through render flag 0x80; a JK-mode level that ships four-channel surface rows
+    // is drawn the same way. Stock JK levels store one value per corner and are unaffected.
+    sithRender_bLevelSurfaceRGB = sithRender_LevelStoresSurfaceRGB(sithWorld_g_pCurrentWorld);
 #endif
-    
+
 #ifdef QOL_IMPROVEMENTS
 #if 0
     // Added: Light debug
@@ -256,6 +292,7 @@ void sithRender_Close()
 #ifdef JKM_LIGHTING
     sithRender_FreeArchLightingBuffers();
 #endif
+    sithRender_bLevelSurfaceRGB = 0; // Added: a JK level's own colored surface light
 }
 
 void sithRender_Shutdown()
@@ -1759,7 +1796,8 @@ void sithRender_RenderSectors()
     if (LIKELY(rdroid_curAcceleration))
     {
         rdSetZBufferMethod(RD_ZBUFFER_READ_WRITE);
-        rdSetVertexColorMode((sithRender_renderflags & 0x80) != 0);
+        // Altered: was (sithRender_renderflags & 0x80) != 0. Also a JK level's own colored surface light.
+        rdSetVertexColorMode(sithRender_WorldDrawsStoredRGB());
     }
     else
     {
@@ -3065,7 +3103,7 @@ void sithRender_RenderAlphaAdjoins()
 
     // The intervening thing pass selects mono lighting. Deferred world faces
     // must use the same explicit mode and world arrays as opaque world faces.
-    rdSetVertexColorMode(rdroid_curAcceleration && (sithRender_renderflags & 0x80));
+    rdSetVertexColorMode(sithRender_WorldDrawsStoredRGB()); // Altered: also a JK level's own colored surface light
     sithRender_faceView.aVertices = sithWorld_g_pCurrentWorld->aTransformedVertices;
     sithRender_faceView.aTexVerticies = sithWorld_g_pCurrentWorld->aTexVerticies;
     sithRender_faceView.paDynamicLight = sithWorld_g_pCurrentWorld->aVertDynamicLights;
