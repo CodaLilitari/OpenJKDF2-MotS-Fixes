@@ -14,16 +14,6 @@ set(OPENJKDF2_NO_ASAN TRUE)
 set(TARGET_USE_CURL TRUE)
 set(TARGET_FIND_OPENAL TRUE)
 
-# Added: JK Zone (jediknight.zone, the jkdf2mp browser build's lobby) as a
-# second multiplayer connection, and its WebRTC direct links. Turn either off
-# with -DOPENJKDF2_JKZONE=OFF or -DOPENJKDF2_JKZONE_RTC=OFF.
-if(NOT DEFINED OPENJKDF2_JKZONE OR OPENJKDF2_JKZONE)
-    set(TARGET_USE_JKZONE TRUE)
-endif()
-if(OPENJKDF2_JKZONE_RTC)
-    set(TARGET_USE_JKZONE_RTC TRUE)
-endif()
-
 if(OPENJKDF2_USE_BLOBS)
     set(TARGET_NO_BLOBS FALSE)
 endif()

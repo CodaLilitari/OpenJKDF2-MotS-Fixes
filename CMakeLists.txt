@@ -399,8 +399,17 @@ if(TARGET_USE_JKZONE AND (TARGET_LINUX OR TARGET_MACOS OR TARGET_WIN32))
     elseif(TARGET_WIN32)
         target_link_libraries(jkzone_probe PRIVATE ws2_32 crypt32 bcrypt advapi32 iphlpapi)
     endif()
-    if(TARGET_USE_JKZONE_RTC)
-        target_link_libraries(jkzone_probe PRIVATE ${JKZONE_RTC_LIBS})
+    if(TARGET_LINUX OR TARGET_MACOS)
+        target_link_libraries(jkzone_probe PRIVATE ${CMAKE_DL_LIBS}) # dlopen: the WebRTC library
+    endif()
+endif()
+
+# JK Zone's WebRTC library is built with the game (and the probe), and goes
+# next to them, which load it at runtime (cmake_modules/build_libdatachannel.cmake).
+if(TARGET_USE_JKZONE_RTC)
+    add_dependencies(sith_engine JKZONE_LIBDATACHANNEL)
+    if(TARGET jkzone_probe)
+        add_dependencies(jkzone_probe JKZONE_LIBDATACHANNEL)
     endif()
 endif()
 

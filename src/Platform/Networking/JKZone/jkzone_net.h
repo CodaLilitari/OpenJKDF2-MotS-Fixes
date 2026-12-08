@@ -77,6 +77,7 @@ public:
     void SetUserAgent(const std::string& ua);
     void SetCaBundle(const std::string& pem);  // empty: the system's
     void SetVerbose(bool on);
+    bool Verbose();
     // The player's game and name for hello. Sent at once when connected and
     // whenever it changes.
     void SetPresence(bool mots, const std::string& nameUtf8);
@@ -84,11 +85,14 @@ public:
     // the lobby.
     void SetDirectLinks(bool on);
     bool DirectLinksBuilt();
+    bool DirectLinksWanted();
 
     // --- The game's socket.
     // Opens it if it isn't open or opening (returns at once).
     void Connect();
     int State();
+    // The game's socket is open (what the relay path needs).
+    bool RelayOpen();
     // Waits up to ms for it to open. true once open.
     bool WaitOpen(int ms);
     // Closes it for good (until the next Connect).
@@ -116,8 +120,10 @@ public:
 
     // A game packet (8-byte header included) for player `to` (1: the host).
     // ownPos: this player's own position update, which the lobby route
-    // thins out. Returns false if it couldn't go anywhere.
-    bool SendPacket(const void* pBytes, size_t len, uint32_t to, bool ownPos);
+    // thins out and a link sends on its fast lane, numbered (seq, when the
+    // host passes another player's on with its own number). Returns false if
+    // it couldn't go anywhere.
+    bool SendPacket(const void* pBytes, size_t len, uint32_t to, bool ownPos, bool hasSeq = false, uint32_t seq = 0);
 
     // The next lobby line or packet for the engine, in arrival order.
     bool PopInbound(InItem& out);
@@ -140,10 +146,18 @@ public:
     bool PagePop(std::string& line);
 
     // --- From the RTC side (jkzone_rtc.cpp).
-    void RtcInbound(uint32_t fromPeer, const void* pData, size_t len, bool fastLane);
+    // A game packet (8-byte header, idFrom stamped) that came over a link.
+    void RtcInbound(uint32_t fromPeer, const std::string& packet, bool fastLane, uint32_t seq);
+    // A level or mod transfer frame over a link's "jk-map" channel.
+    void RtcMapInbound(uint32_t fromPeer, const std::string& frame);
     void RtcSignal(uint32_t to, const std::string& jsonUtf8);
     void RtcLinkChanged(uint32_t peer, bool up);
+    // The link to `peer` (generation gen) came up: its switch goes through
+    // the lobby after everything sent that way, then packets take the link.
+    void RtcLinkUp(uint32_t peer, uint32_t gen);
     std::string IceServersJson();
+    // TURN credentials that haven't run out.
+    bool HaveTurn();
     // Ask the lobby for TURN credentials (a game in a room).
     void AskIce();
 

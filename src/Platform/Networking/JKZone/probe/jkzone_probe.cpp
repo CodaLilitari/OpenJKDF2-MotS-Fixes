@@ -20,12 +20,16 @@
 //   --password PW   host: the game's password; join: the one to send
 //   --verbose       the network side's log lines too
 //
+//   --direct        host/join: make the direct WebRTC link the game makes
+//                   (when this build has it), and say what went over it
+//
 // Exit status 0 when it did what it was asked, 1 when it couldn't (the
 // lobby unreachable, the room not there, no packets back).
 
 #include "../jkzone_json.h"
 #include "../jkzone_lobby.h"
 #include "../jkzone_net.h"
+#include "../jkzone_rtc.h"
 #include "../jkzone_util.h"
 
 #include "types.h"
@@ -49,6 +53,12 @@
 #endif
 
 using namespace jkzone;
+
+// The Windows build defines main as SDL_main for the game; this is a console
+// program with a main of its own.
+#ifdef main
+#undef main
+#endif
 
 // --- What the engine would have: the bits of it jkzone_lobby.cpp uses.
 extern "C" {
@@ -142,6 +152,7 @@ struct Opts
     int seconds = -1;
     std::string say;
     std::string password;
+    bool direct = false;
     std::string cmd;
     std::vector<std::string> args;
 };
@@ -153,7 +164,7 @@ static bool Connect(const Opts& o)
     net.SetNetcode(2);
     net.SetUserAgent("jkzone_probe (OpenJKDF2-MotS-Fixes)");
     net.SetUrl(o.lobby);
-    net.SetDirectLinks(false);
+    net.SetDirectLinks(o.direct);
     net.SetPresence(o.mots, o.name);
     net.Connect();
     if (!net.WaitOpen(8000))
@@ -389,7 +400,9 @@ static int CmdHost(const Opts& o)
     }
     printf("%s\n", line.c_str());
     fflush(stdout);
-    int got = 0;
+    if (o.direct)
+        rtc::Begin(true, 1);
+    int got = 0, gotDirect = 0, gotFast = 0;
     uint64_t until = NowMs() + (uint64_t)(o.seconds >= 0 ? o.seconds : 30) * 1000;
     while (NowMs() < until)
     {
@@ -417,8 +430,16 @@ static int CmdHost(const Opts& o)
             memcpy(&from, it.packet.data(), 4);
             memcpy(&to, it.packet.data() + 4, 4);
             std::string payload = it.packet.substr(8);
-            printf("packet from %u to %u via %s: %s\n", from, to, it.via == VIA_DIRECT ? "link" : "lobby", payload.c_str());
+            printf("packet from %u to %u via %s%s: %s\n", from, to, it.via == VIA_DIRECT ? "link" : "lobby",
+                   it.hasSeq ? " (fast lane)" : "", payload.c_str());
             got++;
+            if (it.via == VIA_DIRECT)
+                gotDirect++;
+            if (it.hasSeq)
+            {
+                gotFast++;
+                continue; // positions aren't answered
+            }
             // Back to the sender.
             std::string reply = "echo:" + payload;
             std::string pkt(8, '\0');
@@ -431,9 +452,12 @@ static int CmdHost(const Opts& o)
         fflush(stdout);
         Sleep(10);
     }
+    if (o.direct)
+        printf("links: %s\n", rtc::Describe().c_str());
     net.SendText("leave");
     Sleep(200);
-    printf("%d packet%s echoed\n", got, got == 1 ? "" : "s");
+    printf("%d packet%s in, %d over the link, %d on the fast lane\n", got, got == 1 ? "" : "s", gotDirect, gotFast);
+    rtc::End();
     return 0;
 }
 
@@ -475,13 +499,30 @@ static int CmdJoin(const Opts& o)
     if (sp2 != std::string::npos)
         FromHex(reply.c_str() + sp2 + 1, &e, sizeof(e));
     printf("in as id %u: %s\n", myId, EntryLine(e).c_str());
+    if (o.direct)
+    {
+        rtc::Begin(false, myId);
+        rtc::OfferHost();
+    }
 
-    int sent = 0, back = 0;
-    uint64_t nextPing = 0;
+    int sent = 0, back = 0, backDirect = 0, posSent = 0;
+    uint64_t nextPing = 0, nextPos = 0;
+    int pings = o.direct ? 10 : 5;
     uint64_t until = NowMs() + (uint64_t)(o.seconds >= 0 ? o.seconds : 30) * 1000;
     while (NowMs() < until)
     {
-        if (NowMs() >= nextPing && sent < 5)
+        // With a link, positions every 20 ms once it's up, for the fast lane.
+        if (o.direct && rtc::Open(1) && NowMs() >= nextPos && posSent < 50)
+        {
+            nextPos = NowMs() + 20;
+            std::string pkt(8, '\0');
+            uint32_t to = 1;
+            memcpy(&pkt[0], &myId, 4);
+            memcpy(&pkt[4], &to, 4);
+            pkt += "pos " + std::to_string(++posSent);
+            net.SendPacket(pkt.data(), pkt.size(), 1, true);
+        }
+        if (NowMs() >= nextPing && sent < pings)
         {
             nextPing = NowMs() + 1000;
             std::string pkt(8, '\0');
@@ -503,17 +544,22 @@ static int CmdJoin(const Opts& o)
                 continue;
             uint32_t from;
             memcpy(&from, it.packet.data(), 4);
-            printf("packet from %u: %s\n", from, it.packet.substr(8).c_str());
+            printf("packet from %u via %s: %s\n", from, it.via == VIA_DIRECT ? "link" : "lobby", it.packet.substr(8).c_str());
             back++;
+            if (it.via == VIA_DIRECT)
+                backDirect++;
         }
         fflush(stdout);
-        if (back >= 5)
+        if (back >= pings && (!o.direct || posSent >= 50))
             break;
         Sleep(10);
     }
+    if (o.direct)
+        printf("links: %s\n", rtc::Describe().c_str());
     net.SendText("leave");
     Sleep(200);
-    printf("%d sent, %d back\n", sent, back);
+    printf("%d sent, %d back (%d over the link), %d positions sent\n", sent, back, backDirect, posSent);
+    rtc::End();
     return back > 0 ? 0 : 1;
 }
 
@@ -552,6 +598,8 @@ int main(int argc, char** argv)
             next(o.password);
         else if (a == "--verbose")
             g_verbose = true;
+        else if (a == "--direct")
+            o.direct = true;
         else if (a == "--help" || a == "-h")
         {
             Usage();

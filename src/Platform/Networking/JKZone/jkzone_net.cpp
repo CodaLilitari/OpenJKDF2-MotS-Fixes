@@ -47,6 +47,9 @@ struct Link
 struct Net::Impl
 {
     std::mutex lock;
+    // Held across a packet's route and send, and a link's switch and the
+    // move to it, so nothing goes out of the order it was sent.
+    std::mutex sendLock;
     std::thread thread;
     std::atomic<bool> quit{false};
     bool started = false;
@@ -160,6 +163,30 @@ void Net::SetDirectLinks(bool on)
 {
     std::lock_guard<std::mutex> g(m->lock);
     m->directLinks = on;
+}
+
+bool Net::DirectLinksWanted()
+{
+    std::lock_guard<std::mutex> g(m->lock);
+    return m->directLinks;
+}
+
+bool Net::Verbose()
+{
+    std::lock_guard<std::mutex> g(m->lock);
+    return m->verbose;
+}
+
+bool Net::RelayOpen()
+{
+    std::lock_guard<std::mutex> g(m->lock);
+    return m->game.state == NET_OPEN;
+}
+
+bool Net::HaveTurn()
+{
+    std::lock_guard<std::mutex> g(m->lock);
+    return !m->turnJson.empty() && NowMs() < m->turnEnds;
 }
 
 bool Net::DirectLinksBuilt()
@@ -394,9 +421,10 @@ static uint32_t NextSeq(uint32_t to)
     return ++it->second;
 }
 
-bool Net::SendPacket(const void* pBytes, size_t len, uint32_t to, bool ownPos)
+bool Net::SendPacket(const void* pBytes, size_t len, uint32_t to, bool ownPos, bool hasSeq, uint32_t seqIn)
 {
     const uint8_t* p = (const uint8_t*)pBytes;
+    std::lock_guard<std::mutex> sendGuard(m->sendLock);
     bool host;
     {
         std::lock_guard<std::mutex> g(m->lock);
@@ -408,7 +436,7 @@ bool Net::SendPacket(const void* pBytes, size_t len, uint32_t to, bool ownPos)
     if (rtc::Open(route))
     {
         bool fast = ownPos && rtc::FastOpen(route);
-        uint32_t seq = fast ? NextSeq(route) : 0;
+        uint32_t seq = fast ? (hasSeq ? seqIn : NextSeq(route)) : 0;
         if (rtc::Send(route, p, len, fast, seq))
         {
             std::lock_guard<std::mutex> g(m->lock);
@@ -467,45 +495,29 @@ NetStats Net::Stats()
 // ---------------------------------------------------------------------------
 // From the RTC side
 
-void Net::RtcInbound(uint32_t fromPeer, const void* pData, size_t len, bool fastLane)
+void Net::RtcInbound(uint32_t fromPeer, const std::string& packet, bool fastLane, uint32_t seq)
 {
-    if (len < 8)
+    if (packet.size() < 8)
         return;
-    std::string bytes((const char*)pData, len);
-    uint32_t seq = 0;
-    if (fastLane)
-    {
-        // A sequence number, then the packet as the reliable channel has it.
-        if (len < 12)
-            return;
-        memcpy(&seq, pData, 4);
-        bytes.erase(0, 4);
-    }
-    uint8_t* b = (uint8_t*)&bytes[0];
-
     bool host;
     {
         std::lock_guard<std::mutex> g(m->lock);
         host = m->isHost;
     }
-    // The host knows who is on the other end of a link, so it stamps idFrom
-    // itself and passes on what's meant for another joiner (as GNSServer
-    // does, and the browser build's net.takePeerPacket).
-    if (host)
+    // The host passes on what's meant for another joiner (as GNSServer does,
+    // and the browser build's net.takePeerPacket): fast lane updates on their
+    // fast lane, with the sender's own number.
+    uint32_t to;
+    memcpy(&to, packet.data() + 4, 4);
+    if (host && to > 1)
     {
-        memcpy(b, &fromPeer, 4);
-        uint32_t to;
-        memcpy(&to, b + 4, 4);
-        if (to > 1)
-        {
-            SendPacket(b, bytes.size(), to, fastLane);
-            return;
-        }
+        SendPacket(packet.data(), packet.size(), to, fastLane, fastLane, seq);
+        return;
     }
-    else if (fromPeer != 1)
-    {
-        memcpy(b, &fromPeer, 4);
-    }
+    // The links' own frames that came this way (a hello from another joiner
+    // passed on by the host): not the engine's.
+    if (rtc::IsLinkFrame(packet.data(), packet.size()))
+        return;
 
     std::lock_guard<std::mutex> g(m->lock);
     if (fastLane)
@@ -513,11 +525,49 @@ void Net::RtcInbound(uint32_t fromPeer, const void* pData, size_t len, bool fast
     else
         m->stats.directRecv++;
     InItem item;
-    item.packet.swap(bytes);
+    item.packet = packet;
     item.via = VIA_DIRECT;
     item.hasSeq = fastLane;
     item.seq = seq;
     m->inbound.push_back(std::move(item));
+}
+
+void Net::RtcMapInbound(uint32_t fromPeer, const std::string& frame)
+{
+    std::lock_guard<std::mutex> g(m->lock);
+    InItem item;
+    item.packet = frame;
+    item.via = VIA_DIRECT;
+    m->inbound.push_back(std::move(item));
+}
+
+void Net::RtcLinkUp(uint32_t peer, uint32_t gen)
+{
+    bool sw = false;
+    uint32_t key = rtc::PeerSwitchKey(peer, gen, &sw);
+    std::lock_guard<std::mutex> sendGuard(m->sendLock);
+    if (sw)
+    {
+        // The switch: idFrom, idTo, 4A 4C 00 00, type 2, version 1, 0, 0, key.
+        uint8_t frame[20] = {0};
+        uint32_t me = rtc::MyId();
+        memcpy(frame, &me, 4);
+        memcpy(frame + 4, &peer, 4);
+        frame[8] = 0x4A;
+        frame[9] = 0x4C;
+        frame[12] = 2;
+        frame[13] = 1;
+        memcpy(frame + 16, &key, 4);
+        bool sent = false;
+        {
+            std::lock_guard<std::mutex> g(m->lock);
+            if (m->game.state == NET_OPEN)
+                sent = m->game.ws->SendBinary(frame, sizeof(frame));
+        }
+        if (!sent)
+            rtc::SendRaw(peer, frame, sizeof(frame));
+    }
+    rtc::MarkUsable(peer, gen);
 }
 
 void Net::RtcSignal(uint32_t to, const std::string& jsonUtf8)
@@ -804,6 +854,7 @@ static void ThreadMain(Net::Impl* m)
 {
     std::deque<WsFrame> frames;
     std::vector<std::pair<uint32_t, std::string>> signals;
+    std::vector<std::pair<uint32_t, std::string>> linkFrames;
 
     while (!m->quit)
     {
@@ -889,6 +940,15 @@ static void ThreadMain(Net::Impl* m)
                     {
                         if (f.data.size() < 8)
                             continue;
+                        // A link's switch (or a hello from another joiner):
+                        // the RTC side's, not the engine's.
+                        if (rtc::IsLinkFrame(f.data.data(), f.data.size()))
+                        {
+                            uint32_t from;
+                            memcpy(&from, f.data.data(), 4);
+                            linkFrames.emplace_back(from, std::move(f.data));
+                            continue;
+                        }
                         m->stats.relayRecv++;
                         InItem item;
                         item.packet.swap(f.data);
@@ -958,6 +1018,9 @@ static void ThreadMain(Net::Impl* m)
         for (auto& s : signals)
             rtc::OnSignal(s.first, s.second);
         signals.clear();
+        for (auto& lf : linkFrames)
+            rtc::OnRelayLinkFrame(lf.first, lf.second.data(), lf.second.size());
+        linkFrames.clear();
 
         // Wait for the game socket to have something, a little at a time so
         // sends from the game's thread and the watching socket are served too.
@@ -1004,7 +1067,7 @@ void Net::Shutdown()
         m->started = false;
         m->quit = true;
     }
-    rtc::End();
+    rtc::Shutdown();
     if (m->thread.joinable())
         m->thread.join();
 }
