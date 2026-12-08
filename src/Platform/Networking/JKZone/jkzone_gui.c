@@ -40,7 +40,7 @@ enum
 
 static char16_t jkGuiJKZone_wStatus[160];
 static char16_t jkGuiJKZone_wChatTitle[96];
-static char16_t jkGuiJKZone_wInput[256];
+static char16_t jkGuiJKZone_wInput[404]; // the lobby takes 400 characters a line
 static int32_t jkGuiJKZone_aListBitmaps[2] = {0xd, 0xe};
 static char16_t jkGuiJKZone_wEmpty[1] = {0};
 
@@ -51,7 +51,7 @@ static jkGuiElement jkGuiJKZone_aElements[JKZG_END + 1] = {
     {ELEMENT_LISTBOX,  0,  0,  0,  0, {20, 112, 190, 250},  1,  0,  0,  0,  0, jkGuiJKZone_aListBitmaps, {0},  0},
     {ELEMENT_TEXT,  0,  0, NULL,  2, {225, 90, 395, 20},  1,  0,  0,  0,  0,  0, {0},  0},
     {ELEMENT_LISTBOX,  0,  0,  0,  0, {225, 112, 395, 220},  1,  0,  0,  0,  0, jkGuiJKZone_aListBitmaps, {0},  0},
-    {ELEMENT_TEXTBOX,  0,  0, NULL, 200, {225, 340, 395, 20},  1,  0,  0,  0,  0,  0, {0},  0},
+    {ELEMENT_TEXTBOX,  0,  0, NULL, 401, {225, 340, 395, 20},  1,  0,  0,  0,  0,  0, {0},  0},
     {ELEMENT_TEXTBUTTON,  JKZONEGUI_SAY,  2, NULL,  3, {500, 370, 120, 30},  1,  0,  0,  0,  0,  0, {0},  0},
     {ELEMENT_TEXTBUTTON,  JKZONEGUI_ROOM,  2, NULL,  3, {225, 370, 200, 30},  1,  0,  0,  0,  0,  0, {0},  0},
     {ELEMENT_TEXTBUTTON, -1,  2, NULL,  3, {20, 0x1AE, 0xC8, 0x28},  1,  0,  0,  0,  0,  0, {0},  0},

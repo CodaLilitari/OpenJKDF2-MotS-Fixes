@@ -130,6 +130,48 @@ The sources identify themselves with SPDX license identifier `Apache-2.0`.
 The complete Apache License, Version 2.0 is included as
 `licenses/Apache-2.0.txt`.
 
+## libdatachannel 0.24.9 and its dependencies (JK Zone direct links)
+
+JK Zone's direct WebRTC links (`src/Platform/Networking/JKZone/jkzone_rtc.cpp`)
+use libdatachannel, built from the unmodified `lib/libdatachannel` submodule
+(tag `v0.24.9`, https://github.com/paullouisageneau/libdatachannel) into a
+separate shared library, `libdatachannel.dll` on Windows and
+`libdatachannel.so` on Linux, that the game loads at runtime. Statically
+linked into that library:
+
+- libdatachannel, Copyright (c) 2019 Paul-Louis Ageneau and its contributors,
+  Mozilla Public License, Version 2.0 (`lib/libdatachannel/LICENSE`).
+- libjuice, Copyright (c) 2020 Paul-Louis Ageneau, Mozilla Public License,
+  Version 2.0 (`lib/libdatachannel/deps/libjuice/LICENSE`).
+- usrsctp, Copyright (c) 2015, Randall Stewart and Michael Tuexen, BSD
+  3-Clause License (`lib/libdatachannel/deps/usrsctp/LICENSE.md`).
+- plog, Copyright (c) 2022 Sergey Podobry, MIT License
+  (`lib/libdatachannel/deps/plog/LICENSE`).
+- Mbed TLS 3.6.8, Copyright The Mbed TLS Contributors, Apache License,
+  Version 2.0 (`lib/mbedtls/LICENSE`), from the unmodified `lib/mbedtls`
+  submodule (tag `v3.6.8`), built with DTLS-SRTP on
+  (`cmake_modules/jkzone_mbedtls_user.h`). It's separate from the Mbed TLS
+  3.3.0 the game itself embeds for curl.
+
+The Mozilla Public License's source form of libdatachannel and libjuice is
+the upstream repository at the recorded tags; this fork doesn't modify their
+files.
+
+## JK Zone protocol code from tristamus' OpenJKDF2 fork and jkdf2mp-bb-server
+
+The JK Zone connection speaks the lobby of tristamus' jkdf2mp browser build.
+Parts of it are ported from that build's engine (its `src/` changes to
+OpenJKDF2: shared starting places, the named next level, reliable-message
+and thing-message fixes, and Hit what you see, whose
+`stdComm_WSRelayHits.c`, `...HitCheck.c`, `...Motion.c`, `...Playout.c` and
+their tests are transcribed as `src/Platform/Networking/JKZone/jkzone_hits.c`,
+`jkzone_hitcheck.c`, `jkzone_motion.c`, `jkzone_playout.c` and `test/`) and
+transcribed from its page scripts (`packaging/wasm/maps.js`, `mods.js`, and
+`netstats.js`'s clock pings and hit receipts) and lobby (`jkdf2mp-bb-server`,
+`cloudflare/src`), all under OpenJKDF2's 0BSD license (see `LICENSE.md`). `tools/jkzone/local_lobby.mjs`
+runs that lobby's own code from a checkout of jkdf2mp-bb-server for testing;
+none of it is copied into this repository.
+
 ## GNU Library/Lesser GPL components and corresponding source
 
 Libsmacker is statically embedded in the engine and is licensed under the GNU

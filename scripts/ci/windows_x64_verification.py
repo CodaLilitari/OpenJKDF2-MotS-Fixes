@@ -56,6 +56,11 @@ lib/GameNetworkingSockets/src/external/picojson/LICENSE
 lib/GameNetworkingSockets/src/external/abseil/LICENSE
 lib/GameNetworkingSockets/src/external/webrtc/LICENSE
 lib/protobuf/LICENSE
+lib/libdatachannel/LICENSE
+lib/libdatachannel/deps/libjuice/LICENSE
+lib/libdatachannel/deps/usrsctp/LICENSE.md
+lib/libdatachannel/deps/plog/LICENSE
+lib/mbedtls/LICENSE
 """.split()
 RUNTIME_ARCHIVES = ("libstdc++.a", "libssp.a", "libwinpthread.a", "libmingwex.a",
                     "libmingw32.a", "libgcc.a", "libgcc_eh.a")
@@ -300,6 +305,9 @@ def main():
     stage.mkdir(parents=True, exist_ok=False)
     seeds = [build / "openjkdf2-64.exe", build / "OpenAL32.dll",
              build / "libGameNetworkingSockets.dll"]
+    # JK Zone's WebRTC library, loaded at runtime like GNS (on by default).
+    if (build / "libdatachannel.dll").is_file():
+        seeds.append(build / "libdatachannel.dll")
     # FreeGLUT is a required full-build dependency; select installed output.
     freeglut = sorted((build / "freeglut").rglob("*freeglut.dll"))
     if not freeglut:
