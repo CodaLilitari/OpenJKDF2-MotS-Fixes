@@ -20,11 +20,12 @@ and macOS builds include it by default. On macOS, direct links are opt-in
 3. Pick a game and press **OK**. For a game with a password, type it in the
    password box. The lobby checks it.
 4. **Lobby and chat** (at the bottom of the join screen) opens the in-game
-   lobby. It shows who's online, the games being played and the room chat
-   (Nar Shaddaa for Jedi Knight, Sith: Asteroid for Mysteries of the Sith,
-   **Other room** for the Free Demo Room). You talk under your player name.
-   Type a line and press Enter. The site's chat rules apply: no links,
-   400 characters at most, and there's slow mode and moderation.
+   lobby. It shows who's online, the games being played and a room chat:
+   Nar Shaddaa for Jedi Knight, Sith: Asteroid for Mysteries of the Sith.
+   **Other room** goes on to the next of the site's three rooms, the Free
+   Demo Room among them. You talk under your player name. Type a line and
+   press Enter. The site's chat rules apply: no links, 400 characters at
+   most, and there's slow mode and moderation.
 
 To host, use **Multiplayer → Start Game** with JK Zone as the connection. The
 game goes up in the site's room list as browser hosts' games do.
