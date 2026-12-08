@@ -57,7 +57,12 @@ if(EXPERIMENTAL_FIXED_POINT)
     add_definitions(-DEXPERIMENTAL_FIXED_POINT)
 endif()
 
-find_package(GLUT)
+# Cross builds always build FreeGLUT, so don't look up the build machine's own:
+# a host freeglut3-dev would leave GLUT_INCLUDE_DIR cached as /usr/include, and
+# build_freeglut can't override a cached value.
+if(NOT CMAKE_CROSSCOMPILING)
+    find_package(GLUT)
+endif()
 if(NOT FreeGLUT_FOUND OR CMAKE_CROSSCOMPILING)
     message(STATUS "Going to build “FreeGLUT 3.4.0” from Git module")
     include(build_freeglut)
