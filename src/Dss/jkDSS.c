@@ -1158,7 +1158,12 @@ int jkDSS_ProcessEndLevel(SithMessage *msg)
             NETMSG_POPWSTR(next.title, JKZONE_LEVEL_TITLE_LEN);
         }
         if ( next.bEnd || (next.gob[0] && next.jkl[0]) )
+        {
             jkZoneLevel_Named(&next);
+            // Its GOB starts coming now, if this game may not have the host's.
+            if ( !next.bEnd )
+                stdComm_JKZone_NextLevelNamed(next.gob);
+        }
     }
 #endif
 

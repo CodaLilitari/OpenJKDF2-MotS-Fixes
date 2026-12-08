@@ -388,6 +388,7 @@ if(TARGET_USE_JKZONE AND (TARGET_LINUX OR TARGET_MACOS OR TARGET_WIN32))
         ${JKZONE_DIR}/jkzone_rtc.cpp
         ${JKZONE_DIR}/jkzone_json.cpp
         ${JKZONE_DIR}/jkzone_lobby.cpp
+        ${JKZONE_DIR}/jkzone_xfer.cpp
     )
     if(NOT TARGET_LINUX)
         list(APPEND JKZONE_PROBE_SRCS ${CURL_SRCS} ${MBEDTLS_SRCS})

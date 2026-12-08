@@ -85,8 +85,16 @@ int stdComm_JKZone_JoinErrorText(char16_t* pOut, int maxChars);
 // come: 1 once a list it asked for is in jkGuiMultiplayer_aEntries.
 int stdComm_JKZone_ListReady();
 
-// For the console's "jkzone" command and the log: the connection in words.
+// For the console's "jkzone" command and the log: the connection in words,
+// and its direct links and transfers.
 void stdComm_JKZone_Describe(char* pOut, int maxLen);
+void stdComm_JKZone_DescribeLine(char* pOut, int maxLen);
+
+// Netcode 2: the next level the host named at a level's end (jkDSS), whose
+// GOB starts coming now if this game may not have the host's copy; and,
+// before it loads (jkMain), waiting for that: 0 with why in pErr.
+void stdComm_JKZone_NextLevelNamed(const char* pGob);
+int stdComm_JKZone_NextLevelReady(const char* pGob, char16_t* pErr, int maxChars);
 
 // Called while menus are up, so the lobby hears from us and our presence
 // follows the player's name and game.

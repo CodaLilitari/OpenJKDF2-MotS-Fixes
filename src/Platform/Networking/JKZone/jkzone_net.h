@@ -125,6 +125,10 @@ public:
     // it couldn't go anywhere.
     bool SendPacket(const void* pBytes, size_t len, uint32_t to, bool ownPos, bool hasSeq = false, uint32_t seq = 0);
 
+    // A frame as it is (8-byte header included) through the lobby, at most
+    // 64 KiB: level and mod transfer frames.
+    bool SendRelayRaw(const void* pBytes, size_t len);
+
     // The next lobby line or packet for the engine, in arrival order.
     bool PopInbound(InItem& out);
     void ClearInbound();

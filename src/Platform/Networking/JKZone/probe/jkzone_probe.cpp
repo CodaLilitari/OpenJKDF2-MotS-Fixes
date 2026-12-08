@@ -20,6 +20,12 @@
 //   --password PW   host: the game's password; join: the one to send
 //   --verbose       the network side's log lines too
 //
+//   --root DIR      the game folder (episode/, resource/) for the transfers
+//   --map NAME      host: the game's level, episode/NAME.gob (or .goo with
+//                   --mots), offered to joiners who lack it
+//   --mod DIR       host: runs the mod in DIR, offered to joiners who lack it
+//   --fetch         join: gets the host's level (into the game folder) and
+//                   mod (into jkzone_mods/ there), as the game does
 //   --direct        host/join: make the direct WebRTC link the game makes
 //                   (when this build has it), and say what went over it
 //
@@ -31,6 +37,7 @@
 #include "../jkzone_net.h"
 #include "../jkzone_rtc.h"
 #include "../jkzone_util.h"
+#include "../jkzone_xfer.h"
 
 #include "types.h"
 
@@ -153,6 +160,8 @@ struct Opts
     std::string say;
     std::string password;
     bool direct = false;
+    std::string root, map, mod;
+    bool fetch = false;
     std::string cmd;
     std::vector<std::string> args;
 };
@@ -367,7 +376,7 @@ static void MakeEntry(const Opts& o, jkMultiEntry& e)
     memset(&e, 0, sizeof(e));
     std::string title = o.name + "'s probe";
     Utf8ToUtf16(title, (uint16_t*)e.serverName, 32);
-    snprintf(e.episodeGobName, sizeof(e.episodeGobName), "%s", o.mots ? "MOTSMP" : "JK1MP");
+    snprintf(e.episodeGobName, sizeof(e.episodeGobName), "%s", !o.map.empty() ? o.map.c_str() : o.mots ? "MOTSMP" : "JK1MP");
     snprintf(e.mapJklFname, sizeof(e.mapJklFname), "%s", o.mots ? "m1.jkl" : "m2.jkl");
     e.maxPlayers = 8;
     e.numPlayers = 1;
@@ -389,6 +398,30 @@ static int CmdHost(const Opts& o)
     jkMultiEntry e;
     MakeEntry(o, e);
     std::string hex = ToHex(&e, sizeof(e));
+    std::string modFp;
+    if (!o.mod.empty())
+    {
+        // The lobby tail naming the mod (mods.js): "JKMD", 2, 1, name length,
+        // fingerprint, name.
+        std::string err;
+        modFp = xfer::ModFingerprint(o.mod, err);
+        if (modFp.empty())
+        {
+            fprintf(stderr, "can't fingerprint the mod: %s\n", err.c_str());
+            return 1;
+        }
+        std::string name = "probe-mod";
+        std::string tail = "JKMD";
+        tail += (char)2;
+        tail += (char)1;
+        tail += (char)name.size();
+        uint8_t raw[32];
+        FromHex(modFp.c_str(), raw, 32);
+        tail.append((const char*)raw, 32);
+        tail += name;
+        hex += ToHex(tail.data(), tail.size());
+        printf("mod %s\n", modFp.c_str());
+    }
     net.BeginSession(true);
     net.SetHostEntry(hex);
     net.SendText("host " + hex);
@@ -402,6 +435,10 @@ static int CmdHost(const Opts& o)
     fflush(stdout);
     if (o.direct)
         rtc::Begin(true, 1);
+    if (!o.map.empty())
+        xfer::HostMap(o.map, o.mots ? "goo" : "gob");
+    if (!o.mod.empty())
+        xfer::HostMod(o.mod);
     int got = 0, gotDirect = 0, gotFast = 0;
     uint64_t until = NowMs() + (uint64_t)(o.seconds >= 0 ? o.seconds : 30) * 1000;
     while (NowMs() < until)
@@ -420,7 +457,7 @@ static int CmdHost(const Opts& o)
                     int id = atoi(it.text.c_str() + sp + 1);
                     jkMultiEntry w = e;
                     w.numPlayers = 2;
-                    net.SendText("welcome " + std::to_string(id) + " " + ToHex(&w, sizeof(w)));
+                    net.SendText("welcome " + std::to_string(id) + " " + ToHex(&w, sizeof(w)) + hex.substr(sizeof(jkMultiEntry) * 2));
                 }
                 continue;
             }
@@ -454,6 +491,8 @@ static int CmdHost(const Opts& o)
     }
     if (o.direct)
         printf("links: %s\n", rtc::Describe().c_str());
+    if (!o.map.empty() || !o.mod.empty())
+        printf("transfers: %s\n", xfer::Describe().c_str());
     net.SendText("leave");
     Sleep(200);
     printf("%d packet%s in, %d over the link, %d on the fast lane\n", got, got == 1 ? "" : "s", gotDirect, gotFast);
@@ -503,6 +542,48 @@ static int CmdJoin(const Opts& o)
     {
         rtc::Begin(false, myId);
         rtc::OfferHost();
+    }
+    if (o.fetch)
+    {
+        // As the game does before the level loads: the host's mod, then its
+        // level.
+        std::string ext = o.mots ? "goo" : "gob";
+        std::string entryHex = sp2 == std::string::npos ? "" : reply.substr(sp2 + 1);
+        std::string tail = entryHex.size() > sizeof(jkMultiEntry) * 2 ? entryHex.substr(sizeof(jkMultiEntry) * 2) : "";
+        auto progress = [](uint64_t done, uint64_t total) {
+            static uint64_t last = 0;
+            if (total && (done == total || NowMs() - last > 500))
+            {
+                last = NowMs();
+                printf("  %llu / %llu bytes\n", (unsigned long long)done, (unsigned long long)total);
+                fflush(stdout);
+            }
+        };
+        auto pump = []() { return true; };
+        if (tail.size() >= 14 + 64 && tail.compare(0, 8, "4a4b4d44") == 0)
+        {
+            std::string fp = tail.substr(14, 64);
+            std::vector<uint8_t> pack;
+            std::string err;
+            if (xfer::FetchMod(fp, ext, pack, err, progress, pump) != xfer::STATE_READY)
+            {
+                printf("mod: failed: %s\n", err.c_str());
+                return 1;
+            }
+            std::string dir = (o.root.empty() ? std::string(".") : o.root) + "/jkzone_mods/" + fp.substr(0, 16);
+            if (!xfer::UnpackMod(pack, dir, err))
+            {
+                printf("mod: couldn't unpack: %s\n", err.c_str());
+                return 1;
+            }
+            std::string again = xfer::ModFingerprint(dir, err);
+            printf("mod: got %zu bytes into %s, fingerprint %s\n", pack.size(), dir.c_str(), again == fp ? "matches" : "DIFFERS");
+        }
+        std::string err;
+        int st = xfer::FetchMap(e.episodeGobName, ext, err, progress, pump);
+        printf("level %s.%s: %s%s\n", e.episodeGobName, ext.c_str(), st == xfer::STATE_READY ? "ready" : "failed: ", err.c_str());
+        if (st != xfer::STATE_READY)
+            return 1;
     }
 
     int sent = 0, back = 0, backDirect = 0, posSent = 0;
@@ -600,6 +681,14 @@ int main(int argc, char** argv)
             g_verbose = true;
         else if (a == "--direct")
             o.direct = true;
+        else if (a == "--root")
+            next(o.root);
+        else if (a == "--map")
+            next(o.map);
+        else if (a == "--mod")
+            next(o.mod);
+        else if (a == "--fetch")
+            o.fetch = true;
         else if (a == "--help" || a == "-h")
         {
             Usage();
@@ -616,6 +705,8 @@ int main(int argc, char** argv)
         return 1;
     }
     Main_bMotsCompat = o.mots ? 1 : 0;
+    if (!o.root.empty())
+        xfer::SetGameRoot(o.root);
     Utf8ToUtf16(o.name, (uint16_t*)jkPlayer_playerShortName, 32);
 
     int ret = 1;

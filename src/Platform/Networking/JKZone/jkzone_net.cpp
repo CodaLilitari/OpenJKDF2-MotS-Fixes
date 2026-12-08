@@ -2,6 +2,7 @@
 #include "jkzone_rtc.h"
 #include "jkzone_util.h"
 #include "jkzone_ws.h"
+#include "jkzone_xfer.h"
 
 #include <stdarg.h>
 #include <stdio.h>
@@ -460,6 +461,17 @@ bool Net::SendPacket(const void* pBytes, size_t len, uint32_t to, bool ownPos, b
     return m->game.ws->SendBinary(p, len);
 }
 
+bool Net::SendRelayRaw(const void* pBytes, size_t len)
+{
+    if (len > 65536)
+        return false;
+    std::lock_guard<std::mutex> g(m->lock);
+    if (m->game.state != NET_OPEN)
+        return false;
+    m->stats.relaySent++;
+    return m->game.ws->SendBinary(pBytes, len);
+}
+
 bool Net::PopInbound(InItem& out)
 {
     std::lock_guard<std::mutex> g(m->lock);
@@ -515,9 +527,15 @@ void Net::RtcInbound(uint32_t fromPeer, const std::string& packet, bool fastLane
         return;
     }
     // The links' own frames that came this way (a hello from another joiner
-    // passed on by the host): not the engine's.
+    // passed on by the host): not the engine's. Transfer frames on the game
+    // channel are the transfer side's.
     if (rtc::IsLinkFrame(packet.data(), packet.size()))
         return;
+    if (xfer::IsFrame(packet.data(), packet.size()))
+    {
+        xfer::OnFrame(fromPeer, packet.data(), packet.size(), true);
+        return;
+    }
 
     std::lock_guard<std::mutex> g(m->lock);
     if (fastLane)
@@ -534,11 +552,9 @@ void Net::RtcInbound(uint32_t fromPeer, const std::string& packet, bool fastLane
 
 void Net::RtcMapInbound(uint32_t fromPeer, const std::string& frame)
 {
-    std::lock_guard<std::mutex> g(m->lock);
-    InItem item;
-    item.packet = frame;
-    item.via = VIA_DIRECT;
-    m->inbound.push_back(std::move(item));
+    // Level and mod transfer frames go to the transfer side, whatever the
+    // engine is doing.
+    xfer::OnFrame(fromPeer, frame.data(), frame.size(), true);
 }
 
 void Net::RtcLinkUp(uint32_t peer, uint32_t gen)
@@ -855,6 +871,7 @@ static void ThreadMain(Net::Impl* m)
     std::deque<WsFrame> frames;
     std::vector<std::pair<uint32_t, std::string>> signals;
     std::vector<std::pair<uint32_t, std::string>> linkFrames;
+    std::vector<std::pair<uint32_t, std::string>> xferFrames;
 
     while (!m->quit)
     {
@@ -940,6 +957,14 @@ static void ThreadMain(Net::Impl* m)
                     {
                         if (f.data.size() < 8)
                             continue;
+                        // Level and mod transfer frames: the transfer side's.
+                        if (xfer::IsFrame(f.data.data(), f.data.size()))
+                        {
+                            uint32_t from;
+                            memcpy(&from, f.data.data(), 4);
+                            xferFrames.emplace_back(from, std::move(f.data));
+                            continue;
+                        }
                         // A link's switch (or a hello from another joiner):
                         // the RTC side's, not the engine's.
                         if (rtc::IsLinkFrame(f.data.data(), f.data.size()))
@@ -1021,6 +1046,9 @@ static void ThreadMain(Net::Impl* m)
         for (auto& lf : linkFrames)
             rtc::OnRelayLinkFrame(lf.first, lf.second.data(), lf.second.size());
         linkFrames.clear();
+        for (auto& xf : xferFrames)
+            xfer::OnFrame(xf.first, xf.second.data(), xf.second.size(), false);
+        xferFrames.clear();
 
         // Wait for the game socket to have something, a little at a time so
         // sends from the game's thread and the watching socket are served too.
@@ -1067,6 +1095,7 @@ void Net::Shutdown()
         m->started = false;
         m->quit = true;
     }
+    xfer::Shutdown();
     rtc::Shutdown();
     if (m->thread.joinable())
         m->thread.join();

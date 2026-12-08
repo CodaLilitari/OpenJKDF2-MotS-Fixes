@@ -6,6 +6,7 @@
 #include "jkzone_rtc.h"
 #include "jkzone_util.h"
 #include "jkzone_content.h"
+#include "jkzone_xfer.h"
 
 #include "Win95/stdComm.h"
 #include "Dss/sithMulti.h"
@@ -14,6 +15,10 @@ extern "C" {
 #include "Platform/wuRegistry.h" // no extern "C" of its own
 }
 #include "Platform/Common/stdEmbeddedRes.h"
+extern "C" {
+#include "Gui/jkGUITitle.h" // no extern "C" of their own
+#include "Win95/Window.h"
+}
 #include "Main/Main.h"
 #include "stdPlatform.h"
 #include "version.h"
@@ -547,6 +552,32 @@ static bool EnsureOpen(int timeoutMs)
     return false;
 }
 
+// A download the join waits on (a level or a mod from the host): on the
+// loading screen, with the window kept alive.
+static bool s_loadingShown = false;
+
+static void UiProgress(const char* pWhat, uint64_t done, uint64_t total)
+{
+    if (!s_loadingShown)
+    {
+        static char16_t title[160];
+        char buf[160];
+        snprintf(buf, sizeof(buf), "Getting %s from the host...", pWhat);
+        stdString_CharToWchar(title, buf, 159);
+        title[159] = 0;
+        static char empty[2] = "";
+        jkGuiTitle_ShowLoading(empty, title);
+        s_loadingShown = true;
+    }
+    jkGuiTitle_WorldLoadCallback(total ? (flex_t)((double)done * 100.0 / (double)total) : (flex_t)0);
+}
+
+static bool UiPump()
+{
+    Window_MessageLoop();
+    return !g_should_exit;
+}
+
 // ---------------------------------------------------------------------------
 
 extern "C" {
@@ -591,6 +622,7 @@ void stdComm_JKZone_Startup()
         const char* pDirect = getenv("OPENJKDF2_JKZONE_DIRECT");
         net.SetDirectLinks(!(pDirect && !strcmp(pDirect, "0")));
         content::Startup();
+        content::SetUi(UiProgress, UiPump);
     }
     stdComm_JKZone_bActive = 0;
     ResetSession();
@@ -857,7 +889,9 @@ int stdComm_JKZone_Open(int idx, char16_t* pwPassword)
     // The host's mod, then its level: on another mod the engine restarts
     // before any level matters; the direct link they can both come over is
     // starting up meanwhile.
+    s_loadingShown = false;
     int ready = content::JoinReady(J.storedEntryEnum, J.storedTailEnum, J.room, J.joinErrorText);
+    s_loadingShown = false;
     if (ready == content::CONTENT_RESTART)
     {
         J.pendingRoom = J.room;
@@ -880,7 +914,33 @@ void stdComm_JKZone_Close()
 {
     if (J.hosting || J.hostPending || J.joined || J.joining)
         Net::Get().SendText("leave");
+    if (J.hosting)
+        content::EndHosting();
+    rtc::End();
     ResetSession();
+}
+
+void stdComm_JKZone_NextLevelNamed(const char* pGob)
+{
+    if (J.joined && !stdComm_bIsServer)
+        content::NextNamed(pGob);
+}
+
+int stdComm_JKZone_NextLevelReady(const char* pGob, char16_t* pErr, int maxChars)
+{
+    std::string err;
+    s_loadingShown = false;
+    bool ok = content::NextReady(pGob, err);
+    s_loadingShown = false;
+    if (!ok && pErr && maxChars > 0)
+        Utf8ToUtf16(err, (uint16_t*)pErr, (size_t)maxChars);
+    return ok ? 1 : 0;
+}
+
+void stdComm_JKZone_DescribeLine(char* pOut, int maxLen)
+{
+    std::string s = "links: " + rtc::Describe() + "; transfers: " + xfer::Describe();
+    snprintf(pOut, maxLen, "%s", s.c_str());
 }
 
 int stdComm_JKZone_OpenHost(jkMultiEntry* pEntry)

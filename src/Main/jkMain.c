@@ -1188,6 +1188,16 @@ static int jkMain_JKZoneFollowLevel(void)
         stdString_SafeWStrCopy(wTitle, wName, JKZONE_LEVEL_TITLE_LEN);
     stdPlatform_Printf("OpenJKDF2: JK Zone: going on to %s\n", aName);
 
+    // Its GOB, from the host, if it's still coming.
+    if ( !stdComm_JKZone_NextLevelReady(aGob, wErr, 256) )
+    {
+        char16_t wWhy[256];
+        stdString_SafeWStrCopy(wWhy, wErr, 256);
+        jk_snwprintf(wErr, 256, u"The host went on to %s, which this game couldn't get: %s", wTitle, wWhy);
+        jkZoneLevel_SetError(wErr);
+        return 1;
+    }
+
     if ( !jkMain_JKZoneSwitchEpisode(aGob, aJkl) || !jkMain_JKZoneLevelExists(aJkl) )
     {
         stdPlatform_Printf("OpenJKDF2: JK Zone: no %s here\n", aName);

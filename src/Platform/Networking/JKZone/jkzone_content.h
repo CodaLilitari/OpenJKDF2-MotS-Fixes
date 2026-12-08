@@ -53,8 +53,22 @@ std::string DescribeTail(const std::string& tailHex);
 // joins again); CONTENT_FAILED with why in errText.
 int JoinReady(const jkMultiEntry& entry, const std::string& tailHex, int room, std::string& errText);
 
+// How a blocking download shows how far along it is (what, bytes done and
+// the total, 0 while asking), and keeps the window alive (false: the player
+// cancelled).
+typedef void (*ProgressUiFn)(const char* pWhat, uint64_t done, uint64_t total);
+typedef bool (*PumpUiFn)();
+void SetUi(ProgressUiFn progress, PumpUiFn pump);
+
 // Hosting: we serve our level and mod to joiners who lack them.
 void BeginHosting(const char* pEpisodeGob);
+void EndHosting();
+
+// The next level the host named (netcode 2): getting its GOB starts now if
+// this game may not have the host's copy.
+void NextNamed(const char* pGob);
+// Before loading it: waits for that download. false with why in errText.
+bool NextReady(const char* pGob, std::string& errText);
 void HostFrame();
 void PeerLeft(int id);
 
