@@ -88,8 +88,10 @@ older game (an older desktop build, say) never says hello, so hits between it
 and everyone else stay Classic. The join screen marks the games that play Hit
 what you see, with their reach.
 
-The console's `jkzone` command shows the connection's state, including the
-match's hit rules and which players play them with you.
+The console's `jkzone` command (Shift+~ opens the console in multiplayer)
+shows the connection's state, including the match's hit rules and which
+players play them with you. Start the game with `-verboseNetworking` for the
+network log there too.
 
 ## Settings
 
