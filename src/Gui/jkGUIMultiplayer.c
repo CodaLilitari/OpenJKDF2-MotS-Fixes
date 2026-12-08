@@ -1,4 +1,8 @@
 #include "jkGUIMultiplayer.h"
+#ifdef PLATFORM_JKZONE
+#include "Platform/Networking/JKZone/stdComm_JKZone.h" // Added: JK Zone, the second connection
+#include "Platform/Networking/JKZone/jkzone_gui.h"
+#endif
 
 #include "General/stdBitmap.h"
 #include "General/stdFont.h"
@@ -41,7 +45,12 @@ static jkGuiElement jkGuiMultiplayer_aElements2[7] = {
     {ELEMENT_END,  0,  0,  0,  0, {0},  0,  0,  0,  0,  0,  0, {0},  0},
 };
 
+#ifdef PLATFORM_JKZONE
+#define JKGUIMULTIPLAYER_JKZONE_LOBBY_IDX (12) // Added: "Lobby and chat", while JK Zone is the connection
+static jkGuiElement jkGuiMultiplayer_aElements3[14] = {
+#else
 static jkGuiElement jkGuiMultiplayer_aElements3[13] = {
+#endif
     {ELEMENT_TEXT,  0,  0,  0,  3, { 0, 0x19A, 0x280, 20},  1,  0,  0,  0,  0,  0, {0},  0},
     {ELEMENT_TEXT,  0,  6, "GUI_MULTIPLAYER",  3, {20, 20, 0x258, 0x28},  1,  0,  0,  0,  0,  0, {0},  0},
     {ELEMENT_TEXT,  0,  0, "GUI_CHOOSEAGAME",  2, {170, 0x82, 0x1C2, 20},  1,  0,  0,  0,  0,  0, {0},  0},
@@ -60,6 +69,9 @@ static jkGuiElement jkGuiMultiplayer_aElements3[13] = {
     {ELEMENT_TEXTBUTTON, -1,  2, "GUI_CANCEL",  3, {20, 0x1AE, 0xC8, 0x28},  1,  0,  0,  0,  0,  0, {0},  0},
 #ifdef QOL_IMPROVEMENTS
     { ELEMENT_TEXTBOX, 0, 0, NULL, 255, { 170, 280, 320, 20 }, 1, 0, NULL, NULL, NULL, NULL, { 0, 0, 0, 0, 0, { 0, 0, 0, 0 } }, 0 },
+#endif
+#ifdef PLATFORM_JKZONE
+    {ELEMENT_TEXTBUTTON, JKZONEGUI_LOBBY_BUTTON,  2, NULL,  3, {0xDC, 0x1AE, 0xC8, 0x28},  0,  0,  0,  0,  0,  0, {0},  0},
 #endif
     {ELEMENT_END,  0,  0,  0,  0, {0},  0,  0,  0,  0,  0,  0, {0},  0},
 };
@@ -86,6 +98,9 @@ void jkGuiMultiplayer_Startup()
     jkGui_InitMenu(&jkGuiMultiplayer_menu2, jkGui_stdBitmaps[JKGUI_BM_BK_MULTI]);
     jkGui_InitMenu(&jkGuiMultiplayer_menu3, jkGui_stdBitmaps[JKGUI_BM_BK_MULTI]);
     jkGui_InitMenu(&jkGuiMultiplayer_menu4, jkGui_stdBitmaps[JKGUI_BM_BK_MULTI]);
+#ifdef PLATFORM_JKZONE
+    jkGuiMultiplayer_aElements3[JKGUIMULTIPLAYER_JKZONE_LOBBY_IDX].wstr = u"Lobby and chat"; // Added
+#endif
     jkGuiMultiplayer_bInitted = 1;
 
 #ifdef QOL_IMPROVEMENTS
@@ -103,6 +118,30 @@ void jkGuiMultiplayer_Shutdown()
 }
 
 // MOTS altered?
+#ifdef PLATFORM_JKZONE
+// Added: the join screen, with JK Zone's "Lobby and chat" button while JK
+// Zone is the connection: the lobby screen (jkzone_gui.c), then back here.
+static int jkGuiMultiplayer_DisplayJoinScreen(void)
+{
+    int clicked;
+    for (;;)
+    {
+        jkGuiMultiplayer_aElements3[JKGUIMULTIPLAYER_JKZONE_LOBBY_IDX].bIsVisible = stdComm_JKZone_bActive;
+        clicked = jkGuiRend_DisplayAndReturnClicked(&jkGuiMultiplayer_menu3);
+        if ( clicked != JKZONEGUI_LOBBY_BUTTON )
+            return clicked;
+        jkGuiJKZone_ShowLobby();
+        jkGuiRend_MenuSetReturnKeyShortcutElement(&jkGuiMultiplayer_menu3, &jkGuiMultiplayer_aElements3[9]);
+        jkGuiRend_MenuSetEscapeKeyShortcutElement(&jkGuiMultiplayer_menu3, &jkGuiMultiplayer_aElements3[10]);
+        // Ask for the games again at once.
+        jkGuiMultiplayer_dword_5564E8 = 0;
+    }
+}
+#define JKGUIMULTIPLAYER_DISPLAY_JOIN() jkGuiMultiplayer_DisplayJoinScreen()
+#else
+#define JKGUIMULTIPLAYER_DISPLAY_JOIN() jkGuiRend_DisplayAndReturnClicked(&jkGuiMultiplayer_menu3)
+#endif
+
 int jkGuiMultiplayer_Show()
 {
     int result; // eax
@@ -209,7 +248,7 @@ LABEL_1:
                     jkGuiRend_SetVisibleAndDraw(&jkGuiMultiplayer_aElements3[4], &jkGuiMultiplayer_menu3, 0);
                     jkGuiRend_MenuSetReturnKeyShortcutElement(&jkGuiMultiplayer_menu3, &jkGuiMultiplayer_aElements3[9]);
                     jkGuiRend_MenuSetEscapeKeyShortcutElement(&jkGuiMultiplayer_menu3, &jkGuiMultiplayer_aElements3[10]);
-                    if ( jkGuiRend_DisplayAndReturnClicked(&jkGuiMultiplayer_menu3) != 1 )
+                    if ( JKGUIMULTIPLAYER_DISPLAY_JOIN() != 1 )
                         goto LABEL_29;
                     break;
                 case 101:
@@ -326,7 +365,7 @@ LABEL_51:
 LABEL_28:
             jkGuiRend_MenuSetReturnKeyShortcutElement(&jkGuiMultiplayer_menu3, &jkGuiMultiplayer_aElements3[9]);
             jkGuiRend_MenuSetEscapeKeyShortcutElement(&jkGuiMultiplayer_menu3, &jkGuiMultiplayer_aElements3[10]);
-            if ( jkGuiRend_DisplayAndReturnClicked(&jkGuiMultiplayer_menu3) != 1 )
+            if ( JKGUIMULTIPLAYER_DISPLAY_JOIN() != 1 )
             {
 LABEL_29:
                 stdComm_EnumSessions2();
@@ -345,6 +384,12 @@ LABEL_29:
 #ifdef QOL_IMPROVEMENTS
         // HACK: Actually do passwords correctly
         int check = __wcscmp((const char16_t*)jkGuiMultiplayer_aEntries[jkGuiMultiplayer_aElements3[3].selectedTextEntry].wPassword, (const char16_t*)jkGuiMultiplayer_stru_556168.field_300);
+#ifdef PLATFORM_JKZONE
+        // Added: a JK Zone lobby that checks passwords lists none to check the
+        // one typed against; it gets the one typed (stdComm_JKZone_Open).
+        if ( stdComm_JKZone_bActive && stdComm_JKZone_LobbyChecksPassword(jkGuiMultiplayer_aElements3[3].selectedTextEntry) )
+            check = 0;
+#endif
         if (check) {
             v27 = jkStrings_GetUniStringWithFallback("GUINET_WRONGPASSWORD");
             v11 = jkStrings_GetUniStringWithFallback("GUINET_JOINERROR");
@@ -352,9 +397,49 @@ LABEL_29:
             goto LABEL_28;
         }
 
+#ifdef PLATFORM_JKZONE
+        // Added: with JK Zone, the address box holds the lobby's address
+        if ( stdComm_JKZone_bActive )
+            stdComm_JKZone_SetLobby(jkGuiMultiplayer_ipText);
+        else
+#endif
         wuRegistry_SetWString("lastConnectedHost", jkGuiMultiplayer_ipText);
 #endif
         v10 = stdComm_Open(v7, v35.sessionName);
+#ifdef PLATFORM_JKZONE
+        // Added: JK Zone's own reasons a join didn't go through
+        if ( v10 && stdComm_JKZone_bActive )
+        {
+            static char16_t wJKZoneErr[256];
+            int bJKZoneErr = 1;
+            if ( v10 == STDCOMM_JKZONE_RESTART )
+            {
+                // The engine restarts into the host's mod; the player joins
+                // again from there.
+                jkGuiRend_DarrayFree(&jkGuiMultiplayer_stru_5564A8);
+                stdComm_CloseConnection();
+                return -1;
+            }
+            else if ( v10 == STDCOMM_JKZONE_NEWER )
+                jk_snwprintf(wJKZoneErr, 256, u"This game's host plays a newer JK Zone netcode than this build (%d). Update OpenJKDF2-MotS-Fixes to join it.", STDCOMM_JKZONE_NETCODE);
+            else if ( v10 == STDCOMM_JKZONE_OLDER )
+                jk_snwprintf(wJKZoneErr, 256, u"This game's host plays an older JK Zone netcode than this build (%d), so it can't be joined from here.", STDCOMM_JKZONE_NETCODE);
+            else if ( v10 == STDCOMM_JKZONE_PASSWORD_WAIT )
+                jk_snwprintf(wJKZoneErr, 256, u"Too many wrong passwords for this game. Wait a minute and try again.");
+            else if ( v10 == STDCOMM_JKZONE_NEEDS_CONTENT )
+            {
+                if ( !stdComm_JKZone_JoinErrorText(wJKZoneErr, 256) )
+                    jk_snwprintf(wJKZoneErr, 256, u"This game needs a level or mod that this game couldn't get.");
+            }
+            else
+                bJKZoneErr = 0;
+            if ( bJKZoneErr )
+            {
+                jkGuiDialog_ErrorDialog(jkStrings_GetUniStringWithFallback("GUINET_JOINERROR"), wJKZoneErr);
+                goto LABEL_28;
+            }
+        }
+#endif
         if ( v10 )
         {
             if ( v10 == 0x8877014A )
@@ -455,6 +540,37 @@ LABEL_9:
     return 1;
 }
 
+#ifdef PLATFORM_JKZONE
+// Added: puts jkGuiMultiplayer_aEntries up in the join screen's list, as the
+// refresh below does after stdComm_EnumSessions, for JK Zone's lists that
+// come in later.
+static void jkGuiMultiplayer_JKZoneShowList(void)
+{
+    int v2 = -1;
+    jkGuiRend_DarrayFreeEntry(&jkGuiMultiplayer_stru_5564A8);
+    if ( dplay_dword_55D618 > 0 )
+    {
+        for (int v5 = 0; v5 < dplay_dword_55D618; v5++)
+        {
+            jkGuiRend_DarrayReallocStr(&jkGuiMultiplayer_stru_5564A8, jkGuiMultiplayer_aEntries[v5].serverName, 0);
+            if ( !memcmp(&jkGui_guid_556040, &jkGuiMultiplayer_aEntries[v5].guidInstance, sizeof(GUID)) )
+                v2 = v5;
+        }
+        jkGuiMultiplayer_aElements3[3].enableHover = 0;
+    }
+    else
+    {
+        jkGuiRend_DarrayReallocStr(&jkGuiMultiplayer_stru_5564A8, jkStrings_GetUniStringWithFallback("GUI_NOGAMESTOJOIN"), 0);
+        jkGuiMultiplayer_aElements3[3].enableHover = 1;
+    }
+    jkGuiRend_DarrayReallocStr(&jkGuiMultiplayer_stru_5564A8, 0, 0);
+    jkGuiRend_SetClickableString(&jkGuiMultiplayer_aElements3[3], &jkGuiMultiplayer_stru_5564A8);
+    jkGuiMultiplayer_aElements3[3].selectedTextEntry = v2;
+    jkGuiMultiplayer_sub_413E50(v2);
+    jkGuiRend_UpdateAndDrawClickable(&jkGuiMultiplayer_aElements3[3], &jkGuiMultiplayer_menu3, 1);
+}
+#endif
+
 void jkGuiMultiplayer_sub_4140B0(jkGuiMenu *pMenu)
 {
     uint32_t v1; // eax
@@ -468,6 +584,33 @@ void jkGuiMultiplayer_sub_4140B0(jkGuiMenu *pMenu)
     char16_t *v9; // [esp-14h] [ebp-18h]
     int v10; // [esp+0h] [ebp-4h]
 
+#ifdef PLATFORM_JKZONE
+    // Added: JK Zone's games come in some time after they're asked for
+    // (stdComm_JKZone_EnumSessions); they go up when they're here.
+    if ( stdComm_JKZone_bActive && g_app_suspended )
+    {
+        // Another lobby typed in the address box: its games instead, once
+        // the typing has stopped for a moment.
+        static char16_t wTyped[256];
+        static uint32_t msTyped = 0;
+        char16_t wLobby[256];
+        stdComm_JKZone_GetLobby(wLobby, 256);
+        if ( __wcscmp(wTyped, jkGuiMultiplayer_ipText) )
+        {
+            stdString_SafeWStrCopy(wTyped, jkGuiMultiplayer_ipText, 256);
+            msTyped = stdPlatform_GetTimeMsec();
+        }
+        else if ( __wcscmp(wLobby, jkGuiMultiplayer_ipText) && jkGuiMultiplayer_ipText[0]
+                  && stdPlatform_GetTimeMsec() - msTyped > 1500 )
+        {
+            stdComm_JKZone_SetLobby(jkGuiMultiplayer_ipText);
+            jkGuiMultiplayer_dword_5564E8 = 0;
+        }
+        stdComm_JKZone_Idle();
+        if ( stdComm_JKZone_ListReady() )
+            jkGuiMultiplayer_JKZoneShowList();
+    }
+#endif
     if ( g_app_suspended )
     {
         v1 = stdPlatform_GetTimeMsec();
@@ -580,6 +723,11 @@ void jkGuiMultiplayer_sub_413E50(int idx)
             v4 = jkStrings_GetUniStringWithFallback("GUINET_GAMETEAM");
             __wcscat(jkGuiMultiplayer_stru_556168.field_100, v4);
         }
+#ifdef PLATFORM_JKZONE
+        // Added: a JK Zone game's mod and hit rules, on the third line
+        if ( stdComm_JKZone_bActive )
+            stdComm_JKZone_DescribeEntry(idx, jkGuiMultiplayer_stru_556168.field_200, 0x80);
+#endif
         if ( (jkGuiMultiplayer_aEntries[idx].sessionFlags & SESSIONFLAG_20) != 0 )
         {
             v5 = jkStrings_GetUniStringWithFallback("GUINET_GAMECLOSED");

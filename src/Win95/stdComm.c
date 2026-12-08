@@ -3,6 +3,9 @@
 #include "Dss/sithMulti.h"
 #include "General/stdString.h"
 #include "jk.h"
+#ifdef PLATFORM_JKZONE
+#include "Platform/Networking/JKZone/stdComm_JKZone.h" // Added
+#endif
 
 
 int stdComm_Startup()
@@ -19,6 +22,10 @@ int stdComm_Startup()
 #endif
 #ifdef PLATFORM_GNS
     stdComm_GNS_Startup();
+#endif
+#ifdef PLATFORM_JKZONE
+    // Added: JK Zone (jediknight.zone), the second connection after GNS.
+    stdComm_JKZone_Startup();
 #endif
 #ifdef PLATFORM_NOSOCKETS
     stdComm_None_Startup();
@@ -37,6 +44,9 @@ void stdComm_Shutdown()
     }
 #ifdef PLATFORM_GNS
     stdComm_GNS_Shutdown();
+#endif
+#ifdef PLATFORM_JKZONE
+    stdComm_JKZone_Shutdown(); // Added
 #endif
 }
 

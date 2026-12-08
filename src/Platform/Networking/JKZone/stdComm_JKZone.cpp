@@ -1,0 +1,1180 @@
+#include "stdComm_JKZone.h"
+
+#ifdef PLATFORM_JKZONE
+
+#include "jkzone_net.h"
+#include "jkzone_rtc.h"
+#include "jkzone_util.h"
+#include "jkzone_content.h"
+
+#include "Win95/stdComm.h"
+#include "Dss/sithMulti.h"
+#include "General/stdString.h"
+extern "C" {
+#include "Platform/wuRegistry.h" // no extern "C" of its own
+}
+#include "Platform/Common/stdEmbeddedRes.h"
+#include "Main/Main.h"
+#include "stdPlatform.h"
+#include "version.h"
+#include "jk.h"
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include <algorithm>
+#include <deque>
+#include <string>
+#include <thread>
+#include <vector>
+
+extern "C" {
+extern char16_t jkGuiMultiplayer_ipText[256];
+int stdComm_JKZone_bActive = 0;
+
+// The network side's log lines (jkzone_net.cpp, jkzone_rtc.cpp).
+void jkzone_LogLine(const char* pLine)
+{
+    stdPlatform_Printf("OpenJKDF2: %s\n", pLine);
+}
+}
+
+using namespace jkzone;
+
+#define JKZONE_MAX_LISTED (32)
+#define JKZONE_CONNECT_MS (5000)
+#define JKZONE_REPLY_MS (5000)
+#define JKZONE_LIST_MS (500)
+// How long a joiner with no direct link to the host waits for a lost lobby
+// to come back before it gives up on the host (the browser build's
+// WSRELAY_LOBBY_GRACE_MS).
+#define JKZONE_LOBBY_GRACE_MS (20000)
+#define JKZONE_MAX_PACKET (4096)
+
+static const char16_t* kDefaultLobby = u"jediknight.zone";
+
+// Why the lobby turned our join down.
+enum
+{
+    JOINERR_NONE = 0,
+    JOINERR_OTHER = 1,
+    JOINERR_FULL = 2,
+    JOINERR_NEWER = 3,
+    JOINERR_OLDER = 4,
+    JOINERR_PASSWORD = 5,
+    JOINERR_PASSWORD_WAIT = 6,
+    JOINERR_NO_ROOM = 7,
+};
+
+static struct
+{
+    bool started = false;
+    char16_t lobbyW[256] = {0};
+
+    // The lobby's latest list, and the rooms behind the entries the join
+    // screen shows now (jkGuiMultiplayer_aEntries).
+    int numListed = 0;
+    int listRooms[JKZONE_MAX_LISTED];
+    jkMultiEntry listEntries[JKZONE_MAX_LISTED];
+    std::string listTails[JKZONE_MAX_LISTED];
+    bool listPw[JKZONE_MAX_LISTED];
+    int listHits[JKZONE_MAX_LISTED];
+    int numShown = 0;
+    int shownRooms[JKZONE_MAX_LISTED];
+    std::string shownTails[JKZONE_MAX_LISTED];
+    bool shownPw[JKZONE_MAX_LISTED];
+    int shownHits[JKZONE_MAX_LISTED];
+    bool listAsked = false, listReceived = false, listGaveUp = false, listUnshown = false;
+    bool listDropped = false, listMots = false;
+    uint32_t listAskedAt = 0;
+    int pendingRoom = -1;
+
+    // The session.
+    bool hosting = false, hostPending = false, joining = false, joined = false;
+    bool hostLeft = false, seatLost = false;
+    uint32_t relayLostAt = 0;
+    int joinError = JOINERR_NONE;
+    std::string joinErrorText;
+    int room = -1;
+    uint32_t id = 0xFFFFFFFF;
+    std::deque<int> disconnected;
+    std::vector<int> leftPending;
+    std::vector<int> welcomed;
+
+    jkMultiEntry storedEntry;       // the game we host
+    jkMultiEntry storedEntryEnum;   // the game we joined
+    std::string hostTail;           // our mod, as we host (hex)
+    std::string storedTailEnum;     // the joined game's mod (hex)
+
+    uint8_t sendBuf[JKZONE_MAX_PACKET];
+} J;
+
+static void Logf(const char* fmt, ...)
+{
+    char buf[1024];
+    va_list ap;
+    va_start(ap, fmt);
+    vsnprintf(buf, sizeof(buf), fmt, ap);
+    va_end(ap);
+    stdPlatform_Printf("OpenJKDF2: %s\n", buf);
+}
+
+#define JKZ_VERBOSE(...) do { if (Main_bVerboseNetworking) Logf(__VA_ARGS__); } while (0)
+
+// ---------------------------------------------------------------------------
+// Entries
+
+// The hit rules an entry says its host plays by (rules | reach ms << 8), or
+// -1 for a host that doesn't say, which plays Classic.
+#define JKZONE_HITS_ENTRY_MAGIC (0x4A4B4852) // "JKHR", as the browser build lists it
+
+static int EntryHits(const jkMultiEntry* pEntry)
+{
+    if (pEntry->guidInstance.c != JKZONE_HITS_ENTRY_MAGIC)
+        return -1;
+    return (int)pEntry->guidInstance.d;
+}
+
+// An entry, then the hex of a mod tail if the host runs a mod.
+static bool EntryFromHex(const std::string& hex, jkMultiEntry* pOut, std::string& tail)
+{
+    const size_t entryHex = sizeof(jkMultiEntry) * 2;
+    if (hex.size() < entryHex || hex.size() > entryHex + JKZONE_MAX_TAIL_HEX || (hex.size() - entryHex) % 2)
+        return false;
+    if (!IsHex(hex.substr(entryHex)))
+        return false;
+    if (!FromHex(hex.c_str(), pOut, sizeof(jkMultiEntry)))
+        return false;
+    tail = hex.substr(entryHex);
+    return true;
+}
+
+static std::string EntryHex(const jkMultiEntry* pEntry)
+{
+    jkMultiEntry entry = *pEntry;
+    // Classic hit rules until this build plays Hit what you see: its
+    // entry says so, as the browser build's does, and every game in the
+    // match plays by them.
+    entry.guidInstance.c = JKZONE_HITS_ENTRY_MAGIC;
+    entry.guidInstance.d = (uint32_t)content::HostHitRules();
+    return ToHex(&entry, sizeof(entry)) + J.hostTail;
+}
+
+static void SendEntry(const char* pOp, int id, const jkMultiEntry* pEntry)
+{
+    std::string hex = EntryHex(pEntry);
+    if (id >= 0)
+        Net::Get().SendText(std::string(pOp) + " " + std::to_string(id) + " " + hex);
+    else
+        Net::Get().SendText(std::string(pOp) + " " + hex);
+    if (!strcmp(pOp, "host") || !strcmp(pOp, "update"))
+        Net::Get().SetHostEntry(hex);
+}
+
+// ---------------------------------------------------------------------------
+// Session bookkeeping
+
+static void ResetSession()
+{
+    J.hosting = J.hostPending = J.joining = J.joined = false;
+    J.hostLeft = J.seatLost = false;
+    J.relayLostAt = 0;
+    J.joinError = JOINERR_NONE;
+    J.room = -1;
+    J.id = 0xFFFFFFFF;
+    J.disconnected.clear();
+    J.leftPending.clear();
+    J.welcomed.clear();
+    content::ResetSession();
+    Net::Get().EndSession();
+}
+
+// Same count GNSServer::RealConnectedPlayers reports to joining clients.
+static int RealConnectedPlayers()
+{
+    int amt = 0;
+    for (uint32_t i = 0; i < jkPlayer_maxPlayers; i++)
+    {
+        if (!i && jkGuiNetHost_bIsDedicated)
+            continue;
+        if ((jkPlayer_playerInfos[i].flags & 2) && !jkPlayer_playerInfos[i].playerNetId)
+            continue;
+        amt++;
+    }
+    return amt;
+}
+
+static void Unwelcome(int id)
+{
+    J.welcomed.erase(std::remove(J.welcomed.begin(), J.welcomed.end(), id), J.welcomed.end());
+}
+
+// Whether a player welcomed now would get a slot: sithMulti only answers
+// "too many players" once a joiner has loaded the level.
+static bool HasFreeSlot()
+{
+    for (size_t i = 0; i < J.welcomed.size();)
+    {
+        bool seated = false;
+        for (uint32_t j = 0; j < jkPlayer_maxPlayers; j++)
+        {
+            if ((jkPlayer_playerInfos[j].flags & 2) && jkPlayer_playerInfos[j].playerNetId == (uint32_t)J.welcomed[i])
+            {
+                seated = true;
+                break;
+            }
+        }
+        if (seated)
+            J.welcomed.erase(J.welcomed.begin() + i);
+        else
+            i++;
+    }
+    int numFree = 0;
+    for (uint32_t j = 0; j < jkPlayer_maxPlayers; j++)
+        if ((jkPlayer_playerInfos[j].flags & 2) && !jkPlayer_playerInfos[j].playerNetId)
+            numFree++;
+    return numFree > (int)J.welcomed.size();
+}
+
+static void UpdateLobby()
+{
+    if (!J.hosting)
+        return;
+    J.storedEntry.multiModeFlags = sithMulti_multiModeFlags;
+    SendEntry("update", -1, &J.storedEntry);
+}
+
+// What GNSServer does when a connection comes in: give the client its id and
+// the session description (with how many play now).
+static void WelcomePeer(int id)
+{
+    JKZ_VERBOSE("JKZone: assigning ID %x", id);
+    J.storedEntry.multiModeFlags = sithMulti_multiModeFlags;
+    jkMultiEntry entry = J.storedEntry;
+    entry.numPlayers = RealConnectedPlayers();
+    entry.maxPlayers = J.storedEntry.maxPlayers;
+
+    if (J.storedEntry.maxPlayers > 0 && jkPlayer_maxPlayers > (uint32_t)J.storedEntry.maxPlayers)
+        jkPlayer_maxPlayers = J.storedEntry.maxPlayers;
+
+    // With no slot left, a player count at the limit, which the joiner
+    // takes as full before loading anything.
+    Unwelcome(id);
+    if (!HasFreeSlot())
+    {
+        Logf("JKZone: no player slot left for client id %x; it's told the game is full.", id);
+        entry.numPlayers = entry.maxPlayers;
+    }
+    else if (J.welcomed.size() < 64)
+    {
+        J.welcomed.push_back(id);
+    }
+    SendEntry("welcome", id, &entry);
+}
+
+static void PeerLeft(int id)
+{
+    Logf("JKZone: client id %x has left.", id);
+    J.leftPending.erase(std::remove(J.leftPending.begin(), J.leftPending.end(), id), J.leftPending.end());
+    Unwelcome(id);
+    Net::Get().ClosePeer((uint32_t)id);
+    content::PeerLeft(id);
+
+    // Only players who finished joining, like GNSServer.
+    for (uint32_t i = 0; i < jkPlayer_maxPlayers; i++)
+    {
+        if (!i && jkGuiNetHost_bIsDedicated)
+            continue;
+        if ((jkPlayer_playerInfos[i].flags & 2) && jkPlayer_playerInfos[i].playerNetId == (uint32_t)id)
+        {
+            J.disconnected.push_back(id);
+            break;
+        }
+    }
+}
+
+// The lobby says player id left. With their direct link still up they're
+// still playing (their socket to the lobby dropped), so that waits until
+// the link goes down.
+static void PeerLeftOnRelay(int id)
+{
+    if (!Net::Get().DirectOpen((uint32_t)id))
+    {
+        PeerLeft(id);
+        return;
+    }
+    if (std::find(J.leftPending.begin(), J.leftPending.end(), id) == J.leftPending.end())
+        J.leftPending.push_back(id);
+    Logf("JKZone: the lobby says client id %x left, but its direct link is up. Keeping it.", id);
+}
+
+static void CheckLeftPending()
+{
+    for (size_t i = 0; i < J.leftPending.size();)
+    {
+        int id = J.leftPending[i];
+        if (Net::Get().DirectOpen((uint32_t)id))
+            i++;
+        else
+            PeerLeft(id); // takes it off the list
+    }
+}
+
+// ---------------------------------------------------------------------------
+// The lobby's lines
+
+static void HandleList(const std::string& args)
+{
+    bool lobbyPw = Net::Get().ListCheckedPasswords();
+    int n = 0;
+    size_t at = 0;
+    auto next = [&](std::string& tok) -> bool {
+        while (at < args.size() && args[at] == ' ')
+            at++;
+        if (at >= args.size())
+            return false;
+        size_t end = args.find(' ', at);
+        tok = args.substr(at, end == std::string::npos ? std::string::npos : end - at);
+        at = end == std::string::npos ? args.size() : end;
+        return true;
+    };
+    std::string tRoom, tPlayers, tHex;
+    while (next(tRoom) && next(tPlayers) && next(tHex))
+    {
+        if (n >= JKZONE_MAX_LISTED)
+            break;
+        jkMultiEntry* pEntry = &J.listEntries[n];
+        if (!EntryFromHex(tHex, pEntry, J.listTails[n]))
+            continue;
+        // The free demo's games run different files: nobody can join across.
+        if (content::IsDemoEpisode(pEntry->episodeGobName))
+            continue;
+        int room = atoi(tRoom.c_str());
+        J.listRooms[n] = room;
+        pEntry->numPlayers = atoi(tPlayers.c_str());
+        J.listHits[n] = EntryHits(pEntry);
+        J.listPw[n] = lobbyPw;
+        // The join screen keeps its selection by guidInstance, so each room
+        // needs its own.
+        memset(&pEntry->guidInstance, 0, sizeof(pEntry->guidInstance));
+        pEntry->guidInstance.a = 0x4A4B5753; // "JKWS"
+        pEntry->guidInstance.b = (uint32_t)room;
+        // The join screen checks this is 10 (the version).
+        pEntry->field_E0 = 10;
+        n++;
+    }
+    J.numListed = n;
+    J.listReceived = true;
+    J.listUnshown = true;
+}
+
+static void HandleText(const std::string& text)
+{
+    JKZ_VERBOSE("JKZone >> %.100s", text.c_str());
+    size_t sp = text.find(' ');
+    std::string op = text.substr(0, sp);
+    std::string rest = sp == std::string::npos ? "" : text.substr(sp + 1);
+    std::string arg1 = rest.substr(0, rest.find(' '));
+
+    if (op == "list")
+    {
+        HandleList(rest);
+    }
+    else if (op == "hosted")
+    {
+        if (J.hostPending && !arg1.empty())
+        {
+            J.room = atoi(arg1.c_str());
+            J.hostPending = false;
+            J.hosting = true;
+            Logf("JKZone: hosting room %d on the lobby", J.room);
+        }
+    }
+    else if (op == "peer-joined")
+    {
+        if (J.hosting && !arg1.empty())
+        {
+            int id = atoi(arg1.c_str());
+            // The lobby gave this id to someone new, so whoever had it is gone.
+            if (std::find(J.leftPending.begin(), J.leftPending.end(), id) != J.leftPending.end())
+                PeerLeft(id);
+            WelcomePeer(id);
+            UpdateLobby();
+        }
+    }
+    else if (op == "peer-left")
+    {
+        if (J.hosting && !arg1.empty())
+        {
+            PeerLeftOnRelay(atoi(arg1.c_str()));
+            UpdateLobby();
+        }
+    }
+    else if (op == "peer-lost" || op == "peer-back")
+    {
+        if (J.hosting && !arg1.empty())
+        {
+            int id = atoi(arg1.c_str());
+            if (op == "peer-lost")
+                Logf("JKZone: client id %x lost the lobby; its seat is held (direct link %s).", id, Net::Get().DirectOpen(id) ? "up" : "down");
+            else
+                Logf("JKZone: client id %x is back on the lobby.", id);
+        }
+    }
+    else if (op == "host-lost" || op == "host-back")
+    {
+        if (J.joined)
+        {
+            if (op == "host-lost")
+                Logf("JKZone: the host lost the lobby; its seat is held (direct link %s).", Net::Get().DirectOpen(1) ? "up" : "down");
+            else
+            {
+                Logf("JKZone: the host is back on the lobby.");
+                J.hostLeft = false;
+            }
+        }
+    }
+    else if (op == "rejoined" || op == "rehosted")
+    {
+        if (J.joined || J.hosting)
+        {
+            J.seatLost = false;
+            Logf("JKZone: back in room %d on the lobby.", J.room);
+        }
+    }
+    else if (op == "welcome")
+    {
+        size_t sp2 = rest.find(' ');
+        std::string hex = sp2 == std::string::npos ? "" : rest.substr(sp2 + 1);
+        jkMultiEntry entry;
+        std::string tail;
+        if (J.joining && !arg1.empty() && EntryFromHex(hex, &entry, tail))
+        {
+            // Same as GNSClient receiving its GNSInfoPacket.
+            J.id = (uint32_t)atoi(arg1.c_str());
+            JKZ_VERBOSE("JKZone: we are ID %x", J.id);
+            J.storedEntryEnum = entry;
+            J.storedEntryEnum.field_E0 = 10;
+            J.storedTailEnum = tail;
+            content::SetJoinedHitRules(EntryHits(&entry));
+            sithMulti_multiModeFlags = J.storedEntryEnum.multiModeFlags;
+            sithNet_MultiModeFlags = J.storedEntryEnum.multiModeFlags;
+            J.joining = false;
+            J.joined = true;
+        }
+    }
+    else if (op == "host-left")
+    {
+        if (J.joined)
+        {
+            Logf("JKZone: the host has disconnected%s.", Net::Get().DirectOpen(1) ? ", says the lobby, but its direct link is up" : "");
+            J.hostLeft = true;
+        }
+    }
+    else if (op == "error")
+    {
+        size_t sp2 = rest.find(' ');
+        std::string code = arg1;
+        std::string detail = sp2 == std::string::npos ? "" : rest.substr(sp2 + 1);
+        Logf("JKZone: lobby error: %s%s%s", code.c_str(), detail.empty() ? "" : " ", detail.c_str());
+        if (J.joining)
+        {
+            if (code == "full")
+                J.joinError = JOINERR_FULL;
+            else if (code == "version")
+                J.joinError = detail == "older" ? JOINERR_OLDER : JOINERR_NEWER;
+            else if (code == "password")
+                J.joinError = detail == "wait" ? JOINERR_PASSWORD_WAIT : JOINERR_PASSWORD;
+            else if (code == "no-room")
+                J.joinError = JOINERR_NO_ROOM;
+            else
+                J.joinError = JOINERR_OTHER;
+        }
+        if (J.hostPending)
+            J.hostPending = false;
+        // Our seat wasn't held, so the lobby can't reach the room for us.
+        if ((J.joined || J.hosting) && code == "no-seat")
+            J.seatLost = true;
+    }
+}
+
+// Handles queued lobby lines. Game packets only mean something inside a
+// session, which Receive handles, so outside one they're dropped.
+static void PumpControl()
+{
+    InItem item;
+    while (Net::Get().PopInbound(item))
+    {
+        if (item.isText)
+            HandleText(item.text);
+        else if (J.hosting || J.joined)
+            content::OnPacket(item);
+    }
+}
+
+// The lobby's address (a URL or a bare host), as typed or saved.
+static std::string LobbyUrl()
+{
+    char buf[512];
+    const char* pEnv = getenv("OPENJKDF2_JKZONE");
+    if (pEnv && pEnv[0])
+        return pEnv;
+    stdString_WcharToChar(buf, J.lobbyW[0] ? J.lobbyW : kDefaultLobby, sizeof(buf) - 1);
+    buf[sizeof(buf) - 1] = 0;
+    std::string url = buf;
+    while (!url.empty() && url.back() == ' ')
+        url.pop_back();
+    while (!url.empty() && url[0] == ' ')
+        url.erase(0, 1);
+    return url.empty() ? std::string("jediknight.zone") : url;
+}
+
+static void SetPresence()
+{
+    Net::Get().SetPresence(!!Main_bMotsCompat, Utf16ToUtf8((const uint16_t*)jkPlayer_playerShortName, 32));
+}
+
+static bool EnsureOpen(int timeoutMs)
+{
+    Net& net = Net::Get();
+    net.SetUrl(LobbyUrl());
+    SetPresence();
+    net.Connect();
+    if (net.WaitOpen(timeoutMs))
+        return true;
+    Logf("JKZone: can't reach the lobby at %s: %s", LobbyUrl().c_str(), net.LastError().c_str());
+    return false;
+}
+
+// ---------------------------------------------------------------------------
+
+extern "C" {
+
+void stdComm_JKZone_ResetClients()
+{
+    DirectPlay_numPlayers = 32;
+    for (int i = 0; i < 32; i++)
+    {
+        DirectPlay_aPlayers[i].dpId = i + 1;
+        jk_snwprintf(DirectPlay_aPlayers[i].waName, 32, u"asdf");
+    }
+    if (stdComm_bIsServer)
+        stdComm_dplayIdSelf = 1;
+    else
+        stdComm_dplayIdSelf = (int)J.id;
+}
+
+void stdComm_JKZone_Startup()
+{
+    // After Valve GNS (jkGuiMultiplayer_aConnections[0]).
+    if (jkGuiMultiplayer_numConnections < STDCOMM_JKZONE_CONNECTION + 1)
+        jkGuiMultiplayer_numConnections = STDCOMM_JKZONE_CONNECTION + 1;
+    jk_snwprintf(jkGuiMultiplayer_aConnections[STDCOMM_JKZONE_CONNECTION].name, 0x80, u"JK Zone (jediknight.zone)");
+
+    if (!J.started)
+    {
+        J.started = true;
+        wuRegistry_GetWString((LPCSTR)"jkzoneLobby", J.lobbyW, 256, kDefaultLobby);
+        Net& net = Net::Get();
+        net.SetNetcode(STDCOMM_JKZONE_NETCODE);
+        net.SetUserAgent(std::string("OpenJKDF2-MotS-Fixes/") + openjkdf2_aReleaseVersion + " (JK Zone; " + openjkdf2_aReleaseCommitShort + ")");
+#ifndef PLATFORM_NO_CACERT_BLOB
+        char* pCa = stdEmbeddedRes_Load("ssl/cacert.pem", NULL);
+        if (pCa)
+        {
+            net.SetCaBundle(pCa);
+            free(pCa);
+        }
+#endif
+        net.SetVerbose(!!Main_bVerboseNetworking);
+        const char* pDirect = getenv("OPENJKDF2_JKZONE_DIRECT");
+        net.SetDirectLinks(!(pDirect && !strcmp(pDirect, "0")));
+        content::Startup();
+    }
+    stdComm_JKZone_bActive = 0;
+    ResetSession();
+}
+
+void stdComm_JKZone_Shutdown()
+{
+    if (!J.started)
+        return;
+    Net::Get().Shutdown();
+    content::Shutdown();
+    J.started = false;
+}
+
+void stdComm_JKZone_SetLobby(const char16_t* pwUrl)
+{
+    if (!pwUrl)
+        return;
+    stdString_SafeWStrCopy(J.lobbyW, pwUrl, 256);
+    wuRegistry_SetWString((LPCSTR)"jkzoneLobby", J.lobbyW);
+    std::string url = LobbyUrl();
+    if (url != Net::Get().Url())
+    {
+        // Another lobby: the next connect goes there.
+        Net::Get().Disconnect();
+        Net::Get().SetUrl(url);
+    }
+}
+
+void stdComm_JKZone_GetLobby(char16_t* pwOut, int maxChars)
+{
+    stdString_SafeWStrCopy(pwOut, J.lobbyW[0] ? J.lobbyW : kDefaultLobby, maxChars);
+}
+
+int stdComm_JKZone_OpenConnection()
+{
+    stdComm_dword_8321DC = 1;
+    // The address box holds the lobby while this connection is picked.
+    stdComm_JKZone_GetLobby(jkGuiMultiplayer_ipText, 256);
+    // Counted in the lobby's live counts from the start, and the list is
+    // there by the time the join screen asks.
+    Net& net = Net::Get();
+    net.SetUrl(LobbyUrl());
+    SetPresence();
+    net.Connect();
+    return 0;
+}
+
+void stdComm_JKZone_CloseConnection()
+{
+    J.listAsked = false;
+    // The address box is Valve GNS's again.
+    wuRegistry_GetWString((LPCSTR)"lastConnectedHost", jkGuiMultiplayer_ipText, 256, u"127.0.0.1");
+    if (stdComm_dword_8321DC)
+    {
+        if (stdComm_dword_8321E0)
+        {
+            stdComm_JKZone_Close();
+            stdComm_dword_8321E0 = 0;
+            stdComm_bIsServer = 0;
+            stdComm_dplayIdSelf = 0;
+        }
+        stdComm_dword_8321DC = 0;
+    }
+    // Back to the menus: the socket stays for the live counts.
+}
+
+void stdComm_JKZone_Idle()
+{
+    if (!J.started)
+        return;
+    SetPresence();
+}
+
+int stdComm_JKZone_EnumSessions2()
+{
+    // The join screen is done with the list it asked for.
+    if (J.listAsked)
+        J.listDropped = true;
+    J.listAsked = false;
+    return 0;
+}
+
+// The lobby's latest list onto the join screen (jkGuiMultiplayer_aEntries),
+// and none while the socket is down.
+static void ShowList()
+{
+    int n = J.numListed;
+    if (Net::Get().State() != NET_OPEN)
+        n = J.numListed = 0;
+
+    memset(jkGuiMultiplayer_aEntries, 0, sizeof(jkMultiEntry) * 32);
+    for (int i = 0; i < n; i++)
+    {
+        jkGuiMultiplayer_aEntries[i] = J.listEntries[i];
+        J.shownRooms[i] = J.listRooms[i];
+        J.shownTails[i] = J.listTails[i];
+        J.shownHits[i] = J.listHits[i];
+        J.shownPw[i] = J.listPw[i];
+        // Back from restarting into this game's mod: select it again.
+        if (J.shownRooms[i] == J.pendingRoom)
+        {
+            jkGui_guid_556040 = jkGuiMultiplayer_aEntries[i].guidInstance;
+            J.pendingRoom = -1;
+        }
+    }
+    J.numShown = n;
+    dplay_dword_55D618 = n;
+    J.listUnshown = false;
+}
+
+int stdComm_JKZone_EnumSessions()
+{
+    stdComm_JKZone_ResetClients();
+
+    // Ask again soon instead of every 5 seconds.
+    jkGuiMultiplayer_dword_5564E8 -= 3000;
+
+    Net& net = Net::Get();
+    std::string url = LobbyUrl();
+    if (url != net.Url())
+    {
+        net.Disconnect();
+        net.SetUrl(url);
+        J.numListed = 0;
+        J.listUnshown = true;
+    }
+
+    J.listAsked = false;
+    if (net.State() != NET_OPEN)
+    {
+        // Don't hold the menu up for a connect; the next poll picks it up.
+        SetPresence();
+        net.Connect();
+    }
+    else
+    {
+        if (J.listDropped)
+            PumpControl();
+        J.listDropped = false;
+        if (J.listMots != !!Main_bMotsCompat)
+        {
+            J.numListed = 0;
+            J.listUnshown = true;
+        }
+        J.listMots = !!Main_bMotsCompat;
+
+        // Only the games this one can join: Jedi Knight can't join a game
+        // Mysteries of the Sith hosts, or the other way round.
+        J.listReceived = false;
+        net.SendText(Main_bMotsCompat ? "list mots" : "list jk1");
+        PumpControl();
+        if (!J.listReceived && net.State() == NET_OPEN)
+        {
+            J.listAsked = true;
+            J.listGaveUp = false;
+            J.listAskedAt = stdPlatform_GetTimeMsec();
+            return 0;
+        }
+    }
+
+    ShowList();
+    return 0;
+}
+
+int stdComm_JKZone_ListReady()
+{
+    if (!J.listAsked)
+        return 0;
+    PumpControl();
+    if (!J.listReceived && Net::Get().State() == NET_OPEN)
+    {
+        if (J.listGaveUp || stdPlatform_GetTimeMsec() - J.listAskedAt < JKZONE_LIST_MS)
+            return 0;
+        J.listGaveUp = true;
+        if (!J.listUnshown && J.numShown > 0 && dplay_dword_55D618 == J.numShown)
+            return 0;
+        ShowList();
+        return 1;
+    }
+    J.listAsked = false;
+    ShowList();
+    return 1;
+}
+
+int stdComm_JKZone_Open(int idx, char16_t* pwPassword)
+{
+    stdComm_JKZone_EnumSessions2();
+
+    stdComm_dword_8321E8 = 0;
+    stdComm_dword_8321E0 = 1;
+    stdComm_dplayIdSelf = 1;
+    stdComm_bIsServer = 0;
+    J.joinErrorText.clear();
+
+    if (idx < 0 || idx >= J.numShown)
+        return 0x80004005;
+
+    jkGuiMultiplayer_checksumSeed = jkGuiMultiplayer_aEntries[idx].checksumSeed;
+
+    if (!EnsureOpen(JKZONE_CONNECT_MS))
+        return 0x80004005;
+
+    ResetSession();
+    Net& net = Net::Get();
+    net.BeginSession(false);
+    J.joining = true;
+
+    // A lobby that checks passwords gets the one typed, as the hex of its
+    // UTF-16LE units, for a game it listed with the password box.
+    std::string joinLine = "join " + std::to_string(J.shownRooms[idx]);
+    if (J.shownPw[idx] && (jkGuiMultiplayer_aEntries[idx].sessionFlags & SESSIONFLAG_PASSWORD) && pwPassword && pwPassword[0])
+    {
+        std::string pwHex;
+        int n = 0;
+        for (; n < 31 && pwPassword[n]; n++)
+        {
+            uint16_t u = (uint16_t)pwPassword[n];
+            uint8_t le[2] = {(uint8_t)(u & 0xFF), (uint8_t)(u >> 8)};
+            pwHex += ToHex(le, 2);
+        }
+        joinLine += " " + pwHex;
+    }
+    net.SendText(joinLine);
+
+    uint32_t until = stdPlatform_GetTimeMsec() + JKZONE_REPLY_MS;
+    while (!J.joined && !J.joinError && stdPlatform_GetTimeMsec() < until)
+    {
+        PumpControl();
+        if (net.State() != NET_OPEN)
+            break;
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+
+    if (!J.joined)
+    {
+        int err = J.joinError;
+        net.SendText("leave");
+        ResetSession();
+        if (err == JOINERR_NEWER)
+            return STDCOMM_JKZONE_NEWER;
+        if (err == JOINERR_OLDER)
+            return STDCOMM_JKZONE_OLDER;
+        if (err == JOINERR_PASSWORD)
+            return 0x88770154; // GUINET_WRONGPASSWORD
+        if (err == JOINERR_PASSWORD_WAIT)
+            return STDCOMM_JKZONE_PASSWORD_WAIT;
+        return (err == JOINERR_FULL) ? 0x8877014A : 0x80004005; // GUINET_GAMEFULL / GUINET_NOGAMECONNECT
+    }
+
+    // The host has no player slot for us: told now, before the level loads.
+    if (J.storedEntryEnum.maxPlayers > 0 && J.storedEntryEnum.numPlayers >= J.storedEntryEnum.maxPlayers)
+    {
+        Logf("JKZone: room %d is full.", J.shownRooms[idx]);
+        net.SendText("leave");
+        ResetSession();
+        return 0x8877014A; // GUINET_GAMEFULL
+    }
+
+    J.room = J.shownRooms[idx];
+    rtc::Begin(false, J.id);
+    rtc::OfferHost();
+
+    // The host's mod, then its level: on another mod the engine restarts
+    // before any level matters; the direct link they can both come over is
+    // starting up meanwhile.
+    int ready = content::JoinReady(J.storedEntryEnum, J.storedTailEnum, J.room, J.joinErrorText);
+    if (ready == content::CONTENT_RESTART)
+    {
+        J.pendingRoom = J.room;
+        net.SendText("leave");
+        ResetSession();
+        return STDCOMM_JKZONE_RESTART;
+    }
+    if (ready != content::CONTENT_READY)
+    {
+        net.SendText("leave");
+        ResetSession();
+        return STDCOMM_JKZONE_NEEDS_CONTENT;
+    }
+
+    stdComm_JKZone_ResetClients();
+    return 0;
+}
+
+void stdComm_JKZone_Close()
+{
+    if (J.hosting || J.hostPending || J.joined || J.joining)
+        Net::Get().SendText("leave");
+    ResetSession();
+}
+
+int stdComm_JKZone_OpenHost(jkMultiEntry* pEntry)
+{
+    J.storedEntry = *pEntry;
+    jkPlayer_maxPlayers = pEntry->maxPlayers; // Hack?
+    stdComm_bIsServer = 1;
+
+    ResetSession();
+
+    // Without the lobby the game still runs, with nobody able to join, which
+    // is what hosting does on a network with nobody on it.
+    if (!EnsureOpen(JKZONE_CONNECT_MS))
+    {
+        Logf("JKZone: no lobby reachable, hosting offline.");
+        return 0;
+    }
+
+    Net& net = Net::Get();
+    net.BeginSession(true);
+    J.hostPending = true;
+    J.pendingRoom = -1;
+    J.storedEntry.multiModeFlags = sithMulti_multiModeFlags;
+    J.hostTail = content::HostModTail();
+    SendEntry("host", -1, &J.storedEntry);
+
+    uint32_t until = stdPlatform_GetTimeMsec() + JKZONE_REPLY_MS;
+    while (J.hostPending && stdPlatform_GetTimeMsec() < until)
+    {
+        PumpControl();
+        if (net.State() != NET_OPEN)
+            break;
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    }
+
+    if (!J.hosting)
+    {
+        Logf("JKZone: the lobby didn't open a room, hosting offline.");
+        J.hostPending = false;
+        net.EndSession();
+    }
+    else
+    {
+        rtc::Begin(true, 1);
+        content::BeginHosting(J.storedEntry.episodeGobName);
+    }
+    return 0;
+}
+
+int stdComm_JKZone_GetSession_passwordidk(jkMultiEntry* pEntry)
+{
+    J.storedEntry = *pEntry;
+    jkPlayer_maxPlayers = pEntry->maxPlayers; // Hack?
+    return 1;
+}
+
+void stdComm_JKZone_SetSessionDesc(const char* pJklFname, DWORD maxPlayers)
+{
+    stdString_SafeStrCopy(J.storedEntry.mapJklFname, jkMain_aLevelJklFname, sizeof(J.storedEntry.mapJklFname));
+    // jkMain passes the smaller of the host's limit and the level's player
+    // starts; with shared starts (sithThing_AddSharedStarts) that's the
+    // host's limit unless the level has none.
+    if (maxPlayers > 0 && maxPlayers <= JKPLAYER_NUM_INFOS)
+        J.storedEntry.maxPlayers = maxPlayers;
+    UpdateLobby();
+}
+
+BOOL stdComm_JKZone_SetSessionFlagidk(int bJoinable)
+{
+    return 1;
+}
+
+DPID stdComm_JKZone_CreatePlayer(char16_t* pwName)
+{
+    return 1;
+}
+
+void stdComm_JKZone_EnumPlayers()
+{
+    stdComm_JKZone_ResetClients();
+}
+
+int stdComm_JKZone_IdkSessionDesc(jkMultiEntry* pEntry)
+{
+    return 1;
+}
+
+// In a game, notes when the lobby goes and when it's back. The network side
+// reconnects and takes our seat back; game packets keep going over the direct
+// links meanwhile.
+static void WatchRelay()
+{
+    if (!J.joined && !J.hosting)
+        return;
+    if (Net::Get().State() == NET_OPEN)
+    {
+        if (J.relayLostAt)
+            Logf("JKZone: the lobby is back after %u ms.", stdPlatform_GetTimeMsec() - J.relayLostAt);
+        J.relayLostAt = 0;
+        return;
+    }
+    if (!J.relayLostAt)
+    {
+        J.relayLostAt = stdPlatform_GetTimeMsec();
+        if (!J.relayLostAt)
+            J.relayLostAt = 1;
+        if (stdComm_bIsServer)
+            Logf("JKZone: lost contact with the lobby. Still hosting, reconnecting.");
+        else if (Net::Get().DirectOpen(1))
+            Logf("JKZone: lost contact with the lobby. Still playing over the direct link to the host, reconnecting.");
+        else
+            Logf("JKZone: lost contact with the lobby, and there's no direct link to the host. Reconnecting.");
+    }
+}
+
+// Why a joiner gives up on the host now, or NULL to keep playing. While the
+// direct link to the host is up, the host is still there whatever the lobby
+// says; sithMulti_CheckPlayers still ends a match whose host goes quiet.
+static const char* HostGoneReason()
+{
+    if (stdComm_bIsServer || !J.joined || Net::Get().DirectOpen(1))
+        return NULL;
+    if (J.hostLeft)
+        return "the lobby says the host left";
+    if (J.seatLost)
+        return "the lobby wouldn't take this player back into the room, and there's no direct link to the host";
+    if (J.relayLostAt && stdPlatform_GetTimeMsec() - J.relayLostAt >= JKZONE_LOBBY_GRACE_MS)
+        return "lost contact with the lobby, and there's no direct link to the host";
+    return NULL;
+}
+
+int stdComm_JKZone_Receive(int* pIdOut, int* pMsgIdOut, int* pLenOut)
+{
+    int maxLen = *pLenOut;
+    *pIdOut = 0;
+    *pLenOut = 0;
+
+    stdComm_JKZone_ResetClients();
+    WatchRelay();
+    if (stdComm_bIsServer)
+    {
+        CheckLeftPending();
+        content::HostFrame();
+    }
+
+    Net& net = Net::Get();
+    for (;;)
+    {
+        if (stdComm_bIsServer && !J.disconnected.empty())
+        {
+            *pIdOut = J.disconnected.front();
+            J.disconnected.pop_front();
+            return 2;
+        }
+
+        const char* pHostGone = HostGoneReason();
+        if (pHostGone)
+        {
+            Logf("JKZone: leaving the game: %s.", pHostGone);
+            J.hostLeft = false;
+            J.joined = false;
+            *pIdOut = 1;
+            return 2;
+        }
+
+        InItem item;
+        if (!net.PopInbound(item))
+            break;
+        if (item.isText)
+        {
+            HandleText(item.text);
+            continue;
+        }
+        if (!J.hosting && !J.joined)
+            continue;
+        // Map and mod transfer frames, and anything else of the transport's.
+        if (content::OnPacket(item))
+            continue;
+
+        const std::string& b = item.packet;
+        if (b.size() < 8)
+            continue;
+        uint32_t idFrom, idTo;
+        memcpy(&idFrom, b.data(), 4);
+        memcpy(&idTo, b.data() + 4, 4);
+
+        // Not meant for us.
+        if (idTo && idTo != (stdComm_bIsServer ? 1u : J.id))
+            continue;
+
+        int outsize = maxLen;
+        if (outsize > (int)b.size() - 8)
+            outsize = (int)b.size() - 8;
+        memcpy(pMsgIdOut, b.data() + 8, outsize);
+        *pIdOut = (int)idFrom;
+        *pLenOut = outsize;
+        content::NoteReceived(item);
+        return 0;
+    }
+    return -1;
+}
+
+// This player's own position update, which sithMulti_CheckPlayers sends to
+// each player about 50 times a second: DSS_THINGPOS for its own thing
+// without a resend id, 52 or 64 bytes (a player's has the head pitch), or 60
+// or 72 with its time (Hit what you see's motion).
+static bool IsOwnPosition(const void* pData, uint32_t size)
+{
+    const uint8_t* p = (const uint8_t*)pData;
+    if (size != 4 + 52 && size != 4 + 64 && size != 4 + 60 && size != 4 + 72)
+        return false;
+    uint16_t type, msgId;
+    memcpy(&type, p, 2);
+    memcpy(&msgId, p + 2, 2);
+    if (type != DSS_THINGPOS || msgId != 0)
+        return false;
+    int32_t guid;
+    memcpy(&guid, p + 4, 4);
+    return sithPlayer_g_pLocalPlayerThing && guid == sithPlayer_g_pLocalPlayerThing->guid;
+}
+
+BOOL stdComm_JKZone_Send(DPID idFrom, DPID idTo, void* lpData, DWORD dwDataSize)
+{
+    stdComm_JKZone_ResetClients();
+
+    if (!J.hosting && !J.joined)
+        return stdComm_bIsServer ? 1 : 0;
+
+    // A host's sends to everyone include itself (slot 0); it has no link to
+    // itself, and the lobby would drop them but count each one.
+    if (stdComm_bIsServer && (idTo == 0 || idTo == 1))
+        return 1;
+
+    if (dwDataSize > JKZONE_MAX_PACKET - 8)
+        dwDataSize = JKZONE_MAX_PACKET - 8;
+    uint32_t from = (uint32_t)idFrom, to = (uint32_t)idTo;
+    memcpy(&J.sendBuf[0], &from, 4);
+    memcpy(&J.sendBuf[4], &to, 4);
+    memcpy(&J.sendBuf[8], lpData, dwDataSize);
+
+    JKZ_VERBOSE("JKZone: sent %x bytes to %x (%s)", dwDataSize + 8, idTo, sithDSS_IdToStr(*(uint16_t*)lpData & 0xFF));
+
+    bool ok = Net::Get().SendPacket(J.sendBuf, dwDataSize + 8, to, IsOwnPosition(lpData, dwDataSize));
+    // A host reports success even with nobody to send to, like GNSServer::Send.
+    if (stdComm_bIsServer)
+        return 1;
+    return ok ? 1 : 0;
+}
+
+int stdComm_JKZone_LobbyChecksPassword(int idx)
+{
+    return idx >= 0 && idx < J.numShown && J.shownPw[idx];
+}
+
+void stdComm_JKZone_DescribeEntry(int idx, char16_t* pOut, int maxChars)
+{
+    if (!pOut || maxChars <= 0)
+        return;
+    pOut[0] = 0;
+    if (idx < 0 || idx >= J.numShown)
+        return;
+    std::string line = content::DescribeTail(J.shownTails[idx]);
+    int hits = J.shownHits[idx];
+    if (hits >= 0 && (hits & 0xFF) == 1)
+    {
+        if (!line.empty())
+            line += ", ";
+        line += "Hit what you see (" + std::to_string(hits >> 8) + " ms)";
+    }
+    Utf8ToUtf16(line, (uint16_t*)pOut, (size_t)maxChars);
+}
+
+int stdComm_JKZone_JoinErrorText(char16_t* pOut, int maxChars)
+{
+    if (J.joinErrorText.empty())
+        return 0;
+    Utf8ToUtf16(J.joinErrorText, (uint16_t*)pOut, (size_t)maxChars);
+    return 1;
+}
+
+void stdComm_JKZone_Describe(char* pOut, int maxLen)
+{
+    Net& net = Net::Get();
+    NetStats s = net.Stats();
+    const char* state = net.State() == NET_OPEN ? "connected" : net.State() == NET_CONNECTING ? "connecting" : "not connected";
+    const char* role = J.hosting ? "hosting" : J.joined ? "in" : "not in";
+    snprintf(pOut, maxLen, "JK Zone lobby %s (%s), %s room %d as id %u; direct links %s; packets: %llu/%llu relay, %llu/%llu direct, %llu/%llu fast",
+             LobbyUrl().c_str(), state, role, J.room, (unsigned)net.MyId(),
+             net.DirectLinksBuilt() ? "built" : "not in this build",
+             (unsigned long long)s.relaySent, (unsigned long long)s.relayRecv,
+             (unsigned long long)s.directSent, (unsigned long long)s.directRecv,
+             (unsigned long long)s.fastSent, (unsigned long long)s.fastRecv);
+}
+
+} // extern "C"
+
+#endif // PLATFORM_JKZONE

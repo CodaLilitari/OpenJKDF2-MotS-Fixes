@@ -126,6 +126,24 @@ if(TARGET_USE_GAMENETWORKINGSOCKETS)
     add_compile_definitions(PLATFORM_GNS)
 endif()
 
+# Added: JK Zone, the jediknight.zone lobby of the jkdf2mp browser build, as a
+# second connection next to GNS (src/Platform/Networking/JKZone). It needs
+# curl for the lobby's WebSocket; direct links need libdatachannel
+# (TARGET_USE_JKZONE_RTC, cmake_modules/build_libdatachannel.cmake).
+if(TARGET_USE_JKZONE AND NOT (TARGET_USE_CURL AND TARGET_USE_GAMENETWORKINGSOCKETS))
+    message(STATUS "JK Zone needs curl and the GNS backend; building without it")
+    set(TARGET_USE_JKZONE FALSE)
+endif()
+if(TARGET_USE_JKZONE)
+    file(GLOB TARGET_JKZONE_SRCS ${PROJECT_SOURCE_DIR}/src/Platform/Networking/JKZone/*.cpp ${PROJECT_SOURCE_DIR}/src/Platform/Networking/JKZone/*.c)
+    list(APPEND ENGINE_SOURCE_FILES ${TARGET_JKZONE_SRCS})
+    add_compile_definitions(PLATFORM_JKZONE)
+    if(TARGET_USE_JKZONE_RTC)
+        include(build_libdatachannel)
+        add_compile_definitions(PLATFORM_JKZONE_RTC)
+    endif()
+endif()
+
 if(TARGET_USE_BASICSOCKETS)
     file(GLOB TARGET_BASIC_SRCS ${PROJECT_SOURCE_DIR}/src/Platform/Networking/Basic/*.c)
     list(APPEND ENGINE_SOURCE_FILES ${TARGET_BASIC_SRCS})

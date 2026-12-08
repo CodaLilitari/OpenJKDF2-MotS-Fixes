@@ -1,0 +1,101 @@
+#ifndef _PLATFORM_NETWORKING_JKZONE_STDCOMM_JKZONE_H
+#define _PLATFORM_NETWORKING_JKZONE_STDCOMM_JKZONE_H
+
+// The JK Zone connection: rooms on jediknight.zone, the lobby of tristamus'
+// jkdf2mp browser build, played from this desktop build next to the browser
+// players there. It's the multiplayer menu's second connection, after Valve
+// GNS (stdComm_GNS.cpp hands each call here while it's the picked one).
+//
+// The game side mirrors the browser build's (stdComm_WSRelay.c, 0BSD like
+// OpenJKDF2): a star with the host as id 1 and joiners 2..64, each packet with
+// an 8-byte idFrom/idTo header, as with GNS. The network side, the lobby's
+// WebSocket and the WebRTC links, is jkzone_net.cpp and jkzone_rtc.cpp.
+
+#include "types.h"
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+
+#ifdef PLATFORM_JKZONE
+
+// Where JK Zone is in jkGuiMultiplayer_aConnections.
+#define STDCOMM_JKZONE_CONNECTION (1)
+
+// The netcode this build speaks, which it tells the lobby (/relay?net=<n>):
+// the lobby only lists, and lets us join, games whose host speaks the same.
+// Kept equal to the browser build's STDCOMM_WSRELAY_NETCODE: 1, levels get
+// shared starting places (sithThing_AddSharedStarts); 2, the host's playlist
+// names the next level at a level's end (jkDSS_SendEndLevel).
+#define STDCOMM_JKZONE_NETCODE (2)
+
+// What stdComm_Open returns when the lobby turned the join down because the
+// game's host speaks a newer or an older netcode, after too many wrong
+// passwords, or when the host runs a mod or level this game doesn't have.
+#define STDCOMM_JKZONE_NEWER (0x4A4B564E)
+#define STDCOMM_JKZONE_OLDER (0x4A4B564F)
+#define STDCOMM_JKZONE_PASSWORD_WAIT (0x4A4B5057)
+#define STDCOMM_JKZONE_NEEDS_CONTENT (0x4A4B4E43)
+// stdComm_Open: the engine restarts into the host's mod first (g_should_exit
+// is set), then the player joins again.
+#define STDCOMM_JKZONE_RESTART (0x4A4B5752)
+
+extern int stdComm_JKZone_bActive;
+
+void stdComm_JKZone_Startup();
+void stdComm_JKZone_Shutdown();
+
+int stdComm_JKZone_OpenConnection();
+void stdComm_JKZone_CloseConnection();
+int stdComm_JKZone_EnumSessions();
+int stdComm_JKZone_EnumSessions2();
+int stdComm_JKZone_Open(int idx, char16_t* pwPassword);
+void stdComm_JKZone_Close();
+int stdComm_JKZone_OpenHost(jkMultiEntry* pEntry);
+int stdComm_JKZone_GetSession_passwordidk(jkMultiEntry* pEntry);
+void stdComm_JKZone_SetSessionDesc(const char* pJklFname, DWORD maxPlayers);
+BOOL stdComm_JKZone_SetSessionFlagidk(int bJoinable);
+int stdComm_JKZone_Receive(int* pIdOut, int* pMsgIdOut, int* pLenOut);
+BOOL stdComm_JKZone_Send(DPID idFrom, DPID idTo, void* lpData, DWORD dwDataSize);
+DPID stdComm_JKZone_CreatePlayer(char16_t* pwName);
+void stdComm_JKZone_EnumPlayers();
+int stdComm_JKZone_IdkSessionDesc(jkMultiEntry* pEntry);
+void stdComm_JKZone_ResetClients();
+
+// The lobby's address: what the address box holds while JK Zone is picked
+// (jkGuiMultiplayer_ipText), saved as "jkzoneLobby" in registry.json.
+// "jediknight.zone" by default; OPENJKDF2_JKZONE overrides it.
+void stdComm_JKZone_SetLobby(const char16_t* pwUrl);
+void stdComm_JKZone_GetLobby(char16_t* pwOut, int maxChars);
+
+// Whether the lobby checks the password of listed game idx when we join it:
+// its list then carries no password to check the one typed against, and
+// stdComm_Open sends the one typed.
+int stdComm_JKZone_LobbyChecksPassword(int idx);
+
+// A line about listed game idx for the join screen: its mod and hit rules,
+// empty if there's nothing to say.
+void stdComm_JKZone_DescribeEntry(int idx, char16_t* pOut, int maxChars);
+
+// Why the last join failed, for the join screen's dialog (1), or 0 to show the
+// usual text.
+int stdComm_JKZone_JoinErrorText(char16_t* pOut, int maxChars);
+
+// The join screen asks the lobby for its games and puts them up when they
+// come: 1 once a list it asked for is in jkGuiMultiplayer_aEntries.
+int stdComm_JKZone_ListReady();
+
+// For the console's "jkzone" command and the log: the connection in words.
+void stdComm_JKZone_Describe(char* pOut, int maxLen);
+
+// Called while menus are up, so the lobby hears from us and our presence
+// follows the player's name and game.
+void stdComm_JKZone_Idle();
+
+#endif // PLATFORM_JKZONE
+
+#ifdef __cplusplus
+}
+#endif
+
+#endif // _PLATFORM_NETWORKING_JKZONE_STDCOMM_JKZONE_H

@@ -1,6 +1,17 @@
 #include "stdComm_GNS.h"
 
 #include "Win95/stdComm.h"
+#ifdef PLATFORM_JKZONE
+// Added: the JK Zone connection (jediknight.zone), the multiplayer menu's
+// second. While it's the picked one, each entry point below hands its call
+// there first.
+#include "Platform/Networking/JKZone/stdComm_JKZone.h"
+#define JKZONE_FORWARD(call) do { if (stdComm_JKZone_bActive) return call; } while (0)
+#define JKZONE_FORWARD_VOID(call) do { if (stdComm_JKZone_bActive) { call; return; } } while (0)
+#else
+#define JKZONE_FORWARD(call) do { } while (0)
+#define JKZONE_FORWARD_VOID(call) do { } while (0)
+#endif
 #include "Dss/sithMulti.h"
 #include "General/stdString.h"
 #include "stdPlatform.h"
@@ -1062,6 +1073,7 @@ GNSServer server;
 
 void Hack_ResetClients()
 {
+    JKZONE_FORWARD_VOID(stdComm_JKZone_ResetClients());
     DirectPlay_numPlayers = 32;
     for (int i = 0; i < 32; i++)
     {
@@ -1135,6 +1147,7 @@ void stdComm_GNS_Shutdown()
 
 int DirectPlay_Receive(int *pIdOut, int *pMsgIdOut, int *pLenOut)
 {
+    JKZONE_FORWARD(stdComm_JKZone_Receive(pIdOut, pMsgIdOut, pLenOut));
     if (stdComm_GNS_bForceStubs)
         return -1;
 
@@ -1156,6 +1169,7 @@ int DirectPlay_Receive(int *pIdOut, int *pMsgIdOut, int *pLenOut)
 
 BOOL DirectPlay_Send(DPID idFrom, DPID idTo, void *lpData, DWORD dwDataSize)
 {
+    JKZONE_FORWARD(stdComm_JKZone_Send(idFrom, idTo, lpData, dwDataSize));
     if (stdComm_GNS_bForceStubs)
         return 0;
 
@@ -1177,12 +1191,26 @@ BOOL DirectPlay_Send(DPID idFrom, DPID idTo, void *lpData, DWORD dwDataSize)
 
 int stdComm_OpenConnection(void* a)
 {
+#ifdef PLATFORM_JKZONE
+    // Added: the second connection is JK Zone's.
+    stdComm_JKZone_bActive = ((intptr_t)a == STDCOMM_JKZONE_CONNECTION);
+    if (stdComm_JKZone_bActive)
+        return stdComm_JKZone_OpenConnection();
+#endif
     stdComm_dword_8321DC = 1;
     return 0;
 }
 
 void stdComm_CloseConnection()
 {
+#ifdef PLATFORM_JKZONE
+    if (stdComm_JKZone_bActive)
+    {
+        stdComm_JKZone_CloseConnection();
+        stdComm_JKZone_bActive = 0;
+        return;
+    }
+#endif
     if ( stdComm_dword_8321DC )
     {
         if ( stdComm_dword_8321E0 )
@@ -1200,6 +1228,7 @@ void stdComm_CloseConnection()
 
 int stdComm_Open(int idx, char16_t* pwPassword)
 {
+    JKZONE_FORWARD(stdComm_JKZone_Open(idx, pwPassword));
     DirectPlay_EnumSessions2();
 
     stdComm_dword_8321E8 = 0;
@@ -1218,6 +1247,7 @@ int stdComm_Open(int idx, char16_t* pwPassword)
 
 void stdComm_Close()
 {
+    JKZONE_FORWARD_VOID(stdComm_JKZone_Close());
     if (stdComm_GNS_bForceStubs)
         return;
 
@@ -1238,11 +1268,13 @@ int DirectPlay_SendLobbyMessage(void* pPkt, uint32_t pktLen)
 
 void DirectPlay_SetSessionDesc(const char* a1, DWORD maxPlayers)
 {
+    JKZONE_FORWARD_VOID(stdComm_JKZone_SetSessionDesc(a1, maxPlayers));
     _strncpy(sithDplayGNS_storedEntry.mapJklFname, jkMain_aLevelJklFname, 0x20);
 }
 
 BOOL DirectPlay_SetSessionFlagidk(int a1)
 {
+    JKZONE_FORWARD(stdComm_JKZone_SetSessionFlagidk(a1));
     return 1;
 }
 
@@ -1269,6 +1301,7 @@ int DirectPlay_EarlyInit(char16_t* pwIdk, char16_t* pwPlayerName)
 
 DPID DirectPlay_CreatePlayer(char16_t* pwIdk, int idk2)
 {
+    JKZONE_FORWARD(stdComm_JKZone_CreatePlayer(pwIdk));
     return 1;
 }
 
@@ -1279,6 +1312,7 @@ void DirectPlay_Close()
 
 int DirectPlay_OpenHost(jkMultiEntry* pEntry)
 {
+    JKZONE_FORWARD(stdComm_JKZone_OpenHost(pEntry));
     sithDplayGNS_storedEntry = *pEntry;
 
     jkPlayer_maxPlayers = pEntry->maxPlayers; // Hack?
@@ -1294,6 +1328,7 @@ int DirectPlay_OpenHost(jkMultiEntry* pEntry)
 
 int DirectPlay_GetSession_passwordidk(jkMultiEntry* pEntry)
 {
+    JKZONE_FORWARD(stdComm_JKZone_GetSession_passwordidk(pEntry));
     sithDplayGNS_storedEntry = *pEntry;
 
     jkPlayer_maxPlayers = pEntry->maxPlayers; // Hack?
@@ -1387,6 +1422,7 @@ static int stdComm_EnumThread(void *ptr)
 
 int DirectPlay_EnumSessions2()
 {
+    JKZONE_FORWARD(stdComm_JKZone_EnumSessions2());
     if (stdComm_GNS_bForceStubs)
         return 0;
 
@@ -1406,6 +1442,7 @@ int DirectPlay_EnumSessions2()
 
 int stdComm_EnumSessions(int a, void* b)
 {
+    JKZONE_FORWARD(stdComm_JKZone_EnumSessions());
     if (stdComm_GNS_bForceStubs)
         return 0;
 
@@ -1450,6 +1487,7 @@ int stdComm_EnumSessions(int a, void* b)
 
 void DirectPlay_EnumPlayers(int a)
 {
+    JKZONE_FORWARD_VOID(stdComm_JKZone_EnumPlayers());
     Hack_ResetClients();
 }
 
@@ -1465,6 +1503,7 @@ void DirectPlay_Destroy()
 
 int DirectPlay_IdkSessionDesc(jkMultiEntry* pEntry)
 {
+    JKZONE_FORWARD(stdComm_JKZone_IdkSessionDesc(pEntry));
     //TODO
     return 1;
 }

@@ -23,6 +23,10 @@
 #include "Dss/sithGamesave.h"
 #include "Main/jkSmack.h"
 #include "jk.h"
+#ifdef PLATFORM_JKZONE
+#include "Platform/Networking/JKZone/stdComm_JKZone.h" // Added: JK Zone games
+#include "Platform/Networking/JKZone/jkzone_level.h"
+#endif
 
 const char* jkDSS_aKyTeamModels[5] = {
     "ky.3do",
@@ -1099,6 +1103,23 @@ void jkDSS_SendEndLevel()
     NETMSG_START;
 
     NETMSG_PUSHS32(jkEpisode_GetCurrentEpisodeEntry(&jkEpisode_mLoad)->level);
+#ifdef PLATFORM_JKZONE
+    // Added: in a JK Zone game, a host hosting a playlist names the next
+    // level, episode and all, after the episode's level number (netcode 2;
+    // jkzone_level.h has the layout, as tristamus' jkdf2mp build sends it).
+    if ( stdComm_JKZone_bActive && jkZoneLevel_HostPick() )
+    {
+        NETMSG_PUSHU8(1); // its version
+        NETMSG_PUSHU8(jkZoneLevel_next.bEnd ? 1 : 0);
+        NETMSG_PUSHU8(jkZoneLevel_next.idx);
+        NETMSG_PUSHU8(jkZoneLevel_next.count);
+        NETMSG_PUSHU8(jkZoneLevel_next.bLoop ? 1 : 0);
+        NETMSG_PUSHU8(0); // the title starts at an even byte
+        NETMSG_PUSHSTR(jkZoneLevel_next.gob, JKZONE_LEVEL_GOB_LEN);
+        NETMSG_PUSHSTR(jkZoneLevel_next.jkl, JKZONE_LEVEL_JKL_LEN);
+        NETMSG_PUSHWSTR(jkZoneLevel_next.title, JKZONE_LEVEL_TITLE_LEN);
+    }
+#endif
     NETMSG_END(DSS_ENDLEVEL);
 
     // lol
@@ -1115,6 +1136,31 @@ int jkDSS_ProcessEndLevel(SithMessage *msg)
 
     NETMSG_IN_START(msg);
     int arg0 = NETMSG_POPS32();
+
+#ifdef PLATFORM_JKZONE
+    // Added: the next level the host named, if it did (jkDSS_SendEndLevel).
+    // The message comes three times; the first names it.
+    if ( stdComm_JKZone_bActive && !jkZoneLevel_next.bNamed
+         && NETMSG_IN_LEFT(msg) >= 6 + JKZONE_LEVEL_GOB_LEN + JKZONE_LEVEL_JKL_LEN
+         && NETMSG_POPU8() == 1 )
+    {
+        jkZoneNextLevel next;
+        _memset(&next, 0, sizeof(next));
+        next.bEnd = NETMSG_POPU8();
+        next.idx = NETMSG_POPU8();
+        next.count = NETMSG_POPU8();
+        next.bLoop = NETMSG_POPU8();
+        NETMSG_POPU8();
+        NETMSG_POPSTR(next.gob, JKZONE_LEVEL_GOB_LEN);
+        NETMSG_POPSTR(next.jkl, JKZONE_LEVEL_JKL_LEN);
+        if ( NETMSG_IN_LEFT(msg) >= (intptr_t)(JKZONE_LEVEL_TITLE_LEN * sizeof(char16_t)) )
+        {
+            NETMSG_POPWSTR(next.title, JKZONE_LEVEL_TITLE_LEN);
+        }
+        if ( next.bEnd || (next.gob[0] && next.jkl[0]) )
+            jkZoneLevel_Named(&next);
+    }
+#endif
 
     jkEpisode_EndLevel(&jkEpisode_mLoad, arg0);
     sithMulti_QuitGame(sithTime_g_msecGameTime + 10000, 1);

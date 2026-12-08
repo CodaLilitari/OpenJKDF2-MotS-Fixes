@@ -150,8 +150,13 @@ int sithComm_SendMsgToPlayer(SithMessage *pMessage, int idTo, int outstream, int
             {
                 if ( i != playerThingIdx && (jkPlayer_playerInfos[i].playerNetId == idTo || (idTo == -1 || !idTo) && (jkPlayer_playerInfos[i].flags & 1) != 0) )
                     pMessage->netMsg.field_14 |= 1 << i;
-                if (!i && i != playerThingIdx) {
-                    pMessage->netMsg.field_14 |= 1 << i; // Added: Dedicated server hax
+                // Added: Dedicated server hax. Fixed: only for messages to
+                // everyone. A message sent to one other player also waited for
+                // the host's ack and got resent to the host, which then ran it
+                // as if meant for it (a Carbonite hit between two joiners
+                // froze the host too). Fix from tristamus' jkdf2mp build (0BSD).
+                if (!i && i != playerThingIdx && (idTo == -1 || !idTo)) {
+                    pMessage->netMsg.field_14 |= 1 << i;
                 }
             }
             if ( !pMessage->netMsg.field_14 )
@@ -197,9 +202,15 @@ int sithComm_SendMsgToPlayer(SithMessage *pMessage, int idTo, int outstream, int
                     --sithComm_idk2;
                 }
                 idx = idx_;
-                --sithComm_idk2;
             }
-            ++sithComm_idk2;
+            // Fixed: sithComm_idk2 is the number of slots in use. It went up on
+            // every send, also one that replaced a waiting message, and down
+            // twice when an expired slot was reused above (tristamus, 0BSD).
+            // Every reliable message still goes into slot [idx_], so only the
+            // newest one waits for its ack: resending an older message after a
+            // newer one would let its old state overwrite the newer state.
+            if ( !sithComm_MsgTmpBuf[idx_].netMsg.msgId )
+                ++sithComm_idk2;
             v20 = pMessage->netMsg.field_14;
             _memcpy(&sithComm_MsgTmpBuf[idx_], pMessage, sizeof(SithMessage));
             if ( !v20 )
@@ -383,24 +394,87 @@ void sithComm_ClearMsgTmpBuf()
     _memset(sithComm_MsgTmpBuf, 0, sizeof(sithComm_MsgTmpBuf));
 #endif
     sithComm_idk2 = 0;
+
+    // Added: also forget the messages seen in the last game, for the same
+    // reason as sithComm_ForgetSender: a host's next game reuses net ids.
+    _memset(sithComm_aMsgPairs, 0, sizeof(sithCogMsg_Pair) * 0x80);
+    sithComm_dword_847E84 = 0;
+}
+
+// Added: forget the reliable messages seen from a player who left. Every game
+// numbers its messages from 1, and the next player given the same net id (a
+// lobby such as JK Zone's hands out the lowest free one) had their first
+// messages taken for repeats of the last player's and dropped, so in a quiet
+// game a quick rejoin timed out with "Server has left game". From tristamus'
+// jkdf2mp build (0BSD).
+void sithComm_ForgetSender(int idx)
+{
+    if ( !idx )
+        return;
+
+    for (int i = 0; i < 0x80; i++)
+    {
+        if ( sithComm_aMsgPairs[i].idx == (uint32_t)idx )
+        {
+            sithComm_aMsgPairs[i].idx = 0;
+            sithComm_aMsgPairs[i].msgId = 0;
+        }
+    }
+}
+
+// Added: stop resending to the player who had this index. A resend picks the
+// recipient's net id when it goes out, so a player who took the index before
+// then got the last player's message. From tristamus' jkdf2mp build (0BSD).
+void sithComm_ForgetRecipient(int playerIdx)
+{
+#ifdef SITHCOMM_HEAP_MSGBUF
+    if ( !sithComm_MsgTmpBuf )
+        return;
+#endif
+    if ( playerIdx < 0 || playerIdx >= 32 )
+        return;
+
+    for (int i = 0; i < 32; i++)
+    {
+        if ( !sithComm_MsgTmpBuf[i].netMsg.msgId )
+            continue;
+
+        sithComm_MsgTmpBuf[i].netMsg.field_14 &= ~(1u << playerIdx);
+        if ( !sithComm_MsgTmpBuf[i].netMsg.field_14 )
+        {
+            _memset(&sithComm_MsgTmpBuf[i], 0, sizeof(SithMessage));
+            --sithComm_idk2;
+        }
+    }
 }
 
 int sithComm_cogMsg_Reset(SithMessage *msg)
 {
     int v1; // edi
-    char playerIdx; // al
-    
+    int playerIdx; // al
+
     int foundIdx;
 
     NETMSG_IN_START(msg);
 
-    v1 = NETMSG_POPS16();
+    // Fixed: read unsigned, as msgId is. Read signed, ids from 0x8000 up
+    // never matched and were resent until they expired (tristamus, 0BSD).
+    v1 = NETMSG_POPU16();
     playerIdx = sithPlayer_GetPlayerNum(msg->netMsg.idx);
     foundIdx = 0;
 #ifdef SITHCOMM_HEAP_MSGBUF
     if ( !sithComm_MsgTmpBuf ) // Added: no tracked messages to ack
         return 1;
 #endif
+    // Added: no message waits with id 0, so an ack for it must not free (and
+    // count off) an empty slot.
+    if ( !v1 )
+        return 1;
+    // Added: an ack from a player no longer in the table (one who left before
+    // it arrived) is from no recipient. Shifting by its index, -1, cleared
+    // index 31's bit instead.
+    if ( playerIdx < 0 || playerIdx >= 32 )
+        return 1;
     for (foundIdx = 0; foundIdx < 32; foundIdx++)
     {
         if (sithComm_MsgTmpBuf[foundIdx].netMsg.msgId == v1 )
@@ -409,7 +483,7 @@ int sithComm_cogMsg_Reset(SithMessage *msg)
 
     if ( foundIdx != 32 )
     {
-        sithComm_MsgTmpBuf[foundIdx].netMsg.field_14 &= ~(1 << playerIdx);
+        sithComm_MsgTmpBuf[foundIdx].netMsg.field_14 &= ~(1u << playerIdx);
         if (!sithComm_MsgTmpBuf[foundIdx].netMsg.field_14)
         {
             _memset(&sithComm_MsgTmpBuf[foundIdx], 0, sizeof(SithMessage));

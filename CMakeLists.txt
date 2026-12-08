@@ -375,6 +375,35 @@ else()
     endif()
 endif()
 
+# JK Zone's command-line probe (src/Platform/Networking/JKZone/probe): the
+# connection's network side without the game, to check a lobby from a
+# terminal: jkzone_probe status|list|chat|host|join.
+if(TARGET_USE_JKZONE AND (TARGET_LINUX OR TARGET_MACOS OR TARGET_WIN32))
+    set(JKZONE_DIR ${PROJECT_SOURCE_DIR}/src/Platform/Networking/JKZone)
+    set(JKZONE_PROBE_SRCS
+        ${JKZONE_DIR}/probe/jkzone_probe.cpp
+        ${JKZONE_DIR}/jkzone_net.cpp
+        ${JKZONE_DIR}/jkzone_ws.cpp
+        ${JKZONE_DIR}/jkzone_util.cpp
+        ${JKZONE_DIR}/jkzone_rtc.cpp
+        ${JKZONE_DIR}/jkzone_json.cpp
+        ${JKZONE_DIR}/jkzone_lobby.cpp
+    )
+    if(NOT TARGET_LINUX)
+        list(APPEND JKZONE_PROBE_SRCS ${CURL_SRCS} ${MBEDTLS_SRCS})
+    endif()
+    add_executable(jkzone_probe ${JKZONE_PROBE_SRCS})
+    add_dependencies(jkzone_probe generate_globals)
+    if(TARGET_LINUX)
+        target_link_libraries(jkzone_probe PRIVATE curl pthread)
+    elseif(TARGET_WIN32)
+        target_link_libraries(jkzone_probe PRIVATE ws2_32 crypt32 bcrypt advapi32 iphlpapi)
+    endif()
+    if(TARGET_USE_JKZONE_RTC)
+        target_link_libraries(jkzone_probe PRIVATE ${JKZONE_RTC_LIBS})
+    endif()
+endif()
+
 # TODO byacc and flex
 # maxamillion@Maxs-MacBook-Pro Cog % ../../flex/flex -i cog.l
 # maxamillion@Maxs-MacBook-Pro Cog % ../../byacc/yacc -d cog.y
