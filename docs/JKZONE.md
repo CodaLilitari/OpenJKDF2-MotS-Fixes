@@ -105,7 +105,9 @@ network log there too.
   the lobby can tell you apart from someone else using your name.
 - Build switches: `-DOPENJKDF2_JKZONE=OFF` leaves JK Zone out, and
   `-DOPENJKDF2_JKZONE_RTC=OFF` leaves out its WebRTC library. Direct links are
-  on by default for Linux and Windows and opt-in on macOS.
+  on by default for Linux and Windows and opt-in on macOS. JK Zone needs curl
+  and the GNS backend, so a build without them leaves it out, as the quick
+  Windows build CI makes with `GITHUB_RUNNER_COMPILE` does.
 
 ## Checking a lobby from a terminal: `jkzone_probe`
 
