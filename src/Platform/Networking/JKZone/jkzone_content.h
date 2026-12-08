@@ -1,8 +1,8 @@
 #ifndef _PLATFORM_NETWORKING_JKZONE_CONTENT_H
 #define _PLATFORM_NETWORKING_JKZONE_CONTENT_H
 
-// What a JK Zone game needs besides its packets: the host's mod and level,
-// and the rules its hits play by.
+// What a JK Zone game needs besides its packets: the host's mod and level.
+// (The rules its hits play by are jkzone_hits.c's.)
 //
 // Mods: a host's lobby entry carries a tail naming its mod, as the browser
 // build's mods.js writes it:
@@ -77,11 +77,6 @@ void PeerLeft(int id);
 bool OnPacket(const InItem& item);
 // A game packet the engine is about to get.
 void NoteReceived(const InItem& item);
-
-// Hit rules: what our entry lists as host (rules | reach ms << 8; 0 is
-// Classic), and what the host we joined lists (-1: it doesn't say).
-int HostHitRules();
-void SetJoinedHitRules(int rules);
 
 } // namespace content
 } // namespace jkzone

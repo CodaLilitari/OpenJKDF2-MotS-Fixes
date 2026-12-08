@@ -13,6 +13,13 @@ uint64_t NowMs()
     return (uint64_t)duration_cast<milliseconds>(steady_clock::now().time_since_epoch()).count();
 }
 
+double NowMsPrecise()
+{
+    using namespace std::chrono;
+    static const steady_clock::time_point start = steady_clock::now();
+    return duration<double, std::milli>(steady_clock::now() - start).count();
+}
+
 // ---------------------------------------------------------------------------
 // Hex
 

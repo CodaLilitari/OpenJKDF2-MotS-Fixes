@@ -26,6 +26,7 @@
 #ifdef PLATFORM_JKZONE
 #include "Platform/Networking/JKZone/stdComm_JKZone.h" // Added: JK Zone games
 #include "Platform/Networking/JKZone/jkzone_level.h"
+#include "Platform/Networking/JKZone/jkzone_netcode.h"
 #endif
 
 const char* jkDSS_aKyTeamModels[5] = {
@@ -511,6 +512,21 @@ void jkDSS_SendJKEnableSaber(SithThing *pPlayerThing)
     NETMSG_PUSHF32(pPlayerInfo->saberCollideInfo.damage);
     NETMSG_PUSHF32(pPlayerInfo->saberCollideInfo.bladeLength);
     NETMSG_PUSHF32(pPlayerInfo->saberCollideInfo.stunDelay);
+#ifdef PLATFORM_JKZONE
+    if ( stdComm_JKZone_bActive )
+    {
+        // Added: on JK Zone, the swing's number, after what the original
+        // sends, as the browser build's does (stdComm_JKZone_NewSwing).
+        NETMSG_PUSHU32(stdComm_JKZone_GetSwing(pPlayerThing));
+
+        // Added: Hit what you see: and its time, so other games turn the
+        // blade on when they draw the player there
+        // (stdComm_JKZone_HoldForTimeline).
+        uint32_t t32;
+        if ( stdComm_JKZone_TimelineTime(pPlayerThing, &t32) )
+            NETMSG_PUSHU32(t32);
+    }
+#endif
 
     NETMSG_END(DSS_JKENABLESABER);
 
@@ -535,6 +551,19 @@ int jkDSS_ProcessJKEnableSaber(SithMessage *msg)
     flex32_t arg3 = NETMSG_POPF32();
 
     jkSaber_Enable(pThing, arg1, arg2, arg3);
+#ifdef PLATFORM_JKZONE
+    if ( stdComm_JKZone_bActive )
+    {
+        // Added: the swing's number, which a message from an older build
+        // doesn't have (0).
+        uint32_t swing = NETMSG_IN_LEFT(msg) >= 4 ? NETMSG_POPU32() : 0;
+        stdComm_JKZone_SetSwing(pThing, swing);
+
+        // Added: Hit what you see: what this game knows of the swing, to
+        // check the claims for what it hits.
+        stdComm_JKZone_NoteSwing(pThing, swing, arg1, arg2);
+    }
+#endif
     return 1;
 }
 

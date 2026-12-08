@@ -20,6 +20,10 @@
 #include "Main/jkRes.h"
 #include "Main/jkEpisode.h"
 #include "Gui/jkGUISingleplayer.h"
+#ifdef PLATFORM_JKZONE
+#include "Platform/Networking/JKZone/stdComm_JKZone.h"
+#include "Platform/Networking/JKZone/jkzone_netcode.h"
+#endif
 
 enum jkGuiNetHostButton_t
 {
@@ -44,6 +48,7 @@ enum jkGuiNetHostElement_t
     NETHOST_STARS_RIGHT_BUTTON = 15,
     NETHOST_PASSWORD_TEXTBOX = 17,
     NETHOST_EPISODE_LISTBOX = 19,
+    NETHOST_LEVEL_TEXT = 20,
     NETHOST_LEVEL_LISTBOX = 21,
     NETHOST_OK_BUTTON = 23,
     NETHOST_CANCEL_BUTTON = 24,
@@ -58,17 +63,45 @@ enum jkGuiNetHostElement_t
     NETHOST_PERSONALITIES_CHECKBOX = 25,
     NETHOST_JEDIONLY_CHECKBOX = 26,
 #endif
+
+#ifdef PLATFORM_JKZONE
+    // Added: JK Zone's hit rules (jkzone_hits.c), after MotS's checkboxes in
+    // both lists, shown only while JK Zone is the connection.
+    NETHOST_HITRULES_TEXT = NETHOST_JEDIONLY_CHECKBOX + 1,
+    NETHOST_CLASSICHITS_CHECKBOX = NETHOST_JEDIONLY_CHECKBOX + 2,
+    NETHOST_HWYSHITS_CHECKBOX = NETHOST_JEDIONLY_CHECKBOX + 3,
+#endif
 };
 
 enum jkGuiNetHostAdvancedElement_t
 {
     NETHOST_TICKRATE_TEXTBOX = 3,
+#ifdef QOL_IMPROVEMENTS
+    NETHOST_DEDICATED_CHECKBOX = 4,
+    NETHOST_COOP_CHECKBOX = 5,
+    NETHOST_ADVANCED_ADDED = 6,
+#else
+    NETHOST_ADVANCED_ADDED = 4,
+#endif
+#ifdef PLATFORM_JKZONE
+    // Added: how far back a hit can reach, with JK Zone's Hit what you see.
+    NETHOST_HITREACH_TEXT = NETHOST_ADVANCED_ADDED,
+    NETHOST_HITREACH_TEXTBOX = NETHOST_ADVANCED_ADDED + 1,
+    NETHOST_ADVANCED_OK_BUTTON = NETHOST_ADVANCED_ADDED + 2,
+#else
+    NETHOST_ADVANCED_OK_BUTTON = NETHOST_ADVANCED_ADDED,
+#endif
+    NETHOST_ADVANCED_CANCEL_BUTTON = NETHOST_ADVANCED_OK_BUTTON + 1,
 };
 
 static int32_t jkGuiNetHost_aIdk[2] = {0xd, 0xe};
 
+#ifdef PLATFORM_JKZONE
+static int jkGuiNetHost_HitRulesClicked(jkGuiElement *pElement, jkGuiMenu *pMenu, int32_t mouseX, int32_t mouseY, int redraw);
+#endif
+
 // MOTS altered
-static jkGuiElement jkGuiNetHost_aElements[28] =
+static jkGuiElement jkGuiNetHost_aElements[] =
 {
     { ELEMENT_TEXT,         0, 0, NULL, 3, { 0, 410, 640, 20 }, 1, 0, NULL, NULL, NULL, NULL, { 0, 0, 0, 0, 0, { 0, 0, 0, 0 } }, 0 },
     { ELEMENT_TEXT,         0, 6, "GUI_MULTIPLAYER", 3, { 20, 20, 600, 40 }, 1, 0, NULL, NULL, NULL, NULL, { 0, 0, 0, 0, 0, { 0, 0, 0, 0 } }, 0 },
@@ -100,6 +133,17 @@ static jkGuiElement jkGuiNetHost_aElements[28] =
     { ELEMENT_TEXTBOX, 0, 0, NULL, 16, { 540, 125, 90, 20 }, 1, 0, NULL, NULL, NULL, NULL, { 0, 0, 0, 0, 0, { 0, 0, 0, 0 } }, 0 },
     
 #endif
+#ifdef PLATFORM_JKZONE
+    // Added: MotS's game type checkboxes' places, so the hit rules have the
+    // same places in both lists.
+    { ELEMENT_TEXT,         0, 0, NULL, 2, { 0, 0, 0, 0 }, 0, 0, NULL, NULL, NULL, NULL, { 0, 0, 0, 0, 0, { 0, 0, 0, 0 } }, 0 },
+    { ELEMENT_TEXT,         0, 0, NULL, 2, { 0, 0, 0, 0 }, 0, 0, NULL, NULL, NULL, NULL, { 0, 0, 0, 0, 0, { 0, 0, 0, 0 } }, 0 },
+    // Added: JK Zone's hit rules, a pair like MotS's game types, above Ok, as
+    // the browser build has them (jkGuiNetHost_ShowHitRules).
+    { ELEMENT_TEXT,         0, 0, "GUIEXT_HIT_RULES", 2, { 310, 374, 70, 22 }, 0, 0, NULL, NULL, NULL, NULL, { 0, 0, 0, 0, 0, { 0, 0, 0, 0 } }, 0 },
+    { ELEMENT_CHECKBOX,     0, 0, "GUIEXT_CLASSIC_HITS", 0, { 382, 374, 76, 22 }, 0, 0, "GUIEXT_CLASSIC_HITS_HINT", NULL, &jkGuiNetHost_HitRulesClicked, NULL, { 0, 0, 0, 0, 0, { 0, 0, 0, 0 } }, 0 },
+    { ELEMENT_CHECKBOX,     0, 0, "GUIEXT_HWYS_HITS", 0, { 462, 374, 168, 22 }, 0, 0, "GUIEXT_HWYS_HITS_HINT", NULL, &jkGuiNetHost_HitRulesClicked, NULL, { 0, 0, 0, 0, 0, { 0, 0, 0, 0 } }, 0 },
+#endif
     { ELEMENT_END, 0, 0, NULL, 0, { 0, 0, 0, 0 }, 0, 0, NULL, NULL, NULL, NULL, { 0, 0, 0, 0, 0, { 0, 0, 0, 0 } }, 0 }
 };
 
@@ -111,7 +155,7 @@ static jkGuiMenu jkGuiNetHost_menu =
 // MOTS added: MotS's host screen, with its positions. MotS adds the game type checkboxes
 // (personalities or ranked Jedi only) and drops the GUI_MAXSTARS label. The elements keep
 // the order of the list above so the same indices work for both, with the checkboxes last.
-static jkGuiElement jkGuiNetHost_aElementsMots[30] =
+static jkGuiElement jkGuiNetHost_aElementsMots[] =
 {
     { ELEMENT_TEXT,         0, 0, NULL, 3, { 0, 410, 640, 20 }, 1, 0, NULL, NULL, NULL, NULL, { 0, 0, 0, 0, 0, { 0, 0, 0, 0 } }, 0 },
     { ELEMENT_TEXT,         0, 6, "GUI_MULTIPLAYER", 3, { 20, 15, 600, 50 }, 1, 0, NULL, NULL, NULL, NULL, { 0, 0, 0, 0, 0, { 0, 0, 0, 0 } }, 0 },
@@ -145,6 +189,12 @@ static jkGuiElement jkGuiNetHost_aElementsMots[30] =
 #endif
     { ELEMENT_CHECKBOX,     0, 0, "GUI_TYPEPERSONALITIES", 0, { 310, 88, 330, 20 }, 1, 0, "GUI_PERSONALITIES_HINT", NULL, &jkGuiNetHost_PersonalitiesClicked, NULL, { 0, 0, 0, 0, 0, { 0, 0, 0, 0 } }, 0 },
     { ELEMENT_CHECKBOX,     0, 0, "GUI_TYPEJEDIONLY", 0, { 310, 108, 330, 20 }, 1, 0, "GUI_JEDIONLY_HINT", NULL, &jkGuiNetHost_JediOnlyClicked, NULL, { 0, 0, 0, 0, 0, { 0, 0, 0, 0 } }, 0 },
+#ifdef PLATFORM_JKZONE
+    // Added: JK Zone's hit rules, as in JK's list.
+    { ELEMENT_TEXT,         0, 0, "GUIEXT_HIT_RULES", 2, { 310, 374, 70, 22 }, 0, 0, NULL, NULL, NULL, NULL, { 0, 0, 0, 0, 0, { 0, 0, 0, 0 } }, 0 },
+    { ELEMENT_CHECKBOX,     0, 0, "GUIEXT_CLASSIC_HITS", 0, { 382, 374, 76, 22 }, 0, 0, "GUIEXT_CLASSIC_HITS_HINT", NULL, &jkGuiNetHost_HitRulesClicked, NULL, { 0, 0, 0, 0, 0, { 0, 0, 0, 0 } }, 0 },
+    { ELEMENT_CHECKBOX,     0, 0, "GUIEXT_HWYS_HITS", 0, { 462, 374, 168, 22 }, 0, 0, "GUIEXT_HWYS_HITS_HINT", NULL, &jkGuiNetHost_HitRulesClicked, NULL, { 0, 0, 0, 0, 0, { 0, 0, 0, 0 } }, 0 },
+#endif
     { ELEMENT_END, 0, 0, NULL, 0, { 0, 0, 0, 0 }, 0, 0, NULL, NULL, NULL, NULL, { 0, 0, 0, 0, 0, { 0, 0, 0, 0 } }, 0 }
 };
 
@@ -157,7 +207,7 @@ static jkGuiMenu jkGuiNetHost_menuMots =
 static jkGuiElement* jkGuiNetHost_pElements = jkGuiNetHost_aElements;
 static jkGuiMenu* jkGuiNetHost_pMenu = &jkGuiNetHost_menu;
 
-static jkGuiElement jkGuiNetHost_aSettingsElements[9] =
+static jkGuiElement jkGuiNetHost_aSettingsElements[] =
 {
     { ELEMENT_TEXT, 0, 0, NULL, 3, { 0, 410, 640, 20 }, 1, 0, NULL, NULL, NULL, NULL, { 0, 0, 0, 0, 0, { 0, 0, 0, 0 } }, 0 },
     { ELEMENT_TEXT, 0, 6, "GUI_MULTIPLAYER", 3, { 20, 20, 600, 40 }, 1, 0, NULL, NULL, NULL, NULL, { 0, 0, 0, 0, 0, { 0, 0, 0, 0 } }, 0 },
@@ -166,6 +216,11 @@ static jkGuiElement jkGuiNetHost_aSettingsElements[9] =
 #ifdef QOL_IMPROVEMENTS
     { ELEMENT_CHECKBOX, 0, 0, "GUIEXT_DEDICATED_SERVER", 0, { 70, 270, 200, 40 }, 1, 0, "GUIEXT_DEDICATED_SERVER_HINT", NULL, NULL, NULL, { 0, 0, 0, 0, 0, { 0, 0, 0, 0 } }, 0 },
     { ELEMENT_CHECKBOX, 0, 0, "GUIEXT_COOP", 0, { 70, 300, 200, 40 }, 1, 0, "GUIEXT_COOP_HINT", NULL, NULL, NULL, { 0, 0, 0, 0, 0, { 0, 0, 0, 0 } }, 0 },
+#endif
+#ifdef PLATFORM_JKZONE
+    // Added: Hit reach, shown only while JK Zone is the connection.
+    { ELEMENT_TEXT, 0, 0, "GUIEXT_HIT_REACH", 2, { 70, 330, 200, 40 }, 0, 0, NULL, NULL, NULL, NULL, { 0, 0, 0, 0, 0, { 0, 0, 0, 0 } }, 0 },
+    { ELEMENT_TEXTBOX, 0, 0, NULL, 0, { 280, 340, 50, 20 }, 0, 0, "GUIEXT_HIT_REACH_HINT", NULL, NULL, NULL, { 0, 0, 0, 0, 0, { 0, 0, 0, 0 } }, 0 },
 #endif
     { ELEMENT_TEXTBUTTON, GUI_OK, 2, "GUI_OK", 3, { 420, 430, 200, 40 }, 1, 0, NULL, NULL, NULL, NULL, { 0, 0, 0, 0, 0, { 0, 0, 0, 0 } }, 0 },
     { ELEMENT_TEXTBUTTON, GUI_CANCEL, 2, "GUI_CANCEL", 3, { 20, 430, 200, 40 }, 1, 0, NULL, NULL, NULL, NULL, { 0, 0, 0, 0, 0, { 0, 0, 0, 0 } }, 0 },
@@ -204,6 +259,76 @@ int wstr_to_int_clamped(char16_t *pWstr, int minVal, int maxVal)
 
     return val;
 }
+
+#ifdef PLATFORM_JKZONE
+// Added: the hit rules this game hosts by on JK Zone, on the host screen above
+// Ok: Classic unless Hit what you see is picked. How far back a hit can reach
+// is on the Advanced screen. Both only while JK Zone is the connection; the
+// lists above them are a row shorter then, as in the browser build. From
+// tristamus' jkdf2mp browser build (0BSD).
+static char16_t jkGuiNetHost_hitReachText[32];
+
+static void jkGuiNetHost_ShowHitRules()
+{
+    int bOn = !!stdComm_JKZone_bActive;
+    jkGuiElement* el = jkGuiNetHost_pElements;
+    el[NETHOST_HITRULES_TEXT].bIsVisible = bOn;
+    el[NETHOST_CLASSICHITS_CHECKBOX].bIsVisible = bOn;
+    el[NETHOST_HWYSHITS_CHECKBOX].bIsVisible = bOn;
+    el[NETHOST_CLASSICHITS_CHECKBOX].selectedTextEntry = !!stdComm_JKZone_bClassicHits;
+    el[NETHOST_HWYSHITS_CHECKBOX].selectedTextEntry = !stdComm_JKZone_bClassicHits;
+
+    // The lists' places, without the hit rules and with them under the lists.
+    if (Main_bMotsCompat)
+    {
+        el[NETHOST_EPISODE_LISTBOX].rect.height = bOn ? 51 : 75;
+        el[NETHOST_LEVEL_TEXT].rect.y = bOn ? 250 : 268;
+        el[NETHOST_LEVEL_LISTBOX].rect.y = bOn ? 272 : 290;
+    }
+    else
+    {
+        el[NETHOST_EPISODE_LISTBOX].rect.height = bOn ? 66 : 80;
+        el[NETHOST_LEVEL_TEXT].rect.y = bOn ? 246 : 265;
+        el[NETHOST_LEVEL_LISTBOX].rect.y = bOn ? 270 : 290;
+    }
+    el[NETHOST_LEVEL_LISTBOX].rect.height = bOn ? 96 : 110;
+}
+
+static void jkGuiNetHost_TakeHitRules()
+{
+    if (stdComm_JKZone_bActive)
+        stdComm_JKZone_bClassicHits = !jkGuiNetHost_pElements[NETHOST_HWYSHITS_CHECKBOX].selectedTextEntry;
+}
+
+static int jkGuiNetHost_HitRulesClicked(jkGuiElement *pElement, jkGuiMenu *pMenu, int32_t mouseX, int32_t mouseY, int redraw)
+{
+    int bClassic = (pElement == &jkGuiNetHost_pElements[NETHOST_CLASSICHITS_CHECKBOX]);
+    jkGuiNetHost_pElements[NETHOST_CLASSICHITS_CHECKBOX].selectedTextEntry = bClassic;
+    jkGuiNetHost_pElements[NETHOST_HWYSHITS_CHECKBOX].selectedTextEntry = !bClassic;
+    if (pMenu)
+    {
+        jkGuiRend_UpdateAndDrawClickable(pElement, pMenu, 1);
+        jkGuiRend_Paint(pMenu);
+    }
+    return 0;
+}
+
+static void jkGuiNetHost_ShowHitReach()
+{
+    int bOn = !!stdComm_JKZone_bActive;
+    jk_snwprintf(jkGuiNetHost_hitReachText, 0x20u, u"%d", stdComm_JKZone_ClampReach(stdComm_JKZone_hitReachMs));
+    jkGuiNetHost_aSettingsElements[NETHOST_HITREACH_TEXT].bIsVisible = bOn;
+    jkGuiNetHost_aSettingsElements[NETHOST_HITREACH_TEXTBOX].bIsVisible = bOn;
+    jkGuiNetHost_aSettingsElements[NETHOST_HITREACH_TEXTBOX].wstr = jkGuiNetHost_hitReachText;
+    jkGuiNetHost_aSettingsElements[NETHOST_HITREACH_TEXTBOX].selectedTextEntry = 8;
+}
+
+static void jkGuiNetHost_TakeHitReach()
+{
+    if (stdComm_JKZone_bActive)
+        stdComm_JKZone_hitReachMs = wstr_to_int_clamped(jkGuiNetHost_hitReachText, STDCOMM_JKZONE_REACH_MIN, STDCOMM_JKZONE_REACH_MAX);
+}
+#endif
 
 // Added: Make sure stuff actually gets into the registry
 void jkGuiNetHost_SaveSettings()
@@ -247,6 +372,10 @@ void jkGuiNetHost_SaveSettings()
     wuRegistry_SaveBool("bUseTimeLimit", jkGuiNetHost_gameFlags & MULTIMODEFLAG_TIMELIMIT);
     wuRegistry_SaveBool("bIsSingleLevel", jkGuiNetHost_gameFlags & MULTIMODEFLAG_SINGLE_LEVEL);
     wuRegistry_SaveBool("bIsTeams", jkGuiNetHost_gameFlags & MULTIMODEFLAG_TEAMS);
+#endif
+#ifdef PLATFORM_JKZONE
+    wuRegistry_SaveBool("bClassicHits", stdComm_JKZone_bClassicHits);
+    wuRegistry_SaveInt("hitReachMs", stdComm_JKZone_hitReachMs);
 #endif
 }
 
@@ -322,6 +451,10 @@ void jkGuiNetHost_LoadSettings()
         jkGuiNetHost_gameFlags &= ~MULTIMODEFLAG_TEAMS;
     }
 
+#endif
+#ifdef PLATFORM_JKZONE
+    stdComm_JKZone_bClassicHits = !!wuRegistry_GetBool("bClassicHits", stdComm_JKZone_bClassicHits);
+    stdComm_JKZone_hitReachMs = stdComm_JKZone_ClampReach(wuRegistry_GetInt("hitReachMs", stdComm_JKZone_hitReachMs));
 #endif
 }
 
@@ -410,6 +543,9 @@ int jkGuiNetHost_Show(jkMultiEntry3 *pMultiEntry)
         jkGuiNetHost_aElementsMots[NETHOST_JEDIONLY_CHECKBOX].selectedTextEntry = !!(jkGuiNetHost_gameFlags & MULTIMODEFLAG_1000);
         jkGuiNetHost_SetRankVisible(!!(jkGuiNetHost_gameFlags & MULTIMODEFLAG_1000));
     }
+#ifdef PLATFORM_JKZONE
+    jkGuiNetHost_ShowHitRules(); // Added
+#endif
     if ( !jkGuiNetHost_gameName[0] )
     {
         jk_snwprintf(jkGuiNetHost_gameName, 0x20u, jkStrings_GetUniStringWithFallback("GUI_DEFAULT_GAME_NAME"), jkPlayer_playerShortName);
@@ -528,6 +664,9 @@ int jkGuiNetHost_Show(jkMultiEntry3 *pMultiEntry)
             pMultiEntry->tickRateMs = jkGuiNetHost_tickRate;
             pMultiEntry->sessionFlags = jkGuiNetHost_sessionFlags;
             jkGuiNetHost_gameFlags = pMultiEntry->multiModeFlags;
+#ifdef PLATFORM_JKZONE
+            jkGuiNetHost_TakeHitRules(); // Added
+#endif
 #ifdef QOL_IMPROVEMENTS
             jkGuiNetHost_portNum = wstr_to_int_clamped(jkGuiNetHost_portText, 1, 65535);
             wuRegistry_SetWString("serverPassword", pMultiEntry->wPassword);
@@ -563,21 +702,30 @@ int jkGuiNetHost_Show(jkMultiEntry3 *pMultiEntry)
             jkGuiNetHost_aSettingsElements[NETHOST_TICKRATE_TEXTBOX].wstr = a1;
             jkGuiNetHost_aSettingsElements[NETHOST_TICKRATE_TEXTBOX].selectedTextEntry = 32;
 #ifdef QOL_IMPROVEMENTS
-            jkGuiNetHost_aSettingsElements[4].selectedTextEntry = jkGuiNetHost_bIsDedicated;
-            jkGuiNetHost_aSettingsElements[5].selectedTextEntry = jkGuiNetHost_bIsCoop;
+            jkGuiNetHost_aSettingsElements[NETHOST_DEDICATED_CHECKBOX].selectedTextEntry = jkGuiNetHost_bIsDedicated;
+            jkGuiNetHost_aSettingsElements[NETHOST_COOP_CHECKBOX].selectedTextEntry = jkGuiNetHost_bIsCoop;
 #endif
-            jkGuiRend_MenuSetReturnKeyShortcutElement(&jkGuiNetHost_menuSettings, &jkGuiNetHost_aSettingsElements[4]);
-            jkGuiRend_MenuSetEscapeKeyShortcutElement(&jkGuiNetHost_menuSettings, &jkGuiNetHost_aSettingsElements[5]);
+#ifdef PLATFORM_JKZONE
+            jkGuiNetHost_ShowHitReach(); // Added
+#endif
+            // Fixed: Enter and Escape are Ok and Cancel, wherever the elements
+            // added above put them (they were 4 and 5: Dedicated Server and
+            // Co-op with QOL_IMPROVEMENTS).
+            jkGuiRend_MenuSetReturnKeyShortcutElement(&jkGuiNetHost_menuSettings, &jkGuiNetHost_aSettingsElements[NETHOST_ADVANCED_OK_BUTTON]);
+            jkGuiRend_MenuSetEscapeKeyShortcutElement(&jkGuiNetHost_menuSettings, &jkGuiNetHost_aSettingsElements[NETHOST_ADVANCED_CANCEL_BUTTON]);
             if ( jkGuiRend_DisplayAndReturnClicked(&jkGuiNetHost_menuSettings) == GUI_OK )
             {
                 pMultiEntry->sessionFlags = 0;
                 pMultiEntry->tickRateMs = wstr_to_int_clamped(a1, TICKRATE_MIN, TICKRATE_MAX);
                 jkGuiNetHost_tickRate = pMultiEntry->tickRateMs;
                 jkGuiNetHost_sessionFlags = pMultiEntry->sessionFlags;
+#ifdef PLATFORM_JKZONE
+                jkGuiNetHost_TakeHitReach(); // Added
+#endif
             }
 #ifdef QOL_IMPROVEMENTS
-            jkGuiNetHost_bIsDedicated = !!jkGuiNetHost_aSettingsElements[4].selectedTextEntry;
-            jkGuiNetHost_bIsCoop = !!jkGuiNetHost_aSettingsElements[5].selectedTextEntry;
+            jkGuiNetHost_bIsDedicated = !!jkGuiNetHost_aSettingsElements[NETHOST_DEDICATED_CHECKBOX].selectedTextEntry;
+            jkGuiNetHost_bIsCoop = !!jkGuiNetHost_aSettingsElements[NETHOST_COOP_CHECKBOX].selectedTextEntry;
 
             jkEpisodeTypeFlags_t loadMask = (JK_EPISODE_DEATHMATCH | JK_EPISODE_4_UNK | JK_EPISODE_SPECIAL_CTF);
             if (Main_bMotsCompat)
@@ -608,8 +756,11 @@ int jkGuiNetHost_sub_4118C0(jkMultiEntry3 *pEntry)
     jk_snwprintf(a1a, 0x20u, u"%d", jkGuiNetHost_tickRate);
     jkGuiNetHost_aSettingsElements[NETHOST_TICKRATE_TEXTBOX].wstr = a1a;
     jkGuiNetHost_aSettingsElements[NETHOST_TICKRATE_TEXTBOX].selectedTextEntry = 32;
-    jkGuiRend_MenuSetReturnKeyShortcutElement(&jkGuiNetHost_menuSettings, &jkGuiNetHost_aSettingsElements[4]);
-    jkGuiRend_MenuSetEscapeKeyShortcutElement(&jkGuiNetHost_menuSettings, &jkGuiNetHost_aSettingsElements[5]);
+#ifdef PLATFORM_JKZONE
+    jkGuiNetHost_ShowHitReach(); // Added
+#endif
+    jkGuiRend_MenuSetReturnKeyShortcutElement(&jkGuiNetHost_menuSettings, &jkGuiNetHost_aSettingsElements[NETHOST_ADVANCED_OK_BUTTON]); // Fixed: as above
+    jkGuiRend_MenuSetEscapeKeyShortcutElement(&jkGuiNetHost_menuSettings, &jkGuiNetHost_aSettingsElements[NETHOST_ADVANCED_CANCEL_BUTTON]);
     v1 = jkGuiRend_DisplayAndReturnClicked(&jkGuiNetHost_menuSettings);
     if ( v1 == GUI_OK )
     {
@@ -618,6 +769,9 @@ int jkGuiNetHost_sub_4118C0(jkMultiEntry3 *pEntry)
         pEntry->tickRateMs = tickRate;
         jkGuiNetHost_tickRate = tickRate;
         jkGuiNetHost_sessionFlags = pEntry->sessionFlags;
+#ifdef PLATFORM_JKZONE
+        jkGuiNetHost_TakeHitReach(); // Added
+#endif
     }
     return v1;
 }

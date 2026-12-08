@@ -43,6 +43,9 @@
 #include "Gameplay/jkRoleplay.h"
 #include "stdPlatform.h"
 #include "jk.h"
+#ifdef PLATFORM_JKZONE
+#include "Platform/Networking/JKZone/jkzone_netcode.h"
+#endif
 
 #ifdef FIXED_TIMESTEP_PHYS
 #include <math.h>
@@ -378,6 +381,13 @@ int sithUpdate()
 
             //printf("%f %u %f %f\n",framesToApply, wholeFramesToApply, rolloverCombine, sithTime_physicsRolloverFrames);
 
+#ifdef PLATFORM_JKZONE
+            // Added: JK Zone's Hit what you see: the time each step stands
+            // for (jkzone_motion.c).
+            if ( sithNet_isMulti )
+                stdComm_JKZone_MotionFrame(wholeFramesToApply);
+#endif
+
             for (int i = 0; i < wholeFramesToApply; i++)
             {
                 sithTime_g_frameTime = sithMain_PhysStepMsec();
@@ -396,6 +406,12 @@ int sithUpdate()
                 //{
                 //    sithControl_Update(sithTime_g_frameTimeFlex, sithTime_g_frameTime);
                 //}
+#ifdef PLATFORM_JKZONE
+                // Added: JK Zone's Hit what you see: other players drawn from
+                // their timed updates, where they were at this step's moment.
+                if ( sithNet_isMulti )
+                    stdComm_JKZone_MotionStep();
+#endif
                 sithThing_Update(sithTime_g_frameTimeFlex, sithTime_g_frameTime);
                 sithThing_MotsTick(0x1F, 0, 0);
 
@@ -451,6 +467,12 @@ int sithUpdate()
         sithConsole_Flush();
         jkRoleplay_Tick(sithTime_g_frameTimeFlex);
         sithMulti_Update(sithTime_g_frameTime);
+#ifdef PLATFORM_JKZONE
+        // Added: JK Zone's Hit what you see: where this game's player ended
+        // the frame, and the claims for what its attacks hit in it.
+        if ( sithNet_isMulti )
+            stdComm_JKZone_HitsFrame();
+#endif
         sithGamesave_Process();
 
         sithMain_tickEndMs = stdPlatform_GetTimeMsec();

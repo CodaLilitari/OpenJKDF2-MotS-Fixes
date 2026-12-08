@@ -8,9 +8,18 @@
 #include "Dss/sithDSSCog.h"
 #include "Win95/stdComm.h"
 #include "jk.h"
+#ifdef PLATFORM_JKZONE
+#include "Platform/Networking/JKZone/jkzone_netcode.h"
+#endif
 
 int sithComm_009a1160 = 0;
 int sithComm_version = 6;
+
+// Added: the message from another game being handled (its DSS id), 0 between
+// messages, so JK Zone's Hit what you see can tell a hit that another game's
+// message decided (stdComm_JKZone_NoteHitBy). From tristamus' jkdf2mp
+// browser build (0BSD).
+int sithComm_msgInProgress = 0;
 
 // MOTS altered
 int sithComm_Startup()
@@ -296,11 +305,32 @@ LABEL_14:
                 else
                 {
 LABEL_22:
+#ifdef PLATFORM_JKZONE
+                    // Added: JK Zone's Hit what you see: another player's
+                    // swing, animation and sound messages wait until this
+                    // game draws them at the moment they were sent.
+                    if ( stdComm_JKZone_HoldForTimeline(&sithComm_netMsgTmp) )
+                        goto LABEL_25;
+#endif
                     if ( v2 < SITH_NUM_DSS_HANDLERS )
                     {
                         if ( sithMessage_aTypeFuncs[v2] )
+                        {
+                            sithComm_msgInProgress = v2; // Added
                             sithMessage_aTypeFuncs[v2](&sithComm_netMsgTmp);
+                            sithComm_msgInProgress = 0; // Added
+                        }
                     }
+#ifdef PLATFORM_JKZONE
+                    // Added: Hit what you see's own messages, which older
+                    // games ignore.
+                    else if ( v2 == STDCOMM_JKZONE_HITS_MSG )
+                    {
+                        sithComm_msgInProgress = v2;
+                        stdComm_JKZone_ProcessHits(&sithComm_netMsgTmp);
+                        sithComm_msgInProgress = 0;
+                    }
+#endif
                 }
                 goto LABEL_25;
             }

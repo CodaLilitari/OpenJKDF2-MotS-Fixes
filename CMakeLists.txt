@@ -403,6 +403,22 @@ if(TARGET_USE_JKZONE AND (TARGET_LINUX OR TARGET_MACOS OR TARGET_WIN32))
     if(TARGET_LINUX OR TARGET_MACOS)
         target_link_libraries(jkzone_probe PRIVATE ${CMAKE_DL_LIBS}) # dlopen: the WebRTC library
     endif()
+
+    # Hit what you see's two engine-free parts, checked against the browser
+    # build's own cases (src/Platform/Networking/JKZone/test): the hit claim
+    # check and the buffer other players are drawn from. Each exits 1 if a
+    # check fails.
+    foreach(jkzone_test hitcheck playout)
+        add_executable(jkzone_${jkzone_test}_test
+            ${JKZONE_DIR}/test/jkzone_${jkzone_test}_test.c
+            ${JKZONE_DIR}/jkzone_${jkzone_test}.c)
+        if(NOT TARGET_WIN32)
+            target_link_libraries(jkzone_${jkzone_test}_test PRIVATE m)
+        endif()
+        if(TARGET_BUILD_TESTS)
+            add_test(NAME jkzone_${jkzone_test} COMMAND jkzone_${jkzone_test}_test)
+        endif()
+    endforeach()
 endif()
 
 # JK Zone's WebRTC library is built with the game (and the probe), and goes

@@ -41,6 +41,7 @@
 #include "jk.h"
 #ifdef PLATFORM_JKZONE
 #include "Platform/Networking/JKZone/stdComm_JKZone.h" // Added: shared starting places
+#include "Platform/Networking/JKZone/jkzone_netcode.h" // Added: Hit what you see
 #endif
 
 #define NUM_THING_PARAMS (74) // JK is 72
@@ -274,6 +275,17 @@ void sithThing_Update(flex_t secDeltaTime, int msecDeltaTime)
             }
             if ( sithThing_pfUnknownFunc && pThingIter->jkFlags )
                 sithThing_pfUnknownFunc(pThingIter);
+#ifdef PLATFORM_JKZONE
+            // Added: JK Zone's Hit what you see: another player drawn from
+            // their timed updates moves only as those say (jkzone_motion.c),
+            // so nothing here steers or blocks them. From tristamus' jkdf2mp
+            // browser build (0BSD).
+            if ( pThingIter->type == SITH_THING_PLAYER && sithNet_isMulti && stdComm_JKZone_MotionDrawn(pThingIter) )
+            {
+                sithPuppet_UpdatePuppet(pThingIter, secDeltaTime);
+                continue;
+            }
+#endif
             if ( pThingIter->moveType == SITH_MT_PHYSICS )
             {
                 // CPU optimization testing
@@ -473,6 +485,19 @@ flex_t sithThing_DamageThing(SithThing *pThing, SithThing *pDamageThing, flex_t 
 
     if ( damage <= 0.0 )
         return 0.0;
+#ifdef PLATFORM_JKZONE
+    // Added: JK Zone, for hits between players: the receipt for a hit on
+    // this game's player, and Hit what you see. This game claims its own
+    // player's hits on others, and a hit on its player that the attacker's
+    // game claims only shows here. From tristamus' jkdf2mp browser build
+    // (0BSD).
+    if ( sithNet_isMulti && pThing->type == SITH_THING_PLAYER && pDamageThing )
+    {
+        stdComm_JKZone_NoteHit(pThing, pDamageThing, damage, hitType, STDCOMM_JKZONE_HIT);
+        if ( stdComm_JKZone_ClaimHit(pThing, pDamageThing, damage, hitType) )
+            return 0.0;
+    }
+#endif
     if ( (pThing->flags & (SITH_TF_DISABLED|SITH_TF_DEAD|SITH_TF_DESTROYED)) != 0 )
         return 0.0;
     if ( (pThing->flags & SITH_TF_CAPTURED) != 0 && (pThing->flags & SITH_TF_INVULN) == 0 )
@@ -1122,6 +1147,13 @@ SithThing* sithThing_CreateThingAtPos(SithThing *pTemplate, const rdVector3 *pos
             {
                 v26->flags |= SITH_TF_INVULN;
             }
+#ifdef PLATFORM_JKZONE
+            // Added: JK Zone's Hit what you see: an explosion a shot's blast
+            // makes in turn is known by the shot too
+            // (stdComm_JKZone_MakingBlast).
+            if ( sithNet_isMulti )
+                stdComm_JKZone_NoteBlastPart(v26);
+#endif
         }
     }
     return pThingRet;

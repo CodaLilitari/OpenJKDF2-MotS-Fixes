@@ -1,6 +1,6 @@
 // What a JK Zone game needs besides its packets (jkzone_content.h): the
-// host's mod and level, the next level its playlist names, and the rules its
-// hits play by. The transfers themselves are jkzone_xfer.cpp.
+// host's mod and level, and the next level its playlist names. The
+// transfers themselves are jkzone_xfer.cpp.
 
 #include "jkzone_content.h"
 #include "jkzone_util.h"
@@ -28,7 +28,6 @@ namespace content {
 
 namespace {
 
-int s_joinedHits = -1;
 ProgressUiFn s_progress = nullptr;
 PumpUiFn s_pump = nullptr;
 
@@ -225,7 +224,6 @@ void Shutdown()
 
 void ResetSession()
 {
-    s_joinedHits = -1;
     xfer::CancelAll();
 }
 
@@ -413,19 +411,6 @@ bool OnPacket(const InItem& item)
 
 void NoteReceived(const InItem& item)
 {
-}
-
-int HostHitRules()
-{
-    // Classic: each player's game decides the hits on its own player. Games
-    // that play Hit what you see with each other only do once each has said
-    // hello, which this build doesn't, so with it hits stay Classic both ways.
-    return 0 | (300 << 8);
-}
-
-void SetJoinedHitRules(int rules)
-{
-    s_joinedHits = rules;
 }
 
 } // namespace content

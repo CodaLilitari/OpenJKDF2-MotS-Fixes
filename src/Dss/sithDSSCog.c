@@ -6,6 +6,9 @@
 #include "World/sithThing.h"
 #include "Devices/sithComm.h"
 #include "Main/Main.h"
+#ifdef PLATFORM_JKZONE
+#include "Platform/Networking/JKZone/jkzone_netcode.h"
+#endif
 
 int sithDSSCog_SendMessage(sithCog *a1, int a2, int a3, int a4, int a5, int a6, int a7, flex32_t param0, flex32_t param1, flex32_t param2, flex32_t param3, int a11)
 {
@@ -43,6 +46,21 @@ int sithDSSCog_SendMessage(sithCog *a1, int a2, int a3, int a4, int a5, int a6, 
     NETMSG_PUSHF32(param3);
 
     //printf("%x %x %x %x %x %x %x, %f %f %f %f\n", a7, a1->idx, a3, a5, a, b, a2, param0, param1, param2, param3);
+
+#ifdef PLATFORM_JKZONE
+    // Added: JK Zone's Hit what you see: a targeted Force power (SkillTarget)
+    // on a player this game draws from their timed updates goes with the
+    // moment it drew them at, and where, which their game checks
+    // (stdComm_JKZone_ForceTakes). From tristamus' jkdf2mp browser build
+    // (0BSD).
+    if ( (a2 & 0xFF) == SITH_MESSAGE_SKILL && a3 == SENDERTYPE_THING && a5 == SENDERTYPE_THING )
+    {
+        uint8_t aForce[STDCOMM_JKZONE_FORCE_BYTES];
+        int forceLen = stdComm_JKZone_ForceMoment(sithThing_GetThingByIndex(a4), aForce);
+        for (int i = 0; i < forceLen; i++)
+            NETMSG_PUSHU8(aForce[i]);
+    }
+#endif
     
     NETMSG_END(DSS_SENDTRIGGER);
 
@@ -105,7 +123,25 @@ int sithDSSCog_ProcessMessage(SithMessage *in_netMsg)
         if ( !v12 || (v12->flags & SITH_TF_CAPTURED) == 0 )
             return 1;
     }
+#ifdef PLATFORM_JKZONE
+    // Added: JK Zone's Hit what you see: a targeted Force power on this
+    // game's player that came with the moment the attacker's game drew them
+    // at, and where, plays only if they were there then. From tristamus'
+    // jkdf2mp browser build (0BSD).
+    if ( msgid == SITH_MESSAGE_SKILL && senderType == SENDERTYPE_THING && sourceType == SENDERTYPE_THING
+         && NETMSG_IN_LEFT(in_netMsg) >= STDCOMM_JKZONE_FORCE_BYTES )
+    {
+        uint8_t aForce[STDCOMM_JKZONE_FORCE_BYTES];
+        for (int i = 0; i < STDCOMM_JKZONE_FORCE_BYTES; i++)
+            aForce[i] = NETMSG_POPU8();
+        if ( !stdComm_JKZone_ForceTakes(v12, sithThing_GetThingByIndex(sourceIndex), aForce) )
+            return 1;
+    }
+#endif
     sithCog_SendMessageEx(cog, msgid, senderType, senderIdx, sourceType, sourceIndex, linkId, param0, param1, param2, param3);
+#ifdef PLATFORM_JKZONE
+    stdComm_JKZone_ForceDone();
+#endif
     return 1;
 }
 

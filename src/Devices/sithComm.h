@@ -19,6 +19,7 @@
 #include "types.h"
 
 extern int sithComm_version;
+extern int sithComm_msgInProgress; // Added: the DSS id of the message from another game being handled, 0 between them
 
 int sithComm_Startup();
 void sithMessage_Shutdown();

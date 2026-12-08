@@ -405,21 +405,45 @@ static bool SkipRelayedPos(Net::Impl* m, const uint8_t* p, size_t n)
     return false;
 }
 
-// The fast lane's numbers, from a random start for each receiver, so it can
-// tell a sender that started over.
+// The fast lane's numbers, for each player they go to, from a random start
+// so the receiver can tell a sender that started over, and when each of the
+// last 256 went (SeqSentAt), as the browser build's net.nextSeq keeps them.
+// By the player they're for, not the link they take: a joiner's go through
+// the host, which passes them on with the number they came with.
+namespace {
+struct SeqTo
+{
+    uint32_t last = 0;
+    uint32_t seqs[256] = {0};
+    double at[256] = {0};
+};
+std::mutex s_seqLock;
+std::map<uint32_t, SeqTo> s_seqTo;
+}
+
 static uint32_t NextSeq(uint32_t to)
 {
-    static std::mutex lock;
-    static std::map<uint32_t, uint32_t> seqTo;
-    std::lock_guard<std::mutex> g(lock);
-    auto it = seqTo.find(to);
-    if (it == seqTo.end())
+    std::lock_guard<std::mutex> g(s_seqLock);
+    auto it = s_seqTo.find(to);
+    if (it == s_seqTo.end())
     {
-        uint32_t start;
-        RandomBytes(&start, sizeof(start));
-        it = seqTo.emplace(to, start).first;
+        SeqTo st;
+        RandomBytes(&st.last, sizeof(st.last));
+        it = s_seqTo.emplace(to, st).first;
     }
-    return ++it->second;
+    uint32_t seq = ++it->second.last;
+    it->second.seqs[seq & 255] = seq;
+    it->second.at[seq & 255] = NowMsPrecise();
+    return seq;
+}
+
+double Net::SeqSentAt(uint32_t to, uint32_t seq)
+{
+    std::lock_guard<std::mutex> g(s_seqLock);
+    auto it = s_seqTo.find(to);
+    if (it == s_seqTo.end() || it->second.seqs[seq & 255] != seq || !it->second.at[seq & 255])
+        return -1.0;
+    return it->second.at[seq & 255];
 }
 
 bool Net::SendPacket(const void* pBytes, size_t len, uint32_t to, bool ownPos, bool hasSeq, uint32_t seqIn)
@@ -437,7 +461,7 @@ bool Net::SendPacket(const void* pBytes, size_t len, uint32_t to, bool ownPos, b
     if (rtc::Open(route))
     {
         bool fast = ownPos && rtc::FastOpen(route);
-        uint32_t seq = fast ? (hasSeq ? seqIn : NextSeq(route)) : 0;
+        uint32_t seq = fast ? (hasSeq ? seqIn : NextSeq(to)) : 0;
         if (rtc::Send(route, p, len, fast, seq))
         {
             std::lock_guard<std::mutex> g(m->lock);

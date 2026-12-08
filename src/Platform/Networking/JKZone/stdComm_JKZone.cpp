@@ -7,6 +7,7 @@
 #include "jkzone_util.h"
 #include "jkzone_content.h"
 #include "jkzone_xfer.h"
+#include "jkzone_netcode.h"
 
 #include "Win95/stdComm.h"
 #include "Dss/sithMulti.h"
@@ -29,7 +30,9 @@ extern "C" {
 #include <string.h>
 
 #include <algorithm>
+#include <cmath>
 #include <deque>
+#include <map>
 #include <string>
 #include <thread>
 #include <vector>
@@ -112,8 +115,27 @@ static struct
     std::string hostTail;           // our mod, as we host (hex)
     std::string storedTailEnum;     // the joined game's mod (hex)
 
+    // The game packet the engine is handling: whether it came on a fast lane,
+    // with that number (stdComm_JKZone_RecvSeq).
+    bool recvHasSeq = false;
+    uint32_t recvSeq = 0;
+
     uint8_t sendBuf[JKZONE_MAX_PACKET];
 } J;
+
+// The clocks of the players Hit what you see asks for (stdComm_JKZone_SyncClock),
+// as this game's pings measure them (ClockTick, TakeNs below).
+namespace {
+struct ClockSync
+{
+    double since = 0.0;     // when this game started asking for it, 0: not
+    double nextAt = 0.0;
+    uint32_t seq = 0;
+    std::deque<std::pair<uint32_t, double>> sent;   // pings out: seq, sent
+    std::deque<std::pair<double, double>> samples;  // rtt, offset
+};
+std::map<int, ClockSync> s_clocks;
+}
 
 static void Logf(const char* fmt, ...)
 {
@@ -141,6 +163,18 @@ static int EntryHits(const jkMultiEntry* pEntry)
     return (int)pEntry->guidInstance.d;
 }
 
+// The rules a joined game's entry says its host plays by, for the match until
+// the host's hello says so again: Classic if it doesn't say.
+static void TakeEntryHits(const jkMultiEntry* pEntry)
+{
+    int hits = EntryHits(pEntry);
+    if (hits < 0)
+        stdComm_JKZone_SetHitRules(STDCOMM_JKZONE_HITS_CLASSIC, STDCOMM_JKZONE_REACH_DEFAULT);
+    else
+        stdComm_JKZone_SetHitRules((hits & 0xFF) == STDCOMM_JKZONE_HITS_HWYS ? STDCOMM_JKZONE_HITS_HWYS : STDCOMM_JKZONE_HITS_CLASSIC,
+                                   stdComm_JKZone_ClampReach(hits >> 8));
+}
+
 // An entry, then the hex of a mod tail if the host runs a mod.
 static bool EntryFromHex(const std::string& hex, jkMultiEntry* pOut, std::string& tail)
 {
@@ -158,11 +192,12 @@ static bool EntryFromHex(const std::string& hex, jkMultiEntry* pOut, std::string
 static std::string EntryHex(const jkMultiEntry* pEntry)
 {
     jkMultiEntry entry = *pEntry;
-    // Classic hit rules until this build plays Hit what you see: its
-    // entry says so, as the browser build's does, and every game in the
-    // match plays by them.
+    // The hit rules the host plays by, as the browser build's entries say
+    // them: every game in the match plays by them.
+    int reachMs = 0;
+    int rules = stdComm_JKZone_GetHitRules(&reachMs);
     entry.guidInstance.c = JKZONE_HITS_ENTRY_MAGIC;
-    entry.guidInstance.d = (uint32_t)content::HostHitRules();
+    entry.guidInstance.d = (uint32_t)rules | ((uint32_t)reachMs << 8);
     return ToHex(&entry, sizeof(entry)) + J.hostTail;
 }
 
@@ -191,6 +226,12 @@ static void ResetSession()
     J.disconnected.clear();
     J.leftPending.clear();
     J.welcomed.clear();
+    J.recvHasSeq = false;
+    J.recvSeq = 0;
+    s_clocks.clear();
+    stdComm_JKZone_ResetHits();
+    stdComm_JKZone_ResetMotion();
+    stdComm_JKZone_ResetSwings();
     content::ResetSession();
     Net::Get().EndSession();
 }
@@ -462,7 +503,8 @@ static void HandleText(const std::string& text)
             J.storedEntryEnum = entry;
             J.storedEntryEnum.field_E0 = 10;
             J.storedTailEnum = tail;
-            content::SetJoinedHitRules(EntryHits(&entry));
+            // The host's hit rules (its hello says so again in the match).
+            TakeEntryHits(&entry);
             sithMulti_multiModeFlags = J.storedEntryEnum.multiModeFlags;
             sithNet_MultiModeFlags = J.storedEntryEnum.multiModeFlags;
             J.joining = false;
@@ -576,6 +618,124 @@ static bool UiPump()
 {
     Window_MessageLoop();
     return !g_should_exit;
+}
+
+// ---------------------------------------------------------------------------
+// The browser build's netstats.js frames, which other games' Hit what you
+// see needs from this one: clock pings, answered at once, and receipts for
+// the hits on this game's player (stdComm_JKZone_SendReceipt). Each starts
+// like a game packet, idFrom and idTo (u32), then 'J' 'N' and two zero
+// bytes, which an engine reads as message 0x4E4A, past DSS_MAX, without a
+// resend id, so engines without it ignore them. Then a type byte, a version
+// byte (1) and two zero bytes:
+//   PING     seq u32, sent f64
+//   PONG     seq u32, sent f64 (the ping's), got f64 (the other game's clock)
+//   RECEIPT  kind u8, outcome u8, flags u8, why u8, damage f32, at f64,
+//            attack u32, distance f32
+// This game pings only the players whose clocks Hit what you see asks for
+// (stdComm_JKZone_SyncClock): every second for 10 s, then every 5 s, and
+// gives their clock less this one's from the ping with the shortest round
+// trip of the last 16, the way NTP picks (netstats.js's sync and
+// clockOffset).
+
+#define JKZONE_NS_HEADER (16)
+#define JKZONE_NS_VERSION (1)
+#define JKZONE_NS_PING (1)
+#define JKZONE_NS_PONG (2)
+#define JKZONE_NS_RECEIPT (3)
+#define JKZONE_SYNC_FIRST_MS (10000.0)
+#define JKZONE_SYNC_FIRST_PING_MS (1000.0)
+#define JKZONE_SYNC_PING_MS (5000.0)
+#define JKZONE_SYNC_SAMPLES (16)
+#define JKZONE_SYNC_PINGS (40)
+
+
+static bool IsNsFrame(const std::string& b)
+{
+    return b.size() >= JKZONE_NS_HEADER && b[8] == 'J' && b[9] == 'N' && b[10] == 0 && b[11] == 0;
+}
+
+static uint32_t MyNetId()
+{
+    return stdComm_bIsServer ? 1u : J.id;
+}
+
+static void SendNs(int to, uint8_t type, const uint8_t* pBody, size_t bodyLen)
+{
+    uint8_t f[JKZONE_NS_HEADER + 32];
+    if (bodyLen > sizeof(f) - JKZONE_NS_HEADER || to <= 0)
+        return;
+    uint32_t from = MyNetId(), idTo = (uint32_t)to;
+    memcpy(f, &from, 4);
+    memcpy(f + 4, &idTo, 4);
+    f[8] = 'J';
+    f[9] = 'N';
+    f[10] = f[11] = 0;
+    f[12] = type;
+    f[13] = JKZONE_NS_VERSION;
+    f[14] = f[15] = 0;
+    memcpy(f + JKZONE_NS_HEADER, pBody, bodyLen);
+    Net::Get().SendPacket(f, JKZONE_NS_HEADER + bodyLen, idTo, false);
+}
+
+static void TakeNs(uint32_t idFrom, const std::string& b)
+{
+    if ((uint8_t)b[13] != JKZONE_NS_VERSION)
+        return;
+    const uint8_t* d = (const uint8_t*)b.data();
+    uint8_t type = d[12];
+    if (type == JKZONE_NS_PING && b.size() >= JKZONE_NS_HEADER + 12)
+    {
+        // Answered at once, with this game's clock.
+        uint8_t body[20];
+        memcpy(body, d + 16, 12);
+        double got = NowMsPrecise();
+        memcpy(body + 12, &got, 8);
+        SendNs((int)idFrom, JKZONE_NS_PONG, body, sizeof(body));
+    }
+    else if (type == JKZONE_NS_PONG && b.size() >= JKZONE_NS_HEADER + 20)
+    {
+        auto it = s_clocks.find((int)idFrom);
+        if (it == s_clocks.end() || !it->second.since)
+            return;
+        ClockSync& c = it->second;
+        uint32_t seq;
+        double sent, got;
+        memcpy(&seq, d + 16, 4);
+        memcpy(&sent, d + 20, 8);
+        memcpy(&got, d + 28, 8);
+        auto ping = std::find_if(c.sent.begin(), c.sent.end(), [&](const std::pair<uint32_t, double>& p) { return p.first == seq; });
+        if (ping == c.sent.end() || ping->second != sent)
+            return;
+        c.sent.erase(ping);
+        double now = NowMsPrecise();
+        // Their clock less ours, the way NTP reckons it.
+        c.samples.emplace_back(now - sent, got - (sent + now) / 2.0);
+        while (c.samples.size() > JKZONE_SYNC_SAMPLES)
+            c.samples.pop_front();
+    }
+    // RECEIPT: for the browser build's hit ledger, which this build doesn't
+    // keep.
+}
+
+static void ClockTick()
+{
+    double now = NowMsPrecise();
+    for (auto& it : s_clocks)
+    {
+        ClockSync& c = it.second;
+        if (!c.since || now < c.nextAt)
+            continue;
+        c.nextAt = now + (now - c.since < JKZONE_SYNC_FIRST_MS ? JKZONE_SYNC_FIRST_PING_MS : JKZONE_SYNC_PING_MS);
+        uint8_t body[12];
+        uint32_t seq = ++c.seq;
+        memcpy(body, &seq, 4);
+        memcpy(body + 4, &now, 8);
+        c.sent.emplace_back(seq, now);
+        while (c.sent.size() > JKZONE_SYNC_PINGS)
+            c.sent.pop_front();
+        SendNs(it.first, JKZONE_NS_PING, body, sizeof(body));
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -939,7 +1099,9 @@ int stdComm_JKZone_NextLevelReady(const char* pGob, char16_t* pErr, int maxChars
 
 void stdComm_JKZone_DescribeLine(char* pOut, int maxLen)
 {
-    std::string s = "links: " + rtc::Describe() + "; transfers: " + xfer::Describe();
+    char hits[512];
+    stdComm_JKZone_DescribeHits(hits, sizeof(hits));
+    std::string s = "links: " + rtc::Describe() + "; transfers: " + xfer::Describe() + "; " + hits;
     snprintf(pOut, maxLen, "%s", s.c_str());
 }
 
@@ -950,6 +1112,11 @@ int stdComm_JKZone_OpenHost(jkMultiEntry* pEntry)
     stdComm_bIsServer = 1;
 
     ResetSession();
+
+    // The host's choice of hit rules, which its entry lists and every game in
+    // its match plays by.
+    stdComm_JKZone_SetHitRules(stdComm_JKZone_bClassicHits ? STDCOMM_JKZONE_HITS_CLASSIC : STDCOMM_JKZONE_HITS_HWYS,
+                               stdComm_JKZone_hitReachMs);
 
     // Without the lobby the game still runs, with nobody able to join, which
     // is what hosting does on a network with nobody on it.
@@ -1085,6 +1252,10 @@ int stdComm_JKZone_Receive(int* pIdOut, int* pMsgIdOut, int* pLenOut)
         CheckLeftPending();
         content::HostFrame();
     }
+    J.recvHasSeq = false;
+    J.recvSeq = 0;
+    if (J.hosting || J.joined)
+        ClockTick();
 
     Net& net = Net::Get();
     for (;;)
@@ -1131,6 +1302,18 @@ int stdComm_JKZone_Receive(int* pIdOut, int* pMsgIdOut, int* pLenOut)
         if (idTo && idTo != (stdComm_bIsServer ? 1u : J.id))
             continue;
 
+        // Clock pings and receipts: not the engine's.
+        if (IsNsFrame(b))
+        {
+            TakeNs(idFrom, b);
+            continue;
+        }
+
+        // The packet the engine handles next, and whether it came on a fast
+        // lane, which Hit what you see's claims say (stdComm_JKZone_RecvSeq).
+        J.recvHasSeq = item.hasSeq;
+        J.recvSeq = item.seq;
+
         int outsize = maxLen;
         if (outsize > (int)b.size() - 8)
             outsize = (int)b.size() - 8;
@@ -1159,7 +1342,7 @@ static bool IsOwnPosition(const void* pData, uint32_t size)
         return false;
     int32_t guid;
     memcpy(&guid, p + 4, 4);
-    return sithPlayer_g_pLocalPlayerThing && guid == sithPlayer_g_pLocalPlayerThing->guid;
+    return sithPlayer_g_pLocalPlayerThing && (uint32_t)guid == (uint32_t)sithPlayer_g_pLocalPlayerThing->guid;
 }
 
 BOOL stdComm_JKZone_Send(DPID idFrom, DPID idTo, void* lpData, DWORD dwDataSize)
@@ -1233,6 +1416,92 @@ void stdComm_JKZone_Describe(char* pOut, int maxLen)
              (unsigned long long)s.relaySent, (unsigned long long)s.relayRecv,
              (unsigned long long)s.directSent, (unsigned long long)s.directRecv,
              (unsigned long long)s.fastSent, (unsigned long long)s.fastRecv);
+}
+
+// ---------------------------------------------------------------------------
+// Hit what you see's side of the connection (jkzone_netcode.h)
+
+int stdComm_JKZone_InMatch()
+{
+    if (!stdComm_JKZone_bActive || (!J.hosting && !J.joined) || !sithNet_isMulti || !sithWorld_g_pCurrentWorld
+        || !sithPlayer_g_pLocalPlayerThing)
+        return 0;
+
+    // A joiner is in once the host has welcomed it into the level
+    // (sithMulti_ProcessWelcome clears this). Before that, the host would
+    // drop it for sending anything (sithMessage_ProcessMessages).
+    return stdComm_bIsServer || !(g_submodeFlags & 8);
+}
+
+double stdComm_JKZone_Now()
+{
+    return NowMsPrecise();
+}
+
+int stdComm_JKZone_RecvSeq(uint32_t* pSeq)
+{
+    *pSeq = J.recvSeq;
+    return J.recvHasSeq ? 1 : 0;
+}
+
+double stdComm_JKZone_SeqSentAt(int toId, uint32_t seq)
+{
+    return Net::Get().SeqSentAt((uint32_t)toId, seq);
+}
+
+void stdComm_JKZone_SyncClock(int netId, int bOn)
+{
+    if (!netId || (uint32_t)netId == MyNetId())
+        return;
+    if (bOn)
+    {
+        // Each start begins afresh: only pings from then count.
+        ClockSync& c = s_clocks[netId];
+        if (!c.since)
+        {
+            double now = NowMsPrecise();
+            c.since = now ? now : 1e-3;
+            c.samples.clear();
+            c.sent.clear();
+            c.nextAt = 0.0;
+        }
+    }
+    else
+    {
+        s_clocks.erase(netId);
+    }
+}
+
+double stdComm_JKZone_ClockOffset(int netId)
+{
+    auto it = s_clocks.find(netId);
+    if (!netId || it == s_clocks.end() || !it->second.since || it->second.samples.empty())
+        return NAN;
+    // From the recent ping with the shortest round trip, which waited least.
+    const std::pair<double, double>* pBest = nullptr;
+    for (const auto& sample : it->second.samples)
+    {
+        if (!pBest || sample.first < pBest->first)
+            pBest = &sample;
+    }
+    return pBest->second;
+}
+
+void stdComm_JKZone_SendReceipt(int otherId, int kind, int outcome, float damage, int flags, uint32_t attack, int why, float distance)
+{
+    if (!otherId || !(J.hosting || J.joined))
+        return;
+    uint8_t body[24];
+    body[0] = (uint8_t)kind;
+    body[1] = (uint8_t)outcome;
+    body[2] = (uint8_t)flags;
+    body[3] = (uint8_t)why;
+    memcpy(body + 4, &damage, 4);
+    double at = NowMsPrecise();
+    memcpy(body + 8, &at, 8);
+    memcpy(body + 16, &attack, 4);
+    memcpy(body + 20, &distance, 4);
+    SendNs(otherId, JKZONE_NS_RECEIPT, body, sizeof(body));
 }
 
 } // extern "C"

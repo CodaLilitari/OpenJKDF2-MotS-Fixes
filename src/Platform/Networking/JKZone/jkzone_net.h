@@ -125,6 +125,11 @@ public:
     // it couldn't go anywhere.
     bool SendPacket(const void* pBytes, size_t len, uint32_t to, bool ownPos, bool hasSeq = false, uint32_t seq = 0);
 
+    // When this player's own position update numbered seq went to player
+    // `to` on a fast lane, on NowMsPrecise's clock, or -1 if it isn't one of
+    // the last 256 (Hit what you see checks a claim that names it from then).
+    double SeqSentAt(uint32_t to, uint32_t seq);
+
     // A frame as it is (8-byte header included) through the lobby, at most
     // 64 KiB: level and mod transfer frames.
     bool SendRelayRaw(const void* pBytes, size_t len);

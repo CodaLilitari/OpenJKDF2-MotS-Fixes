@@ -14,6 +14,10 @@
 namespace jkzone {
 
 uint64_t NowMs();
+// The same steady clock in ms with its fraction, counted from the first time
+// it's asked (as a browser's performance.now() counts from its page's start):
+// the clock Hit what you see's times are on (stdComm_JKZone_Now).
+double NowMsPrecise();
 
 std::string ToHex(const void* pData, size_t len);
 // Decodes exactly len bytes from the start of pHex. false on a bad digit or
