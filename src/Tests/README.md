@@ -23,7 +23,7 @@ The gate preserves the existing tests and their sanitizer settings:
 | Backpacks | UBSan |
 | Team models | UBSan |
 | Bitmap conversion | UBSan |
-| MotS lighting and placed-thing loader | ASan + UBSan |
+| MotS lighting, JK four-channel levels and placed-thing loader | ASan + UBSan |
 | POV lighting | ASan + UBSan |
 | Item take behavior | ASan + UBSan |
 | Capture contract and UI stubs | ASan + UBSan; no window system linked |

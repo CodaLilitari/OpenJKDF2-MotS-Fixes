@@ -16,6 +16,11 @@ the fork-specific delta and the evidence used to justify it.
 - Added `jkzone_probe`, which checks a lobby from a terminal, and `tools/jkzone/local_lobby.mjs`, which runs the lobby's own code locally. Two tests check the hit claim check and the playout buffer against the browser build's own cases.
 - Credits: the protocol, both netcodes, the transfers, Hit what you see and the ported fixes are tristamus' 0BSD work in jkdf2mp. sithmartyr (mrself-de-struct)'s earlier GPL native client was used as prior art only, and none of its code is here.
 
+## 2026-12-08 · A JK level's own colored surface light
+
+- A JK-mode level that stores MotS-style four-channel surface rows (white, red, green and blue per corner) now draws its walls and its ARCH models from that stored color, as MotS levels are drawn under render flag 0x80. `sithRender_Open` notes such a level, and one predicate, `sithRender_WorldDrawsStoredRGB`, sets the color mode of the opaque and translucent world passes. Stock JK levels, MotS mode and the software renderer are unchanged. The World Between Worlds `-jkweb` MotS to JK episodes rely on it; JKWeb has the same change in review (web-mp pull request 200).
+- Evidence: the `mots-lighting` host group runs both world passes, the level scan and the complete `sithRender_Open` and `sithRender_Close`, and rejects a control for each new decision. In captures of the fork, the converted Throne Room, Reactor, Vaporator and Freezer match their MotS originals in MotS mode (99.945 to 100% of the spawn view; the rest is pickups). MotS-mode Throne Room and Reactor, stock JK m2, m5 and m10, and the retail Gantry and Throne Room conversions are unchanged apart from animated pixels and m10's moving sky.
+
 ## 2026-12-02 · Native MotS integration
 
 - Merged Shiny’s `master` through `81a6de8995ca`. The fixed-step clock now carries fractional milliseconds while giving control handlers, events and COGs the same simulated time.

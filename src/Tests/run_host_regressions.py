@@ -22,7 +22,7 @@ GROUPS = (
     ("backpack", "Backpacks", ["undefined"]),
     ("team-model", "Team models", ["undefined"]),
     ("bitmap", "Bitmap conversion", ["undefined"]),
-    ("mots-lighting", "MotS lighting and placed-thing loader", ["address", "undefined"]),
+    ("mots-lighting", "MotS lighting, JK four-channel levels and placed-thing loader", ["address", "undefined"]),
     ("pov-lighting", "POV lighting", ["address", "undefined"]),
     ("takeitem", "Item take behavior", ["address", "undefined"]),
     ("fire-template", "Multiplayer projectile template lookup", ["undefined"]),
