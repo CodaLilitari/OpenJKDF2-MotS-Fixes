@@ -20,6 +20,7 @@
 #include "Gui/jkGUIMods.h"
 #include "Gui/jkGUILibrary.h"
 #include "Win95/stdComm.h"
+#include "Platform/wuRegistry.h"
 #include "Win95/stdGdi.h"
 #include "Win95/Windows.h"
 #include "Main/Main.h"
@@ -157,6 +158,38 @@ static void jkGuiMain_ShowModLibrary()
 }
 #endif
 
+#if defined(PLATFORM_WSRELAY) && !defined(TARGET_NO_MULTIPLAYER_MENUS)
+// Added: joining from a link (stdComm_WSRelay_StraightStep), the player this
+// browser picked last (the registry's playerShortName, which the Players
+// screen has selected): 1 once their settings are loaded, as Ok there does.
+static int jkGuiMain_StraightPlayer()
+{
+    char name[32];
+    char16_t wName[32];
+    stdString_WcharToChar(name, jkPlayer_playerShortName, 31);
+    name[31] = 0;
+    wuRegistry_GetStr("playerShortName", name, 32, name);
+    if ( !name[0] )
+        return 0;
+    stdString_CharToWchar(wName, name, 31);
+    wName[31] = 0;
+    int ok = jkPlayer_ReadConf(wName);
+    stdPlatform_Printf("OpenJKDF2: Joining from a link as the player %s: %s.\n", name, ok ? "loaded" : "not loaded, the Players screen asks");
+    return ok;
+}
+
+#endif
+// The Players screen the game opens with. Added: not when joining from a
+// link and the player picked last can be taken (jkGuiMain_StraightPlayer).
+static void jkGuiMain_StartupPlayers()
+{
+#if defined(PLATFORM_WSRELAY) && !defined(TARGET_NO_MULTIPLAYER_MENUS)
+    if ( stdComm_WSRelay_StraightPending(STDCOMM_WSRELAY_STRAIGHT_MAIN) && jkGuiMain_StraightPlayer() )
+        return;
+#endif
+    jkGuiPlayer_ShowNewPlayer(1);
+}
+
 // MOTS altered
 void jkGuiMain_Show()
 {
@@ -248,7 +281,8 @@ void jkGuiMain_Show()
         if ( !jkPlayer_playerShortName[0] || !jkPlayer_ReadConf(jkPlayer_playerShortName) )
             jkGuiPlayer_ShowNewPlayer(1);
     }
-    if ( !jkGuiMain_bIdk || (jkGuiMain_bIdk = 0, jkGuiPlayer_ShowNewPlayer(1), !stdComm_dword_8321F8)
+    // The Players screen, as the game starts (jkGuiMain_StartupPlayers).
+    if ( !jkGuiMain_bIdk || (jkGuiMain_bIdk = 0, jkGuiMain_StartupPlayers(), !stdComm_dword_8321F8)
 #ifndef TARGET_NO_MULTIPLAYER_MENUS 
         || jkGuiMultiplayer_Show2() != 1 
 #endif
@@ -269,6 +303,13 @@ void jkGuiMain_Show()
             if (g_should_exit) return; // Added
 
             jkGuiRend_MenuSetEscapeKeyShortcutElement(&jkGuiMain_menu, &jkGuiMain_elements[2]);
+#if defined(PLATFORM_WSRELAY) && !defined(TARGET_NO_MULTIPLAYER_MENUS)
+            // Added: joining from a link, Multiplayer without the main menu
+            // (stdComm_WSRelay_StraightStep).
+            if ( stdComm_WSRelay_StraightStep(STDCOMM_WSRELAY_STRAIGHT_MAIN) )
+                v1 = 11;
+            else
+#endif
             v1 = jkGuiRend_DisplayAndReturnClicked(&jkGuiMain_menu);
             switch ( v1 )
             {
