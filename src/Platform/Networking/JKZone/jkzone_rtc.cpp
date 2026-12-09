@@ -177,7 +177,7 @@ static bool Load()
 #ifdef _WIN32
     const char* names[] = {"libdatachannel.dll", "datachannel.dll"};
 #elif defined(__APPLE__)
-    const char* names[] = {"libdatachannel.dylib", "libdatachannel.0.24.dylib"};
+    const char* names[] = {"libdatachannel.dylib", "libdatachannel.0.dylib"};
 #else
     const char* names[] = {"libdatachannel.so", "libdatachannel.so.0.24"};
 #endif

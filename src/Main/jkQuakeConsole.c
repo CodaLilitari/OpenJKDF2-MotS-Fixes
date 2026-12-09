@@ -44,6 +44,7 @@ extern void dwGuiInGame_ConsolePrint(const char* pText);
 #define JKQUAKECONSOLE_NUM_LINES (1024)
 #define JKQUAKECONSOLE_CHAT_LEN (256)
 #define JKQUAKECONSOLE_SORTED_LIMIT (256)
+#define JKQUAKECONSOLE_WRAP_LEN (1024)
 
 int jkQuakeConsole_bOnce = 0;
 
@@ -935,13 +936,15 @@ int jkQuakeConsole_WmHandler(HWND a1, UINT msg, WPARAM wParam, HWND a4, LRESULT 
     return 0;
 }
 
-void jkQuakeConsole_PrintLine(const char* pLine)
+// Added: the width text takes in the console as it's drawn there, in the
+// console font at the HUD scale.
+static flex_t jkQuakeConsole_TextWidth(const char* pText)
 {
-#ifdef TARGET_RETRO_HOMEBREW
-    return;
-#endif
-    if (!pLine) return;
+    return (flex_t)stdFont_DrawAsciiWidth(jkQuakeConsole_pFont, 0, 0, 1 << 28, pText, 1, jkPlayer_hudScale);
+}
 
+static void jkQuakeConsole_StoreLine(const char* pLine)
+{
     char* pLastLine = jkQuakeConsole_aLines[JKQUAKECONSOLE_NUM_LINES-1];
     if (pLastLine) {
         free(pLastLine);
@@ -964,6 +967,71 @@ void jkQuakeConsole_PrintLine(const char* pLine)
 
     if (jkQuakeConsole_bOpen && jkQuakeConsole_scrollPos) {
         jkQuakeConsole_scrollPos++;
+    }
+}
+
+// Added: a line wider than the console is stored as several, so none runs off
+// its right edge: broken after a space where there's one in the second half,
+// the rest indented by two. It's measured when it comes in, against the
+// screen's width then; before the font or the screen is there, it's kept whole.
+void jkQuakeConsole_PrintLine(const char* pLine)
+{
+#ifdef TARGET_RETRO_HOMEBREW
+    return;
+#endif
+    if (!pLine) return;
+
+    flex_t maxW = (flex_t)Video_menuBuffer.format.width;
+    if (!jkQuakeConsole_pFont || maxW <= 0 || jkQuakeConsole_TextWidth(pLine) < maxW) {
+        jkQuakeConsole_StoreLine(pLine);
+        return;
+    }
+
+    char piece[JKQUAKECONSOLE_WRAP_LEN];
+    const char* pRest = pLine;
+    int indent = 0;
+    while (*pRest)
+    {
+        // The most of what's left that fits after the indent (one at least).
+        int left = (int)strlen(pRest);
+        int lo = 1;
+        int hi = left;
+        if (hi > JKQUAKECONSOLE_WRAP_LEN - 1 - indent) {
+            hi = JKQUAKECONSOLE_WRAP_LEN - 1 - indent;
+        }
+        memset(piece, ' ', indent);
+        while (lo < hi)
+        {
+            int mid = (lo + hi + 1) / 2;
+            memcpy(piece + indent, pRest, mid);
+            piece[indent + mid] = 0;
+            if (jkQuakeConsole_TextWidth(piece) < maxW) {
+                lo = mid;
+            }
+            else {
+                hi = mid - 1;
+            }
+        }
+        int n = lo;
+        if (n < left)
+        {
+            for (int i = n; i > n / 2; i--)
+            {
+                if (pRest[i - 1] == ' ') {
+                    n = i;
+                    break;
+                }
+            }
+        }
+        memcpy(piece + indent, pRest, n);
+        piece[indent + n] = 0;
+        jkQuakeConsole_StoreLine(piece);
+
+        pRest += n;
+        while (*pRest == ' ') {
+            pRest++;
+        }
+        indent = 2;
     }
 }
 

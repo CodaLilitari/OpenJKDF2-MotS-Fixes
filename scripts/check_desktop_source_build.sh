@@ -36,7 +36,7 @@ cmake --build "$build" --target "$target" --parallel 2
 
 if [[ "$os" == Linux ]]; then
     cd "$build"
-    objects=(openjkdf2 libGameNetworkingSockets.so)
+    objects=(openjkdf2 libGameNetworkingSockets.so libdatachannel.so)
     for binary in "${objects[@]}"; do
         test -f "$binary"
         file "$binary" | grep -E 'ELF 64-bit.*x86-64'
@@ -54,7 +54,7 @@ else
     test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Contents/Info.plist")" = "$target"
     test -x "$bin/$target" && test -s "$app/Contents/Resources/OpenJKDF2.icns"
     objects=("$bin/$target" "$bin"/*.dylib)
-    for required in libGameNetworkingSockets.dylib libopenal.1.dylib libcrypto.dylib libz.1.dylib; do
+    for required in libGameNetworkingSockets.dylib libopenal.1.dylib libcrypto.dylib libz.1.dylib libdatachannel.dylib; do
         test -s "$bin/$required"
     done
     for binary in "${objects[@]}"; do

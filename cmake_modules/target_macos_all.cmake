@@ -35,6 +35,23 @@ macro(postcompile_macos)
         set(BUNDLE "${OPENJKDF2_MACOS_BUNDLE_DIR}/${_app_name}")
     endif()
     set(_icon_work "${CMAKE_CURRENT_BINARY_DIR}/bundle-icon")
+    # JK Zone's WebRTC library goes beside the game, which loads it from there
+    # (jkzone_rtc.cpp), with the notices for what's built into it.
+    set(_jkzone_rtc_bundle "")
+    if(TARGET JKZONE_LIBDATACHANNEL)
+        set(_rtc_licenses ${BUNDLE}/Contents/Resources/licenses)
+        list(APPEND _jkzone_rtc_bundle
+            COMMAND cp ${CMAKE_CURRENT_BINARY_DIR}/libdatachannel.dylib ${BUNDLE}/Contents/MacOS
+            COMMAND chmod 774 ${BUNDLE}/Contents/MacOS/libdatachannel.dylib
+            COMMAND mkdir -p ${_rtc_licenses}
+            COMMAND cp ${PROJECT_SOURCE_DIR}/THIRD_PARTY_NOTICES.md ${_rtc_licenses}/
+            COMMAND cp ${PROJECT_SOURCE_DIR}/lib/libdatachannel/LICENSE ${_rtc_licenses}/libdatachannel-LICENSE-MPL-2.0.txt
+            COMMAND cp ${PROJECT_SOURCE_DIR}/lib/libdatachannel/deps/libjuice/LICENSE ${_rtc_licenses}/libjuice-LICENSE-MPL-2.0.txt
+            COMMAND cp ${PROJECT_SOURCE_DIR}/lib/libdatachannel/deps/usrsctp/LICENSE.md ${_rtc_licenses}/usrsctp-LICENSE-BSD-3-Clause.md
+            COMMAND cp ${PROJECT_SOURCE_DIR}/lib/libdatachannel/deps/plog/LICENSE ${_rtc_licenses}/plog-LICENSE-MIT.txt
+            COMMAND cp ${PROJECT_SOURCE_DIR}/lib/mbedtls/LICENSE ${_rtc_licenses}/Mbed-TLS-LICENSE.txt
+        )
+    endif()
     add_custom_command(TARGET ${BIN_NAME}
         POST_BUILD
         COMMAND dsymutil ${CMAKE_CURRENT_BINARY_DIR}/${BIN_NAME} -o ${CMAKE_CURRENT_BINARY_DIR}/${BIN_NAME}.dsym
@@ -74,6 +91,7 @@ macro(postcompile_macos)
         COMMAND mkdir -p ${BUNDLE}/Contents/Resources/
         COMMAND cp ${_icon_work}/icon.icns ${BUNDLE}/Contents/Resources/OpenJKDF2.icns
         COMMAND cp -r ${PROJECT_SOURCE_DIR}/resource/ ${BUNDLE}/Contents/Resources/resource/
+        ${_jkzone_rtc_bundle}
         )
 endmacro()
 
