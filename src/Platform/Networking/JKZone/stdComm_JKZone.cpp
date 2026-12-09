@@ -18,6 +18,8 @@ extern "C" {
 #include "Platform/Common/stdEmbeddedRes.h"
 extern "C" {
 #include "Gui/jkGUITitle.h" // no extern "C" of their own
+#include "Gui/jkGUIRend.h"
+#include "World/sithWorld.h"
 #include "Win95/Window.h"
 }
 #include "Main/Main.h"
@@ -614,6 +616,19 @@ static void UiProgress(const char* pWhat, uint64_t done, uint64_t total)
     jkGuiTitle_WorldLoadCallback(total ? (flex_t)((double)done * 100.0 / (double)total) : (flex_t)0);
 }
 
+// After a download: give back what jkGuiTitle_ShowLoading took, the GUI's
+// window handler and the load progress callback, as the end of
+// jkGuiTitle_LoadingFinalize does. Kept, the handler painted the GUI in the
+// middle of the game, with no menu to paint, at the first WM_PAINT.
+static void UiProgressDone()
+{
+    if (!s_loadingShown)
+        return;
+    s_loadingShown = false;
+    sithWorld_SetLoadProgressCallback(NULL);
+    jkGuiRend_sub_50FDB0();
+}
+
 static bool UiPump()
 {
     Window_MessageLoop();
@@ -1049,9 +1064,9 @@ int stdComm_JKZone_Open(int idx, char16_t* pwPassword)
     // The host's mod, then its level: on another mod the engine restarts
     // before any level matters; the direct link they can both come over is
     // starting up meanwhile.
-    s_loadingShown = false;
+    UiProgressDone();
     int ready = content::JoinReady(J.storedEntryEnum, J.storedTailEnum, J.room, J.joinErrorText);
-    s_loadingShown = false;
+    UiProgressDone();
     if (ready == content::CONTENT_RESTART)
     {
         J.pendingRoom = J.room;
@@ -1089,9 +1104,9 @@ void stdComm_JKZone_NextLevelNamed(const char* pGob)
 int stdComm_JKZone_NextLevelReady(const char* pGob, char16_t* pErr, int maxChars)
 {
     std::string err;
-    s_loadingShown = false;
+    UiProgressDone();
     bool ok = content::NextReady(pGob, err);
-    s_loadingShown = false;
+    UiProgressDone();
     if (!ok && pErr && maxChars > 0)
         Utf8ToUtf16(err, (uint16_t*)pErr, (size_t)maxChars);
     return ok ? 1 : 0;
@@ -1101,7 +1116,9 @@ void stdComm_JKZone_DescribeLine(char* pOut, int maxLen)
 {
     char hits[512];
     stdComm_JKZone_DescribeHits(hits, sizeof(hits));
-    std::string s = "links: " + rtc::Describe() + "; transfers: " + xfer::Describe() + "; " + hits;
+    // With direct links off, the WebRTC library isn't loaded just to say so.
+    std::string links = Net::Get().DirectLinksWanted() ? rtc::Describe() : "direct links off (OPENJKDF2_JKZONE_DIRECT=0)";
+    std::string s = "links: " + links + "; transfers: " + xfer::Describe() + "; " + hits;
     snprintf(pOut, maxLen, "%s", s.c_str());
 }
 
