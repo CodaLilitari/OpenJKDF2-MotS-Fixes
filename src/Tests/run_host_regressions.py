@@ -42,6 +42,7 @@ GROUPS = (
     ("jkzone-text", "JK Zone console lines and lobby list fitting", ["address", "undefined"]),
     ("console-wrap", "In-game console wrapping long lines", ["address", "undefined"]),
     ("jkzone-host-tick", "JK Zone host tick rate kept apart", ["address", "undefined"]),
+    ("jkzone-lobby-title", "JK Zone lobby title kept on hover", ["address", "undefined"]),
 )
 SOURCE_RECORDS = (
     "SOURCE_COMMIT.txt", "SOURCE_STATUS_BEFORE_BUILD.txt", "SUBMODULES.txt",
@@ -127,6 +128,7 @@ def command_plan(work, cc, cxx):
         ("gui-focus", "gui_focus", ["--sanitize"]),
         ("console-wrap", "console_wrap", ["--sanitize"]),
         ("jkzone-host-tick", "jkzone_host_tick", ["--sanitize"]),
+        ("jkzone-lobby-title", "jkzone_lobby_title", ["--sanitize"]),
     ):
         commands[group] = [python + [f"src/Tests/run_{stem}_test.py", "--cc", cc, *extra]]
     return [{"id": name, "name": label, "sanitizers": sanitizers,

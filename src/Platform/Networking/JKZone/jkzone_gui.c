@@ -63,7 +63,10 @@ static jkGuiElement jkGuiJKZone_aElements[JKZG_END + 1] = {
     {ELEMENT_END,  0,  0,  0,  0, {0},  0,  0,  0,  0,  0,  0, {0},  0},
 };
 
-static jkGuiMenu jkGuiJKZone_menu = {jkGuiJKZone_aElements, 0, 0xFFFF, 0xFFFF, 0xF, 0, 0, jkGui_stdBitmaps, jkGui_stdFonts, 0, NULL, "thermloop01.wav", "thrmlpu2.wav", 0, 0, 0, 0, 0, 0};
+// The menu has no hint line (-1). Element 0 is the title, and whenever the
+// mouse moves onto or off an element, jkGuiRend_UpdateDrawMenu writes that
+// element's hint, or nothing, into the hint line's element.
+static jkGuiMenu jkGuiJKZone_menu = {jkGuiJKZone_aElements, -1, 0xFFFF, 0xFFFF, 0xF, 0, 0, jkGui_stdBitmaps, jkGui_stdFonts, 0, NULL, "thermloop01.wav", "thrmlpu2.wav", 0, 0, 0, 0, 0, 0};
 
 static int jkGuiJKZone_bInitted = 0;
 static Darray jkGuiJKZone_onlineList;
