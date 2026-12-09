@@ -6,6 +6,7 @@
 #include "Engine/sithPuppet.h"
 #include "General/stdConffile.h"
 #include "Gameplay/jkRoleplay.h"
+#include "Engine/sithKeyRetarget.h"
 #include "stdPlatform.h"
 #include "jk.h"
 
@@ -109,7 +110,7 @@ rdKeyframe* sithKeyFrame_LoadEntry(const char *pName)
 
     // Allocate and load new keyframe
     keyframe = &world->aKeyframes[world->numKeyframes];
-    if ( !rdKeyframe_LoadEntry(key_fpath, keyframe) )
+    if ( !sithKeyRetarget_LoadEntry(pName, key_fpath, keyframe) ) // Added: or the key a mod swaps in (sithKeyRetarget)
         return NULL;
 
     keyframe->id = world->numKeyframes;
@@ -134,6 +135,7 @@ int sithKeyFrame_New(SithWorld *pWorld, int size)
         /* Reserve extra static-world keyframe slots (0x8000 | idx) for Roleplay Mod custom rp_*.key animations */
         size += 64;
     }
+    sithKeyRetarget_Reset(); // Added: read the mod's misc\keyretarget.dat again for each world
     { TWL_EXTRAM_SUGGEST(pSithHS); // Added: rdKeyframe fields are word-width on RETRO
     pWorld->aKeyframes = (rdKeyframe *)SITH_ALLOC(sizeof(rdKeyframe) * size);
     TWL_EXTRAM_RESTORE(pSithHS); }

@@ -3,6 +3,7 @@
 #include "stdPlatform.h" // Added: *_ALLOC/*_FREE macros
 
 #include "Engine/sithPuppet.h"
+#include "Engine/sithKeyRetarget.h"
 #include "World/sithWorld.h"
 #include "General/stdString.h"
 #include "General/stdHashtbl.h"
@@ -202,7 +203,7 @@ LABEL_39:
                         if ( v12 < world->sizeKeyframes )
                         {
                             keyframe = &world->aKeyframes[v12];
-                            if ( rdKeyframe_LoadEntry(keyframe_fpath, keyframe) )
+                            if ( sithKeyRetarget_LoadEntry(key_fname, keyframe_fpath, keyframe) ) // Added: or the key a mod swaps in (sithKeyRetarget)
                             {
                                 keyframe->id = world->numKeyframes;
                                 if ( (world->level_type_maybe & 1) )

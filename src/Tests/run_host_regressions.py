@@ -37,6 +37,7 @@ GROUPS = (
     ("agent-workspace", "Linux agent protocol, sessions and mod workflows", ["address", "undefined"]),
     ("native-controls", "Native MotS control and profile behavior", ["address", "undefined"]),
     ("roleplay-mod", "Roleplay mod pure host tests", ["address", "undefined"]),
+    ("dual-saber", "Dual-saber helper and keyretarget.dat key swap", ["address", "undefined"]),
 )
 SOURCE_RECORDS = (
     "SOURCE_COMMIT.txt", "SOURCE_STATUS_BEFORE_BUILD.txt", "SUBMODULES.txt",
@@ -117,6 +118,7 @@ def command_plan(work, cc, cxx):
         ("pov-lighting", "pov_lighting", ["--sanitize"]),
         ("takeitem", "takeitem", ["--sanitize"]),
         ("fire-template", "fire_template", ["--ubsan"]),
+        ("dual-saber", "dual_saber", ["--sanitize"]),
     ):
         commands[group] = [python + [f"src/Tests/run_{stem}_test.py", "--cc", cc, *extra]]
     return [{"id": name, "name": label, "sanitizers": sanitizers,
