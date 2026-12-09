@@ -70,6 +70,10 @@ struct State
 
     int changed = 0;
     int chatCols = 56, onlineCols = 26;
+    // The screen's measure and its lists' widths in pixels: lines are fitted
+    // by width when there's one, by the columns above otherwise.
+    jkZoneLobby_MeasureFn measure = nullptr;
+    int chatWidth = 0, onlineWidth = 0;
 
     bool chatDirty = true, onlineDirty = true;
     std::vector<std::u16string> chatShown;
@@ -404,9 +408,35 @@ void HandleLine(const std::string& line)
     }
 }
 
-// Wraps text at maxCols, at a space where there's one, the lines after the
-// first indented by two.
-void Wrap(const std::u16string& text, int maxCols, std::vector<std::u16string>& out, std::vector<bool>* pNote, bool note)
+// The width of text by the screen's measure, or -1 without one.
+int Measure(const std::u16string& text)
+{
+    if (!L.measure)
+        return -1;
+    return L.measure(text.c_str(), (int)text.size());
+}
+
+// How many of text's first characters fit in width pixels after head, or -1
+// when there's no measure to tell (then the columns decide).
+int FitWidth(const std::u16string& head, const std::u16string& text, int width)
+{
+    if (width <= 0 || Measure(head) < 0)
+        return -1;
+    int lo = 0, hi = (int)text.size();
+    while (lo < hi)
+    {
+        int mid = (lo + hi + 1) / 2;
+        if (Measure(head + text.substr(0, mid)) <= width)
+            lo = mid;
+        else
+            hi = mid - 1;
+    }
+    return lo;
+}
+
+// Wraps text at maxCols, or to width pixels when there's a measure, at a
+// space where there's one, the lines after the first indented by two.
+void Wrap(const std::u16string& text, int maxCols, int width, std::vector<std::u16string>& out, std::vector<bool>* pNote, bool note)
 {
     if (maxCols < 8)
         maxCols = 8;
@@ -414,7 +444,11 @@ void Wrap(const std::u16string& text, int maxCols, std::vector<std::u16string>& 
     bool first = true;
     while (!rest.empty())
     {
-        int cols = first ? maxCols : maxCols - 2;
+        int cols = FitWidth(first ? u"" : u"  ", rest, width);
+        if (cols < 0)
+            cols = first ? maxCols : maxCols - 2;
+        if (cols < 1)
+            cols = 1;
         std::u16string piece;
         if ((int)rest.size() <= cols)
         {
@@ -472,7 +506,7 @@ void BuildChat()
             std::string part = text.substr(at, nl == std::string::npos ? std::string::npos : nl - at);
             if (!part.empty() && part.back() == '\r')
                 part.pop_back();
-            Wrap(ToU16(firstPart ? part : "  " + part), L.chatCols, L.chatShown, &L.chatShownNote, l.kind == "mine");
+            Wrap(ToU16(firstPart ? part : "  " + part), L.chatCols, L.chatWidth, L.chatShown, &L.chatShownNote, l.kind == "mine");
             firstPart = false;
             if (nl == std::string::npos)
                 break;
@@ -484,7 +518,16 @@ void BuildChat()
 void PushOnline(const std::string& text)
 {
     std::u16string s = ToU16(text);
-    if ((int)s.size() > L.onlineCols)
+    int whole = Measure(s);
+    if (whole >= 0 && L.onlineWidth > 0)
+    {
+        if (whole > L.onlineWidth)
+        {
+            int n = FitWidth(u"", s, L.onlineWidth - Measure(u"..."));
+            s = s.substr(0, n > 0 ? n : 1) + u"...";
+        }
+    }
+    else if ((int)s.size() > L.onlineCols)
         s = s.substr(0, L.onlineCols > 3 ? L.onlineCols - 3 : L.onlineCols) + u"...";
     L.onlineShown.push_back(s);
 }
@@ -671,6 +714,18 @@ void jkZoneLobby_ChatTitle(char16_t* pOut, int maxChars)
             text += " (reading)";
     }
     CopyOut(ToU16(text), pOut, maxChars);
+}
+
+void jkZoneLobby_SetMeasure(jkZoneLobby_MeasureFn measure, int onlineWidth, int chatWidth)
+{
+    if (measure != L.measure || onlineWidth != L.onlineWidth || chatWidth != L.chatWidth)
+    {
+        L.measure = measure;
+        L.onlineWidth = onlineWidth;
+        L.chatWidth = chatWidth;
+        L.onlineDirty = true;
+        L.chatDirty = true;
+    }
 }
 
 void jkZoneLobby_SetChatWrap(int maxCols)

@@ -12,16 +12,21 @@
 #include "Gui/jkGUI.h"
 #include "Gui/jkGUIRend.h"
 #include "Main/jkStrings.h"
+#include "General/stdFont.h"
 #include "General/stdString.h"
 #include "stdPlatform.h"
 #include "jk.h"
 
+#include <string.h>
+
 #define JKZONEGUI_SAY      (2)
 #define JKZONEGUI_ROOM     (3)
 
-// About how many characters of the small font fit across each list.
-#define JKZONEGUI_ONLINE_COLS (27)
-#define JKZONEGUI_CHAT_COLS   (58)
+// About how many characters of the small font fit across each list, for
+// when the font can't be measured; jkGuiJKZone_MeasureText fits the lines
+// to the lists' real widths.
+#define JKZONEGUI_ONLINE_COLS (22)
+#define JKZONEGUI_CHAT_COLS   (46)
 
 enum
 {
@@ -137,6 +142,39 @@ static void jkGuiJKZone_FillStatus(int bRedraw)
         jkGuiRend_UpdateAndDrawClickable(&jkGuiJKZone_aElements[JKZG_STATUS], &jkGuiJKZone_menu, 1);
 }
 
+// The width of text in the lists' font, in pixels, or -1 before the fonts
+// are there. The selected line's font is measured too, in case it's wider.
+static int jkGuiJKZone_MeasureText(const char16_t* pText, int len)
+{
+    char16_t buf[512];
+    if (len < 0)
+        len = 0;
+    if (len > 511)
+        len = 511;
+    memcpy(buf, pText, len * sizeof(char16_t));
+    buf[len] = 0;
+
+    int width = -1;
+    int textType = jkGuiJKZone_aElements[JKZG_CHAT].textType;
+    for (int i = 0; i < 2; i++)
+    {
+        stdFont* pFont = jkGuiJKZone_menu.fonts ? jkGuiJKZone_menu.fonts[textType + i] : NULL;
+        if (!pFont)
+            continue;
+        int w = stdFont_sub_4355F0(pFont, buf);
+        if (w > width)
+            width = w;
+    }
+    return width;
+}
+
+// The room a list leaves for its lines: jkGuiRend_ListBoxDraw draws them 6
+// pixels in, and a couple more keep them off the edge.
+static int jkGuiJKZone_ListTextWidth(int idx)
+{
+    return jkGuiJKZone_aElements[idx].rect.width - 8;
+}
+
 static void jkGuiJKZone_ShowChatControls(int bRedraw)
 {
     int bOn = jkZoneLobby_ChatOn();
@@ -144,6 +182,11 @@ static void jkGuiJKZone_ShowChatControls(int bRedraw)
     jkGuiElement* pInput = &jkGuiJKZone_aElements[JKZG_INPUT];
     if (pSay->bIsVisible != bOn)
     {
+        // A hidden chat box can't keep the focus. jkGuiJKZone_Idle gives it
+        // back when chat returns.
+        if (!bOn && jkGuiJKZone_menu.focusedElement == pInput)
+            jkGuiJKZone_menu.focusedElement = NULL;
+        jkGuiJKZone_bFocusSet = 0;
         if (bRedraw)
         {
             jkGuiRend_SetVisibleAndDraw(pSay, &jkGuiJKZone_menu, bOn);
@@ -196,6 +239,8 @@ void jkGuiJKZone_ShowLobby(void)
 
     jkZoneLobby_SetOnlineWrap(JKZONEGUI_ONLINE_COLS);
     jkZoneLobby_SetChatWrap(JKZONEGUI_CHAT_COLS);
+    jkZoneLobby_SetMeasure(jkGuiJKZone_MeasureText, jkGuiJKZone_ListTextWidth(JKZG_ONLINE),
+                           jkGuiJKZone_ListTextWidth(JKZG_CHAT));
     jkZoneLobby_Open();
 
     jkGuiRend_DarrayNewStr(&jkGuiJKZone_onlineList, 32, 1);
@@ -236,6 +281,7 @@ void jkGuiJKZone_ShowLobby(void)
     }
 
     jkZoneLobby_Close();
+    jkZoneLobby_SetMeasure(NULL, 0, 0);
     jkGuiRend_DarrayFree(&jkGuiJKZone_onlineList);
     jkGuiRend_DarrayFree(&jkGuiJKZone_chatList);
     jkGuiJKZone_aElements[JKZG_ONLINE].unistr = NULL;
