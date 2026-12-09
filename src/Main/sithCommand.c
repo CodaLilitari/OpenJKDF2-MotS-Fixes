@@ -28,19 +28,20 @@
 #endif
 
 #ifdef PLATFORM_JKZONE
-// Added: "jkzone": what the JK Zone connection is doing, in the console: the
-// lobby, the session and its packets by route, the direct links, transfers,
-// and the hit rules with each player's hello.
-// Prints s over as many console lines as it takes, since the console keeps
-// 127 characters of a line: broken after a "; " where there's one, else at a
-// space, the lines after the first indented by two.
+// The jkzone command's lines are broken at 80 columns. The console keeps at
+// most 127 characters of a line and doesn't wrap them, and at the default HUD
+// scale a console 1024 pixels wide shows about 83 (1280 wide, about 104).
+#define SITHCOMMAND_JKZONE_COLS (80)
+
+// Prints s over as many console lines as it takes: broken after a "; " where
+// there's one, else at a space, the lines after the first indented by two.
 static void sithCommand_PrintJKZoneLines(const char *s)
 {
-    char line[128];
+    char line[SITHCOMMAND_JKZONE_COLS + 1];
     int indent = 0;
     while (*s)
     {
-        int room = 127 - indent;
+        int room = SITHCOMMAND_JKZONE_COLS - indent;
         int n = (int)strlen(s);
         if (n > room)
         {
@@ -66,6 +67,9 @@ static void sithCommand_PrintJKZoneLines(const char *s)
     }
 }
 
+// Added: "jkzone": what the JK Zone connection is doing, in the console: the
+// lobby, the session and its packets by route, the direct links, transfers,
+// and the hit rules with each player's hello.
 static int sithCommand_CmdJKZone(stdDebugConsoleCmd *pCmd, const char *pArgStr)
 {
     char buf[1024];

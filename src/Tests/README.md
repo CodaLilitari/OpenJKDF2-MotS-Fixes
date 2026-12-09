@@ -122,7 +122,7 @@ The optional [exact floor-query cache](../../docs/FLOOR_MISS_CACHE.md) has a sta
 
 ## JK Zone text
 
-`run_jkzone_text_test.py` builds the `jkzone` console command's line splitter (`sithCommand.c`) and the lobby screen's list fitting (`jkzone_lobby.cpp`) with an uneven test font, and checks that console lines stay within 127 characters and list lines within their list's width. The gate runs it as `jkzone-text`.
+`run_jkzone_text_test.py` builds the `jkzone` console command's line splitter (`sithCommand.c`) and the lobby screen's list fitting (`jkzone_lobby.cpp`) with an uneven test font, and checks that console lines stay within 80 columns and list lines within their list's width. The gate runs it as `jkzone-text`.
 
 ## Engine subsystem tests
 

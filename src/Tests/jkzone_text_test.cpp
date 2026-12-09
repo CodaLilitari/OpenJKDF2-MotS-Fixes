@@ -1,7 +1,8 @@
 // JK Zone's text fitting: the console's jkzone lines (sithCommand.c) and the
 // lobby screen's lists (jkzone_lobby.cpp), taken from the source by
-// run_jkzone_text_test.py. The console keeps 127 characters of a line, and
-// the lists clipped lines wrapped by a character count wider than they are.
+// run_jkzone_text_test.py. The console showed lines cut at 127 characters and
+// at its right edge, and the lists clipped lines wrapped by a character count
+// wider than they are.
 #include <assert.h>
 #include <stdio.h>
 #include <string.h>
@@ -52,6 +53,10 @@ static std::string Narrow(const std::u16string &s)
     return std::string(s.begin(), s.end());
 }
 
+// A console 1024 pixels wide shows about 83 characters at the default HUD
+// scale, and the console keeps 127 of a line.
+static_assert(SITHCOMMAND_JKZONE_COLS <= 83, "jkzone lines must fit a 1024-pixel console");
+
 static void CheckConsole(const std::string &in)
 {
     printed.clear();
@@ -59,7 +64,7 @@ static void CheckConsole(const std::string &in)
     std::string joined;
     for (size_t i = 0; i < printed.size(); i++)
     {
-        assert(printed[i].size() <= 127);
+        assert(printed[i].size() <= SITHCOMMAND_JKZONE_COLS);
         if (i == 0)
             joined = printed[i];
         else
@@ -107,7 +112,7 @@ static void CheckWrap(const std::string &text, int maxCols, int width, bool atSp
 
 int main()
 {
-    // The console: lines past 127 characters, as jkzone prints them.
+    // The console: lines past 80 columns, as jkzone prints them.
     CheckConsole("JK Zone lobby jediknight.zone (connected), hosting room 1381 as id 1; direct links built; "
                  "packets: 17/1 relay, 418/77 direct, 12/388 fast lane");
     CheckConsole("links: player 2: up, fast lane, direct; transfers: offering jk1mp: retail; "

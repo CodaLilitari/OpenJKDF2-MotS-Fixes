@@ -34,7 +34,11 @@ def main():
     parser.add_argument("--sanitize", action="store_true")
     args = parser.parse_args()
     fixture = (SRC / "Tests/jkzone_text_test.cpp").read_text(encoding="utf-8")
-    code = fixture.replace("/* NATIVE_FUNCTIONS */", production_functions())
+    command = (SRC / "Main/sithCommand.c").read_text(encoding="utf-8")
+    cols = re.search(r"^#define SITHCOMMAND_JKZONE_COLS \(\d+\)$", command, re.M)
+    if not cols:
+        raise ValueError("Missing SITHCOMMAND_JKZONE_COLS in Main/sithCommand.c")
+    code = fixture.replace("/* NATIVE_FUNCTIONS */", cols.group() + "\n" + production_functions())
     with tempfile.TemporaryDirectory(prefix="jkzone-text-") as temp:
         work = Path(temp)
         (work / "fixture.cpp").write_text(code, encoding="utf-8")
