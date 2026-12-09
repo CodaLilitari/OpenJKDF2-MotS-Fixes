@@ -4,6 +4,13 @@ This file records behavior, compatibility, build, and validation changes made
 for this fork.  Upstream history remains available in Git; this log describes
 the fork-specific delta and the evidence used to justify it.
 
+## 2026-12-09 · Console wrapping, and JK Zone's direct links on macOS (`feat/console-wrap-macos-rtc`)
+
+- The in-game console wraps a line wider than the screen onto several lines. Before, it ran off the right edge and lost its end. Each line is measured in the console's font at the HUD scale, and broken after a space when there's one in the second half of the piece; the rest is indented by two spaces. Scrolling counts the pieces as lines. Until the font and the screen are there, a line is kept whole.
+- macOS builds make JK Zone's direct links by default, as Linux and Windows builds do. The WebRTC library, `libdatachannel.dylib`, goes in the app beside the game (`Contents/MacOS`), with `THIRD_PARTY_NOTICES.md` and the licenses of what's built into it in `Contents/Resources/licenses`. The universal app combines the two architectures' copies, and the source-build check requires the library on Linux and macOS. `-DOPENJKDF2_JKZONE_RTC=OFF` still leaves it out. On macOS the loader's second name for it is `libdatachannel.0.dylib`, the name libdatachannel gives itself there.
+- The universal app's OpenSSL library is combined again. The combine step named `libcrypto.1.1.dylib`, but the build puts it in the app as `libcrypto.dylib`, so the universal app kept the arm64 copy, which an Intel Mac can't load.
+- Evidence: the new `console-wrap` host group builds the three console functions from `jkQuakeConsole.c` with a test font, under ASan and UBSan, and checks nine cases at several window widths. With the old printing, which stored each line whole, it fails. All 24 host groups pass, and the Linux and Windows builds compile the changes without new warnings.
+
 ## 2026-12-09 · JK Zone fixes from a live test (`fix/jkzone-test-findings`)
 
 - A menu no longer loops until the stack runs out when the element it has focused is hidden. In the SDL2 build `jkGuiRend_RenderIdk2_alt` doesn't move the focus, so it redrew the hidden element, which called it again. A hidden element now gives up the focus (`jkGuiRend_UpdateAndDrawClickable`). JK Zone hit this two ways: chat dropping while the lobby screen's chat box had the focus, and the join screen hiding its password box after a mod restart left the focus on it. The lobby screen also gives the chat box the focus back when chat returns.
