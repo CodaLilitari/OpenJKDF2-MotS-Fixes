@@ -124,6 +124,10 @@ The optional [exact floor-query cache](../../docs/FLOOR_MISS_CACHE.md) has a sta
 
 `run_console_wrap_test.py` builds the in-game console's line storage from `jkQuakeConsole.c` with a test font and checks that a line wider than the screen is stored in pieces that fit, broken at spaces and indented, at a few window widths, and kept whole before the font or the screen is there. The gate runs it as `console-wrap`.
 
+## JK Zone host tick
+
+`run_jkzone_host_tick_test.py` builds the host screen's swap of a JK Zone host's own tick rate (`jkGUINetHost.c`) and checks that a JK Zone host gets it, 16 ms unless changed, that a change made there stays its own, and that the other connections' tick rate is put back untouched. The gate runs it as `jkzone-host-tick`.
+
 ## JK Zone text
 
 `run_jkzone_text_test.py` builds the `jkzone` console command's line splitter (`sithCommand.c`) and the lobby screen's list fitting (`jkzone_lobby.cpp`) with an uneven test font, and checks that console lines stay within 80 columns and list lines within their list's width. The gate runs it as `jkzone-text`.

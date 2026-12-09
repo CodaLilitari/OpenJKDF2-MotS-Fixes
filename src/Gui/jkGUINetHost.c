@@ -328,6 +328,38 @@ static void jkGuiNetHost_TakeHitReach()
     if (stdComm_JKZone_bActive)
         stdComm_JKZone_hitReachMs = wstr_to_int_clamped(jkGuiNetHost_hitReachText, STDCOMM_JKZONE_REACH_MIN, STDCOMM_JKZONE_REACH_MAX);
 }
+
+// Added: a JK Zone host has a tick rate of its own, saved as "jkzoneTickRate"
+// and 16 ms unless changed, the browser build's own (tristamus' jkdf2mp,
+// 0BSD). Each player then sends its position about 50 times a second, and
+// physics runs 150 steps a second (TARGET_PHYSTICK_FPS), as in the games a
+// browser hosts. The 180 ms other connections start with sends about 5, and
+// the other players then draw the host about a quarter of a second late, most
+// of the reach Hit what you see allows. While JK Zone is the connection, the
+// host screen shows and edits this one in place of the other, which stays as
+// it was for them.
+#define JKGUINETHOST_JKZONE_TICKRATE (16)
+static int jkGuiNetHost_jkzoneTickRate = JKGUINETHOST_JKZONE_TICKRATE;
+static int jkGuiNetHost_otherTickRate;
+static int jkGuiNetHost_bJKZoneTick;
+
+static void jkGuiNetHost_UseJKZoneTick()
+{
+    jkGuiNetHost_bJKZoneTick = !!stdComm_JKZone_bActive;
+    if (!jkGuiNetHost_bJKZoneTick)
+        return;
+    jkGuiNetHost_otherTickRate = jkGuiNetHost_tickRate;
+    jkGuiNetHost_tickRate = jkGuiNetHost_jkzoneTickRate;
+}
+
+static void jkGuiNetHost_KeepJKZoneTick()
+{
+    if (!jkGuiNetHost_bJKZoneTick)
+        return;
+    jkGuiNetHost_jkzoneTickRate = jkGuiNetHost_tickRate;
+    jkGuiNetHost_tickRate = jkGuiNetHost_otherTickRate;
+    jkGuiNetHost_bJKZoneTick = 0;
+}
 #endif
 
 // Added: Make sure stuff actually gets into the registry
@@ -376,6 +408,7 @@ void jkGuiNetHost_SaveSettings()
 #ifdef PLATFORM_JKZONE
     wuRegistry_SaveBool("bClassicHits", stdComm_JKZone_bClassicHits);
     wuRegistry_SaveInt("hitReachMs", stdComm_JKZone_hitReachMs);
+    wuRegistry_SaveInt("jkzoneTickRate", jkGuiNetHost_jkzoneTickRate);
 #endif
 }
 
@@ -455,6 +488,11 @@ void jkGuiNetHost_LoadSettings()
 #ifdef PLATFORM_JKZONE
     stdComm_JKZone_bClassicHits = !!wuRegistry_GetBool("bClassicHits", stdComm_JKZone_bClassicHits);
     stdComm_JKZone_hitReachMs = stdComm_JKZone_ClampReach(wuRegistry_GetInt("hitReachMs", stdComm_JKZone_hitReachMs));
+    jkGuiNetHost_jkzoneTickRate = wuRegistry_GetInt("jkzoneTickRate", jkGuiNetHost_jkzoneTickRate);
+    if (jkGuiNetHost_jkzoneTickRate < TICKRATE_MIN)
+        jkGuiNetHost_jkzoneTickRate = TICKRATE_MIN;
+    else if (jkGuiNetHost_jkzoneTickRate > TICKRATE_MAX)
+        jkGuiNetHost_jkzoneTickRate = TICKRATE_MAX;
 #endif
 }
 
@@ -519,6 +557,9 @@ int jkGuiNetHost_Show(jkMultiEntry3 *pMultiEntry)
     char16_t v30[32]; // [esp+140h] [ebp-40h] BYREF
 
     jkGuiNetHost_LoadSettings(); // Added
+#ifdef PLATFORM_JKZONE
+    jkGuiNetHost_UseJKZoneTick(); // Added
+#endif
 
     // MOTS added
     if (Main_bMotsCompat) {
@@ -738,6 +779,9 @@ int jkGuiNetHost_Show(jkMultiEntry3 *pMultiEntry)
     }
     while ( v4 == GUI_ADVANCED );
 
+#ifdef PLATFORM_JKZONE
+    jkGuiNetHost_KeepJKZoneTick(); // Added
+#endif
     jkGuiNetHost_SaveSettings(); // Added: Make sure stuff actually gets into the registry
     jkGuiRend_DarrayFree(&jkGuiNetHost_dArray1);
     jkGuiRend_DarrayFree(&jkGuiNetHost_dArray2);
