@@ -1,0 +1,164 @@
+name: Release binaries
+
+# Builds a published release's Windows x64, Linux x86-64 and macOS games from
+# its tag and attaches them to the release, each as soon as it's built, so a
+# slow Mac runner never holds back the others. Run it by hand on a release's
+# tag to build that release's binaries again. On a pull request that changes
+# it, it builds and packages without attaching anything.
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - .github/workflows/release-binaries.yml
+      - .github/workflows/windows-x64-retail-fidelity.yml
+      - scripts/ci/package_release_native.sh
+      - docs/BINARY_RELEASES.md
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-binaries-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  RELEASE_TAG: ${{ github.event.release.tag_name || (github.ref_type == 'tag' && github.ref_name) || '' }}
+
+jobs:
+  windows-x64:
+    uses: ./.github/workflows/windows-x64-retail-fidelity.yml
+    with:
+      package_artifact: release-package-windows-x64
+
+  attach-windows-x64:
+    name: Attach the Windows x64 game
+    needs: windows-x64
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - name: Fetch the package
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release-package-windows-x64
+          path: ${{ runner.temp }}/windows
+      - name: Name it for the release and check it
+        id: package
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP/windows"
+          if [[ -n "$RELEASE_TAG" ]]; then
+            [[ "$RELEASE_TAG" =~ ^[A-Za-z0-9._-]+$ ]]
+            name="OpenJKDF2-MotS-Fixes-$RELEASE_TAG-windows-x64.zip"
+          else
+            name="OpenJKDF2-MotS-Fixes-test-${GITHUB_SHA:0:8}-windows-x64.zip"
+          fi
+          mv OpenJKDF2-retail-fidelity-windows-x64-evaluation.zip "$name"
+          unzip -tq "$name"
+          unzip -l "$name" | grep -E ' (openjkdf2-64\.exe|libdatachannel\.dll|libGameNetworkingSockets\.dll|OpenAL32\.dll|HOW-TO-PLAY\.md|SOURCE_URL\.txt|SHA256SUMS\.txt)$'
+          sha256sum "$name" > "$name.sha256"
+          cat "$name.sha256"
+          echo "asset=$RUNNER_TEMP/windows/$name" >> "$GITHUB_OUTPUT"
+      - name: Attach it to the release
+        if: env.RELEASE_TAG != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ASSET: ${{ steps.package.outputs.asset }}
+        run: gh release upload "$RELEASE_TAG" "$ASSET" "$ASSET.sha256" --clobber --repo "$GITHUB_REPOSITORY"
+
+  native:
+    name: ${{ matrix.target }} game
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: linux-x64
+            runner: ubuntu-24.04
+            arch: x86_64
+          - target: macos-arm64
+            runner: macos-latest
+            arch: arm64
+          - target: macos-x64
+            runner: macos-15-intel
+            arch: x86_64
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 150
+    permissions:
+      contents: write
+    steps:
+      - name: Check out the release's source and its recursive dependencies
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          submodules: recursive
+          persist-credentials: false
+      - name: Check the source and the machine
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          test "$(uname -m)" = '${{ matrix.arch }}'
+          if git submodule status --recursive | grep -Eq '^[-+U]'; then exit 1; fi
+          if [[ -n "$RELEASE_TAG" ]]; then [[ "$RELEASE_TAG" =~ ^[A-Za-z0-9._-]+$ ]]; fi
+      - name: Install Ubuntu build dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y build-essential clang cmake make git python3-venv bison imagemagick zsh \
+            libgtk-3-dev libopenal-dev libglew-dev libssl-dev libprotobuf-dev libpng-dev \
+            libcurl4-openssl-dev protobuf-compiler libx11-dev libxext-dev libxcursor-dev \
+            libxinerama-dev libxi-dev libxrandr-dev libxss-dev libxxf86vm-dev libxtst-dev \
+            libxfixes-dev libxkbcommon-dev libwayland-dev wayland-protocols libasound2-dev \
+            libpulse-dev libdbus-1-dev libudev-dev patchelf
+      - name: Install macOS build dependencies
+        if: runner.os == 'macOS'
+        env:
+          HOMEBREW_NO_AUTO_UPDATE: '1'
+        run: brew install cmake imagemagick openal-soft glew libmodplug libpng openssl@3
+      - name: Install source generators
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -m venv "$RUNNER_TEMP/build-python"
+          packages=(cogapp==3.6.0 Pillow==12.3.0)
+          if [[ "$RUNNER_OS" == macOS ]]; then packages+=(generate-iconset==1.2.0); fi
+          "$RUNNER_TEMP/build-python/bin/python" -m pip install "${packages[@]}"
+          echo "$RUNNER_TEMP/build-python/bin" >> "$GITHUB_PATH"
+      - name: Build and inspect the game
+        env:
+          CC: clang
+          CXX: clang++
+        run: bash scripts/check_desktop_source_build.sh "$RUNNER_TEMP/game-build" "$RUNNER_TEMP/receipts"
+      - name: Package it
+        id: package
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -n "$RELEASE_TAG" ]]; then
+            name="OpenJKDF2-MotS-Fixes-$RELEASE_TAG-${{ matrix.target }}"
+          else
+            name="OpenJKDF2-MotS-Fixes-test-${GITHUB_SHA:0:8}-${{ matrix.target }}"
+          fi
+          archive=$(bash scripts/ci/package_release_native.sh "$RUNNER_TEMP/game-build" "$RUNNER_TEMP/release" "$name" | tail -1)
+          test -s "$archive" && test -s "$archive.sha256"
+          cat "$archive.sha256"
+          echo "asset=$archive" >> "$GITHUB_OUTPUT"
+      - name: Keep the package with the run
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-package-${{ matrix.target }}
+          path: |
+            ${{ steps.package.outputs.asset }}
+            ${{ steps.package.outputs.asset }}.sha256
+          if-no-files-found: error
+          retention-days: 7
+      - name: Attach it to the release
+        if: env.RELEASE_TAG != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ASSET: ${{ steps.package.outputs.asset }}
+        shell: bash
+        run: gh release upload "$RELEASE_TAG" "$ASSET" "$ASSET.sha256" --clobber --repo "$GITHUB_REPOSITORY"

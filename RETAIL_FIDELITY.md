@@ -115,16 +115,24 @@ MotS installation is still required to run the engine.
 
 ## Distribution and provenance boundary
 
-The workflow produces and verifies an engineering evaluation package only in
-its ephemeral runner workspace; it deliberately does not upload a binary
-artifact. During the audit, pre-existing upstream source comments were found
-that explicitly describe some engine code as derived from OpenJones3D, whose
-public repository is AGPL-3.0. No independent provenance or compatible
-dual-license grant for those portions was verified in this work. This is not a
-finding that the upstream project violated a license, but it is an unresolved
-redistribution question. Do not publish or broadly redistribute a binary until
-the relevant authors establish compatible provenance or the affected
-implementations receive a documented clean replacement.
+The workflow builds and verifies the Windows package in its runner workspace.
+Run on its own, it uploads no binary. The
+[release workflow](.github/workflows/release-binaries.yml) asks it to keep the
+package, and attaches that and the Linux and macOS packages to each published
+release ([Playing a release build](docs/BINARY_RELEASES.md)).
+
+During the audit, pre-existing upstream source comments were found that
+explicitly describe some engine code as derived from OpenJones3D, whose public
+repository is AGPL-3.0. No independent provenance or compatible dual-license
+grant for those portions was verified in this work. This is not a finding that
+the upstream project violated a license, and the redistribution question is
+still open. Until 2026-12-09 the fork therefore published source releases only.
+On that date its maintainer, Andrei Kiralv, decided to publish binaries with
+each release, as upstream OpenJKDF2 does with the same code. Each package names
+its exact source and submodule revisions (`SOURCE_URL.txt`, `SUBMODULES.txt`),
+and carries the license texts, the notices and this file. Compatible provenance
+from the relevant authors, or a documented clean replacement of the affected
+implementations, would still settle the question.
 
 The workflow records source commits, submodule revisions, nested build-time
 patches, exact compiler package versions, and hashes. This provides a strong

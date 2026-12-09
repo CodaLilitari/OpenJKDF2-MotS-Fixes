@@ -8,13 +8,13 @@ connection works, and its settings, see the [JK Zone guide](JKZONE.md).
 
 ## What you need
 
-- This fork's desktop build for Windows, Linux or macOS. The fork publishes
-  [source releases](https://github.com/CodaLilitari/OpenJKDF2-MotS-Fixes/releases),
-  not binaries: build a tagged release with the
-  [desktop build guide](DESKTOP_SOURCE_RELEASE.md). JK Zone is in the build by
-  default.
-- Your own installed Jedi Knight or Mysteries of the Sith. The build guide's
-  launch commands show how to point the game at its data.
+- This fork's game for Windows, Linux or macOS. Download it from the
+  [latest release](https://github.com/CodaLilitari/OpenJKDF2-MotS-Fixes/releases/latest):
+  [Playing a release build](BINARY_RELEASES.md) says which file to take and
+  how to start it. You can also build it yourself with the
+  [desktop build guide](DESKTOP_SOURCE_RELEASE.md). JK Zone is in every build.
+- Your own installed Jedi Knight or Mysteries of the Sith. The first time the
+  game starts, it asks for your game folder if it can't find it.
 - A player. On the main menu, **Players** picks one or makes one. Its name is
   the name you play and chat under on jediknight.zone.
 - An internet connection. There's no port to open or forward.

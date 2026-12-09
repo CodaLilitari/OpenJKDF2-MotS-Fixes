@@ -2,6 +2,11 @@ name: Windows x64 retail-fidelity build verification
 
 on:
   workflow_call:
+    inputs:
+      package_artifact:
+        description: Keep the packaged game as an artifact of this name, for a release (empty keeps none)
+        type: string
+        default: ''
   workflow_dispatch:
   push:
     branches:
@@ -111,6 +116,7 @@ jobs:
           cp CHANGELOG_FORK.md "$PACKAGE_DIR/"
           cp RETAIL_FIDELITY.md "$PACKAGE_DIR/README-RETAIL-FIDELITY.md"
           cp THIRD_PARTY_NOTICES.md "$PACKAGE_DIR/"
+          cp docs/BINARY_RELEASES.md "$PACKAGE_DIR/HOW-TO-PLAY.md"
           test -f "$PACKAGE_DIR/OpenAL32.dll"
           test -f "$PACKAGE_DIR/libGameNetworkingSockets.dll"
           test -f "$PACKAGE_DIR/libdatachannel.dll"
@@ -377,6 +383,15 @@ jobs:
             cd "$(dirname "$ARCHIVE_PATH")"
             sha256sum "$(basename "$ARCHIVE_PATH")"
           ) > "$ARCHIVE_PATH.sha256"
+
+      - name: Keep the packaged game for a release
+        if: ${{ inputs.package_artifact }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ${{ inputs.package_artifact }}
+          path: ${{ env.ARCHIVE_PATH }}
+          if-no-files-found: error
+          retention-days: 7
 
       - name: Collect text and JSON validation evidence
         id: evidence
