@@ -38,6 +38,8 @@ GROUPS = (
     ("native-controls", "Native MotS control and profile behavior", ["address", "undefined"]),
     ("roleplay-mod", "Roleplay mod pure host tests", ["address", "undefined"]),
     ("dual-saber", "Dual-saber helper and keyretarget.dat key swap", ["address", "undefined"]),
+    ("gui-focus", "Menu focus when a focused element hides", ["address", "undefined"]),
+    ("jkzone-text", "JK Zone console lines and lobby list fitting", ["address", "undefined"]),
 )
 SOURCE_RECORDS = (
     "SOURCE_COMMIT.txt", "SOURCE_STATUS_BEFORE_BUILD.txt", "SUBMODULES.txt",
@@ -92,6 +94,7 @@ def command_plan(work, cc, cxx):
                                          "tests/render_probe_options.c", "render-probe-options"),
         "replacement-signatures": [python + ["src/Tests/run_replacement_signatures_test.py",
                                               "--cxx", cxx, "--sanitize"]],
+        "jkzone-text": [python + ["src/Tests/run_jkzone_text_test.py", "--cxx", cxx, "--sanitize"]],
         "material-rows": compiled(cc, ["-std=c11", *c_flags],
                                   "tests/test_rdMaterialIO.c", "material-rows"),
         "version-overrides": [python + ["src/Tests/test_version_override.py"]],
@@ -119,6 +122,7 @@ def command_plan(work, cc, cxx):
         ("takeitem", "takeitem", ["--sanitize"]),
         ("fire-template", "fire_template", ["--ubsan"]),
         ("dual-saber", "dual_saber", ["--sanitize"]),
+        ("gui-focus", "gui_focus", ["--sanitize"]),
     ):
         commands[group] = [python + [f"src/Tests/run_{stem}_test.py", "--cc", cc, *extra]]
     return [{"id": name, "name": label, "sanitizers": sanitizers,
