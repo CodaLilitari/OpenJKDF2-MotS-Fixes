@@ -22,6 +22,8 @@
 #include "General/stdJSON.h"
 #include "Gameplay/jkRoleplay.h"
 #include "jk.h"
+#include "Platform/Common/stdReleaseCheck.h" // Added
+#include <string.h> // Added: strcspn, for update's argument
 #ifdef PLATFORM_JKZONE
 #include "Platform/Networking/JKZone/stdComm_JKZone.h"
 #include <string.h>
@@ -82,6 +84,45 @@ static int sithCommand_CmdJKZone(stdDebugConsoleCmd *pCmd, const char *pArgStr)
     sithCommand_PrintJKZoneLines(buf);
     stdComm_JKZone_DescribeLine(buf, sizeof(buf));
     sithCommand_PrintJKZoneLines(buf);
+    return 1;
+}
+#endif
+
+#ifdef QOL_IMPROVEMENTS
+// Added: "update": whether the fork's latest GitHub release has changes this
+// build doesn't (stdReleaseCheck.cpp), as the startup notice tells. It asks
+// GitHub again after a check that didn't answer; "update check" asks again
+// anyway, and "update open" opens the release's page in the web browser.
+static int sithCommand_CmdUpdate(stdDebugConsoleCmd *pCmd, const char *pArgStr)
+{
+    char buf[512];
+    char arg[16];
+    const char *pArg = pArgStr ? pArgStr : "";
+    while (*pArg == ' ' || *pArg == '\t')
+        pArg++;
+    size_t argLen = strcspn(pArg, " \t");
+    if (argLen >= sizeof(arg))
+        argLen = sizeof(arg) - 1;
+    memcpy(arg, pArg, argLen);
+    arg[argLen] = 0;
+
+    if (!__strcmpi(arg, "open"))
+    {
+        sithConsole_PrintString(stdReleaseCheck_OpenPage() ? "Opened the release's page in the web browser."
+                                                           : "There's no release page to open: type update first.");
+        return 1;
+    }
+
+    int state = stdReleaseCheck_State();
+    if (!__strcmpi(arg, "check") || state == STDRELEASECHECK_OFF || state == STDRELEASECHECK_UNKNOWN)
+        stdReleaseCheck_Start();
+    stdReleaseCheck_Describe(buf, sizeof(buf));
+    sithConsole_PrintString(buf);
+    state = stdReleaseCheck_State();
+    if (state == STDRELEASECHECK_CHECKING)
+        sithConsole_PrintString("Type update again in a moment for the answer.");
+    else if (state == STDRELEASECHECK_NEWER)
+        sithConsole_PrintString("Type update open to open its page.");
     return 1;
 }
 #endif
@@ -157,6 +198,7 @@ void sithCommand_Startup()
 #ifdef PLATFORM_JKZONE
     sithConsole_RegisterCommand(sithCommand_CmdJKZone, "jkzone", 0); // Added
 #endif
+    sithConsole_RegisterCommand(sithCommand_CmdUpdate, "update", 0); // Added
 
     jkRoleplay_StartupCommands();
 

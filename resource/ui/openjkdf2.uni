@@ -1,4 +1,4 @@
-MSGS 125          # <--- DON'T FORGET TO UPDATE THIS COUNT
+MSGS 127          # <--- DON'T FORGET TO UPDATE THIS COUNT
 
 #  "<key>"     <unused number>   "<string>"
 
@@ -71,6 +71,8 @@ MSGS 125          # <--- DON'T FORGET TO UPDATE THIS COUNT
    "GUIEXT_UPDATE_DOWNLOADING"                0 "Downloading..."
    "GUIEXT_UPDATE_COMPLETE_RESTART"           0 "Update complete, restart to apply."
    "GUIEXT_UPDATE_COMPLETE_SEMIAUTO"          0 "Update downloaded, complete installation and restart."
+   "GUIEXT_RELEASE_IS_OUT"                    0 "A new OpenJKDF2-MotS-Fixes release is out: %S"
+   "GUIEXT_RELEASE_CLICK_TO_OPEN"             0 "Click here to open its page on GitHub."
 
 
 #******************************

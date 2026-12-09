@@ -9,6 +9,8 @@ The native roleplay system includes 16 embedded animations and six optional mapp
 
 Tagged source releases cover Windows x64, Linux x86-64, and macOS on Intel and Apple Silicon. The build guide includes the pinned dependencies and launch commands for each platform. [Fork releases](https://github.com/CodaLilitari/OpenJKDF2-MotS-Fixes/releases) · [Desktop build guide](docs/DESKTOP_SOURCE_RELEASE.md)
 
+When it starts, the game asks GitHub whether a newer fork release is out. If one is, a notice in the menus opens the release's page. The console's `update` command gives the same answer. [Release check](docs/RELEASE_CHECK.md)
+
 The native Linux agent workspace provides opt-in input, state and capture commands for an isolated game session. [Agent workspace guide](docs/AGENT_WORKSPACE.md)
 
 The JK Zone connection lets desktop players join and host [jediknight.zone](https://jediknight.zone) games, playing alongside the browser players there. It brings the site's lobby and room chat into the game, gets each host's level and mod, and makes direct WebRTC links. It also supports the browser build's optional hit rules, Hit what you see. [JK Zone guide](docs/JKZONE.md) · [Joining step by step](docs/JKZONE_JOINING.md)

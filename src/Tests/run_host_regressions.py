@@ -43,6 +43,7 @@ GROUPS = (
     ("console-wrap", "In-game console wrapping long lines", ["address", "undefined"]),
     ("jkzone-host-tick", "JK Zone host tick rate kept apart", ["address", "undefined"]),
     ("jkzone-lobby-title", "JK Zone lobby title kept on hover", ["address", "undefined"]),
+    ("release-check", "The fork's release check reading GitHub's answers", ["address", "undefined"]),
 )
 SOURCE_RECORDS = (
     "SOURCE_COMMIT.txt", "SOURCE_STATUS_BEFORE_BUILD.txt", "SUBMODULES.txt",
@@ -98,6 +99,7 @@ def command_plan(work, cc, cxx):
         "replacement-signatures": [python + ["src/Tests/run_replacement_signatures_test.py",
                                               "--cxx", cxx, "--sanitize"]],
         "jkzone-text": [python + ["src/Tests/run_jkzone_text_test.py", "--cxx", cxx, "--sanitize"]],
+        "release-check": [python + ["src/Tests/run_release_check_test.py", "--cxx", cxx, "--sanitize"]],
         "material-rows": compiled(cc, ["-std=c11", *c_flags],
                                   "tests/test_rdMaterialIO.c", "material-rows"),
         "version-overrides": [python + ["src/Tests/test_version_override.py"]],

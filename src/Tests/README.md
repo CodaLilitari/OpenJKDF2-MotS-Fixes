@@ -132,6 +132,10 @@ The optional [exact floor-query cache](../../docs/FLOOR_MISS_CACHE.md) has a sta
 
 `run_jkzone_lobby_title_test.py` builds the lobby screen's labels and menu (`jkzone_gui.c`) with the menu renderer's hint-line update (`jkGUIRend.c`), moves the mouse onto and off each of the screen's elements, with and without a hint, and checks that the title and the other labels stay. The gate runs it as `jkzone-lobby-title`.
 
+## Release check
+
+`run_release_check_test.py` builds the rules the [release check](../../docs/RELEASE_CHECK.md) reads GitHub's answers by (`stdReleaseCheck.cpp`): the repository, tag and commit it puts in a URL, the latest release's tag and page, and what the comparison of this build's commit with the release's tag says. The gate runs it as `release-check`. With `--live REPO COMMIT STATE` it also asks GitHub itself about a commit, as the game does, which needs the network and libcurl; the gate leaves that out.
+
 ## JK Zone text
 
 `run_jkzone_text_test.py` builds the `jkzone` console command's line splitter (`sithCommand.c`) and the lobby screen's list fitting (`jkzone_lobby.cpp`) with an uneven test font, and checks that console lines stay within 80 columns and list lines within their list's width. The gate runs it as `jkzone-text`.

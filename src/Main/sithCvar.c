@@ -6,6 +6,7 @@
 #include "Main/jkHud.h"
 #include "World/jkPlayer.h"
 #include "Platform/Common/stdUpdater.h"
+#include "Platform/Common/stdReleaseCheck.h" // Added
 #include "Gameplay/jkRoleplay.h"
 #include "stdPlatform.h"
 #include "jk.h"
@@ -34,6 +35,7 @@ int sithCvar_Startup()
 
     jkPlayer_StartupVars();
     stdUpdater_StartupCvars();
+    stdReleaseCheck_StartupCvars(); // Added: the fork's release check
     jkRoleplay_StartupCvars();
 
     sithCvar_LoadGlobals();
