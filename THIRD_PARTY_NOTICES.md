@@ -135,8 +135,10 @@ The complete Apache License, Version 2.0 is included as
 JK Zone's direct WebRTC links (`src/Platform/Networking/JKZone/jkzone_rtc.cpp`)
 use libdatachannel, built from the unmodified `lib/libdatachannel` submodule
 (tag `v0.24.9`, https://github.com/paullouisageneau/libdatachannel) into a
-separate shared library, `libdatachannel.dll` on Windows and
-`libdatachannel.so` on Linux, that the game loads at runtime. Statically
+separate shared library, `libdatachannel.dll` on Windows,
+`libdatachannel.so` on Linux and `libdatachannel.dylib` on macOS, that the
+game loads at runtime. The macOS app carries it in `Contents/MacOS`, with this
+file and the licenses below in `Contents/Resources/licenses`. Statically
 linked into that library:
 
 - libdatachannel, Copyright (c) 2019 Paul-Louis Ageneau and its contributors,

@@ -13,6 +13,10 @@ lipo -create -output OpenJKDF2_universal.app/Contents/MacOS/libz.1.dylib OpenJKD
 
 lipo -create -output OpenJKDF2_universal.app/Contents/MacOS/libGameNetworkingSockets.dylib OpenJKDF2.app/Contents/MacOS/libGameNetworkingSockets.dylib OpenJKDF2_x86_64.app/Contents/MacOS/libGameNetworkingSockets.dylib
 lipo -create -output OpenJKDF2_universal.app/Contents/MacOS/libcrypto.1.1.dylib OpenJKDF2.app/Contents/MacOS/libcrypto.1.1.dylib OpenJKDF2_x86_64.app/Contents/MacOS/libcrypto.1.1.dylib
+# JK Zone's WebRTC library, in builds that have it
+if [ -f OpenJKDF2.app/Contents/MacOS/libdatachannel.dylib ]; then
+    lipo -create -output OpenJKDF2_universal.app/Contents/MacOS/libdatachannel.dylib OpenJKDF2.app/Contents/MacOS/libdatachannel.dylib OpenJKDF2_x86_64.app/Contents/MacOS/libdatachannel.dylib
+fi
 
 chmod 774 OpenJKDF2_universal.app/Contents/MacOS/openjkdf2-64
 chmod 774 OpenJKDF2_universal.app/Contents/MacOS/*.dylib

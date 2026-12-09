@@ -6,8 +6,7 @@ natively, so desktop and browser players can play together. Desktop players
 also show up in the site's lobby counts and can use its room chat.
 
 It's a second multiplayer connection next to Valve GNS. The Linux, Windows
-and macOS builds include it by default. On macOS, direct links are opt-in
-(see Settings below).
+and macOS builds include it by default, with its direct links.
 
 ## Playing
 
@@ -56,7 +55,8 @@ way, whether they're browser or desktop players.
 ### Direct links
 
 As in the browser build, each joiner makes a direct WebRTC link to its host
-(`libdatachannel.dll` / `libdatachannel.so`, next to the game). Positions take
+(`libdatachannel.dll`, `.so` or `.dylib`, next to the game; on macOS it's in
+the app, in `Contents/MacOS`). Positions take
 a fast lane that never waits on a lost packet. Until a link is up, or if one
 can't be made, packets go through the lobby. In that case each player's
 position goes to the others five times a second, a limit the browser build
@@ -105,7 +105,7 @@ network log there too.
   the lobby can tell you apart from someone else using your name.
 - Build switches: `-DOPENJKDF2_JKZONE=OFF` leaves JK Zone out, and
   `-DOPENJKDF2_JKZONE_RTC=OFF` leaves out its WebRTC library. Direct links are
-  on by default for Linux and Windows and opt-in on macOS. JK Zone needs curl
+  on by default on Linux, Windows and macOS. JK Zone needs curl
   and the GNS backend, so a build without them leaves it out, as the quick
   Windows build CI makes with `GITHUB_RUNNER_COMPILE` does.
 
