@@ -18,6 +18,8 @@
 #include "jk.h"
 
 #include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
 
 // Added: Turbo Mode doubles AI firing animation speed.
 extern int jkDev_bTurbo;
@@ -316,6 +318,43 @@ void sithPuppet_ResetTrack(SithThing *pThing)
 
 }
 
+// Added: animation diagnostics (docs/PUPPET_TRACE.md). With OPENJKDF2_PUPPET_TRACE=1 in the environment, each puppet
+// update of the local player prints one line: game time (ms), then every active track: slot, key, status, weight,
+// frame, priorities. Off by default.
+#ifdef QOL_IMPROVEMENTS
+static void sithPuppet_TraceTracks(SithThing *pThing)
+{
+    static int trace = -1;
+    if (trace < 0)
+    {
+        const char *e = getenv("OPENJKDF2_PUPPET_TRACE");
+        trace = (e && e[0] && e[0] != '0') ? 1 : 0;
+    }
+    if (!trace || !pThing || pThing != sithPlayer_g_pLocalPlayerThing || !pThing->renderData.puppet)
+        return;
+    rdPuppet *p = pThing->renderData.puppet;
+    char line[1024];
+    int n = snprintf(line, sizeof(line), "PUPTRACE %u", (unsigned)sithTime_g_msecGameTime);
+    for (int i = 0; i < RDPUPPET_MAX_TRACKS && n > 0 && n < (int)sizeof(line) - 96; i++)
+    {
+        rdPuppetTrack *t = &p->aTracks[i];
+        if (!t->status)
+            continue;
+#ifdef SITH_DEBUG_STRUCT_NAMES
+        const char *nm = t->keyframe ? t->keyframe->name : "-";
+#else
+        char nb[16];
+        snprintf(nb, sizeof(nb), "kf%u", t->keyframe ? (unsigned)t->keyframe->id : 0u);
+        const char *nm = nb;
+#endif
+        n += snprintf(line + n, sizeof(line) - n, " | %d %s st=%x w=%.3f f=%.2f p=%d/%d", i, nm, (unsigned)t->status,
+                      (double)t->playSpeed, (double)t->field_120, t->lowPri, t->highPri);
+    }
+    printf("%s\n", line);
+    fflush(stdout);
+}
+#endif
+
 // MOTS altered?
 void sithPuppet_UpdatePuppet(SithThing *pThing, flex_t secDeltaTime)
 {
@@ -368,6 +407,9 @@ void sithPuppet_UpdatePuppet(SithThing *pThing, flex_t secDeltaTime)
             }
             sithPuppet_PlayFidgetMode(pThing);
         }
+#ifdef QOL_IMPROVEMENTS
+        sithPuppet_TraceTracks(pThing); // Added: OPENJKDF2_PUPPET_TRACE
+#endif
         if ( rdPuppet_UpdateTracks(pThing->renderData.puppet, secDeltaTime) && pThing->moveType == SITH_MT_PATH )
         {
             rdVector_Zero3(&pThing->orient.scale);

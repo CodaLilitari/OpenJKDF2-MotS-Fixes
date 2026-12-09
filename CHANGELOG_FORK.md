@@ -4,6 +4,11 @@ This file records behavior, compatibility, build, and validation changes made
 for this fork.  Upstream history remains available in Git; this log describes
 the fork-specific delta and the evidence used to justify it.
 
+## 2026-12-09 · Puppet trace for animation diagnostics
+
+- On desktop builds with quality-of-life improvements, `OPENJKDF2_PUPPET_TRACE=1` prints the local player's puppet tracks once per update: the game time, then each active track's slot, KEY, status bits, weight, frame and priorities (`docs/PUPPET_TRACE.md`). Off by default, and nothing changes without the variable.
+- Evidence: the Linux build that records the SBX Special Edition lightwhip tests ran a 60-second session with the trace on and printed 9,252 lines. They match the whip COG's `PlayKey` and `StopKey` timings, the 0.1 s fade-ins and 0.25 s fade-outs included. The trace found the cause of an arm whirl: the engine's Euler-angle cross-fade at the end of a stroke, between the stroke's last pose and the stance's first pose. The two poses were nearly the same rotation, written in different Euler forms.
+
 ## 2026-12-09 · JK Zone hosts tick as browser hosts do (`feat/jkzone-host-tick`)
 
 - A desktop host on JK Zone has a tick rate of its own, 16 ms unless changed on the Advanced screen, which is the browser build's default. Each player then sends its position about 50 times a second. The original game's 180 ms, which it used before, sends about 5. In Vespera's combat test, browser players drew a desktop host 228 ms late, against 62 ms in a browser-hosted game, which used most of the 300 ms Hit what you see allows. Other connections keep their own tick rate, 180 by default: the host screen swaps JK Zone's in while it's the connection and saves it as `jkzoneTickRate`.
