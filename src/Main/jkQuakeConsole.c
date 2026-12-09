@@ -29,6 +29,8 @@
 #include "Win95/Window.h"
 #include "Platform/stdControl.h"
 #include "Platform/Common/stdUpdater.h"
+#include "Platform/Common/stdReleaseCheck.h" // Added
+#include "Gui/jkGUIRend.h" // Added: jkGuiRend_IsMenuActive
 #include "Gameplay/sithPlayerActions.h"
 #include "Gameplay/jkRoleplay.h"
 #include "Main/sithCvar.h"
@@ -178,10 +180,12 @@ void jkQuakeConsole_Startup()
 
         jkQuakeConsole_bShiftHeld = 0;
 
-        jkQuakeConsole_bShowUpdateText = stdCapture_IsRequested() ? 0 : stdUpdater_CheckForUpdates();
-        if (jkQuakeConsole_bShowUpdateText) {
-            jkQuakeConsole_updateTextCooldown = 10*1000*1000;
-        }
+        // Added: the fork's release check (stdReleaseCheck.cpp), in place of
+        // upstream's updater, which fetched shinyquagsire23/OpenJKDF2's builds
+        // over this one. It asks GitHub on a thread, and the notice shows when
+        // it answers (jkQuakeConsole_Render).
+        jkQuakeConsole_bShowUpdateText = 0;
+        stdReleaseCheck_Start();
 
         jkQuakeConsole_bOnce = 1;
     }
@@ -259,6 +263,13 @@ void jkQuakeConsole_Render()
     }
     int maxVisibleLines = (int)((screenH / 2) / fontHeight)-2;
 
+    // Added: the release check's notice, for ten seconds once it has
+    // answered and a menu is up, so it never comes up in the middle of a match.
+    if (jkGuiRend_IsMenuActive() && stdReleaseCheck_TakeNotice()) {
+        jkQuakeConsole_bShowUpdateText = 1;
+        jkQuakeConsole_updateTextCooldown = 10*1000*1000;
+    }
+
     // Show update text over everything
     if (jkQuakeConsole_bShowUpdateText || jkQuakeConsole_bClickedUpdate) {
         char16_t tmp[128];
@@ -269,16 +280,15 @@ void jkQuakeConsole_Render()
             jkQuakeConsole_bShowUpdateText = 0;
         }
 
-        // TODO: i8n
-        stdUpdater_GetUpdateText(tmp, sizeof(tmp));
+        // Added: the release check's notice, and on every platform the line
+        // that opens the release's page: nothing is downloaded.
+        stdReleaseCheck_GetNoticeText(tmp, sizeof(tmp) / sizeof(tmp[0]));
         jkQuakeConsole_updateTextWidth = stdFont_Draw1GPU(jkQuakeConsole_pFont, 0, 0, screenW, tmp, 1, jkPlayer_hudScale);
-        
-#if !defined(PLATFORM_LINUX)
+
         // jkStrings isn't started in DW mode.
         if (!jkQuakeConsole_bClickedUpdate && !Main_bDroidWorks) {
-            stdFont_Draw1GPU(jkQuakeConsole_pFont, 0, fontHeight, screenW, jkStrings_GetUniStringWithFallback("GUIEXT_UPDATE_CLICK_TO_DL"), 1, jkPlayer_hudScale);
+            stdFont_Draw1GPU(jkQuakeConsole_pFont, 0, fontHeight, screenW, jkStrings_GetUniStringWithFallback("GUIEXT_RELEASE_CLICK_TO_OPEN"), 1, jkPlayer_hudScale);
         }
-#endif
         jkQuakeConsole_updateTextHeight = (int)(fontHeight * 2);
     }
 
@@ -923,10 +933,13 @@ int jkQuakeConsole_WmHandler(HWND a1, UINT msg, WPARAM wParam, HWND a4, LRESULT 
             }
             break;
         case WM_LBUTTONDOWN:
-            if (jkQuakeConsole_bShowUpdateText && mouseX < jkQuakeConsole_updateTextWidth && mouseY < jkQuakeConsole_updateTextHeight)
+            // Added: a menu's click only, so a shot fired in a level can't open
+            // the page.
+            if (jkQuakeConsole_bShowUpdateText && jkGuiRend_IsMenuActive() && mouseX < jkQuakeConsole_updateTextWidth && mouseY < jkQuakeConsole_updateTextHeight)
             {
-                jkQuakeConsole_bClickedUpdate = 1;
-                stdUpdater_DoUpdate();
+                // Added: opens the release's page, and the notice goes.
+                jkQuakeConsole_bShowUpdateText = 0;
+                stdReleaseCheck_OpenPage();
             }
             break;
         default:
