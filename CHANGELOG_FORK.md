@@ -4,6 +4,11 @@ This file records behavior, compatibility, build, and validation changes made
 for this fork.  Upstream history remains available in Git; this log describes
 the fork-specific delta and the evidence used to justify it.
 
+## 2026-12-09 · JK Zone's lobby screen keeps its title (`fix/jkzone-lobby-title`)
+
+- The **Lobby and chat** screen keeps its "JK Zone" title. Its menu named element 0, the title, as the menu's hint line, so the first time the mouse moved onto an element or off one, `jkGuiRend_UpdateDrawMenu` wrote that element's hint, which is none, over the title. The title was gone until the screen was opened again. The menu now has no hint line (-1), as the game's other menus without one have it.
+- Evidence: Vespera found it while taking the screenshots for the joining guide. The new `jkzone-lobby-title` host group builds the screen's labels and menu from `jkzone_gui.c` with `jkGuiRend_UpdateDrawMenu` from `jkGUIRend.c`, under ASan and UBSan. It moves the mouse onto and off each of the screen's elements, with and without a hint, and checks after each move that the title and the other labels stay (26 checks). With the old menu it fails on the first move, with the title cleared.
+
 ## 2026-12-09 · Puppet trace for animation diagnostics
 
 - On desktop builds with quality-of-life improvements, `OPENJKDF2_PUPPET_TRACE=1` prints the local player's puppet tracks once per update: the game time, then each active track's slot, KEY, status bits, weight, frame and priorities (`docs/PUPPET_TRACE.md`). Off by default, and nothing changes without the variable.
