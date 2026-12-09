@@ -1149,6 +1149,13 @@ void jkGuiRend_UpdateAndDrawClickable(jkGuiElement *clickable, jkGuiMenu *menu, 
         goto LABEL_47;
     if ( menu->lastMouseOverClickable == clickable )
         menu->lastMouseOverClickable = 0;
+#if defined(SDL2_RENDER) || defined(TARGET_RETRO_HOMEBREW)
+    // Added: a hidden element gives up the focus. jkGuiRend_RenderIdk2_alt
+    // doesn't move the focus in these builds, so it would redraw the hidden
+    // element it found focused, which comes back here, until the stack ran out.
+    if ( menu->focusedElement == clickable )
+        menu->focusedElement = NULL;
+#endif
     jkGuiRend_RenderIdk2_alt(menu);
     if ( menu->lastMouseDownClickable == clickable )
         menu->lastMouseDownClickable = 0;
