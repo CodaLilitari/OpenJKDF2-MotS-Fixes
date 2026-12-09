@@ -111,6 +111,8 @@ if grep -E 'not found|undefined symbol:' "$stage/LINKAGE.txt"; then exit 1; fi
     for binary in openjkdf2 libGameNetworkingSockets.so libdatachannel.so; do
         readelf -d "$stage/$binary" | sed -n 's/.*(NEEDED).*\[\(.*\)\]/\1/p'
     done | sort -u | while read -r library; do
+        # What the package carries itself, and the loader, which is glibc's.
+        if [[ -e "$stage/$library" || "$library" == ld-linux* ]]; then continue; fi
         path=$(cd "$stage" && ldd ./openjkdf2 ./libGameNetworkingSockets.so ./libdatachannel.so \
             | awk -v lib="$library" '$1 == lib && $3 ~ /^\// { print $3; exit }')
         package='?'
