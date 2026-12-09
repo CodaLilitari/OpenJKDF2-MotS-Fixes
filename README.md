@@ -5,11 +5,11 @@ focused on Windows x64 compatibility and retail fidelity, especially for
 **Star Wars Jedi Knight: Mysteries of the Sith**. It also retains Jedi Knight:
 Dark Forces II support.
 
-The native roleplay system includes 16 embedded animations and six optional mapper scripts. It starts enabled and can be toggled with `rp_enabled`. [Roleplay guide](docs/ROLEPLAY_MOD.md)
-
-Each release has ready-to-run games for Windows x64 and Linux x86-64, built from its tag, plus the tagged source. You need your own Jedi Knight or Mysteries of the Sith game data. To build it yourself, including for macOS on Intel and Apple Silicon, the build guide has the pinned dependencies and launch commands for each platform. [Fork releases](https://github.com/CodaLilitari/OpenJKDF2-MotS-Fixes/releases) · [Playing a release build](docs/BINARY_RELEASES.md) · [Desktop build guide](docs/DESKTOP_SOURCE_RELEASE.md)
+**[Download the latest release](https://github.com/CodaLilitari/OpenJKDF2-MotS-Fixes/releases/latest)** for Windows x64 or Linux x86-64. Each release has ready-to-run games built from its tag, plus the tagged source. You need your own Jedi Knight or Mysteries of the Sith game data. To build it yourself, including for macOS on Intel and Apple Silicon, the build guide has the pinned dependencies and launch commands for each platform. [Playing a release build](docs/BINARY_RELEASES.md) · [All releases](https://github.com/CodaLilitari/OpenJKDF2-MotS-Fixes/releases) · [Desktop build guide](docs/DESKTOP_SOURCE_RELEASE.md)
 
 When it starts, the game asks GitHub whether a newer fork release is out. If one is, a notice in the menus opens the release's page. The console's `update` command gives the same answer. [Release check](docs/RELEASE_CHECK.md)
+
+The native roleplay system includes 16 embedded animations and six optional mapper scripts. It starts enabled and can be toggled with `rp_enabled`. [Roleplay guide](docs/ROLEPLAY_MOD.md)
 
 The native Linux agent workspace provides opt-in input, state and capture commands for an isolated game session. [Agent workspace guide](docs/AGENT_WORKSPACE.md)
 

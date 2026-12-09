@@ -185,8 +185,8 @@ a desktop player does.
   takes you back to the join screen. After several wrong ones, the lobby asks
   you to wait a minute before you try again.
 - **The host plays a newer JK Zone netcode.** The game's message names this
-  build's netcode. Build the latest release, then join again. A host on an
-  older netcode can't be joined from this build.
+  build's netcode. Get the [latest release](https://github.com/CodaLilitari/OpenJKDF2-MotS-Fixes/releases/latest), then join again. A
+  host on an older netcode can't be joined from this build.
 - **The game restarts as you join.** It got the host's mod and restarted into
   it. Join again: the game is still picked.
 - **"This game needs a level or mod that this game couldn't get."** The level
