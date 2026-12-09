@@ -7,7 +7,7 @@ Dark Forces II support.
 
 The native roleplay system includes 16 embedded animations and six optional mapper scripts. It starts enabled and can be toggled with `rp_enabled`. [Roleplay guide](docs/ROLEPLAY_MOD.md)
 
-Each release has ready-to-run games for Windows x64, Linux x86-64, and macOS on Intel and Apple Silicon, built from its tag, plus the tagged source. You need your own Jedi Knight or Mysteries of the Sith game data. To build it yourself, the build guide has the pinned dependencies and launch commands for each platform. [Fork releases](https://github.com/CodaLilitari/OpenJKDF2-MotS-Fixes/releases) · [Playing a release build](docs/BINARY_RELEASES.md) · [Desktop build guide](docs/DESKTOP_SOURCE_RELEASE.md)
+Each release has ready-to-run games for Windows x64 and Linux x86-64, built from its tag, plus the tagged source. You need your own Jedi Knight or Mysteries of the Sith game data. To build it yourself, including for macOS on Intel and Apple Silicon, the build guide has the pinned dependencies and launch commands for each platform. [Fork releases](https://github.com/CodaLilitari/OpenJKDF2-MotS-Fixes/releases) · [Playing a release build](docs/BINARY_RELEASES.md) · [Desktop build guide](docs/DESKTOP_SOURCE_RELEASE.md)
 
 When it starts, the game asks GitHub whether a newer fork release is out. If one is, a notice in the menus opens the release's page. The console's `update` command gives the same answer. [Release check](docs/RELEASE_CHECK.md)
 

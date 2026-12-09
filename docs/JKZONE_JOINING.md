@@ -8,10 +8,10 @@ connection works, and its settings, see the [JK Zone guide](JKZONE.md).
 
 ## What you need
 
-- This fork's game for Windows, Linux or macOS. Download it from the
+- This fork's game. For Windows or Linux, download it from the
   [latest release](https://github.com/CodaLilitari/OpenJKDF2-MotS-Fixes/releases/latest):
   [Playing a release build](BINARY_RELEASES.md) says which file to take and
-  how to start it. You can also build it yourself with the
+  how to start it. On a Mac, or to build it yourself, use the
   [desktop build guide](DESKTOP_SOURCE_RELEASE.md). JK Zone is in every build.
 - Your own installed Jedi Knight or Mysteries of the Sith. The first time the
   game starts, it asks for your game folder if it can't find it.

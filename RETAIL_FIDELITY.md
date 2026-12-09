@@ -118,8 +118,8 @@ MotS installation is still required to run the engine.
 The workflow builds and verifies the Windows package in its runner workspace.
 Run on its own, it uploads no binary. The
 [release workflow](.github/workflows/release-binaries.yml) asks it to keep the
-package, and attaches that and the Linux and macOS packages to each published
-release ([Playing a release build](docs/BINARY_RELEASES.md)).
+package, and attaches that and the Linux package to each published release
+([Playing a release build](docs/BINARY_RELEASES.md)).
 
 During the audit, pre-existing upstream source comments were found that
 explicitly describe some engine code as derived from OpenJones3D, whose public

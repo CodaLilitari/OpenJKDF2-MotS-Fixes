@@ -26,9 +26,10 @@ doesn't answer, the game starts as usual and shows nothing. The notice waits
 for a menu, so it never comes up in the middle of a match.
 
 The check itself downloads and installs nothing. The release's page has the
-new games for each platform: download yours and unpack it over the old one
-([Playing a release build](BINARY_RELEASES.md)). If you build from source,
-build the new release with the [desktop build guide](DESKTOP_SOURCE_RELEASE.md).
+new games for Windows and Linux: download yours and unpack it over the old one
+([Playing a release build](BINARY_RELEASES.md)). On a Mac, or if you build
+from source, build the new release with the
+[desktop build guide](DESKTOP_SOURCE_RELEASE.md).
 
 ## The console's `update`
 

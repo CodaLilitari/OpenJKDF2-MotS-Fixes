@@ -1,9 +1,10 @@
 # Playing a release build
 
 Every release of OpenJKDF2-MotS-Fixes comes with ready-to-run games for
-Windows, Linux and macOS. GitHub Actions builds them from the release's tag.
-They don't include any game data: you need your own installed Jedi Knight:
-Dark Forces II or Mysteries of the Sith. The Steam version works.
+Windows and Linux. GitHub Actions builds them from the release's tag. They
+don't include any game data: you need your own installed Jedi Knight: Dark
+Forces II or Mysteries of the Sith. The Steam version works. On a Mac,
+[build the release](DESKTOP_SOURCE_RELEASE.md) yourself.
 
 ## What to download
 
@@ -15,8 +16,6 @@ and pick the file for your computer under **Assets**:
 | --- | --- |
 | `OpenJKDF2-MotS-Fixes-<tag>-windows-x64.zip` | Windows 10 or 11, 64-bit |
 | `OpenJKDF2-MotS-Fixes-<tag>-linux-x64.tar.gz` | 64-bit Linux, built on Ubuntu 24.04 |
-| `OpenJKDF2-MotS-Fixes-<tag>-macos-arm64.zip` | Macs with Apple Silicon (M1 and later) |
-| `OpenJKDF2-MotS-Fixes-<tag>-macos-x64.zip` | Macs with an Intel processor |
 
 The `.sha256` file beside each holds that file's SHA-256 checksum, and
 `SHA256SUMS.txt` inside lists every file's.
@@ -28,7 +27,7 @@ The game looks for your Jedi Knight files in this order:
 1. the folder that `OPENJKDF2_ROOT` names (`OPENJKMOTS_ROOT` for Mysteries of
    the Sith)
 2. the folder it's started from, when that holds the game's `resource`
-   folder (on macOS, the folder that holds `OpenJKDF2.app`)
+   folder
 3. its own data folder
 
 If it finds nothing, it asks you to pick your Jedi Knight folder, or an
@@ -67,20 +66,6 @@ machine, and the newest glibc the game needs. Older distributions may not
 have that glibc. There, [build the release](DESKTOP_SOURCE_RELEASE.md)
 yourself.
 
-## macOS
-
-1. Unzip the file and move `OpenJKDF2.app` where you like.
-2. Apple hasn't notarized the app. The first time you open it, macOS stops it:
-   go to **System Settings → Privacy & Security** and choose **Open Anyway**.
-   On older macOS versions, Control-click the app and choose **Open** instead.
-3. Pick your Jedi Knight folder when the game asks.
-
-To point it at a game folder yourself, start it from Terminal:
-
-```sh
-OPENJKDF2_ROOT="/path/to/Jedi Knight" OpenJKDF2.app/Contents/MacOS/openjkdf2-64
-```
-
 ## Mysteries of the Sith
 
 Start the game with `-motsCompat`. It then looks for Mysteries of the Sith,
@@ -91,8 +76,7 @@ $env:OPENJKMOTS_ROOT = 'C:\Games\Mysteries of the Sith'
 .\openjkdf2-64.exe -motsCompat
 ```
 
-On Linux, it's `./openjkdf2 -motsCompat`. On macOS, run
-`OpenJKDF2.app/Contents/MacOS/openjkdf2-64 -motsCompat` from Terminal.
+On Linux, it's `./openjkdf2 -motsCompat`.
 
 ## Updating
 
@@ -121,10 +105,9 @@ about some engine code's provenance (see
 
 `.github/workflows/release-binaries.yml` runs when a release is published.
 The Windows game comes from the Windows x64 retail-fidelity build, with its
-PE and DLL checks. The Linux and macOS games come from
+PE and DLL checks. The Linux game comes from
 `scripts/check_desktop_source_build.sh`, then
-`scripts/ci/package_release_native.sh` packages them. On Linux, that script
-sets the game to look for its libraries beside itself. On macOS, it checks
-that the app loads nothing from outside itself and macOS. Each game is
-attached to the release as soon as it's built. To build a release's games
-again, run the workflow by hand on the release's tag.
+`scripts/ci/package_release_linux.sh` packages it and sets it to look for its
+libraries beside itself. Each game is attached to the release as soon as
+it's built. To build a release's games again, run the workflow by hand on the
+release's tag.
