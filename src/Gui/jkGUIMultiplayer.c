@@ -726,7 +726,7 @@ void jkGuiMultiplayer_sub_413E50(int idx)
 #ifdef PLATFORM_JKZONE
         // Added: a JK Zone game's mod and hit rules, on the third line
         if ( stdComm_JKZone_bActive )
-            stdComm_JKZone_DescribeEntry(idx, jkGuiMultiplayer_stru_556168.field_200, 0x80);
+            stdComm_JKZone_DescribeEntry(idx, (char16_t*)jkGuiMultiplayer_stru_556168.field_200, 0x80); // 0x100 bytes of wide text
 #endif
         if ( (jkGuiMultiplayer_aEntries[idx].sessionFlags & SESSIONFLAG_20) != 0 )
         {

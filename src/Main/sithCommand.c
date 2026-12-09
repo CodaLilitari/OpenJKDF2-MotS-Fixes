@@ -24,12 +24,48 @@
 #include "jk.h"
 #ifdef PLATFORM_JKZONE
 #include "Platform/Networking/JKZone/stdComm_JKZone.h"
+#include <string.h>
 #endif
 
 #ifdef PLATFORM_JKZONE
 // Added: "jkzone": what the JK Zone connection is doing, in the console: the
 // lobby, the session and its packets by route, the direct links, transfers,
 // and the hit rules with each player's hello.
+// Prints s over as many console lines as it takes, since the console keeps
+// 127 characters of a line: broken after a "; " where there's one, else at a
+// space, the lines after the first indented by two.
+static void sithCommand_PrintJKZoneLines(const char *s)
+{
+    char line[128];
+    int indent = 0;
+    while (*s)
+    {
+        int room = 127 - indent;
+        int n = (int)strlen(s);
+        if (n > room)
+        {
+            int cut = 0;
+            for (int i = room; i > room / 2 && !cut; i--)
+            {
+                if (s[i - 1] == ' ' && s[i - 2] == ';')
+                    cut = i;
+            }
+            for (int i = room; i > room / 2 && !cut; i--)
+            {
+                if (s[i - 1] == ' ')
+                    cut = i;
+            }
+            n = cut ? cut : room;
+        }
+        memset(line, ' ', indent);
+        memcpy(line + indent, s, n);
+        line[indent + n] = 0;
+        sithConsole_PrintString(line);
+        s += n;
+        indent = 2;
+    }
+}
+
 static int sithCommand_CmdJKZone(stdDebugConsoleCmd *pCmd, const char *pArgStr)
 {
     char buf[1024];
@@ -39,9 +75,9 @@ static int sithCommand_CmdJKZone(stdDebugConsoleCmd *pCmd, const char *pArgStr)
         return 1;
     }
     stdComm_JKZone_Describe(buf, sizeof(buf));
-    sithConsole_PrintString(buf);
+    sithCommand_PrintJKZoneLines(buf);
     stdComm_JKZone_DescribeLine(buf, sizeof(buf));
-    sithConsole_PrintString(buf);
+    sithCommand_PrintJKZoneLines(buf);
     return 1;
 }
 #endif
