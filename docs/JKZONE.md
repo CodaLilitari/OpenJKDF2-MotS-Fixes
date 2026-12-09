@@ -125,7 +125,10 @@ jkzone_probe --root GAMEDIR --fetch join ROOM   gets the host's level and mod
 ```
 
 `--lobby URL` points it at another lobby, `--mots` makes it play as
-Mysteries of the Sith, and `--verbose` prints the network log.
+Mysteries of the Sith, and `--verbose` prints the network log. It checks the
+lobby's certificate against the bundle the game carries (on Linux, the
+system's), and `--cacert FILE` against another bundle, such as a test
+lobby's.
 
 ## Testing against a local lobby
 

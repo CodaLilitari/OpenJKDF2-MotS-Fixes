@@ -49,6 +49,11 @@ void jkZoneLobby_SetOnlineWrap(int maxCols);
 int jkZoneLobby_ChatOn(void);
 void jkZoneLobby_ChatTitle(char16_t* pOut, int maxChars);
 void jkZoneLobby_SetChatWrap(int maxCols);
+// The screen's measure: text's width in its lists' font, in pixels, or -1
+// when it can't tell. With one, both lists fit their lines to the widths
+// given; the columns above are what's used without it.
+typedef int (*jkZoneLobby_MeasureFn)(const char16_t* pText, int len);
+void jkZoneLobby_SetMeasure(jkZoneLobby_MeasureFn measure, int onlineWidth, int chatWidth);
 int jkZoneLobby_ChatNumLines(void);
 void jkZoneLobby_ChatLine(int idx, char16_t* pOut, int maxChars);
 // Whether line idx is one of this game's own notes (shown in another color).

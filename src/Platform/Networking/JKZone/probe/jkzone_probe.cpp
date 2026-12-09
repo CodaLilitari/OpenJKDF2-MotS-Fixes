@@ -19,6 +19,9 @@
 //   --say TEXT      chat: says this line once in the room
 //   --password PW   host: the game's password; join: the one to send
 //   --verbose       the network side's log lines too
+//   --cacert FILE   the certificates (PEM) the lobby's is checked against;
+//                   by default the bundle the game carries
+//                   (resource/ssl/cacert.pem), or the system's on Linux
 //
 //   --root DIR      the game folder (episode/, resource/) for the transfers
 //   --map NAME      host: the game's level, episode/NAME.gob (or .goo with
@@ -60,6 +63,12 @@
 #endif
 
 using namespace jkzone;
+
+#ifndef PLATFORM_NO_CACERT_BLOB
+// The bundle the game embeds, built in by CMakeLists.txt.
+extern "C" const unsigned char jkzone_probe_cacert[];
+extern "C" const unsigned long jkzone_probe_cacert_len;
+#endif
 
 // The Windows build defines main as SDL_main for the game; this is a console
 // program with a main of its own.
@@ -162,13 +171,43 @@ struct Opts
     bool direct = false;
     std::string root, map, mod;
     bool fetch = false;
+    std::string cacert;
     std::string cmd;
     std::vector<std::string> args;
 };
 
+static bool ReadWholeFile(const std::string& path, std::string& out)
+{
+    FILE* f = fopen(path.c_str(), "rb");
+    if (!f)
+        return false;
+    char buf[65536];
+    size_t n;
+    out.clear();
+    while ((n = fread(buf, 1, sizeof(buf), f)) > 0)
+        out.append(buf, n);
+    bool ok = !ferror(f);
+    fclose(f);
+    return ok;
+}
+
 static bool Connect(const Opts& o)
 {
     Net& net = Net::Get();
+    std::string pem;
+    if (!o.cacert.empty())
+    {
+        if (!ReadWholeFile(o.cacert, pem) || pem.empty())
+        {
+            fprintf(stderr, "can't read certificates from %s\n", o.cacert.c_str());
+            return false;
+        }
+    }
+#ifndef PLATFORM_NO_CACERT_BLOB
+    else
+        pem.assign((const char*)jkzone_probe_cacert, (size_t)jkzone_probe_cacert_len);
+#endif
+    net.SetCaBundle(pem);
     net.SetVerbose(g_verbose);
     net.SetNetcode(2);
     net.SetUserAgent("jkzone_probe (OpenJKDF2-MotS-Fixes)");
@@ -648,7 +687,7 @@ static void Usage()
 {
     fprintf(stderr,
             "usage: jkzone_probe [--lobby URL] [--name NAME] [--mots] [--seconds N] [--say TEXT]\n"
-            "                    [--password PW] [--verbose] status|list|chat [ROOM]|host|join ROOM\n");
+            "                    [--password PW] [--verbose] [--cacert FILE] status|list|chat [ROOM]|host|join ROOM\n");
 }
 
 int main(int argc, char** argv)
@@ -679,6 +718,8 @@ int main(int argc, char** argv)
             next(o.password);
         else if (a == "--verbose")
             g_verbose = true;
+        else if (a == "--cacert")
+            next(o.cacert);
         else if (a == "--direct")
             o.direct = true;
         else if (a == "--root")

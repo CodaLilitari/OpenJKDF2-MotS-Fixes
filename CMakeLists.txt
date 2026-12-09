@@ -392,6 +392,21 @@ if(TARGET_USE_JKZONE AND (TARGET_LINUX OR TARGET_MACOS OR TARGET_WIN32))
     )
     if(NOT TARGET_LINUX)
         list(APPEND JKZONE_PROBE_SRCS ${CURL_SRCS} ${MBEDTLS_SRCS})
+
+        # The certificates the lobby's is checked against, as the game does:
+        # the bundle it embeds (resource/ssl/cacert.pem). The curl built in
+        # here has no system store to fall back on.
+        set(JKZONE_PROBE_CA_PEM ${PROJECT_SOURCE_DIR}/resource/ssl/cacert.pem)
+        set(JKZONE_PROBE_CA_C ${CMAKE_CURRENT_BINARY_DIR}/jkzone_probe_cacert.c)
+        set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${JKZONE_PROBE_CA_PEM})
+        file(READ ${JKZONE_PROBE_CA_PEM} JKZONE_PROBE_CA_HEX HEX)
+        string(REGEX REPLACE "([0-9a-f][0-9a-f])" "0x\\1," JKZONE_PROBE_CA_BYTES "${JKZONE_PROBE_CA_HEX}")
+        file(WRITE ${JKZONE_PROBE_CA_C}.tmp
+            "/* Made from resource/ssl/cacert.pem by CMakeLists.txt. */\n"
+            "const unsigned char jkzone_probe_cacert[] = {${JKZONE_PROBE_CA_BYTES}0};\n"
+            "const unsigned long jkzone_probe_cacert_len = sizeof(jkzone_probe_cacert) - 1;\n")
+        configure_file(${JKZONE_PROBE_CA_C}.tmp ${JKZONE_PROBE_CA_C} COPYONLY)
+        list(APPEND JKZONE_PROBE_SRCS ${JKZONE_PROBE_CA_C})
     endif()
     add_executable(jkzone_probe ${JKZONE_PROBE_SRCS})
     add_dependencies(jkzone_probe generate_globals)

@@ -24,9 +24,49 @@
 #include "jk.h"
 #ifdef PLATFORM_JKZONE
 #include "Platform/Networking/JKZone/stdComm_JKZone.h"
+#include <string.h>
 #endif
 
 #ifdef PLATFORM_JKZONE
+// The jkzone command's lines are broken at 80 columns. The console keeps at
+// most 127 characters of a line and doesn't wrap them, and at the default HUD
+// scale a console 1024 pixels wide shows about 83 (1280 wide, about 104).
+#define SITHCOMMAND_JKZONE_COLS (80)
+
+// Prints s over as many console lines as it takes: broken after a "; " where
+// there's one, else at a space, the lines after the first indented by two.
+static void sithCommand_PrintJKZoneLines(const char *s)
+{
+    char line[SITHCOMMAND_JKZONE_COLS + 1];
+    int indent = 0;
+    while (*s)
+    {
+        int room = SITHCOMMAND_JKZONE_COLS - indent;
+        int n = (int)strlen(s);
+        if (n > room)
+        {
+            int cut = 0;
+            for (int i = room; i > room / 2 && !cut; i--)
+            {
+                if (s[i - 1] == ' ' && s[i - 2] == ';')
+                    cut = i;
+            }
+            for (int i = room; i > room / 2 && !cut; i--)
+            {
+                if (s[i - 1] == ' ')
+                    cut = i;
+            }
+            n = cut ? cut : room;
+        }
+        memset(line, ' ', indent);
+        memcpy(line + indent, s, n);
+        line[indent + n] = 0;
+        sithConsole_PrintString(line);
+        s += n;
+        indent = 2;
+    }
+}
+
 // Added: "jkzone": what the JK Zone connection is doing, in the console: the
 // lobby, the session and its packets by route, the direct links, transfers,
 // and the hit rules with each player's hello.
@@ -39,9 +79,9 @@ static int sithCommand_CmdJKZone(stdDebugConsoleCmd *pCmd, const char *pArgStr)
         return 1;
     }
     stdComm_JKZone_Describe(buf, sizeof(buf));
-    sithConsole_PrintString(buf);
+    sithCommand_PrintJKZoneLines(buf);
     stdComm_JKZone_DescribeLine(buf, sizeof(buf));
-    sithConsole_PrintString(buf);
+    sithCommand_PrintJKZoneLines(buf);
     return 1;
 }
 #endif
