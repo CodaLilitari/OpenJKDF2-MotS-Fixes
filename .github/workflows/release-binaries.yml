@@ -25,6 +25,8 @@ concurrency:
 
 env:
   RELEASE_TAG: ${{ github.event.release.tag_name || (github.ref_type == 'tag' && github.ref_name) || '' }}
+  # The packages are named for the release without the tag's mots-fixes- prefix:
+  # OpenJKDF2-MotS-Fixes-2026.12.09.2-windows-x64.zip for mots-fixes-2026.12.09.2.
 
 jobs:
   windows-x64:
@@ -52,7 +54,7 @@ jobs:
           cd "$RUNNER_TEMP/windows"
           if [[ -n "$RELEASE_TAG" ]]; then
             [[ "$RELEASE_TAG" =~ ^[A-Za-z0-9._-]+$ ]]
-            name="OpenJKDF2-MotS-Fixes-$RELEASE_TAG-windows-x64.zip"
+            name="OpenJKDF2-MotS-Fixes-${RELEASE_TAG#mots-fixes-}-windows-x64.zip"
           else
             name="OpenJKDF2-MotS-Fixes-test-${GITHUB_SHA:0:8}-windows-x64.zip"
           fi
@@ -120,7 +122,7 @@ jobs:
         run: |
           set -euo pipefail
           if [[ -n "$RELEASE_TAG" ]]; then
-            name="OpenJKDF2-MotS-Fixes-$RELEASE_TAG-linux-x64"
+            name="OpenJKDF2-MotS-Fixes-${RELEASE_TAG#mots-fixes-}-linux-x64"
           else
             name="OpenJKDF2-MotS-Fixes-test-${GITHUB_SHA:0:8}-linux-x64"
           fi

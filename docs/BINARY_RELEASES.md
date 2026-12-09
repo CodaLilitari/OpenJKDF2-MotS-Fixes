@@ -10,12 +10,13 @@ Forces II or Mysteries of the Sith. The Steam version works. On a Mac,
 
 Open the release's page (the newest is always at
 [releases/latest](https://github.com/CodaLilitari/OpenJKDF2-MotS-Fixes/releases/latest))
-and pick the file for your computer under **Assets**:
+and pick the file for your computer under **Assets**. `<version>` is the
+release's tag without its `mots-fixes-` prefix, such as `2026.12.09.2`:
 
 | File | For |
 | --- | --- |
-| `OpenJKDF2-MotS-Fixes-<tag>-windows-x64.zip` | Windows 10 or 11, 64-bit |
-| `OpenJKDF2-MotS-Fixes-<tag>-linux-x64.tar.gz` | 64-bit Linux, built on Ubuntu 24.04 |
+| `OpenJKDF2-MotS-Fixes-<version>-windows-x64.zip` | Windows 10 or 11, 64-bit |
+| `OpenJKDF2-MotS-Fixes-<version>-linux-x64.tar.gz` | 64-bit Linux, built on Ubuntu 24.04 |
 
 The `.sha256` file beside each holds that file's SHA-256 checksum, and
 `SHA256SUMS.txt` inside lists every file's.
@@ -54,8 +55,8 @@ $env:OPENJKDF2_ROOT = 'C:\Games\Jedi Knight'
 ## Linux
 
 ```sh
-tar -xzf OpenJKDF2-MotS-Fixes-<tag>-linux-x64.tar.gz
-cd OpenJKDF2-MotS-Fixes-<tag>-linux-x64
+tar -xzf OpenJKDF2-MotS-Fixes-<version>-linux-x64.tar.gz
+cd OpenJKDF2-MotS-Fixes-<version>-linux-x64
 ./openjkdf2
 ```
 
