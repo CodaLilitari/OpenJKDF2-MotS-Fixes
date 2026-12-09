@@ -10,6 +10,9 @@ and macOS builds include it by default, with its direct links.
 
 ## Playing
 
+[Joining jediknight.zone games, step by step](JKZONE_JOINING.md) walks
+through joining and hosting with screenshots.
+
 1. **Multiplayer → Join Game**, then pick **JK Zone (jediknight.zone)** as the
    connection.
 2. The join screen lists the site's games for the game you're running: Jedi
@@ -26,7 +29,7 @@ and macOS builds include it by default, with its direct links.
    press Enter. The site's chat rules apply: no links, 400 characters at
    most, and there's slow mode and moderation.
 
-To host, use **Multiplayer → Start Game** with JK Zone as the connection. The
+To host, use **Multiplayer → Host Game** with JK Zone as the connection. The
 game goes up in the site's room list as browser hosts' games do.
 
 ### Levels and mods
