@@ -103,6 +103,12 @@ network log there too.
   through the lobby.
 - Your chat id is saved as `jkzoneChatId`, as a browser keeps one. With it,
   the lobby can tell you apart from someone else using your name.
+- A JK Zone host's tick rate, on the Advanced screen, is kept apart from the
+  other connections' as `jkzoneTickRate`, and is 16 ms unless you change it,
+  as in the browser build. Each player then sends its position about 50 times
+  a second. The original game's 180 ms, which other connections keep, sends
+  about 5, and the other players then see the host about a quarter of a
+  second late, most of the hit reach.
 - Build switches: `-DOPENJKDF2_JKZONE=OFF` leaves JK Zone out, and
   `-DOPENJKDF2_JKZONE_RTC=OFF` leaves out its WebRTC library. Direct links are
   on by default on Linux, Windows and macOS. JK Zone needs curl

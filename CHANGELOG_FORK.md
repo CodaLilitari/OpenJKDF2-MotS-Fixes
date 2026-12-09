@@ -4,6 +4,11 @@ This file records behavior, compatibility, build, and validation changes made
 for this fork.  Upstream history remains available in Git; this log describes
 the fork-specific delta and the evidence used to justify it.
 
+## 2026-12-09 · JK Zone hosts tick as browser hosts do (`feat/jkzone-host-tick`)
+
+- A desktop host on JK Zone has a tick rate of its own, 16 ms unless changed on the Advanced screen, which is the browser build's default. Each player then sends its position about 50 times a second. The original game's 180 ms, which it used before, sends about 5. In Vespera's combat test, browser players drew a desktop host 228 ms late, against 62 ms in a browser-hosted game, which used most of the 300 ms Hit what you see allows. Other connections keep their own tick rate, 180 by default: the host screen swaps JK Zone's in while it's the connection and saves it as `jkzoneTickRate`.
+- Evidence: the new `jkzone-host-tick` host group builds the swap from `jkGUINetHost.c` under ASan and UBSan and checks 17 cases: the default, a change made on JK Zone, and the other connections' tick rate put back untouched. It fails with the old 180 ms default, with the other tick rate not put back, and with the swap made on every connection. All 25 host groups pass, and the Linux and Windows builds compile it without new warnings. The desktop build played 16 ms games as a joiner in Vespera's Runs 3 and 4; a game it hosts at 16 ms hasn't been played yet.
+
 ## 2026-12-09 · Console wrapping, and JK Zone's direct links on macOS (`feat/console-wrap-macos-rtc`)
 
 - The in-game console wraps a line wider than the screen onto several lines. Before, it ran off the right edge and lost its end. Each line is measured in the console's font at the HUD scale, and broken after a space when there's one in the second half of the piece; the rest is indented by two spaces. Scrolling counts the pieces as lines. Until the font and the screen are there, a line is kept whole.
