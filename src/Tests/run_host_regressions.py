@@ -40,6 +40,7 @@ GROUPS = (
     ("dual-saber", "Dual-saber helper and keyretarget.dat key swap", ["address", "undefined"]),
     ("gui-focus", "Menu focus when a focused element hides", ["address", "undefined"]),
     ("jkzone-text", "JK Zone console lines and lobby list fitting", ["address", "undefined"]),
+    ("console-wrap", "In-game console wrapping long lines", ["address", "undefined"]),
 )
 SOURCE_RECORDS = (
     "SOURCE_COMMIT.txt", "SOURCE_STATUS_BEFORE_BUILD.txt", "SUBMODULES.txt",
@@ -123,6 +124,7 @@ def command_plan(work, cc, cxx):
         ("fire-template", "fire_template", ["--ubsan"]),
         ("dual-saber", "dual_saber", ["--sanitize"]),
         ("gui-focus", "gui_focus", ["--sanitize"]),
+        ("console-wrap", "console_wrap", ["--sanitize"]),
     ):
         commands[group] = [python + [f"src/Tests/run_{stem}_test.py", "--cc", cc, *extra]]
     return [{"id": name, "name": label, "sanitizers": sanitizers,
