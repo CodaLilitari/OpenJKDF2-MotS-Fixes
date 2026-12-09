@@ -25,6 +25,10 @@
 #include "Gameplay/jkRoleplay.h"
 
 #include "jk.h"
+#ifdef PLATFORM_JKZONE
+#include "Platform/Networking/JKZone/stdComm_JKZone.h"
+#include "Platform/Networking/JKZone/jkzone_netcode.h"
+#endif
 
 // MOTS added
 int jkCog_bubbleIdx = 0;
@@ -602,6 +606,12 @@ void jkCog_EnableSaber(sithCog *ctx)
     if ( v2 && v2->type == SITH_THING_PLAYER )
     {
         jkSaber_Enable(v2, a2, a3, a1a);
+#ifdef PLATFORM_JKZONE
+        // Added: on JK Zone, each swing gets a number, which the message
+        // below carries (Hit what you see's claims name it).
+        if ( stdComm_JKZone_bActive )
+            stdComm_JKZone_NewSwing(v2);
+#endif
         if ( sithMessage_g_outputstream )
             jkDSS_SendJKEnableSaber(v3);
     }

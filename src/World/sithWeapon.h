@@ -93,4 +93,13 @@ void sithWeapon_SetFireRate(SithThing *weapon, flex32_t fireRate);
 //static SithThing* (*sithWeapon_FireProjectile_0_)(SithThing *pMeshCollided, SithThing *projectileTemplate, rdVector3 *fireOffset, rdVector3 *aimError, sithSound *fireSound, int anim, flex_t scale, char scaleFlags, flex_t a9) = (void*)sithWeapon_WeaponFireProjectile_ADDR;
 //static int (*sithWeapon_HandleWeaponKeys_)(SithThing *a1, flex_t a2) = (void*)sithWeapon_ProcessWeaponControls_ADDR;
 
+#ifdef PLATFORM_JKZONE
+// Added: JK Zone's Hit what you see: where the next shot
+// sithWeapon_WeaponFireProjectile makes starts, if pFireStartSector is set
+// (another game's shot, sithDSSThing_ProcessFire), instead of where its
+// shooter is here.
+extern SithSector* sithWeapon_pFireStartSector;
+extern rdVector3 sithWeapon_fireStartPos;
+#endif
+
 #endif // _SITHWEAPON_H

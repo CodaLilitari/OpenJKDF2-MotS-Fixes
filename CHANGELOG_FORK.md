@@ -4,6 +4,18 @@ This file records behavior, compatibility, build, and validation changes made
 for this fork.  Upstream history remains available in Git; this log describes
 the fork-specific delta and the evidence used to justify it.
 
+## 2026-12-08 · JK Zone connection (`feat/jkzone-native-lobby`)
+
+- Added **JK Zone (jediknight.zone)** as a second multiplayer connection next to Valve GNS. Desktop players join and host the site's rooms, playing alongside its browser players, and count in its lobby. The Linux, Windows and macOS builds include the connection by default. [JK Zone guide](docs/JKZONE.md)
+- The join screen lists the site's games. It also has the lobby's address and a **Lobby and chat** screen with who's online and the site's room chat.
+- A joiner gets the host's level and mod from the host before loading, as the browser build sends them. Original game files are referenced, never sent. A different mod restarts the game into the host's.
+- Joiners make direct WebRTC links to their host through libdatachannel, loaded at runtime. Positions go over a fast lane that doesn't resend, and everything else goes through the lobby until a link is up.
+- Added the browser build's netcodes 1 and 2: shared starting places, and the next level a host's playlist names.
+- Added the browser build's optional hit rules, **Hit what you see**. Claims are checked against the target's record, and players are drawn from time-stamped updates. Swings and sounds play on the timeline, shots catch up to their real place, and the game answers clock pings and sends hit receipts. JK Zone hosts pick Classic or Hit what you see, with a hit reach, on the host screen.
+- Ported fixes from the browser build: the resend bookkeeping in `sithComm`, players who rejoin with a reused id, item light sent as a float, and the sector `DSS_CREATETHING` reads. Also a guard for an attached face index the local model doesn't have, and angles sent from a normalized orient.
+- Added `jkzone_probe`, which checks a lobby from a terminal, and `tools/jkzone/local_lobby.mjs`, which runs the lobby's own code locally. Two tests check the hit claim check and the playout buffer against the browser build's own cases.
+- Credits: the protocol, both netcodes, the transfers, Hit what you see and the ported fixes are tristamus' 0BSD work in jkdf2mp. sithmartyr (mrself-de-struct)'s earlier GPL native client was used as prior art only, and none of its code is here.
+
 ## 2026-12-08 · A JK level's own colored surface light
 
 - A JK-mode level that stores MotS-style four-channel surface rows (white, red, green and blue per corner) now draws its walls and its ARCH models from that stored color, as MotS levels are drawn under render flag 0x80. `sithRender_Open` notes such a level, and one predicate, `sithRender_WorldDrawsStoredRGB`, sets the color mode of the opaque and translucent world passes. Stock JK levels, MotS mode and the software renderer are unchanged. The World Between Worlds `-jkweb` MotS to JK episodes rely on it; JKWeb has the same change in review (web-mp pull request 200).

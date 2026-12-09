@@ -19,6 +19,29 @@
 #include "Devices/sithComm.h"
 #include "stdPlatform.h"
 #include "jk.h"
+#ifdef PLATFORM_JKZONE
+#include "Platform/Networking/JKZone/stdComm_JKZone.h"
+#include "Platform/Networking/JKZone/jkzone_netcode.h"
+#endif
+
+// Added: the angles a message sends for a thing's orient. A thing that spins
+// (every pickup, at 90 degrees a second) turns by a small rotation each
+// physics step, and each one leaves the orient a little smaller (about 4 in a
+// million at 150 steps a second); the physics puts it right only now and then
+// (rdMatrix_Normalize34). rdMatrix_ExtractAngles34 takes the orient as it
+// finds it to be a unit one and reads any shrink as pitch and roll, equal
+// ones, so after a minute or so every game that builds the orient back from
+// them (sithDSSThing_ProcessPos, ProcessPathMove) drew the pickup tipped over,
+// until the next message for it. The angles of a unit copy of the orient are
+// the thing's own turn and nothing else. From tristamus' jkdf2mp browser build
+// (0BSD).
+static void sithDSSThing_ExtractSentAngles(const SithThing *pThing, rdVector3 *pPyr)
+{
+    rdMatrix34 orient;
+    rdMatrix_Copy34(&orient, &pThing->orient);
+    rdMatrix_Normalize34(&orient);
+    rdMatrix_ExtractAngles34(&orient, pPyr);
+}
 
 void sithDSSThing_Pos(SithThing *pThing, int toID, int dpFlags)
 {
@@ -33,7 +56,7 @@ void sithDSSThing_Pos(SithThing *pThing, int toID, int dpFlags)
         NETMSG_PUSHU16(pThing->attach_flags);
         NETMSG_PUSHS16(pSector->id);
         NETMSG_PUSHVEC3(pThing->position);
-        rdMatrix_ExtractAngles34(&pThing->orient, &orient);
+        sithDSSThing_ExtractSentAngles(pThing, &orient); // Changed: was rdMatrix_ExtractAngles34 of the orient as it is
         NETMSG_PUSHF32(orient.x);
         NETMSG_PUSHF32(orient.y);
         NETMSG_PUSHF32(orient.z);
@@ -52,6 +75,12 @@ void sithDSSThing_Pos(SithThing *pThing, int toID, int dpFlags)
 
         NETMSG_END(DSS_THINGPOS);
 
+#ifdef PLATFORM_JKZONE
+        // Added: JK Zone's Hit what you see: this player's own updates carry
+        // their time to the games that draw from them (jkzone_motion.c).
+        if ( stdComm_JKZone_SendOwnPos(pThing, toID, dpFlags) )
+            return;
+#endif
         sithComm_SendMsgToPlayer(&sithComm_netMsgTmp, toID, 255, dpFlags);
     }
 }
@@ -72,6 +101,12 @@ int sithDSSThing_ProcessPos(SithMessage *pMsg)
     //printf("sithDSSThing_ProcessPos %x %x\n", guid, pThing->controlType);
     if ( !pThing || pThing->type == SITH_THING_FREE || !pThing->sector )
         return 0;
+#ifdef PLATFORM_JKZONE
+    // Added: JK Zone's Hit what you see: another player's timed update goes
+    // to the buffer they're drawn from (jkzone_motion.c).
+    if ( stdComm_JKZone_TakeMotion(pThing, pMsg) )
+        return 1;
+#endif
     uint16_t attach_flags = NETMSG_POPU16();
     if ( !attach_flags && pThing->attach_flags )
         sithThing_DetachThing(pThing);
@@ -112,6 +147,11 @@ int sithDSSThing_ProcessPos(SithMessage *pMsg)
         rdVector_Zero3(&lookTmp);
         lookTmp.x = NETMSG_POPF32();
         sithActor_SetHeadPYR(pThing, &lookTmp);
+#ifdef PLATFORM_JKZONE
+        // Added: JK Zone's Hit what you see: which of this player's updates
+        // this game shows now, which a claim for a hit on them names.
+        stdComm_JKZone_NotePos(pThing, pMsg->netMsg.idx);
+#endif
     }
 
     return 1;
@@ -155,7 +195,7 @@ void sithDSSThing_UpdateState(SithThing *pThing, int toID, int outstream)
         NETMSG_PUSHS16(pThing->puppet->field_0);
         NETMSG_PUSHS16(pThing->puppet->field_4);
     }
-    NETMSG_PUSHS32(pThing->light);
+    NETMSG_PUSHF32(pThing->light); // Fixed: was PUSHS32, which cut it to a whole number; the receiver reads a float (tristamus, 0BSD)
     switch ( pThing->type )
     {
         case SITH_THING_ACTOR:
@@ -326,6 +366,14 @@ void sithDSSThing_PlaySound(SithThing *pThing, rdVector3 *pPos, sithSound *hSnd,
         NETMSG_PUSHS32(pThing->guid);
     }
     NETMSG_PUSHU32(guid);
+#ifdef PLATFORM_JKZONE
+    // Added: JK Zone's Hit what you see: the time of a sound that follows the
+    // player, after what the original sends, so other games play it when
+    // they draw the player there (stdComm_JKZone_HoldForTimeline).
+    uint32_t t32;
+    if ( (playflags & SITHSOUNDFLAG_FOLLOWSTHING) && stdComm_JKZone_TimelineTime(pThing, &t32) )
+        NETMSG_PUSHU32(t32);
+#endif
     
     NETMSG_END(DSS_PLAYSOUND);
     
@@ -381,6 +429,14 @@ void sithDSSThing_PlaySoundMode(SithThing *pThing, int16_t mode, int channel, fl
     NETMSG_PUSHS32(channel);
     NETMSG_PUSHF32(a4);
     NETMSG_PUSHS16(mode);
+#ifdef PLATFORM_JKZONE
+    // Added: JK Zone's Hit what you see: the time, after what the original
+    // sends, so other games play it when they draw the player there
+    // (stdComm_JKZone_HoldForTimeline).
+    uint32_t t32;
+    if ( stdComm_JKZone_TimelineTime(pThing, &t32) )
+        NETMSG_PUSHU32(t32);
+#endif
 
     NETMSG_END(DSS_PLAYSOUNDMODE);
 
@@ -419,6 +475,14 @@ void sithDSSThing_PlayKey(SithThing *pThing, rdKeyframe *pKey, int flags, int16_
     NETMSG_PUSHS16(lo);
     NETMSG_PUSHS32(flags);
     NETMSG_PUSHS32(trackGUID);
+#ifdef PLATFORM_JKZONE
+    // Added: JK Zone's Hit what you see: the time, after what the original
+    // sends, so other games play it when they draw the player there
+    // (stdComm_JKZone_HoldForTimeline).
+    uint32_t t32;
+    if ( stdComm_JKZone_TimelineTime(pThing, &t32) )
+        NETMSG_PUSHU32(t32);
+#endif
 
     NETMSG_END(DSS_PLAYKEY);
 
@@ -467,7 +531,15 @@ void sithDSSThing_PlayKeyMode(SithThing *pThing, int16_t mode, int trackGUID, in
     NETMSG_PUSHS32(pThing->guid);
     NETMSG_PUSHS32(trackGUID);
     NETMSG_PUSHS16(mode);
-    
+#ifdef PLATFORM_JKZONE
+    // Added: JK Zone's Hit what you see: the time, after what the original
+    // sends, so other games play it when they draw the player there
+    // (stdComm_JKZone_HoldForTimeline).
+    uint32_t t32;
+    if ( stdComm_JKZone_TimelineTime(pThing, &t32) )
+        NETMSG_PUSHU32(t32);
+#endif
+
     NETMSG_END(DSS_PLAYKEYMODE);
 
     sithComm_SendMsgToPlayer(&sithComm_netMsgTmp, idTo, outstream, 0);
@@ -537,6 +609,14 @@ void sithDSSThing_StopKey(SithThing *pThing, int trackGUID, flex32_t fadeTime, i
     NETMSG_PUSHS32(pThing->guid);
     NETMSG_PUSHS32(trackGUID);
     NETMSG_PUSHF32(fadeTime);
+#ifdef PLATFORM_JKZONE
+    // Added: JK Zone's Hit what you see: the time, after what the original
+    // sends, so other games play it when they draw the player there
+    // (stdComm_JKZone_HoldForTimeline).
+    uint32_t t32;
+    if ( stdComm_JKZone_TimelineTime(pThing, &t32) )
+        NETMSG_PUSHU32(t32);
+#endif
 
     NETMSG_END(DSS_STOPKEY);
 
@@ -633,16 +713,74 @@ void sithDSSThing_Fire(SithThing *pWeapon, SithThing *pProjectile, rdVector3 *pF
     NETMSG_PUSHF32(a9);
     NETMSG_PUSHS32(thingId);
 
+#ifdef PLATFORM_JKZONE
+    // Added: on JK Zone, where the shooter was, at the end, where older games
+    // don't look (sithDSSThing_ProcessFire), as the browser build sends it;
+    // and with Hit what you see, when the shot was fired, so other games
+    // start it as far along its path as it really is
+    // (stdComm_JKZone_ShotCatchUp). From tristamus' jkdf2mp browser build
+    // (0BSD).
+    uint32_t t32 = 0;
+    int bShooterPos = stdComm_JKZone_bActive;
+    int bFireTime = bShooterPos && stdComm_JKZone_TimelineTime(pWeapon, &t32);
+#endif
     if (idk == 0 || !Main_bMotsCompat) {
+#ifdef PLATFORM_JKZONE
+        if ( bShooterPos )
+            NETMSG_PUSHVEC3(pWeapon->position);
+        if ( bFireTime )
+            NETMSG_PUSHU32(t32);
+#endif
         NETMSG_END(DSS_FIREPROJECTILE);
     }
     else if (Main_bMotsCompat) {
         NETMSG_PUSHS32(idk);
+#ifdef PLATFORM_JKZONE
+        if ( bShooterPos )
+            NETMSG_PUSHVEC3(pWeapon->position); // Added: as above
+        if ( bFireTime )
+            NETMSG_PUSHU32(t32);
+#endif
         NETMSG_END(DSS_MOTS_NEW_2);
     }
 
     sithComm_SendMsgToPlayer(&sithComm_netMsgTmp, sendtoId, mpFlags, 0);
+
+#ifdef PLATFORM_JKZONE
+    // Added: JK Zone's Hit what you see: claims for what the shot hit as it
+    // was made go after it.
+    stdComm_JKZone_FlushHits();
+#endif
 }
+
+#ifdef PLATFORM_JKZONE
+// Added: another game's shot, made here by sithDSSThing_ProcessFire or
+// sithDSSThing_ProcessMOTSNew2 from its fire message. JK Zone's Hit what you
+// see: it starts where its shooter was (the message says, past what older
+// games send), it goes by that game's id from the start, and this game keeps
+// what it needs to check the claims for what it hits, with how far along
+// its path the caller moves it after (catchUp, in s). From tristamus'
+// jkdf2mp browser build (0BSD).
+static SithThing* sithDSSThing_FireOthersShot(const rdVector3 *pShooterPos, SithThing *pShooter, SithThing *pTemplate,
+                                              rdVector3 *pFireDir, rdVector3 *pFirePos, sithSound *pSound, int anim,
+                                              flex32_t scale, int16_t scaleFlags, flex32_t a9, int thingId, int idk,
+                                              flex_t catchUp)
+{
+    sithWeapon_pFireStartSector = NULL;
+    if ( pShooterPos )
+        stdComm_JKZone_ShotStart(pShooter, thingId, pShooterPos, &sithWeapon_fireStartPos, &sithWeapon_pFireStartSector);
+
+    stdComm_JKZone_fireGuid = thingId;
+    SithThing* pShot = sithWeapon_WeaponFireProjectile(pShooter, pTemplate, pFireDir, pFirePos, pSound, anim, scale, scaleFlags, a9, idk);
+    stdComm_JKZone_fireGuid = 0;
+    sithWeapon_pFireStartSector = NULL;
+
+    // Its game moves it on by the time it was late, as here
+    // (sithWeapon_WeaponFireProjectile), and this one by the time since.
+    stdComm_JKZone_NoteShot(pTemplate, pFirePos, thingId, scale, scaleFlags, (a9 > 0.02 ? a9 : 0.0) + catchUp);
+    return pShot;
+}
+#endif
 
 static SithThing* sithDSSThing_GetFireTemplate(int16_t templateIdx, int16_t scaleFlags)
 {
@@ -678,6 +816,26 @@ int sithDSSThing_ProcessFire(SithMessage *pMsg)
         flex32_t a9 = NETMSG_POPF32();
         int thingId = NETMSG_POPS32();
         //printf("sithDSSThing_ProcessFire %x %x (%f %f %f) (%f %f %f) %x %f %x %f\n", idx, templateIdx, aimError.x, aimError.y, aimError.z, fireOffset.x, fireOffset.y, fireOffset.z, anim, scale, scaleFlags, a9);
+#ifdef PLATFORM_JKZONE
+        // Added: on JK Zone, where the shooter was, which older games don't
+        // send, for Hit what you see (sithDSSThing_FireOthersShot)...
+        rdVector3 shooterPos;
+        int bShooterPos = stdComm_JKZone_bActive && NETMSG_IN_LEFT(pMsg) >= (intptr_t)sizeof(rdVector3);
+        if ( bShooterPos )
+            shooterPos = NETMSG_POPVEC3();
+
+        // ...and when it was fired, on its game's clock, which a game sends
+        // while this one draws its player from timed updates.
+        flex_t catchUp = 0.0;
+        if ( bShooterPos && NETMSG_IN_LEFT(pMsg) >= 4 )
+            catchUp = stdComm_JKZone_ShotCatchUp(pThing, NETMSG_POPU32());
+        SithThing* pThing2 = stdComm_JKZone_bActive
+                           ? sithDSSThing_FireOthersShot(bShooterPos ? &shooterPos : NULL, pThing, pCreateThingTemplate,
+                                                         &fireOffset, &aimError, pSound, anim, scale, scaleFlags, a9, thingId, 0,
+                                                         catchUp)
+                           : sithWeapon_WeaponFireProjectile(pThing, pCreateThingTemplate, &fireOffset, &aimError,
+                                                             pSound, anim, scale, scaleFlags, a9, 0);
+#else
         SithThing* pThing2 = sithWeapon_WeaponFireProjectile(
                       pThing,
                       pCreateThingTemplate,
@@ -689,10 +847,16 @@ int sithDSSThing_ProcessFire(SithMessage *pMsg)
                       scaleFlags,
                       a9,
                       0);
+#endif
         if ( pThing2 )
         {
             pThing2->guid = thingId;
             pThing2->flags |= SITH_TF_INVULN;
+#ifdef PLATFORM_JKZONE
+            // Added: Hit what you see: as far along its path as it really is.
+            if ( stdComm_JKZone_bActive )
+                stdComm_JKZone_MoveShotOn(pThing2, catchUp);
+#endif
         }
         return 1;
     }
@@ -716,6 +880,22 @@ int sithDSSThing_ProcessMOTSNew2(SithMessage *msg)
         flex32_t a9 = NETMSG_POPF32();
         int thingId = NETMSG_POPS32();
         int idk = NETMSG_POPS32();
+#ifdef PLATFORM_JKZONE
+        // Added: as in sithDSSThing_ProcessFire.
+        rdVector3 shooterPos;
+        int bShooterPos = stdComm_JKZone_bActive && NETMSG_IN_LEFT(msg) >= (intptr_t)sizeof(rdVector3);
+        if ( bShooterPos )
+            shooterPos = NETMSG_POPVEC3();
+        flex_t catchUp = 0.0;
+        if ( bShooterPos && NETMSG_IN_LEFT(msg) >= 4 )
+            catchUp = stdComm_JKZone_ShotCatchUp(pThing, NETMSG_POPU32());
+        SithThing* pThing2 = stdComm_JKZone_bActive
+                           ? sithDSSThing_FireOthersShot(bShooterPos ? &shooterPos : NULL, pThing, pCreateThingTemplate,
+                                                         &fireOffset, &aimError, pSound, anim, scale, scaleFlags, a9, thingId, idk,
+                                                         catchUp)
+                           : sithWeapon_WeaponFireProjectile(pThing, pCreateThingTemplate, &fireOffset, &aimError,
+                                                             pSound, anim, scale, scaleFlags, a9, idk);
+#else
         SithThing* pThing2 = sithWeapon_WeaponFireProjectile(
                       pThing,
                       pCreateThingTemplate,
@@ -727,10 +907,16 @@ int sithDSSThing_ProcessMOTSNew2(SithMessage *msg)
                       scaleFlags,
                       a9,
                       idk);
+#endif
         if ( pThing2 )
         {
             pThing2->guid = thingId;
             pThing2->flags |= SITH_TF_INVULN;
+#ifdef PLATFORM_JKZONE
+            // Added: Hit what you see: as far along its path as it really is.
+            if ( stdComm_JKZone_bActive )
+                stdComm_JKZone_MoveShotOn(pThing2, catchUp);
+#endif
         }
         return 1;
     }
@@ -1240,7 +1426,7 @@ void sithDSSThing_PathMove(SithThing *pThing, int16_t frame, flex32_t speed, int
     NETMSG_PUSHU32(jkPlayer_currentTickIdx);
     NETMSG_PUSHS16(pThing->sector->id);
     NETMSG_PUSHVEC3(pThing->position);
-    rdMatrix_ExtractAngles34(&pThing->orient, &out);
+    sithDSSThing_ExtractSentAngles(pThing, &out); // Changed: was rdMatrix_ExtractAngles34 of the orient as it is
     NETMSG_PUSHVEC3(out);
     NETMSG_PUSHS16(frame);
     NETMSG_PUSHF32(speed);
@@ -1352,11 +1538,26 @@ int sithDSSThing_ProcessAttachment(SithMessage *pMsg)
             return 0;
         if (v3 & SITH_ATTACH_THINGFACE)
         {
+            // Fixed: the face is a number in the sender's copy of the model,
+            // which can have more faces than ours (a browser player on JK Zone
+            // can run a graphics pack). Past the end of ours, or with no mesh,
+            // the thing is attached without a face. From tristamus' jkdf2mp
+            // browser build (0BSD).
+            int faceIdx = NETMSG_POPS16();
+            rdModel3* pModel = v9->renderData.type == RD_THING_MODEL3 ? v9->renderData.model3 : NULL;
+            rdMesh* pMesh = pModel && pModel->numGeos > 0 && pModel->aGeos[0].numMeshes > 0 ? pModel->aGeos[0].aMeshes : NULL;
+            if (!pMesh || faceIdx < 0 || faceIdx >= pMesh->numFaces)
+            {
+                stdPlatform_Printf("OpenJKDF2: a thing attached to face %d of a model with %d here, so attached without it\n",
+                                   faceIdx, pMesh ? pMesh->numFaces : 0);
+                sithThing_AttachThingToThing(v1, v9);
+                return 1;
+            }
             sithThing_AttachThingToThingFace(
                 v1,
                 v9,
-                &v9->renderData.model3->aGeos[0].aMeshes->faces[NETMSG_POPS16()],
-                v9->renderData.model3->aGeos[0].aMeshes->aVertices,
+                &pMesh->faces[faceIdx],
+                pMesh->aVertices,
                 1);
             v1->attach_flags = v3;
             return 1;
@@ -1507,7 +1708,12 @@ int sithDSSThing_ProcessCreateThing(SithMessage *pMsg)
         int pThing2Id = NETMSG_POPS32();
         if ( pThing2Id < 0 )
         {
-            SithSector* pSector = sithSector_GetPtrFromIdx(NETMSG_POPS16());
+            // Fixed: the sector goes out as 32 bits (sithDSSThing_CreateThing
+            // above, and MotS's own reader). Reading 16 shifted the position
+            // and guid that follow, so other players' copy landed near the
+            // origin under a wrong guid. From tristamus' jkdf2mp browser build
+            // (0BSD).
+            SithSector* pSector = sithSector_GetPtrFromIdx(NETMSG_POPS32());
             if ( !pSector )
                 return 0;
             rdVector3 pos = NETMSG_POPVEC3();

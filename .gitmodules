@@ -48,3 +48,13 @@
 	url = https://github.com/libsdl-org/SDL_mixer.git
 	branch = release-3.2.4
 	shallow = true
+[submodule "libdatachannel"]
+	path = lib/libdatachannel
+	url = https://github.com/paullouisageneau/libdatachannel.git
+	branch = v0.24.9
+	shallow = true
+[submodule "mbedtls"]
+	path = lib/mbedtls
+	url = https://github.com/Mbed-TLS/mbedtls.git
+	branch = v3.6.8
+	shallow = true

@@ -375,6 +375,65 @@ else()
     endif()
 endif()
 
+# JK Zone's command-line probe (src/Platform/Networking/JKZone/probe): the
+# connection's network side without the game, to check a lobby from a
+# terminal: jkzone_probe status|list|chat|host|join.
+if(TARGET_USE_JKZONE AND (TARGET_LINUX OR TARGET_MACOS OR TARGET_WIN32))
+    set(JKZONE_DIR ${PROJECT_SOURCE_DIR}/src/Platform/Networking/JKZone)
+    set(JKZONE_PROBE_SRCS
+        ${JKZONE_DIR}/probe/jkzone_probe.cpp
+        ${JKZONE_DIR}/jkzone_net.cpp
+        ${JKZONE_DIR}/jkzone_ws.cpp
+        ${JKZONE_DIR}/jkzone_util.cpp
+        ${JKZONE_DIR}/jkzone_rtc.cpp
+        ${JKZONE_DIR}/jkzone_json.cpp
+        ${JKZONE_DIR}/jkzone_lobby.cpp
+        ${JKZONE_DIR}/jkzone_xfer.cpp
+    )
+    if(NOT TARGET_LINUX)
+        list(APPEND JKZONE_PROBE_SRCS ${CURL_SRCS} ${MBEDTLS_SRCS})
+    endif()
+    add_executable(jkzone_probe ${JKZONE_PROBE_SRCS})
+    add_dependencies(jkzone_probe generate_globals)
+    if(TARGET_LINUX)
+        target_link_libraries(jkzone_probe PRIVATE curl pthread)
+    elseif(TARGET_WIN32)
+        target_link_libraries(jkzone_probe PRIVATE ws2_32 crypt32 bcrypt advapi32 iphlpapi)
+    elseif(TARGET_MACOS)
+        # curl reads the system proxy settings on macOS (hostip.c)
+        target_link_libraries(jkzone_probe PRIVATE "-framework CoreFoundation" "-framework SystemConfiguration")
+    endif()
+    if(TARGET_LINUX OR TARGET_MACOS)
+        target_link_libraries(jkzone_probe PRIVATE ${CMAKE_DL_LIBS}) # dlopen: the WebRTC library
+    endif()
+
+    # Hit what you see's two engine-free parts, checked against the browser
+    # build's own cases (src/Platform/Networking/JKZone/test): the hit claim
+    # check and the buffer other players are drawn from. Each exits 1 if a
+    # check fails.
+    foreach(jkzone_test hitcheck playout)
+        add_executable(jkzone_${jkzone_test}_test
+            ${JKZONE_DIR}/test/jkzone_${jkzone_test}_test.c
+            ${JKZONE_DIR}/jkzone_${jkzone_test}.c)
+        if(NOT TARGET_WIN32)
+            target_link_libraries(jkzone_${jkzone_test}_test PRIVATE m)
+        endif()
+        if(TARGET_BUILD_TESTS)
+            add_test(NAME jkzone_${jkzone_test} COMMAND jkzone_${jkzone_test}_test)
+        endif()
+    endforeach()
+endif()
+
+# JK Zone's WebRTC library is built with the game (and the probe), and goes
+# next to them, which load it at runtime (cmake_modules/build_libdatachannel.cmake).
+# The target exists only when JK Zone and its direct links are both built.
+if(TARGET JKZONE_LIBDATACHANNEL)
+    add_dependencies(sith_engine JKZONE_LIBDATACHANNEL)
+    if(TARGET jkzone_probe)
+        add_dependencies(jkzone_probe JKZONE_LIBDATACHANNEL)
+    endif()
+endif()
+
 # TODO byacc and flex
 # maxamillion@Maxs-MacBook-Pro Cog % ../../flex/flex -i cog.l
 # maxamillion@Maxs-MacBook-Pro Cog % ../../byacc/yacc -d cog.y

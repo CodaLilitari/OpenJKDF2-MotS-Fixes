@@ -10,6 +10,15 @@ macro(plat_initialize)
     set(MACOSX_DEPLOYMENT_TARGET "10.15" CACHE STRING "Minimum OS X deployment version" FORCE)
 
     include(cmake_modules/plat_feat_full_sdl2.cmake)
+    # Added: JK Zone (jediknight.zone, the jkdf2mp browser build's lobby) as a
+    # second multiplayer connection. Its WebRTC direct links are opt-in here
+    # (-DOPENJKDF2_JKZONE_RTC=ON): the library isn't put in the app bundle yet.
+    if(NOT DEFINED OPENJKDF2_JKZONE OR OPENJKDF2_JKZONE)
+        set(TARGET_USE_JKZONE TRUE)
+        if(OPENJKDF2_JKZONE_RTC)
+            set(TARGET_USE_JKZONE_RTC TRUE)
+        endif()
+    endif()
 
     set(TARGET_MACOS TRUE)
 

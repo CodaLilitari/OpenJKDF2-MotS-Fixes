@@ -11,6 +11,16 @@ macro(plat_initialize)
     include(cmake_modules/plat_feat_full_sdl2.cmake)
 
     set(TARGET_LINUX TRUE)
+    # Added: JK Zone (jediknight.zone, the jkdf2mp browser build's lobby) as a
+    # second multiplayer connection, and its WebRTC direct links
+    # (cmake_modules/build_libdatachannel.cmake). Turn either off with
+    # -DOPENJKDF2_JKZONE=OFF or -DOPENJKDF2_JKZONE_RTC=OFF.
+    if(NOT DEFINED OPENJKDF2_JKZONE OR OPENJKDF2_JKZONE)
+        set(TARGET_USE_JKZONE TRUE)
+        if(NOT DEFINED OPENJKDF2_JKZONE_RTC OR OPENJKDF2_JKZONE_RTC)
+            set(TARGET_USE_JKZONE_RTC TRUE)
+        endif()
+    endif()
 
     set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} -std=c11 -fshort-wchar -Werror=implicit-function-declaration -Wno-unused-variable -Wno-parentheses  -Wno-incompatible-pointer-types")
     set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} -fshort-wchar -Werror=implicit-function-declaration -Wno-unused-variable -Wno-parentheses ")

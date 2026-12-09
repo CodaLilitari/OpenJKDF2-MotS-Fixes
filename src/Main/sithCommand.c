@@ -22,6 +22,29 @@
 #include "General/stdJSON.h"
 #include "Gameplay/jkRoleplay.h"
 #include "jk.h"
+#ifdef PLATFORM_JKZONE
+#include "Platform/Networking/JKZone/stdComm_JKZone.h"
+#endif
+
+#ifdef PLATFORM_JKZONE
+// Added: "jkzone": what the JK Zone connection is doing, in the console: the
+// lobby, the session and its packets by route, the direct links, transfers,
+// and the hit rules with each player's hello.
+static int sithCommand_CmdJKZone(stdDebugConsoleCmd *pCmd, const char *pArgStr)
+{
+    char buf[1024];
+    if ( !stdComm_JKZone_bActive )
+    {
+        sithConsole_PrintString("JK Zone isn't the connection.");
+        return 1;
+    }
+    stdComm_JKZone_Describe(buf, sizeof(buf));
+    sithConsole_PrintString(buf);
+    stdComm_JKZone_DescribeLine(buf, sizeof(buf));
+    sithConsole_PrintString(buf);
+    return 1;
+}
+#endif
 
 typedef struct sithCommandBind sithCommandBind;
 typedef struct sithCommandBind
@@ -91,6 +114,9 @@ void sithCommand_Startup()
     sithConsole_RegisterCommand(sithCommand_CmdThingNpc, "thing", 0);
     sithConsole_RegisterCommand(sithCommand_CmdBind, "bind", 0);
     sithConsole_RegisterCommand(sithCommand_CmdUnbind, "unbind", 0);
+#ifdef PLATFORM_JKZONE
+    sithConsole_RegisterCommand(sithCommand_CmdJKZone, "jkzone", 0); // Added
+#endif
 
     jkRoleplay_StartupCommands();
 

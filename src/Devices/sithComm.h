@@ -19,6 +19,7 @@
 #include "types.h"
 
 extern int sithComm_version;
+extern int sithComm_msgInProgress; // Added: the DSS id of the message from another game being handled, 0 between them
 
 int sithComm_Startup();
 void sithMessage_Shutdown();
@@ -31,5 +32,7 @@ int sithMessage_Process(SithMessage *pMessage);
 void sithComm_SyncWithPlayers();
 void sithComm_ClearMsgTmpBuf();
 int sithComm_cogMsg_Reset(SithMessage *msg);
+void sithComm_ForgetSender(int idx); // Added
+void sithComm_ForgetRecipient(int playerIdx); // Added
 
 #endif // _DEVICES_SITHCOMM_H

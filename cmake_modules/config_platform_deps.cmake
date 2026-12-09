@@ -57,7 +57,12 @@ if(EXPERIMENTAL_FIXED_POINT)
     add_definitions(-DEXPERIMENTAL_FIXED_POINT)
 endif()
 
-find_package(GLUT)
+# Cross builds always build FreeGLUT, so don't look up the build machine's own:
+# a host freeglut3-dev would leave GLUT_INCLUDE_DIR cached as /usr/include, and
+# build_freeglut can't override a cached value.
+if(NOT CMAKE_CROSSCOMPILING)
+    find_package(GLUT)
+endif()
 if(NOT FreeGLUT_FOUND OR CMAKE_CROSSCOMPILING)
     message(STATUS "Going to build “FreeGLUT 3.4.0” from Git module")
     include(build_freeglut)
@@ -124,6 +129,25 @@ if(TARGET_USE_GAMENETWORKINGSOCKETS)
     list(APPEND ENGINE_SOURCE_FILES ${TARGET_GNS_SRCS})
 
     add_compile_definitions(PLATFORM_GNS)
+endif()
+
+# Added: JK Zone, the jediknight.zone lobby of the jkdf2mp browser build, as a
+# second connection next to GNS (src/Platform/Networking/JKZone). It needs
+# curl for the lobby's WebSocket; direct links need libdatachannel
+# (TARGET_USE_JKZONE_RTC, cmake_modules/build_libdatachannel.cmake).
+if(TARGET_USE_JKZONE AND NOT (TARGET_USE_CURL AND TARGET_USE_GAMENETWORKINGSOCKETS))
+    message(STATUS "JK Zone needs curl and the GNS backend; building without it")
+    set(TARGET_USE_JKZONE FALSE)
+    set(TARGET_USE_JKZONE_RTC FALSE)
+endif()
+if(TARGET_USE_JKZONE)
+    file(GLOB TARGET_JKZONE_SRCS ${PROJECT_SOURCE_DIR}/src/Platform/Networking/JKZone/*.cpp ${PROJECT_SOURCE_DIR}/src/Platform/Networking/JKZone/*.c)
+    list(APPEND ENGINE_SOURCE_FILES ${TARGET_JKZONE_SRCS})
+    add_compile_definitions(PLATFORM_JKZONE)
+    if(TARGET_USE_JKZONE_RTC)
+        include(build_libdatachannel)
+        add_compile_definitions(PLATFORM_JKZONE_RTC)
+    endif()
 endif()
 
 if(TARGET_USE_BASICSOCKETS)

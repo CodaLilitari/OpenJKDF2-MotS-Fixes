@@ -23,6 +23,11 @@
 #include "Dss/sithGamesave.h"
 #include "Main/jkSmack.h"
 #include "jk.h"
+#ifdef PLATFORM_JKZONE
+#include "Platform/Networking/JKZone/stdComm_JKZone.h" // Added: JK Zone games
+#include "Platform/Networking/JKZone/jkzone_level.h"
+#include "Platform/Networking/JKZone/jkzone_netcode.h"
+#endif
 
 const char* jkDSS_aKyTeamModels[5] = {
     "ky.3do",
@@ -507,6 +512,21 @@ void jkDSS_SendJKEnableSaber(SithThing *pPlayerThing)
     NETMSG_PUSHF32(pPlayerInfo->saberCollideInfo.damage);
     NETMSG_PUSHF32(pPlayerInfo->saberCollideInfo.bladeLength);
     NETMSG_PUSHF32(pPlayerInfo->saberCollideInfo.stunDelay);
+#ifdef PLATFORM_JKZONE
+    if ( stdComm_JKZone_bActive )
+    {
+        // Added: on JK Zone, the swing's number, after what the original
+        // sends, as the browser build's does (stdComm_JKZone_NewSwing).
+        NETMSG_PUSHU32(stdComm_JKZone_GetSwing(pPlayerThing));
+
+        // Added: Hit what you see: and its time, so other games turn the
+        // blade on when they draw the player there
+        // (stdComm_JKZone_HoldForTimeline).
+        uint32_t t32;
+        if ( stdComm_JKZone_TimelineTime(pPlayerThing, &t32) )
+            NETMSG_PUSHU32(t32);
+    }
+#endif
 
     NETMSG_END(DSS_JKENABLESABER);
 
@@ -531,6 +551,19 @@ int jkDSS_ProcessJKEnableSaber(SithMessage *msg)
     flex32_t arg3 = NETMSG_POPF32();
 
     jkSaber_Enable(pThing, arg1, arg2, arg3);
+#ifdef PLATFORM_JKZONE
+    if ( stdComm_JKZone_bActive )
+    {
+        // Added: the swing's number, which a message from an older build
+        // doesn't have (0).
+        uint32_t swing = NETMSG_IN_LEFT(msg) >= 4 ? NETMSG_POPU32() : 0;
+        stdComm_JKZone_SetSwing(pThing, swing);
+
+        // Added: Hit what you see: what this game knows of the swing, to
+        // check the claims for what it hits.
+        stdComm_JKZone_NoteSwing(pThing, swing, arg1, arg2);
+    }
+#endif
     return 1;
 }
 
@@ -1099,6 +1132,23 @@ void jkDSS_SendEndLevel()
     NETMSG_START;
 
     NETMSG_PUSHS32(jkEpisode_GetCurrentEpisodeEntry(&jkEpisode_mLoad)->level);
+#ifdef PLATFORM_JKZONE
+    // Added: in a JK Zone game, a host hosting a playlist names the next
+    // level, episode and all, after the episode's level number (netcode 2;
+    // jkzone_level.h has the layout, as tristamus' jkdf2mp build sends it).
+    if ( stdComm_JKZone_bActive && jkZoneLevel_HostPick() )
+    {
+        NETMSG_PUSHU8(1); // its version
+        NETMSG_PUSHU8(jkZoneLevel_next.bEnd ? 1 : 0);
+        NETMSG_PUSHU8(jkZoneLevel_next.idx);
+        NETMSG_PUSHU8(jkZoneLevel_next.count);
+        NETMSG_PUSHU8(jkZoneLevel_next.bLoop ? 1 : 0);
+        NETMSG_PUSHU8(0); // the title starts at an even byte
+        NETMSG_PUSHSTR(jkZoneLevel_next.gob, JKZONE_LEVEL_GOB_LEN);
+        NETMSG_PUSHSTR(jkZoneLevel_next.jkl, JKZONE_LEVEL_JKL_LEN);
+        NETMSG_PUSHWSTR(jkZoneLevel_next.title, JKZONE_LEVEL_TITLE_LEN);
+    }
+#endif
     NETMSG_END(DSS_ENDLEVEL);
 
     // lol
@@ -1115,6 +1165,36 @@ int jkDSS_ProcessEndLevel(SithMessage *msg)
 
     NETMSG_IN_START(msg);
     int arg0 = NETMSG_POPS32();
+
+#ifdef PLATFORM_JKZONE
+    // Added: the next level the host named, if it did (jkDSS_SendEndLevel).
+    // The message comes three times; the first names it.
+    if ( stdComm_JKZone_bActive && !jkZoneLevel_next.bNamed
+         && NETMSG_IN_LEFT(msg) >= 6 + JKZONE_LEVEL_GOB_LEN + JKZONE_LEVEL_JKL_LEN
+         && NETMSG_POPU8() == 1 )
+    {
+        jkZoneNextLevel next;
+        _memset(&next, 0, sizeof(next));
+        next.bEnd = NETMSG_POPU8();
+        next.idx = NETMSG_POPU8();
+        next.count = NETMSG_POPU8();
+        next.bLoop = NETMSG_POPU8();
+        NETMSG_POPU8();
+        NETMSG_POPSTR(next.gob, JKZONE_LEVEL_GOB_LEN);
+        NETMSG_POPSTR(next.jkl, JKZONE_LEVEL_JKL_LEN);
+        if ( NETMSG_IN_LEFT(msg) >= (intptr_t)(JKZONE_LEVEL_TITLE_LEN * sizeof(char16_t)) )
+        {
+            NETMSG_POPWSTR(next.title, JKZONE_LEVEL_TITLE_LEN);
+        }
+        if ( next.bEnd || (next.gob[0] && next.jkl[0]) )
+        {
+            jkZoneLevel_Named(&next);
+            // Its GOB starts coming now, if this game may not have the host's.
+            if ( !next.bEnd )
+                stdComm_JKZone_NextLevelNamed(next.gob);
+        }
+    }
+#endif
 
     jkEpisode_EndLevel(&jkEpisode_mLoad, arg0);
     sithMulti_QuitGame(sithTime_g_msecGameTime + 10000, 1);

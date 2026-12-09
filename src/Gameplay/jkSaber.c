@@ -18,6 +18,9 @@
 #include "General/stdString.h"
 
 #include "jk.h"
+#ifdef PLATFORM_JKZONE
+#include "Platform/Networking/JKZone/jkzone_netcode.h"
+#endif
 
 // Custom RGB saber rendering state.
 // These values are controlled by the saberrgb console command.
@@ -322,6 +325,14 @@ void  jkSaber_UpdateCollision2(SithThing *pPlayerThing,rdVector3 *pSaberPos,rdVe
 
                     jkSaber_SpawnSparks(playerInfo, &local_54, pSectorIter, SPARKTYPE_SABER);
 
+#ifdef PLATFORM_JKZONE
+                    // Added: JK Zone: the receipt for a swing this game's
+                    // player blocked. Each game rolls its own block chance,
+                    // so this game and the attacker's can disagree. From
+                    // tristamus' jkdf2mp browser build (0BSD).
+                    if ( sithNet_isMulti && resultThing->type == SITH_THING_PLAYER )
+                        stdComm_JKZone_NoteHit(resultThing, pPlayerThing, pCollideInfo->damage, SITH_DAMAGE_SABER, STDCOMM_JKZONE_BLOCK);
+#endif
                     sithCog_ThingSendMessage(resultThing, 0, SITH_MESSAGE_BLOCKED);
                     pCollideInfo->damagedThings[pCollideInfo->numDamagedThings++] = searchResult->pThingCollided;
                     break;

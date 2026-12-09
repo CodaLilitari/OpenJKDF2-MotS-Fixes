@@ -113,6 +113,7 @@ jobs:
           cp THIRD_PARTY_NOTICES.md "$PACKAGE_DIR/"
           test -f "$PACKAGE_DIR/OpenAL32.dll"
           test -f "$PACKAGE_DIR/libGameNetworkingSockets.dll"
+          test -f "$PACKAGE_DIR/libdatachannel.dll"
           copy_license() {
             local source="$1"
             local destination="$2"
@@ -153,6 +154,12 @@ jobs:
           copy_license lib/GameNetworkingSockets/src/external/abseil/LICENSE Apache-2.0.txt
           copy_license lib/GameNetworkingSockets/src/external/webrtc/LICENSE WebRTC-LICENSE.txt
           copy_license lib/protobuf/LICENSE protobuf-LICENSE.txt
+          # JK Zone's WebRTC library, libdatachannel.dll, and what is built into it
+          copy_license lib/libdatachannel/LICENSE libdatachannel-LICENSE-MPL-2.0.txt
+          copy_license lib/libdatachannel/deps/libjuice/LICENSE libjuice-LICENSE-MPL-2.0.txt
+          copy_license lib/libdatachannel/deps/usrsctp/LICENSE.md usrsctp-LICENSE-BSD-3-Clause.md
+          copy_license lib/libdatachannel/deps/plog/LICENSE plog-LICENSE-MIT.txt
+          copy_license lib/mbedtls/LICENSE Mbed-TLS-LICENSE.txt
           copy_license resource/ssl/cacert.pem Mozilla-NSS-cacert-source.pem
 
           : > "$PACKAGE_DIR/licenses/MinGW-static-runtime-PACKAGES.txt"

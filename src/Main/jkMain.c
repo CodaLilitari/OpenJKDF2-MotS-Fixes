@@ -38,6 +38,11 @@
 #include "Gui/jkGUIDisplay.h"
 #include "World/jkPlayer.h"
 #include "Dw/dwMain.h"
+#if defined(QOL_IMPROVEMENTS) && defined(PLATFORM_JKZONE)
+#include "Platform/Networking/JKZone/stdComm_JKZone.h" // Added: JK Zone games
+#include "Platform/Networking/JKZone/jkzone_level.h"
+static int jkMain_JKZoneFollowLevel(void); // Added: the next level the host named
+#endif
 #include "Gameplay/jkSaber.h"
 #include "World/sithWorld.h"
 #include "Platform/stdControl.h"
@@ -559,6 +564,11 @@ void jkMain_GameplayShow(int a1, int a2)
         }
         else
         {
+#if defined(QOL_IMPROVEMENTS) && defined(PLATFORM_JKZONE)
+            // Added: the next level the JK Zone game's host named
+            if ( jkSmack_gameMode == 2 )
+                jkMain_JKZoneFollowLevel();
+#endif
             jkGui_copies_string(jkMain_aLevelJklFname);
             jkGuiTitle_ShowLoading(jkMain_aLevelJklFname, 0);
         }
@@ -585,6 +595,12 @@ void jkMain_GameplayShow(int a1, int a2)
 #ifdef JKM_DSS
             jkPlayer_SetAmmoMaximums(jkPlayer_personality);
 #endif
+#if defined(QOL_IMPROVEMENTS) && defined(PLATFORM_JKZONE)
+            // Added: not the level by that name in the episode we still have
+            if ( jkZoneLevel_ErrorText()[0] )
+                v3 = 0;
+            else
+#endif
             v3 = sithOpenMulti(jkMain_aLevelJklFname);
         }
 
@@ -607,6 +623,17 @@ void jkMain_GameplayShow(int a1, int a2)
             jkSmack_nextGuiState = JK_GAMEMODE_MAIN;
             v6 = jkStrings_GetUniStringWithFallback("ERR_CANNOT_LOAD_LEVEL");
             v4 = jkStrings_GetUniStringWithFallback("ERROR");
+#if defined(QOL_IMPROVEMENTS) && defined(PLATFORM_JKZONE)
+            // Added: the JK Zone game's host went on to a level this game
+            // couldn't get
+            if ( jkZoneLevel_ErrorText()[0] )
+            {
+                static char16_t wMsg[256];
+                stdString_SafeWStrCopy(wMsg, jkZoneLevel_ErrorText(), 256);
+                v6 = wMsg;
+                jkZoneLevel_ClearError();
+            }
+#endif
             jkGuiDialog_ErrorDialog(v4, v6);
             return;
         }
@@ -999,6 +1026,9 @@ int jkMain_loadFile2(char *pGobPath, char *pEpisodeName)
     _strncpy(jkMain_aLevelJklFname, pEpisodeName, 0x7Fu);
     jkMain_aLevelJklFname[127] = 0;
     jkSmack_gameMode = 2;
+#if defined(QOL_IMPROVEMENTS) && defined(PLATFORM_JKZONE)
+    jkZoneLevel_GameStarted(); // Added: nothing named by an earlier game's host
+#endif
     jkRes_LoadGob(pGobPath);
     if ( jkEpisode_mLoad.paEntries )
     {
@@ -1074,12 +1104,138 @@ int jkMain_LoadLevelSingleplayer(char *pGobPath, char *pEpisodeName)
     return result;
 }
 
+#if defined(QOL_IMPROVEMENTS) && defined(PLATFORM_JKZONE)
+// Added: JK Zone games (netcode 2): when a level ends, a host hosting its
+// playlist names the next level, episode and all (jkDSS_ProcessEndLevel,
+// jkzone_level.h), and this game goes on to that one instead of working the
+// next level out from its own copy of the episode. After tristamus' jkdf2mp
+// browser build (src/Main/jkMain.c, jkMain_FollowPlaylist; 0BSD).
+
+// In the episode that's loaded.
+static int jkMain_JKZoneLevelExists(const char* pJkl)
+{
+    char path[160];
+    intptr_t f;
+    if ( !jkRes_episodeGobName[0] )
+        return 0;
+    stdString_snprintf(path, sizeof(path), "jkl\\%s", pJkl);
+    f = pHS->fileOpen(path, "r");
+    if ( !f )
+        return 0;
+    pHS->fileClose(f);
+    return 1;
+}
+
+// Loads another episode (its GOB and episode.jk) for the level pJkl, as
+// joining a game does (jkMain_loadFile2). 0 if it can't be loaded.
+static int jkMain_JKZoneLoadEpisode(const char* pGob, const char* pJkl)
+{
+    char aGob[64];
+    char aJkl[128];
+    stdString_SafeStrCopy(aGob, pGob, sizeof(aGob));
+    stdString_SafeStrCopy(aJkl, pJkl, sizeof(aJkl));
+    jkRes_LoadGob(aGob);
+    if ( jkEpisode_mLoad.paEntries )
+    {
+        JK_FREE(jkEpisode_mLoad.paEntries);
+        jkEpisode_mLoad.paEntries = 0;
+        jkMain_pEpisodeEnt = NULL;
+        jkMain_pEpisodeEnt2 = NULL;
+    }
+    if ( !jkEpisode_Load(&jkEpisode_mLoad) )
+        return 0;
+    jkEpisode_idk4(&jkEpisode_mLoad, aJkl);
+    jkPlayer_bLoadingSomething = 1;
+    return 1;
+}
+
+static int jkMain_JKZoneSwitchEpisode(const char* pGob, const char* pJkl)
+{
+    char aOld[64];
+    if ( !__strcmpi(pGob, jkRes_episodeGobName) )
+        return 1;
+    stdString_SafeStrCopy(aOld, jkRes_episodeGobName, sizeof(aOld));
+    stdPlatform_Printf("OpenJKDF2: JK Zone: episode %s -> %s\n", aOld, pGob);
+    if ( jkMain_JKZoneLoadEpisode(pGob, pJkl) )
+        return 1;
+    jkMain_JKZoneLoadEpisode(aOld, jkMain_aLevelJklFname); // back to the one we had
+    return 0;
+}
+
+// About to load the next level: the one the host named as the last one
+// ended, in its episode. 0 if none was named. When this game can't go on to
+// it, jkZoneLevel_ErrorText says why and nothing is loaded.
+static int jkMain_JKZoneFollowLevel(void)
+{
+    char aGob[JKZONE_LEVEL_GOB_LEN], aJkl[JKZONE_LEVEL_JKL_LEN];
+    char16_t wTitle[JKZONE_LEVEL_TITLE_LEN];
+    char aName[JKZONE_LEVEL_GOB_LEN + JKZONE_LEVEL_JKL_LEN + 4];
+    char16_t wName[JKZONE_LEVEL_GOB_LEN + JKZONE_LEVEL_JKL_LEN + 4];
+    char16_t wErr[256];
+
+    jkZoneLevel_ClearError();
+    if ( !sithNet_isMulti || !stdComm_JKZone_bActive || !jkZoneLevel_next.bNamed || jkZoneLevel_next.bEnd )
+        return 0;
+    stdString_SafeStrCopy(aGob, jkZoneLevel_next.gob, sizeof(aGob));
+    stdString_SafeStrCopy(aJkl, jkZoneLevel_next.jkl, sizeof(aJkl));
+    stdString_SafeWStrCopy(wTitle, jkZoneLevel_next.title, JKZONE_LEVEL_TITLE_LEN);
+    jkZoneLevel_LevelStarted();
+
+    stdString_snprintf(aName, sizeof(aName), "%s (%s)", aJkl, aGob);
+    stdString_CharToWchar(wName, aName, sizeof(aName) - 1);
+    wName[sizeof(aName) - 1] = 0;
+    if ( !wTitle[0] )
+        stdString_SafeWStrCopy(wTitle, wName, JKZONE_LEVEL_TITLE_LEN);
+    stdPlatform_Printf("OpenJKDF2: JK Zone: going on to %s\n", aName);
+
+    // Its GOB, from the host, if it's still coming.
+    if ( !stdComm_JKZone_NextLevelReady(aGob, wErr, 256) )
+    {
+        char16_t wWhy[256];
+        stdString_SafeWStrCopy(wWhy, wErr, 256);
+        jk_snwprintf(wErr, 256, u"The host went on to %s, which this game couldn't get: %s", wTitle, wWhy);
+        jkZoneLevel_SetError(wErr);
+        return 1;
+    }
+
+    if ( !jkMain_JKZoneSwitchEpisode(aGob, aJkl) || !jkMain_JKZoneLevelExists(aJkl) )
+    {
+        stdPlatform_Printf("OpenJKDF2: JK Zone: no %s here\n", aName);
+        jk_snwprintf(wErr, 256, u"The host went on to %s, which isn't in this game: %s", wTitle, wName);
+        jkZoneLevel_SetError(wErr);
+        return 1;
+    }
+    stdString_SafeStrCopy(jkMain_aLevelJklFname, aJkl, sizeof(jkMain_aLevelJklFname));
+    return 1;
+}
+#endif
+
 int jkMain_StartNextLevelInEpisode(int a1, int bIsAPath)
 {
     jkEpisodeEntry *v2; // eax
     jkEpisodeEntry *v3; // ecx
     int v4; // eax
     signed int result; // eax
+
+#if defined(QOL_IMPROVEMENTS) && defined(PLATFORM_JKZONE)
+    // Added: the JK Zone game's host named the next level
+    // (jkMain_JKZoneFollowLevel loads it), or said its playlist is over,
+    // whatever the episode's own order and Single-level only say.
+    if ( sithNet_isMulti && stdComm_JKZone_bActive && jkZoneLevel_next.bNamed )
+    {
+        if ( jkGuiRend_menuNestDepth )
+            jkGuiRend_bStateChangePending = 1;
+        jkSmack_stopTick = 1;
+        if ( jkZoneLevel_next.bEnd )
+        {
+            jkSmack_nextGuiState = JK_GAMEMODE_MAIN;
+            return 0;
+        }
+        jkSmack_gameMode = 2;
+        jkSmack_nextGuiState = JK_GAMEMODE_GAMEPLAY;
+        return 1;
+    }
+#endif
 
     if ( !jkEpisode_mLoad.numSeq )
     {
