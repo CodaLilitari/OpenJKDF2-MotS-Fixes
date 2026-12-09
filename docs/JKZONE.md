@@ -6,7 +6,10 @@ natively, so desktop and browser players can play together. Desktop players
 also show up in the site's lobby counts and can use its room chat.
 
 It's a second multiplayer connection next to Valve GNS. The Linux, Windows
-and macOS builds include it by default, with its direct links.
+and macOS builds include it by default, with its direct links. The
+[latest release](https://github.com/CodaLilitari/OpenJKDF2-MotS-Fixes/releases/latest) has ready-to-run Windows and Linux games
+([Playing a release build](BINARY_RELEASES.md)); on a Mac,
+[build it](DESKTOP_SOURCE_RELEASE.md).
 
 ## Playing
 

@@ -8,13 +8,13 @@ connection works, and its settings, see the [JK Zone guide](JKZONE.md).
 
 ## What you need
 
-- This fork's desktop build for Windows, Linux or macOS. The fork publishes
-  [source releases](https://github.com/CodaLilitari/OpenJKDF2-MotS-Fixes/releases),
-  not binaries: build a tagged release with the
-  [desktop build guide](DESKTOP_SOURCE_RELEASE.md). JK Zone is in the build by
-  default.
-- Your own installed Jedi Knight or Mysteries of the Sith. The build guide's
-  launch commands show how to point the game at its data.
+- This fork's game. For Windows or Linux, download it from the
+  [latest release](https://github.com/CodaLilitari/OpenJKDF2-MotS-Fixes/releases/latest):
+  [Playing a release build](BINARY_RELEASES.md) says which file to take and
+  how to start it. On a Mac, or to build it yourself, use the
+  [desktop build guide](DESKTOP_SOURCE_RELEASE.md). JK Zone is in every build.
+- Your own installed Jedi Knight or Mysteries of the Sith. The first time the
+  game starts, it asks for your game folder if it can't find it.
 - A player. On the main menu, **Players** picks one or makes one. Its name is
   the name you play and chat under on jediknight.zone.
 - An internet connection. There's no port to open or forward.
@@ -185,8 +185,8 @@ a desktop player does.
   takes you back to the join screen. After several wrong ones, the lobby asks
   you to wait a minute before you try again.
 - **The host plays a newer JK Zone netcode.** The game's message names this
-  build's netcode. Build the latest release, then join again. A host on an
-  older netcode can't be joined from this build.
+  build's netcode. Get the [latest release](https://github.com/CodaLilitari/OpenJKDF2-MotS-Fixes/releases/latest), then join again. A
+  host on an older netcode can't be joined from this build.
 - **The game restarts as you join.** It got the host's mod and restarted into
   it. Join again: the game is still picked.
 - **"This game needs a level or mod that this game couldn't get."** The level

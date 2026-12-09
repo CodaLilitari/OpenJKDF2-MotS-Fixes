@@ -45,7 +45,8 @@ The job creates no release, distributable binary archive, or game-data upload.
   supported Windows release. On-demand runtime loads beyond the explicit entry
   points and ordinary PE imports require separate runtime testing.
 - `BINARY_ORIGINS.json` and `BINARY_SHA256.json` identify inspection inputs and verify
-  their staged bytes. The binaries themselves are never uploaded.
+  their staged bytes. This workflow uploads no binaries. Release binaries come from
+  the release workflow ([Playing a release build](BINARY_RELEASES.md)).
 - `licenses/` and `LICENSE_SOURCES.json` retain an enumerated 34-file notice
   inventory with source hashes, including current SDL3 and SDL3_mixer codec paths.
   The Win64 configuration enables `TARGET_USE_CURL`; the inventory now includes
@@ -59,8 +60,9 @@ The job creates no release, distributable binary archive, or game-data upload.
   distro package ownership and copyright notices. `MINGW_RUNTIME_PACKAGES.json`
   records their versions and hashes. Missing enumerated notices are fatal. These
   records support review; they do not establish complete dependency notice coverage
-  or redistribution compliance. Future binary distribution requires a separate
-  review of packaging and corresponding-source obligations.
+  or redistribution compliance. Releases now carry binaries
+  ([Distribution and provenance](../RETAIL_FIDELITY.md#distribution-and-provenance-boundary)),
+  and the gaps above still apply to them.
 - `GENERATOR.txt` records the Python executable, Python version, actual installed
   `cogapp` version and frozen packages from **the build's `cogapp_venv`**. Existing
   CMake installs Cog there without a version pin. A separately preinstalled Cog
