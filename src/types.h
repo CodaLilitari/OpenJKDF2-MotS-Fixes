@@ -3204,6 +3204,9 @@ typedef struct SithThing
 #ifdef QOL_IMPROVEMENTS
     uint32_t lastAnnoyingSoundSpamMs;
 #endif
+#ifndef TARGET_RETRO_HOMEBREW
+    int bExplicitThingLight; // The template or a script explicitly supplied a scalar light.
+#endif
 } SithThing;
 
 typedef int (__cdecl *sithThing_handler_t)(SithThing*);

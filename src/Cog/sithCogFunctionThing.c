@@ -455,6 +455,9 @@ void sithCogFunctionThing_ThingLight(sithCog *pCog)
 
     if ( pThing && light >= 0.0 )
     {
+#ifndef TARGET_RETRO_HOMEBREW
+        pThing->bExplicitThingLight = 1;
+#endif
         if ( idk == 0.0 )
         {
             pThing->light = light;

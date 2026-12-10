@@ -1919,6 +1919,9 @@ int sithThing_ParseThingArg(StdConffileArg *arg, SithThing* pThing, int param)
                 goto LABEL_56;
             pThing->light = light;
             pThing->lightMin = light;
+#ifndef TARGET_RETRO_HOMEBREW
+            pThing->bExplicitThingLight = 1;
+#endif
             pThing->flags |= SITH_TF_EMITLIGHT;
             result = 1;
             break;
