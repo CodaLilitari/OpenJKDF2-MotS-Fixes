@@ -1,0 +1,26 @@
+name: Exercise lighting regression fixtures
+on:
+  push:
+    branches: [validation/lighting-focused-4d63043d]
+permissions:
+  contents: read
+jobs:
+  regressions:
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {sha: 1e57db83c9921e7a4bca5f43e84129f763145280, test: surface-rgb-test, name: "World surfaces"}
+          - {sha: 0aa8c0255465252f1619377fc57710a59a1d7d9e, test: mots-engine-ports-test, name: "ARCH models"}
+          - {sha: 4d63043dfa342f9837743e2280b66dcfab0f910f, test: saber-glow-test, name: "Saber emission"}
+    name: ${{ matrix.name }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ matrix.sha }}
+          persist-credentials: false
+      - uses: mymindstorm/setup-emsdk@v14
+        with:
+          version: "6.0.12"
+      - run: sh packaging/wasm/test/${{ matrix.test }}.sh
