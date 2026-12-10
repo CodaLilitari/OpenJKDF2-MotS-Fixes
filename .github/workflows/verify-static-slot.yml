@@ -1,0 +1,22 @@
+name: Static template interoperability
+on:
+  push:
+    branches: [validation/static-slot-wasm-30f57093]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 30f57093dea11337f620353d7ceaf215fc6daa36
+          persist-credentials: false
+      - uses: mymindstorm/setup-emsdk@v14
+        with:
+          version: '6.0.12'
+      - name: Run checked-in host, sanitized host and wasm32 packet tests
+        run: |
+          command -v emcc
+          command -v node
+          sh packaging/wasm/test/static-index-test.sh
