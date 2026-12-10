@@ -38,12 +38,68 @@ void jkSaber_Shutdown()
 {
 }
 
+// The colors selected for these original sabers describe their light. The
+// artwork includes a white-hot core and antialiasing ramps in the level palette.
+// A replacement MAT, or a palette that recolors that blade, supplies its own hue.
+typedef struct jkSaberBladeColor
+{
+    const char* side;
+    const char* sbxBlade;
+    rdVector3 emission;
+    uint64_t textureHash;
+    uint64_t sithPaletteHash;
+} jkSaberBladeColor;
+
+// The second retail hash handles the distinct palette in MotS's Sith temple.
+// A zero hash marks a color only provided by the Saber Battle X weapon models.
+static const jkSaberBladeColor jkSaber_aBladeColors[] = {
+    {"saberred1.mat",     "redanim.mat",      {1.00, 0.00, 0.00}, UINT64_C(0xbca7e0968b9f3155), UINT64_C(0x3c6b8ec1f503860d)},
+    {"saberdred1.mat",    "dredanim.mat",     {0.65, 0.00, 0.00}, UINT64_C(0xde37af66c2f09161), UINT64_C(0x110e40c3f424b871)},
+    {"saberorange1.mat",  "orangeanim.mat",   {1.00, 0.45, 0.00}, UINT64_C(0xde7b9c56f0b80761), 0},
+    {"saberyellow1.mat",  "yellowanim.mat",   {1.00, 1.00, 0.00}, UINT64_C(0x8168e859ca3c9d31), 0},
+    {"sabergreen1.mat",   "greenanim.mat",    {0.00, 1.00, 0.00}, UINT64_C(0x7a2efd3bbcbb770d), 0},
+    {"saberblue1.mat",    "blueanim.mat",     {0.00, 0.00, 1.00}, UINT64_C(0x76fb19a20b37103d), UINT64_C(0xa2e916abd2c980c5)},
+    {"saberpurple1.mat",  "purpleanim.mat",   {0.70, 0.20, 1.00}, UINT64_C(0xe9350091d1637bb9), 0},
+    {"saberdpurple1.mat", "dpurpleanim.mat",  {0.45, 0.08, 0.65}, 0, 0},
+    {"saberlblue1.mat",   "lukeblueanim.mat", {0.32, 0.73, 1.00}, 0, 0},
+    {"sabersilver1.mat",  "silveranim.mat",   {1.00, 1.00, 1.00}, 0, 0},
+};
+
+static const jkSaberBladeColor* jkSaber_FindBladeColor(const rdMaterial* mat)
+{
+    if (!mat)
+        return NULL;
+    for (size_t i = 0; i < sizeof(jkSaber_aBladeColors) / sizeof(jkSaber_aBladeColors[0]); ++i) {
+        if (!__strcmpi(mat->mat_fpath, jkSaber_aBladeColors[i].side))
+            return &jkSaber_aBladeColors[i];
+    }
+    return NULL;
+}
+
+// FNV-1a of (palette index, displayed R, G, B) for every source texel,
+// skipping pitch padding. Only matching original filenames need this check.
+static uint64_t jkSaber_HashBlade(const uint8_t* pixels, int width, int height, int pitch, const rdColor24* palette)
+{
+    uint64_t hash = UINT64_C(14695981039346656037);
+    const uint64_t prime = UINT64_C(1099511628211);
+    for (int y = 0; y < height; ++y) {
+        for (int x = 0; x < width; ++x) {
+            uint8_t index = pixels[y * pitch + x];
+            hash = (hash ^ index) * prime;
+            hash = (hash ^ palette[index].r) * prime;
+            hash = (hash ^ palette[index].g) * prime;
+            hash = (hash ^ palette[index].b) * prime;
+        }
+    }
+    return hash;
+}
+
 // Added: colored saber glow. Averages the visible pixels of a blade material's
 // first texture, weighted by how colorful each pixel is, so a white core doesn't
 // wash the color out. Returns 0 when the texture has no visible pixels (SBX's
 // blades are fully transparent), 1 with the color otherwise. A gray or white
 // texture gives white.
-static int jkSaber_GlowColorFromTexture(rdMaterial* pMaterial, rdVector3* pOut)
+static int jkSaber_GlowColorFromTexture(rdMaterial* pMaterial, const jkSaberBladeColor* blade, rdVector3* pOut)
 {
     if (!pMaterial || !pMaterial->textures || !pMaterial->num_textures)
         return 0;
@@ -86,6 +142,17 @@ static int jkSaber_GlowColorFromTexture(rdMaterial* pMaterial, rdVector3* pOut)
     if (!pPixels) {
         stdDisplay_VBufferUnlock(pVBuf);
         return 0;
+    }
+
+    if (blade && blade->textureHash && !bIs16bit && !bAlpha && width == 32 && height == 256 &&
+        pMaterial->num_textures == 1 && pTexture->num_mipmaps == 1)
+    {
+        uint64_t hash = jkSaber_HashBlade(pPixels, width, height, rowStride, pPalette);
+        if (hash == blade->textureHash || (blade->sithPaletteHash && hash == blade->sithPaletteHash)) {
+            rdVector_Copy3(pOut, &blade->emission);
+            stdDisplay_VBufferUnlock(pVBuf);
+            return 1;
+        }
     }
 
     double sumR = 0.0, sumG = 0.0, sumB = 0.0, sumWeight = 0.0;
@@ -216,10 +283,27 @@ static int jkSaber_GlowColorFromName(const char* pFname, rdVector3* pOut)
 static void jkSaber_CalcGlowColor(jkPlayerInfo* saberinfo, const char* material_side_fname, const char* material_tip_fname)
 {
     rdVector3* pOut = &saberinfo->saberGlowColor;
-    if (jkSaber_GlowColorFromTexture(saberinfo->polyline.face.material, pOut))
+    const jkSaberBladeColor* blade = jkSaber_FindBladeColor(saberinfo->polyline.face.material);
+    if (jkSaber_GlowColorFromTexture(saberinfo->polyline.face.material, blade, pOut))
         return;
-    if (jkSaber_GlowColorFromTexture(saberinfo->polyline.tipFace.material, pOut))
+    if (jkSaber_GlowColorFromTexture(saberinfo->polyline.tipFace.material, NULL, pOut))
         return;
+    // SBX uses transparent polyline materials and draws the actual blade on its
+    // weapon model. Look up its luminous material, not metal from the hilt.
+    // If the mesh is not available yet, the selected logical color still works.
+    if (blade) {
+        const rdModel3* model = saberinfo->rd_thing.model3;
+        if (model && model->aMaterials) {
+            for (int i = 0; i < model->sizeMaterials; ++i) {
+                rdMaterial* mat = model->aMaterials[i];
+                if (mat && !__strcmpi(mat->mat_fpath, blade->sbxBlade) &&
+                    jkSaber_GlowColorFromTexture(mat, NULL, pOut))
+                    return;
+            }
+        }
+        rdVector_Copy3(pOut, &blade->emission);
+        return;
+    }
     if (jkSaber_GlowColorFromName(material_side_fname, pOut))
         return;
     if (jkSaber_GlowColorFromName(material_tip_fname, pOut))
