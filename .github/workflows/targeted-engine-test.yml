@@ -1,7 +1,7 @@
 name: Targeted engine test artifacts
 on:
   push:
-    branches: [validation/lighting-and-gameplay-f627e810b9]
+    branches: [validation/lighting-model-0aa8c025]
 permissions:
   contents: read
 jobs:
@@ -12,9 +12,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-        - {label: "200-head", sha: "38a034f0a98cf2afc5d3115bcb22a84c8fd3e6a1"}
-        - {label: "200-candidate", sha: "38a034f0a98cf2afc5d3115bcb22a84c8fd3e6a1"}
-        - {label: "197", sha: "30f57093dea11337f620353d7ceaf215fc6daa36"}
+        - {label: "model", sha: "0aa8c0255465252f1619377fc57710a59a1d7d9e"}
     defaults:
       run:
         working-directory: game
@@ -33,9 +31,6 @@ jobs:
           persist-credentials: false
       # The WASM target only builds zlib and libpng from submodules; SDL3, OpenAL
       # and GL come from Emscripten itself.
-      - name: Apply local lighting candidate for its test case
-        if: matrix.label == '200-candidate'
-        run: git apply --check ../harness/ci-test-candidate.patch && git apply ../harness/ci-test-candidate.patch
       - name: Checkout submodules
         run: git submodule update --init --depth 1 lib/zlib lib/libpng
       - name: Install Emscripten
@@ -51,79 +46,13 @@ jobs:
         run: |
           source "$RUNNER_TEMP/emsdk/emsdk_env.sh"
           make -C build_emcc -j"$(nproc)"
-      # The JSPI engine, which the page loads where the browser has JSPI
-      # (cmake_modules/toolchain_wasm.cmake), from the same source.
-      - name: Make the JSPI engine
+      - name: Collect the tested engine revision
         run: |
-          source "$RUNNER_TEMP/emsdk/emsdk_env.sh"
-          cmake -B build_emcc_jspi --toolchain cmake_modules/toolchain_wasm.cmake -DOPENJKDF2_WASM_JSPI=ON
-          make -C build_emcc_jspi -j"$(nproc)"
-      - name: Collect web build
-        run: |
-          mkdir -p web/jspi
-          cp packaging/wasm/index.html packaging/wasm/move-out.html packaging/wasm/unzip.js build_emcc/openjkdf2.js \
-             build_emcc/openjkdf2.wasm web/
-          cp -r packaging/wasm/rooms web/
-          cp build_emcc_jspi/openjkdf2.js build_emcc_jspi/openjkdf2.wasm web/jspi/
+          mkdir -p web
+          cp build_emcc/openjkdf2.js build_emcc/openjkdf2.wasm web/
+          git rev-parse HEAD > web/SOURCE.txt
       - uses: actions/upload-artifact@v4
         with:
           name: web-${{ matrix.label }}
-          retention-days: 2
+          retention-days: 7
           path: game/web/
-  windows:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 55
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-        - {label: "543", sha: "5b41af5a06273353a985f40b7081c5fdc3c14508"}
-        - {label: "544", sha: "5895e9c5a758090220b593aa9a89d2ac382b657d"}
-        - {label: "545", sha: "ea72634b64148c8687d9d651cc5987e7228ce1a4"}
-    env:
-      OPENJKDF2_BUILD_DIR: ${{ github.workspace }}/game/build_win64
-    defaults:
-      run:
-        working-directory: game
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          path: harness
-          persist-credentials: false
-      - uses: actions/checkout@v4
-        with:
-          repository: CodaLilitari/OpenJKDF2-MotS-Fixes
-          ref: ${{ matrix.sha }}
-          submodules: recursive
-          path: game
-          persist-credentials: false
-      - name: Install Packages
-        run: |
-          sudo apt-get update -qq &&
-          sudo apt-get install \
-                       -y --no-install-suggests --no-install-recommends \
-                       build-essential devscripts cmake make python3 python3-pip imagemagick &&
-          sudo apt-get install -y zsh mingw-w64 clang libopenal-dev libglew-dev &&
-          sudo update-alternatives --set x86_64-w64-mingw32-gcc /usr/bin/x86_64-w64-mingw32-gcc-posix &&
-          sudo update-alternatives --set x86_64-w64-mingw32-g++ /usr/bin/x86_64-w64-mingw32-g++-posix &&
-          python3 -m venv "$RUNNER_TEMP/py" && "$RUNNER_TEMP/py/bin/pip" install cogapp && echo "$RUNNER_TEMP/py/bin" >> "$GITHUB_PATH"
-      - name: Generate CMake Build System
-        run: |
-          cmake --toolchain cmake_modules/toolchain_mingw.cmake \
-                -DCMAKE_BUILD_TYPE=Debug -DGITHUB_RUNNER_COMPILE=1 \
-                -B "$OPENJKDF2_BUILD_DIR"
-      - name: Make
-        run: make -C "$OPENJKDF2_BUILD_DIR" -j $(nproc)
-
-      - name: Gather game executable and libraries
-        run: |
-          zsh scripts/helper_CopyMinGWDLLs.sh || true
-          mkdir -p "$GITHUB_WORKSPACE/package"
-          cp build_win64/openjkdf2-64.exe "$GITHUB_WORKSPACE/package"
-          find build_win64 -maxdepth 1 -iname '*.dll' -exec cp '{}' "$GITHUB_WORKSPACE/package/" \;
-          git rev-parse HEAD > "$GITHUB_WORKSPACE/package/SOURCE.txt"
-      - uses: actions/upload-artifact@v4
-        with:
-          name: win-${{ matrix.label }}
-          path: package/
-          retention-days: 2
