@@ -1,0 +1,7 @@
+PASS  mapped per-event quantization               got (   0.000,   0.000) expected (   0.000,   0.000)
+PASS  mapped whole integer input                  got (   3.000,  -4.000) expected (   3.000,  -4.000)
+PASS  startup clear reaches the last axis         got (   0.000,   0.000) expected (   0.000,   0.000)
+PASS  per-frame clear reaches the last axis       got (   0.000,   0.000) expected (   0.000,   0.000)
+PASS  controller offset and deadzone              got ( -20.000,   0.000) expected ( -20.000,   0.000)
+PASS  controller normalized integer parity        got (1000.000,   0.031) expected (1000.000,   0.031)
+6 mapped samples passed, 0 failed
