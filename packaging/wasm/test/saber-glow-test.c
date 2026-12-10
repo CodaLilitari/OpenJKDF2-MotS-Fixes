@@ -24,12 +24,12 @@ typedef struct { int num_textures, bDataLoaded; char mat_fpath[48]; rdTexture* t
 typedef struct { int sizeMaterials; rdMaterial** aMaterials; } rdModel3;
 typedef struct { int type; rdModel3* model3; } rdThing;
 typedef struct { rdMaterial* material; } rdFace;
-typedef struct { struct { rdFace face, tipFace; } polyline; rdThing rd_thing; rdVector3 saberGlowColor; } jkPlayerInfo;
+typedef struct { struct { rdFace face, tipFace; } polyline; rdThing rd_thing; rdVector3 saberGlowColor; int saberGlowFromWeapon; } jkPlayerInfo;
 enum { RD_THING_MODEL3 = 1 };
 static struct { struct { rdColor24 colors[256]; }* colormaps; }* sithWorld_g_pCurrentWorld;
-static int locks;
+static int locks, totalLocks;
 
-static int stdDisplay_VBufferLock(tVBuffer* buf) { assert(buf); ++locks; return 1; }
+static int stdDisplay_VBufferLock(tVBuffer* buf) { assert(buf); ++totalLocks; ++locks; return 1; }
 static void stdDisplay_VBufferUnlock(tVBuffer* buf) { assert(buf && locks > 0); --locks; }
 static void rdVector_Set3(rdVector3* o, flex_t x, flex_t y, flex_t z) { o->x = x; o->y = y; o->z = z; }
 static void rdVector_Copy3(rdVector3* o, const rdVector3* src) { *o = *src; }
@@ -90,12 +90,35 @@ static void testMaterialPrecedence(void)
     rdMaterial hilt = {1, 1, "hilt.mat", &tipTex, palette};
     rdMaterial* materials[] = {&hilt, &mesh};
     rdModel3 model = {2, materials};
-    jkPlayerInfo saber = {{{&side}, {NULL}}, {RD_THING_MODEL3, &model}, {0, 0, 0}};
+    jkPlayerInfo saber = {{{&side}, {NULL}}, {RD_THING_MODEL3, &model}, {0, 0, 0}, 0};
     jkSaber_CalcGlowColor(&saber, side.mat_fpath, NULL);
+    expect(saber.saberGlowColor, 0.5f, 0, 0.5f);
+    /* A later model-only switch presents green while the picker still says
+       dark purple. A return to a plain hilt restores the fallback color. */
+    rdMaterial greenMesh = {1, 1, "greenanim.mat", &tipTex, palette};
+    materials[1] = &greenMesh;
+    jkSaber_RefreshGlowForWeapon(&saber);
+    expect(saber.saberGlowColor, 0, 1, 0);
+    jkSaber_CalcGlowColor(&saber, side.mat_fpath, NULL);
+    expect(saber.saberGlowColor, 0, 1, 0);
+    materials[1] = &hilt;
+    jkSaber_RefreshGlowForWeapon(&saber);
+    expect(saber.saberGlowColor, 0.45f, 0.08f, 0.65f);
+    rdMaterial blueMesh = {1, 1, "blueanim.mat", meshTex + 1, NULL};
+    materials[0] = &blueMesh;
+    materials[1] = &greenMesh;
+    jkSaber_RefreshGlowForWeapon(&saber); /* ambiguous multi-blade model */
+    expect(saber.saberGlowColor, 0.45f, 0.08f, 0.65f);
+    materials[1] = &mesh; /* exact selected material wins within the model */
+    jkSaber_RefreshGlowForWeapon(&saber);
     expect(saber.saberGlowColor, 0.5f, 0, 0.5f);
     saber.polyline.tipFace.material = &tip;
     jkSaber_CalcGlowColor(&saber, side.mat_fpath, NULL);
     expect(saber.saberGlowColor, 0, 1, 0);
+    int before = totalLocks;
+    jkSaber_RefreshGlowForWeapon(&saber);
+    expect(saber.saberGlowColor, 0, 1, 0);
+    assert(totalLocks == before); /* visible tip takes precedence without any new sampling */
     sideTex.texture_struct[0] = &grayBuf;
     jkSaber_CalcGlowColor(&saber, side.mat_fpath, NULL);
     expect(saber.saberGlowColor, 1, 1, 1);

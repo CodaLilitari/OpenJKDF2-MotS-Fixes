@@ -769,10 +769,13 @@ int jkDSS_ProcessSetSaberInfo2(SithMessage *msg)
     thing->playerInfo = playerInfo;
     playerInfo->actorThing = thing;
     rdModel3* model = sithModel_GetModelByIndex(modelIdx);
+    int changedMesh = 0;
     if (model)
     {
-        rdThing_NewEntry(&playerInfo->rd_thing, 0);
-        rdThing_SetModel3(&playerInfo->rd_thing, model);
+        rdThing* weapon = &playerInfo->rd_thing;
+        int different = weapon->type != RD_THING_MODEL3 || weapon->model3 != model;
+        rdThing_NewEntry(weapon, 0);
+        changedMesh = rdThing_SetModel3(weapon, model) && different;
     }
 
     playerInfo->maxTwinkles = NETMSG_POPS16();
@@ -788,6 +791,9 @@ int jkDSS_ProcessSetSaberInfo2(SithMessage *msg)
 
         jkSaber_InitializeSaberInfo(thing, material_side_fname, material_tip_fname, baseRadius, tipRadius, playerInfo->length, 0, 0, 0);
         thing->playerInfo->polylineThing.polyline->length = NETMSG_POPF32();
+    }
+    else if (changedMesh) {
+        jkSaber_RefreshGlowForWeapon(playerInfo);
     }
     playerInfo->wall_sparks = sithTemplate_GetTemplateByIndex(NETMSG_POPS32());
     playerInfo->blood_sparks = sithTemplate_GetTemplateByIndex(NETMSG_POPS32());
@@ -850,8 +856,11 @@ int jkDSS_ProcessJKSetWeaponMesh(SithMessage *msg)
     rdModel3* pModel = sithModel_GetModelByIndex(arg1);
     if ( pModel )
     {
-        rdThing_NewEntry(&pPlayerInfo->rd_thing, 0);
-        rdThing_SetModel3(&pPlayerInfo->rd_thing, pModel);
+        rdThing* weapon = &pPlayerInfo->rd_thing;
+        int changedMesh = weapon->type != RD_THING_MODEL3 || weapon->model3 != pModel;
+        rdThing_NewEntry(weapon, 0);
+        if (rdThing_SetModel3(weapon, pModel) && changedMesh)
+            jkSaber_RefreshGlowForWeapon(pPlayerInfo);
     }
     pPlayerInfo->maxTwinkles = arg2;
     pPlayerInfo->twinkleSpawnRate = arg3;

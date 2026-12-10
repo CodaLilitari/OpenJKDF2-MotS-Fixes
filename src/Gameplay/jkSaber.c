@@ -294,36 +294,58 @@ static int jkSaber_GlowColorFromName(const char* pFname, rdVector3* pOut)
     return 0;
 }
 
-// SBX draws its blade on the weapon model and uses invisible polyline MATs.
-// Only consider the selected blade's luminous material. A hilt can use many
-// other, differently colored materials. Average the animation's visible cels
-// once when the saber changes so the result is independent of its first frame.
-static int jkSaber_GlowColorFromModel(const rdThing* weapon, const jkSaberBladeColor* blade, rdVector3* pOut)
+// SBX's visible blade is on the weapon mesh. Its initial green model can
+// disagree with the color selected in the character picker.
+static rdMaterial* jkSaber_FindModelBlade(const rdModel3* model, const jkSaberBladeColor* selected)
 {
-    if (weapon->type != RD_THING_MODEL3 || !weapon->model3 || !weapon->model3->aMaterials)
-        return 0;
-
-    const rdModel3* model = weapon->model3;
+    rdMaterial* candidate = NULL;
+    int ambiguous = 0;
     for (int i = 0; i < model->sizeMaterials; ++i) {
         rdMaterial* mat = model->aMaterials[i];
-        if (!mat || __strcmpi(mat->mat_fpath, blade->sbxBlade))
+        if (!mat)
             continue;
-        rdVector3 sum = {0}, color;
-        int visible = 0;
-        for (int cel = 0; cel < mat->num_textures; ++cel) {
-            if (jkSaber_GlowColorFromTexture(mat, cel, NULL, NULL, &color)) {
-                sum.x += color.x;
-                sum.y += color.y;
-                sum.z += color.z;
-                ++visible;
-            }
-        }
-        if (visible) {
-            rdVector_Set3(pOut, sum.x / visible, sum.y / visible, sum.z / visible);
-            return 1;
+        for (size_t j = 0; j < sizeof(jkSaber_aBladeColors) / sizeof(jkSaber_aBladeColors[0]); ++j) {
+            const jkSaberBladeColor* color = &jkSaber_aBladeColors[j];
+            if (__strcmpi(mat->mat_fpath, color->sbxBlade))
+                continue;
+            if (color == selected)
+                return mat;
+            if (candidate && candidate != mat)
+                ambiguous = 1;
+            candidate = mat;
+            break;
         }
     }
-    return 0;
+    return ambiguous ? NULL : candidate;
+}
+
+// Called only when the saber or its weapon mesh changes. The one-based index
+// is set exclusively for an SBX placeholder with no visible tip material.
+void jkSaber_RefreshGlowForWeapon(jkPlayerInfo* info)
+{
+    int selection = info->saberGlowFromWeapon;
+    if (selection <= 0 || (size_t)selection > sizeof(jkSaber_aBladeColors) / sizeof(jkSaber_aBladeColors[0]))
+        return;
+    const jkSaberBladeColor* blade = &jkSaber_aBladeColors[selection - 1];
+    rdVector_Copy3(&info->saberGlowColor, &blade->emission);
+    const rdThing* weapon = &info->rd_thing;
+    if (weapon->type != RD_THING_MODEL3 || !weapon->model3 || !weapon->model3->aMaterials)
+        return;
+    rdMaterial* mat = jkSaber_FindModelBlade(weapon->model3, blade);
+    if (!mat)
+        return;
+    rdVector3 sum = {0}, color;
+    int visible = 0;
+    for (int cel = 0; cel < mat->num_textures; ++cel) {
+        if (jkSaber_GlowColorFromTexture(mat, cel, NULL, NULL, &color)) {
+            sum.x += color.x;
+            sum.y += color.y;
+            sum.z += color.z;
+            ++visible;
+        }
+    }
+    if (visible)
+        rdVector_Set3(&info->saberGlowColor, sum.x / visible, sum.y / visible, sum.z / visible);
 }
 
 static void jkSaber_CalcGlowColor(jkPlayerInfo* saberinfo, const char* material_side_fname, const char* material_tip_fname)
@@ -331,15 +353,14 @@ static void jkSaber_CalcGlowColor(jkPlayerInfo* saberinfo, const char* material_
     rdVector3* pOut = &saberinfo->saberGlowColor;
     const jkSaberBladeColor* blade = jkSaber_FindBladeColor(saberinfo->polyline.face.material);
     int sbxPlaceholder = 0;
+    saberinfo->saberGlowFromWeapon = 0;
     if (jkSaber_GlowColorFromTexture(saberinfo->polyline.face.material, 0, blade, &sbxPlaceholder, pOut))
         return;
     if (jkSaber_GlowColorFromTexture(saberinfo->polyline.tipFace.material, 0, NULL, NULL, pOut))
         return;
     if (sbxPlaceholder) {
-        if (jkSaber_GlowColorFromModel(&saberinfo->rd_thing, blade, pOut))
-            return;
-        // Some network setup paths configure the saber before its weapon model.
-        rdVector_Copy3(pOut, &blade->emission);
+        saberinfo->saberGlowFromWeapon = (int)(blade - jkSaber_aBladeColors) + 1;
+        jkSaber_RefreshGlowForWeapon(saberinfo);
         return;
     }
     if (jkSaber_GlowColorFromName(material_side_fname, pOut))
