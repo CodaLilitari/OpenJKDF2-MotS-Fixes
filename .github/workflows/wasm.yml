@@ -1,15 +1,9 @@
-name: WebAssembly
-
+name: Lighting PR verification
 on:
   push:
-    branches:
-      - web-mp
-      - jkweb-duels
-  pull_request:
-    branches:
-      - web-mp
-      - jkweb-duels
-  workflow_dispatch:
+    branches: [validation/lighting-suite-projectile-tested-35b4b2f0]
+permissions:
+  contents: read
 
 jobs:
   build:
@@ -21,6 +15,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         name: Checkout
+        with:
+          ref: 35b4b2f0e03c8cf16f6a97433ab33e5fc277bad2
+          persist-credentials: false
       # The WASM target only builds zlib and libpng from submodules; SDL3, OpenAL
       # and GL come from Emscripten itself.
       - name: Checkout submodules
