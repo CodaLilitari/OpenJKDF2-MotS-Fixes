@@ -74,7 +74,8 @@ static int sithRender_bColoredWorld = 0;
 static flex_t* sithRender_aVertDynamicRGB = NULL; // red, green and blue blocks of numVertices each
 static int sithRender_numVertDynamicRGB = 0;
 
-// Preserve the scalar light's perceived brightness while tinting it towards the emitter.
+// Added: colored saber glow. How far a lit saber's light goes from white toward the blade's color.
+// Projectile glow uses the same amount: preserve the scalar light's perceived brightness while tinting it towards the emitter.
 #define SITHRENDER_EMISSION_TINT (0.6)
 
 static void sithRender_TintLight(rdLight* pLight, const rdVector3* pColor)
