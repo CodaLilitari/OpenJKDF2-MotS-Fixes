@@ -370,6 +370,7 @@ static void test_create_thing_static_template(void)
     createAtPos.netMsg.idx = 2;
     CHECK(sithDSSThing_ProcessCreateThing(&createAtPos) == 1, "ProcessCreateThing accepts a static template at a position");
     SithThing *atPos = sithThing_GetGuidThing(0x00020041);
+    CHECK(g_createAtPosCalls == 1, "receiver creates one thing through the position form");
     CHECK(atPos && atPos->sector == &g_sectors[1] && atPos->position.x == 2 && atPos->position.y == 3 && atPos->position.z == 4,
           "static-template thing is created at the sent position and sector under the sent GUID");
 
