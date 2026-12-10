@@ -1,0 +1,51 @@
+{
+  "source": "8798ff4ea5894e19e6ec034a5119cffecbb98bb2",
+  "instrumented_commit": "47dc09de35b8451280ce4c3c4d921de004403bfc",
+  "windows_exe_sha256": "55286081f6b8a26d2c72c396206d1afb9e7b4a8d91321e34a45d93b2e51b4197",
+  "runs": {
+    "fixed-whole": {
+      "frames": 290,
+      "max_input_counts": 20.0,
+      "final_input_counts": 0.0,
+      "ticks_during_sweep": 15,
+      "mean_render_fps": 796.5,
+      "player_at_stop_deg": 7.6701,
+      "player_after_reverse_deg": -0.3299,
+      "camera_at_stop_deg": 7.6701,
+      "camera_after_reverse_deg": -0.3299
+    },
+    "fixed-fraction": {
+      "frames": 290,
+      "max_input_counts": 5.0,
+      "final_input_counts": 0.0,
+      "ticks_during_sweep": 16,
+      "mean_render_fps": 780.8,
+      "player_at_stop_deg": 1.6485,
+      "player_after_reverse_deg": -0.3513,
+      "camera_at_stop_deg": 1.6485,
+      "camera_after_reverse_deg": -0.3513
+    },
+    "variable-whole": {
+      "frames": 290,
+      "max_input_counts": 20.0,
+      "final_input_counts": 0.0,
+      "ticks_during_sweep": 0,
+      "mean_render_fps": 778.6,
+      "player_at_stop_deg": 7.5601,
+      "player_after_reverse_deg": -0.44,
+      "camera_at_stop_deg": 7.5601,
+      "camera_after_reverse_deg": -0.44
+    },
+    "variable-fraction": {
+      "frames": 290,
+      "max_input_counts": 5.0,
+      "final_input_counts": 0.0,
+      "ticks_during_sweep": 0,
+      "mean_render_fps": 760.2,
+      "player_at_stop_deg": 1.5606,
+      "player_after_reverse_deg": -0.4391,
+      "camera_at_stop_deg": 1.5606,
+      "camera_after_reverse_deg": -0.4391
+    }
+  }
+}
