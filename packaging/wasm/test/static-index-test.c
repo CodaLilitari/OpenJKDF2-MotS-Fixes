@@ -5,8 +5,8 @@
 //    receiving peer instead of being sign-extended and dropped.
 // 2. sithDSSThing_ProcessFullDescription keeps static-world pCog / pCaptureCog
 //    links (join sync and savegame restore) and still maps -1 to NULL.
-// 3. Level-world indices, the 0xffff sentinel, the empty static slot 0 and
-//    out-of-range static indices behave as before.
+// 3. The first parsed static template resolves. The 0xffff sentinel, level
+//    index zero and out-of-range static indices still resolve to nothing.
 //
 // Run from the top of the source tree:
 //   sh packaging/wasm/test/static-index-test.sh
@@ -379,14 +379,19 @@ static void test_create_thing_static_template(void)
           && sithThing_GetGuidThing(0x00020042)->pTemplate == &g_curTemplates[1],
           "level-world template index still resolves to the level template");
 
-    // 1d: sentinel, empty static slot 0 and out-of-range static indices create nothing
+    // The parser stores the first successful static definition at slot zero.
+    g_staticTemplates[0] = g_staticTemplates[2];
+    g_staticTemplates[0].idx = 0x8000;
     g_createMarkerCalls = 0;
     SithMessage createNone = build_create_marker(0xffff, 1, 0x00020043);
     SithMessage createSlot0 = build_create_marker(0x8000, 1, 0x00020044);
     SithMessage createRange = build_create_marker(0x8009, 1, 0x00020045);
-    CHECK(sithDSSThing_ProcessCreateThing(&createNone) == 0 && sithDSSThing_ProcessCreateThing(&createSlot0) == 0
-          && sithDSSThing_ProcessCreateThing(&createRange) == 0 && g_createMarkerCalls == 0,
-          "0xffff, static slot 0 and out-of-range static indices create nothing");
+    CHECK(sithDSSThing_ProcessCreateThing(&createNone) == 0 && sithDSSThing_ProcessCreateThing(&createRange) == 0
+          && !sithTemplate_GetTemplateByIndex(0) && g_createMarkerCalls == 0,
+          "sentinel, ordinary zero and out-of-range static indices create nothing");
+    CHECK(sithDSSThing_ProcessCreateThing(&createSlot0) == 1 && sithThing_GetGuidThing(0x00020044)
+          && sithThing_GetGuidThing(0x00020044)->pTemplate == &g_staticTemplates[0],
+          "a peer can create the first static template");
 }
 
 // 2: DSS_MOTS_NEW_1 (CreateThingAtPosOwner) from a static-world template
