@@ -253,7 +253,7 @@ static int sithRender_OrbEmission(const rdSprite* sprite, const rdColor24* palet
 static int sithRender_PrepareThingLight(rdLight* light, const SithThing* thing)
 {
     flex_t intensity = thing->light;
-    if (!jkPlayer_enableProjectileGlow || thing->type != SITH_THING_WEAPON)
+    if (!jkPlayer_enableProjectileGlow || rdroid_curAcceleration <= 0 || thing->type != SITH_THING_WEAPON)
         goto scalar;
     const rdColor24* palette = sithRender_ProjectilePalette(thing);
     if (!palette)
@@ -278,11 +278,11 @@ static int sithRender_PrepareThingLight(rdLight* light, const SithThing* thing)
             int index = sithRender_SolidColor(top);
             int core = sithRender_SolidColor(side);
             if (index < 0 || core < 0) break;
-            if (intensity == 0.0 && !thing->bExplicitThingLight && index == 20 && core == 16 &&
+            colored = sithRender_NormalizeEmission(&color, palette[index].r, palette[index].g, palette[index].b);
+            if (colored && intensity == 0.0 && !thing->bExplicitThingLight && index == 20 && core == 16 &&
                 !__strcmpi(model->filename, "con0.3do") && thing->pTemplate &&
                 thing->pTemplate == sithTemplate_GetTemplate("+concbullet") && sithRender_OriginalConcMesh(model))
                 intensity = 0.30;
-            colored = sithRender_NormalizeEmission(&color, palette[index].r, palette[index].g, palette[index].b);
             break;
         }
     }
