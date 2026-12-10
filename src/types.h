@@ -1540,7 +1540,7 @@ typedef struct sithMapView
 
 // Active edge in the software rasterizer's active-edge table (AET).
 // Layout reverse-engineered from JK.EXE rdActive (0x58 bytes; all offsets are JK.EXE, not
-// Grim â€” Grim is a colored-lighting build with shifted layout). The interpolants at
+// Grim — Grim is a colored-lighting build with shifted layout). The interpolants at
 // +0x10..+0x47 are (value, per-scanline-delta) pairs: the family Setup*Edge callback seeds
 // them and pfnAdvance steps value += delta once per scanline. The i/di and sortX/dSortX
 // pairs are confirmed literally in JK rdAFRaster_Advance{Left,Right}EdgeNGonLW; the tex/z
@@ -1575,7 +1575,7 @@ typedef struct rdEdge
 
 // One horizontal span emitted by rdActive_BuildSpans and drawn by the face's
 // pfnDrawSpan. Stride 0x2c in JK.EXE (aActiveSpans, engine-internal so JK==Grim); this
-// reimplementation adds two trailing perspective fields (uOverZ/dOneOverZ family â€” see
+// reimplementation adds two trailing perspective fields (uOverZ/dOneOverZ family — see
 // below), so the OpenJKDF2 stride is larger. The texture-coordinate slots are mode-dependent:
 //   - affine (AT) texmap: u=U-start, du=U-gradient, v=V-start, dv=V-gradient (16.16 fixed).
 //   - perspective (IT) texmap: u=U/Z-start, du=U/Z-gradient, v=V/Z-start, dv=V/Z-gradient

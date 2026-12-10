@@ -105,6 +105,10 @@ static void testOrb(void)
     assert(sithRender_PrepareThingLight(&orb,&shot) && orb.intensity==.4f && orb.rgb.x>orb.rgb.y && orb.rgb.y>orb.rgb.z);
     cmp.colors[1]=(rdColor24){10,150,220};
     assert(sithRender_PrepareThingLight(&orb,&shot) && orb.rgb.z>orb.rgb.x && !locks && lockCount==1);
+    uint16_t rgba1555[] = {0x83e0, 0x001f};
+    tVBuffer custom={{{1},2,1,4},(uint8_t*)rgba1555};
+    tex.texture_struct[0]=&custom;
+    assert(sithRender_PrepareThingLight(&orb,&shot) && orb.rgb.y>orb.rgb.z && orb.rgb.y>orb.rgb.x);
     shot.light=0;
     assert(!sithRender_PrepareThingLight(&orb,&shot));
     shot.light=.4f;shot.type=0;
