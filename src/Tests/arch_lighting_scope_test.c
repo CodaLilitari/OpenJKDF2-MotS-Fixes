@@ -20,7 +20,8 @@ static void test_free(void*p) { if(p){++releases;free(p);} }
 static HostServices testHost = {.alloc=test_alloc,.free=test_free};
 #define SITH_ALLOC(n) testHost.alloc(n)
 #define SITH_FREE(p) testHost.free(p)
-static int Main_bMotsCompat = 1, rdroid_curAcceleration = 1;
+int32_t Main_bMotsCompat = 1;
+static int rdroid_curAcceleration = 1;
 const rdThing* rdModel3_pArchLightThing;
 static void rdSetVertexColorMode(int value) {mode = value;}
 static int rdGetVertexColorMode(void) {return mode;}
