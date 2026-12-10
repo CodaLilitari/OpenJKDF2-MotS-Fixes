@@ -1,0 +1,61 @@
+{
+  "JK": {
+    "Resource/Res1hi.gob": {
+      "cog": 0,
+      "jkl": 0,
+      "hits": []
+    },
+    "Resource/Res2.gob": {
+      "cog": 215,
+      "jkl": 1,
+      "hits": []
+    },
+    "Episode/JK1.GOB": {
+      "cog": 269,
+      "jkl": 25,
+      "hits": []
+    },
+    "Episode/JK1MP.GOB": {
+      "cog": 14,
+      "jkl": 6,
+      "hits": []
+    },
+    "Episode/JK1CTF.GOB": {
+      "cog": 42,
+      "jkl": 3,
+      "hits": []
+    }
+  },
+  "MotS": {
+    "Resource/JKMRES.GOO": {
+      "cog": 320,
+      "jkl": 1,
+      "hits": []
+    },
+    "Resource/JKMSNDLO.GOO": {
+      "cog": 0,
+      "jkl": 0,
+      "hits": []
+    },
+    "Episode/JKM.GOO": {
+      "cog": 351,
+      "jkl": 14,
+      "hits": []
+    },
+    "Episode/JKM_MP.GOO": {
+      "cog": 68,
+      "jkl": 16,
+      "hits": []
+    },
+    "Episode/JKM_KFY.GOO": {
+      "cog": 29,
+      "jkl": 5,
+      "hits": []
+    },
+    "Episode/JKM_SABER.GOO": {
+      "cog": 9,
+      "jkl": 4,
+      "hits": []
+    }
+  }
+}

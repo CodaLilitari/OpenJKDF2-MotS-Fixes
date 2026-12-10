@@ -1,0 +1,72 @@
+
+shiny-before at 08ebbaa0e5b0c25f57972802c9965fd0e89f379c
+empty unallocated | expected=0 actual=0 high=-1 capacity=0 | PASS
+allocated but empty | expected=0 actual=0 high=-1 capacity=7 | PASS
+sole live thing in slot zero | expected=1 actual=0 high=0 capacity=1 | FAIL
+ordinary contiguous | expected=2 actual=2 high=2 capacity=5 | PASS
+different template at high-water | expected=1 actual=1 high=3 capacity=6 | PASS
+interior + high-water matches | expected=3 actual=2 high=5 capacity=9 | FAIL
+sparse final allocated slot | expected=2 actual=1 high=7 capacity=8 | FAIL
+only final allocated slot | expected=1 actual=0 high=7 capacity=8 | FAIL
+all allocated slots | expected=8 actual=7 high=7 capacity=8 | FAIL
+reject corpse and free including final corpse | expected=1 actual=1 high=6 capacity=7 | PASS
+static and level template identities | expected=2 actual=1 high=4 capacity=5 | FAIL
+invalid template ID preserves stack behavior | expected=-1 actual=-1 high=2 capacity=3 | PASS
+zero-initialized world, no slots or level templates | expected=0 actual=0 high=0 capacity=0 | PASS
+full pool, high-water equals capacity | expected=8 actual=8 high=8 capacity=8 | PASS
+TOTAL 6 failures out of 14
+
+
+shiny-head at d7015447fc38f2b7c8be005dfb7ded5425fea92d
+empty unallocated | expected=0 actual=0 high=-1 capacity=0 | PASS
+allocated but empty | expected=0 actual=0 high=-1 capacity=7 | PASS
+sole live thing in slot zero | expected=1 actual=1 high=0 capacity=1 | PASS
+ordinary contiguous | expected=2 actual=2 high=2 capacity=5 | PASS
+different template at high-water | expected=1 actual=1 high=3 capacity=6 | PASS
+interior + high-water matches | expected=3 actual=3 high=5 capacity=9 | PASS
+sparse final allocated slot | expected=2 actual=2 high=7 capacity=8 | PASS
+only final allocated slot | expected=1 actual=1 high=7 capacity=8 | PASS
+all allocated slots | expected=8 actual=8 high=7 capacity=8 | PASS
+reject corpse and free including final corpse | expected=1 actual=1 high=6 capacity=7 | PASS
+static and level template identities | expected=2 actual=2 high=4 capacity=5 | PASS
+invalid template ID preserves stack behavior | expected=-1 actual=-1 high=2 capacity=3 | PASS
+zero-initialized world, no slots or level templates | expected=0 actual=0 high=0 capacity=0 | PASS
+full pool, high-water equals capacity | expected=8 actual=8 high=8 capacity=8 | PASS
+TOTAL 0 failures out of 14
+
+
+trist-before at 3b9896e091e66ed449d0867bfc807ab20d710114
+empty unallocated | expected=0 actual=0 high=-1 capacity=0 | PASS
+allocated but empty | expected=0 actual=0 high=-1 capacity=7 | PASS
+sole live thing in slot zero | expected=1 actual=0 high=0 capacity=1 | FAIL
+ordinary contiguous | expected=2 actual=2 high=2 capacity=5 | PASS
+different template at high-water | expected=1 actual=1 high=3 capacity=6 | PASS
+interior + high-water matches | expected=3 actual=2 high=5 capacity=9 | FAIL
+sparse final allocated slot | expected=2 actual=1 high=7 capacity=8 | FAIL
+only final allocated slot | expected=1 actual=0 high=7 capacity=8 | FAIL
+all allocated slots | expected=8 actual=7 high=7 capacity=8 | FAIL
+reject corpse and free including final corpse | expected=1 actual=1 high=6 capacity=7 | PASS
+static and level template identities | expected=2 actual=1 high=4 capacity=5 | FAIL
+invalid template ID preserves stack behavior | expected=-1 actual=-1 high=2 capacity=3 | PASS
+zero-initialized world, no slots or level templates | expected=0 actual=0 high=0 capacity=0 | PASS
+full pool, high-water equals capacity | expected=8 actual=8 high=8 capacity=8 | PASS
+TOTAL 6 failures out of 14
+
+
+trist-head at b02fd062c1d4c25c66c7ee84223634fda27179c0
+empty unallocated | expected=0 actual=0 high=-1 capacity=0 | PASS
+allocated but empty | expected=0 actual=0 high=-1 capacity=7 | PASS
+sole live thing in slot zero | expected=1 actual=1 high=0 capacity=1 | PASS
+ordinary contiguous | expected=2 actual=2 high=2 capacity=5 | PASS
+different template at high-water | expected=1 actual=1 high=3 capacity=6 | PASS
+interior + high-water matches | expected=3 actual=3 high=5 capacity=9 | PASS
+sparse final allocated slot | expected=2 actual=2 high=7 capacity=8 | PASS
+only final allocated slot | expected=1 actual=1 high=7 capacity=8 | PASS
+all allocated slots | expected=8 actual=8 high=7 capacity=8 | PASS
+reject corpse and free including final corpse | expected=1 actual=1 high=6 capacity=7 | PASS
+static and level template identities | expected=2 actual=2 high=4 capacity=5 | PASS
+invalid template ID preserves stack behavior | expected=-1 actual=-1 high=2 capacity=3 | PASS
+zero-initialized world, no slots or level templates | expected=0 actual=0 high=0 capacity=0 | PASS
+full pool, high-water equals capacity | expected=8 actual=8 high=8 capacity=8 | PASS
+TOTAL 0 failures out of 14
+
