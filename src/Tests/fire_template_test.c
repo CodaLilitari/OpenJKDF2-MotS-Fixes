@@ -39,12 +39,13 @@ int main(void)
     fails += expect(2, 0, &levelTemplates[2], "local slot shared numerically with static world");
     fails += expect(3, 0, &levelTemplates[3], "last local slot");
     fails += expect(4, 0, NULL, "outside local table");
-    fails += expect((int16_t)0x8000u, SITH_FIRE_SYNC_STATIC_TEMPLATE, NULL, "reserved static slot zero");
-    fails += expect((int16_t)0x8001u, SITH_FIRE_SYNC_STATIC_TEMPLATE | 0x30, &staticTemplates[1], "first static slot");
+    fails += expect((int16_t)0x8000u, SITH_FIRE_SYNC_STATIC_TEMPLATE, &staticTemplates[0], "first populated static template");
+    fails += expect((int16_t)0x8001u, SITH_FIRE_SYNC_STATIC_TEMPLATE | 0x30, &staticTemplates[1], "second static slot");
     fails += expect((int16_t)0x8002u, SITH_FIRE_SYNC_STATIC_TEMPLATE, &staticTemplates[2], "last static slot");
     fails += expect((int16_t)0x8003u, SITH_FIRE_SYNC_STATIC_TEMPLATE, NULL, "outside static table");
     fails += expect(-1, SITH_FIRE_SYNC_STATIC_TEMPLATE, NULL, "absent opted-in projectile");
     fails += expect(2, SITH_FIRE_SYNC_STATIC_TEMPLATE | 0x30, &levelTemplates[2], "ordinary template with opt-in");
+    fails += expect((int16_t)0x8000u, 0, NULL, "first static slot without opt-in");
     fails += expect((int16_t)0x8001u, 0x30, NULL, "legacy broadcast helper");
     fails += expect((int16_t)0x8002u, 0, NULL, "unflagged static template");
 
