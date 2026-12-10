@@ -319,6 +319,31 @@ static rdMaterial* jkSaber_FindModelBlade(const rdModel3* model, const jkSaberBl
     return ambiguous ? NULL : candidate;
 }
 
+// SetModel3 owns three joint buffers and may fail after allocating some of
+// them. Keep the currently drawable weapon until the replacement is complete.
+// Return 1 when a new or repaired mesh needs its emission sampled.
+int jkSaber_SetWeaponModel(jkPlayerInfo* info, rdModel3* model, SithThing* owner)
+{
+    if (!model)
+        return 0;
+    rdThing* current = &info->rd_thing;
+    if (current->type == RD_THING_MODEL3 && current->model3 == model &&
+        current->paJointMatrices && current->hierarchyNodes2 && current->paJointAmputationFlags)
+    {
+        current->pThing = owner;
+        return 0;
+    }
+    rdThing next = {0};
+    rdThing_NewEntry(&next, owner);
+    if (!rdThing_SetModel3(&next, model)) {
+        rdThing_FreeEntry(&next);
+        return 0;
+    }
+    rdThing_FreeEntry(current);
+    *current = next;
+    return 1;
+}
+
 // Called only when the saber or its weapon mesh changes. The one-based index
 // is set exclusively for an SBX placeholder with no visible tip material.
 void jkSaber_RefreshGlowForWeapon(jkPlayerInfo* info)
