@@ -1,0 +1,17 @@
+name: Native macOS universal bundle regression
+on:
+  push:
+    branches: [validation/mots-universal-966c17a9]
+permissions:
+  contents: read
+jobs:
+  fixture:
+    runs-on: macos-15
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 966c17a9d00191e220699d32e1994b16814d90e2
+          persist-credentials: false
+      - name: Certify universal library pairs and signing using Apple tools
+        run: sh packaging/tests/macos-universal.sh
