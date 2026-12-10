@@ -34,6 +34,10 @@ static int rdroid_curAcceleration = 0;
 static int sithRender_renderflags = 0;
 static int sithRender_bLevelSurfaceRGB = 0;
 
+static int sithRender_bColoredWorld;
+static int colorMode, seenModes[4];
+static void rdSetVertexColorMode(int value) { colorMode = value; }
+
 #include "surface-rgb-code.inc"
 
 static int failures = 0;
@@ -160,6 +164,26 @@ int main(void)
         SithWorld mono = make_world(N, -1, s);
         CHECK(drawn_from_stored_color(&mono, 0, 1) == 0, "the next, stock level kept the last level's stored color");
         printf("A stock JK level opened after a four-channel one is drawn as before\n");
+    }
+
+    // A colored JK wall must return ordinary models to their own draw mode.
+    // Explicit flag 0x80 keeps the original whole-pass behavior.
+    rdroid_curAcceleration = 1;
+    for (int flag = 0; flag <= 1; ++flag) {
+        for (int row = 0; row <= 1; ++row) {
+            for (int saber = 0; saber <= 1; ++saber) {
+                sithRender_renderflags = flag ? FLAGS_MOTS : FLAGS_JK;
+                sithRender_bLevelSurfaceRGB = row;
+                sithRender_bColoredWorld = saber;
+                colorMode = 0;
+                probe_surface_modes();
+                int walls = flag || row || saber;
+                CHECK(seenModes[0] == walls && seenModes[1] == flag
+                      && seenModes[2] == walls && seenModes[3] == flag,
+                      "wrong wall/model/next wall/final modes, flag=%d row=%d saber=%d",
+                      flag, row, saber);
+            }
+        }
     }
 
     free(s);

@@ -2052,25 +2052,22 @@ void sithRender_RenderSectors()
     sithRender_renderflags &= ~0x8; // Drops render time by 2/3 by rendering by n-gons instead of tris
 #endif
 
-    // Added: colored saber glow. Jedi Knight's walls go through MotS's per-channel
-    // path while a colored saber light is in view. Its walls keep equal red, green and
-    // blue copies of their light (sithSurface), so they look the same otherwise.
+    // JK can draw colored walls from the level or a saber. Its models still
+    // choose their own lighting mode. With flag 0x80 the whole pass uses RGB.
 #ifdef JKM_LIGHTING
-    // Altered: a world already drawn from its stored color needs no per-frame switch.
-    int bStoredWorldRGB = sithRender_WorldDrawsStoredRGB(); // Added: a JK level's own colored surface light
-    int bGlowWorldRGB = LIKELY(rdroid_curAcceleration) && !bStoredWorldRGB && sithRender_bColoredWorld;
+    int bJKSurfaceRGB = LIKELY(rdroid_curAcceleration) && !(sithRender_renderflags & 0x80)
+        && (sithRender_bLevelSurfaceRGB || sithRender_bColoredWorld);
 #else
-    int bStoredWorldRGB = (sithRender_renderflags & 0x80);
-    int bGlowWorldRGB = 0;
+    int bJKSurfaceRGB = 0;
 #endif
 
     if (LIKELY(rdroid_curAcceleration))
     {
         rdSetZBufferMethod(RD_ZBUFFER_READ_WRITE);
-        if (bStoredWorldRGB) { // Altered: was (sithRender_renderflags & 0x80)
+        if (sithRender_renderflags & 0x80) {
             rdSetVertexColorMode(1);
         }
-        else if (bGlowWorldRGB) { // Added
+        else if (bJKSurfaceRGB) { // Added
             rdSetVertexColorMode(1);
         }
         else {
@@ -2763,7 +2760,7 @@ LABEL_150:
 
         // Added: colored saber glow. Jedi Knight's level-geometry models are lit
         // in mono mode as before (the model path adds the color itself).
-        if (bGlowWorldRGB)
+        if (bJKSurfaceRGB)
             rdSetVertexColorMode(0);
 
         int safeguard = 0;
@@ -2826,7 +2823,7 @@ LABEL_150:
         }
 
         // Added: colored saber glow
-        if (bGlowWorldRGB)
+        if (bJKSurfaceRGB)
             rdSetVertexColorMode(1);
 
         ++sithRender_numRenderedSectors;
@@ -2840,7 +2837,7 @@ LABEL_150:
     rdCamera_g_pCurCamera->pClipFrustum = pFullCameraFrustum;
 
     // Added: colored saber glow
-    if (bGlowWorldRGB)
+    if (bJKSurfaceRGB)
         rdSetVertexColorMode(0);
 }
 

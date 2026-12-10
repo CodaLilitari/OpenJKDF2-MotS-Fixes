@@ -41,6 +41,20 @@ cut_out() {
     echo "#define SITH_SURFACE_1000000 $flag"
     cut_out "$render" 'static int sithRender_LevelStoresSurfaceRGB('
     cut_out "$render" 'static int sithRender_WorldDrawsStoredRGB('
+
+    # Run the same draws as the opaque-sector pass, with just its mode changes.
+    # Keep draw labels for walls, ordinary level models and the following sector.
+    awk '
+        /^void sithRender_RenderSectors\(\)/ { draw = 1 }
+        draw && /int bJKSurfaceRGB = LIKELY/ { init = 1; print "static void probe_surface_modes(void) {" }
+        init { print; if (/;/) init = 0; next }
+        draw && /if \(sithRender_renderflags & 0x80\) \{/ { start = 1 }
+        start { print; if (/rdSetVertexColorMode\(0\);/) { print "}"; start = 0 }; next }
+        draw && /if \(bJKSurfaceRGB\)/ && !/else if/ {
+            print "seenModes[" n++ "] = colorMode;"; print; getline; print
+        }
+        n == 3 { print "seenModes[3] = colorMode; }"; ok = 1; exit }
+        END { exit !ok }' "$src/$render"
 } > "$out/surface-rgb-code.inc"
 
 cc -std=c11 -O2 -Wall -Werror -Wno-unused-function -I"$out" -o "$out/surface-rgb-test" "$top/packaging/wasm/test/surface-rgb-test.c"
