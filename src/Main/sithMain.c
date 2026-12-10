@@ -46,6 +46,54 @@
 #include <math.h>
 #endif
 
+/* Test-only instrumentation for a private Windows game session. */
+#include "SDL2_helper.h"
+#include <stdio.h>
+#include <stdlib.h>
+extern void Window_HandleMouseMove(SDL_MouseMotionEvent *event);
+static int probeFrame;
+static int probeStepCount;
+static int probeSumQ4;
+static FILE *probeFile;
+
+static void probeInput(void)
+{
+    const char *mode = getenv("JK_TEST_YAW");
+    if (!mode || !sithCamera_g_pCurCamera || !sithCamera_g_pCurCamera->pPrimaryFocusThing)
+        return;
+    if (!probeFile) {
+        probeFile = fopen("turn-trace.csv", "w");
+        if (!probeFile) exit(2);
+        fprintf(probeFile, "frame,delta_seconds,stepped,ticks,total_input_quarters,camera_type,player_x,player_y,camera_x,camera_y\n");
+    }
+    ++probeFrame;
+    probeStepCount = 0;
+    jkPlayer_bJankyPhysics = mode[0] == 'v';
+    int amount = (strstr(mode, "whole") != NULL) ? 4 : 1;
+    if (probeFrame % 4 == 0 && ((probeFrame >= 40 && probeFrame < 120) ||
+                                (probeFrame >= 160 && probeFrame < 240))) {
+        int sign = probeFrame < 120 ? 1 : -1;
+        SDL_MouseMotionEvent e = {0};
+        e.type = SDL_EVENT_MOUSE_MOTION;
+        e.timestamp = SDL_GetTicksNS();
+        e.xrel = (float)(amount * sign) * 0.25f;
+        Window_HandleMouseMove(&e);
+        probeSumQ4 += amount * sign;
+    }
+}
+
+static void probeCamera(SithCamera *cam)
+{
+    if (!probeFile || !cam || !cam->pPrimaryFocusThing) return;
+    rdVector3 *p = &cam->pPrimaryFocusThing->orient.lvec;
+    rdVector3 *c = &cam->orient.lvec;
+    fprintf(probeFile, "%d,%.9f,%d,%d,%d,%d,%.9f,%.9f,%.9f,%.9f\n",
+            probeFrame, (double)sithTime_g_frameTimeFlex, (int)NEEDS_STEPPED_PHYS,
+            probeStepCount, probeSumQ4, cam->type,
+            (double)p->x, (double)p->y, (double)c->x, (double)c->y);
+    if (probeFrame >= 290) { fclose(probeFile); exit(0); }
+}
+
 // Added: FoV fixes
 flex_t sithMain_lastAspect = 1.0;
 
@@ -324,6 +372,7 @@ int sithUpdate()
         sithAdvanceRenderTick();
         sithSoundMixer_ResumeMusic(0);
         sithTime_Advance();
+        probeInput();
 
 #ifdef FIXED_TIMESTEP_PHYS
         if (NEEDS_STEPPED_PHYS) {
@@ -347,6 +396,7 @@ int sithUpdate()
             sithControl_ReadControls();
             if ( g_sithMode != 2 )
             {
+                probeStepCount = (int)wholeFramesToApply;
                 sithControl_physStepsThisFrame = (int)wholeFramesToApply; // Added: lets mouse turn bank across step-less frames
                 sithControl_Update(sithTime_g_frameTimeFlex, sithTime_g_frameTime);
             }
@@ -509,6 +559,7 @@ void sithDrawScene()
 
         //sithCamera_g_pCurCamera->rdCamera.aspectRatio += 0.01;
         sithCamera_Update(sithCamera_g_pCurCamera);
+        probeCamera(sithCamera_g_pCurCamera);
 #ifdef OPENJKDF2_ENABLE_CAPTURE
         stdCapture_ApplyCamera(); // Added: apply capture camera override
 #endif
