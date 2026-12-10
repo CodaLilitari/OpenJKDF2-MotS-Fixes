@@ -12,6 +12,8 @@ from run_cog_locality_test import find_compiler
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--cc", default=os.environ.get("CC"))
+    parser.add_argument("--sanitize", action="store_true",
+                        help="Enable AddressSanitizer and UndefinedBehaviorSanitizer")
     args = parser.parse_args()
     compiler = find_compiler(args.cc)
     tests = Path(__file__).resolve().parent
@@ -27,6 +29,8 @@ def main():
         command = [compiler, "-std=c11", "-Wall", "-Wextra", "-Werror",
                    "-I", str(work), str(tests / "saber_glow_test.c"),
                    "-o", str(binary)]
+        if args.sanitize:
+            command.extend(["-fsanitize=address,undefined", "-fno-sanitize-recover=all"])
         if os.name != "nt":
             command.append("-lm")
         subprocess.run(command, cwd=work, check=True)
