@@ -24,6 +24,11 @@ enum JKSABER_SPARKTYPE_E
     SPARKTYPE_SABER = 2,
 };
 
+#ifdef TARGET_RETRO_HOMEBREW
+#define jkSaber_RefreshGlowForWeapon(info) ((void)0)
+#else
+void jkSaber_RefreshGlowForWeapon(jkPlayerInfo* info);
+#endif
 void jkSaber_Startup();
 void jkSaber_Shutdown();
 void jkSaber_InitializeSaberInfo(SithThing *thing, char *material_side_fname, char *material_tip_fname, flex_t base_rad, flex_t tip_rad, flex_t len, SithThing *wall_sparks, SithThing *blood_sparks, SithThing *saber_sparks);

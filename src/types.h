@@ -2683,6 +2683,7 @@ typedef struct jkPlayerInfo
     flex_t jkmUnk6;
     int32_t personality;
 #endif // JKM_TYPES
+    int saberGlowFromWeapon; // SBX logical color index + 1, or zero for a visible polyline.
     rdVector3 saberGlowColor; // Added: color of the light the lit blade casts, worked out from its materials
 } jkPlayerInfo;
 
