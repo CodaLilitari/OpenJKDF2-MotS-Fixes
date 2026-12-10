@@ -26,6 +26,7 @@ def run(cc, sanitize):
     sources = {name: data.decode('utf-8').replace('\r\n', '\n')
                for name, data in inputs.items()}
     take = extract_block(sources[PATHS[0]], r'^void sithDSSThing_Take\(', 'item take')
+    removed = extract_block(sources[PATHS[0]], r'^static int sithDSSThing_RemovedGuidOp\(', 'removed GUIDs')
     lifecycle = extract_block(sources[PATHS[1]], r'^void sithItem_SetItemTaken\(', 'item lifecycle')
     anchor = 'if ( pItemThing2 && (pActor2 || (Main_bMotsCompat && actorId == -1)) )'
     if take.count(anchor) != 1:
@@ -39,6 +40,7 @@ def run(cc, sanitize):
     with tempfile.TemporaryDirectory(prefix='openmots-takeitem-') as directory:
         work = Path(directory)
         shutil.copyfile(Path(__file__).with_name('takeitem_test.c'), work / 'takeitem_test.c')
+        (work / 'actual_removed_guids.inc').write_text(removed + '\n', encoding='utf-8')
         (work / 'actual_setitemtaken.inc').write_text(lifecycle + '\n', encoding='utf-8')
         for name, body, control in (
             ('current', take, False),

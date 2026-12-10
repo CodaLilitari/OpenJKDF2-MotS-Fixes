@@ -37,6 +37,7 @@ void sithPlayer_Startup(int idx)
     v1->flags = jkPlayer_playerInfos[idx].flags & ~1u;
     sithComm_ForgetSender(v1->playerNetId); // Added: see sithComm_ForgetSender
     sithComm_ForgetRecipient(idx); // Added: see sithComm_ForgetRecipient
+    sithDSSThing_ForgetRemovedGuidsForSlot(idx); // Added: clear old slot's dynamic-GUID tombstones
     v1->playerNetId = 0;
     v2 = jkPlayer_playerInfos[idx].pLocalPlayer;
     if ( v2 )
@@ -471,6 +472,7 @@ void sithPlayer_Reset(unsigned int playerNum)
             sithPlayer_g_pLocalPlayer->palEffectsIdx2 = stdPalEffects_NewRequest(2);
         }
         pPlayerInfo->flags &= ~0x5;
+        sithDSSThing_ForgetRemovedGuidsForSlot((int)playerNum); // Added: clear old slot's dynamic-GUID tombstones
     }
 }
 
@@ -480,6 +482,7 @@ int sithPlayer_ShowPlayer(int playerNum, int id)
 
     if ( !jkPlayer_playerInfos[playerNum].pLocalPlayer )
         return 0;
+    sithDSSThing_ForgetRemovedGuidsForSlot(playerNum); // Added: new occupant starts fresh GUID entropy
     jkPlayer_playerInfos[playerNum].flags |= 5;
     jkPlayer_playerInfos[playerNum].playerNetId = id;
     jkPlayer_playerInfos[playerNum].pLocalPlayer->flags &= ~SITH_TF_DISABLED;
