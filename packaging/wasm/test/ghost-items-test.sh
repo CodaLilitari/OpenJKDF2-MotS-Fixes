@@ -65,6 +65,8 @@ parts = [
     extract_func(cog, "sithCog* sithCog_GetCogByIndex("),
     "#ifdef PLATFORM_WSRELAY\n" + extract_func(dssthing, "static int sithDSSThing_DuelOwner(") + "\n#endif",
     extract_func(dssthing, "static int sithDSSThing_RemovedGuidOp(", optional=True),
+    dssthing[dssthing.index("typedef struct sithPendingTake"):dssthing.index("void sithDSSThing_ResetRemovedGuids(")],
+    extract_func(player, "uint32_t sithPlayer_GetPlayerNum("),
     extract_func(dssthing, "void sithDSSThing_ResetRemovedGuids(", optional=True),
     extract_func(dssthing, "void sithDSSThing_ForgetRemovedGuidsForSlot(", optional=True),
     extract_func(dssthing, "static void sithDSSThing_ExtractSentAngles("),

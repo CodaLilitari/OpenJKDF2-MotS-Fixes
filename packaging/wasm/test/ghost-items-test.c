@@ -11,7 +11,7 @@
 //    reliable slot, no 3s extension of unpickupable collide==0 items) and
 //    client orphan-expiry fallback for dynamic non-respawning items.
 // 5. sithDSSThing_ProcessTake / sithDSSThing_Take stale-item cleanup (broadcast
-//    for missing/destroyed dynamic items, state sync for disabled items, safe
+//    for destroyed dynamic items, deferred pickups, state sync for disabled items, safe
 //    host take fallback).
 //
 // Run from the top of the source tree:
@@ -299,7 +299,10 @@ flex_t rdVector_Dot3(const rdVector3 *a, const rdVector3 *b)
 #define rdVector_IsZero3(v) ((v)->x == 0.0f && (v)->y == 0.0f && (v)->z == 0.0f)
 #define rdVector_Normalize3Acc(v) ((void)(v))
 
+static uint32_t g_packetClock;
+#define stdPlatform_GetTimeMsec() g_packetClock
 #include "ghost-items-code.inc"
+#undef stdPlatform_GetTimeMsec
 
 static void reset_world(void)
 {
@@ -396,6 +399,7 @@ static void reset_world(void)
     Main_bMotsCompat = 0;
     g_submodeFlags = 0;
     jkPlayer_currentTickIdx = 100;
+    g_packetClock = 1000;
     sithNet_syncIdx = 0;
     sithNet_thingsIdx = 0;
     g_sphereInSectorReturn = 1;
@@ -654,6 +658,9 @@ static void test_out_of_order_removal_before_create(void)
     CHECK(sithThing_GetGuidThing(0x00020010) == NULL && g_createMarkerCalls == 0,
           "out-of-order DSS_TAKEITEM2 prevents ghost backpack from spawning");
 
+    sithDSSThing_ProcessCreateThing(&createBpMsg);
+    CHECK(g_createMarkerCalls == 0, "a duplicate create still cannot resurrect the taken backpack");
+
     // 4b: DSS_DESTROYTHING from Host arrives BEFORE DSS_CREATETHING for pulled gun 0x00020011
     clear_sent();
     sithDSSThing_DestroyThing(0x00020011, -1);
@@ -665,6 +672,9 @@ static void test_out_of_order_removal_before_create(void)
     sithDSSThing_ProcessCreateThing(&createGunMsg);
     CHECK(sithThing_GetGuidThing(0x00020011) == NULL && g_createAtPosCalls == 0,
           "out-of-order DSS_DESTROYTHING prevents ghost pulled gun from spawning");
+
+    sithDSSThing_ProcessCreateThing(&createGunMsg);
+    CHECK(g_createAtPosCalls == 0, "a duplicate create cannot resurrect the destroyed gun");
 
     // 4c: Unpatched host sends DSS_SYNCTHING(SITH_TF_DESTROYED) BEFORE DSS_CREATETHING for 0x00020012
     SithThing deadBp = g_curTemplates[1];
@@ -695,7 +705,7 @@ static void test_out_of_order_removal_before_create(void)
     CHECK(sithDSSThing_ProcessCreateThing(&createLive) == 0 && g_createMarkerCalls == 1,
           "duplicate DSS_CREATETHING does not spawn shadow copy");
 
-    // 4e: Negative checks — respawning item ignores TAKEITEM2 tombstone, and
+    // 4e: Confirmed takes disable respawning items, and
     // slot forget clears tombstones when player leaves slot 1 (prefix 0x00020000).
     SithThing tmpResp = g_curTemplates[3];
     tmpResp.guid = 0x00020014;
@@ -707,6 +717,8 @@ static void test_out_of_order_removal_before_create(void)
     sithDSSThing_ProcessTake(&take2);
     CHECK(sithDSSThing_ProcessCreateThing(&createResp) == 1 && sithThing_GetGuidThing(0x00020014) != NULL,
           "TAKEITEM2 tombstone does not suppress a respawning item");
+    CHECK(sithThing_GetGuidThing(0x00020014) && (sithThing_GetGuidThing(0x00020014)->flags & SITH_TF_DISABLED),
+          "the host-confirmed take disables the created item for its respawn interval");
 
 #ifdef HAS_REMOVED_GUID_TOMBSTONES
     clear_sent();
@@ -820,9 +832,7 @@ static void test_item_destroy_expiry(void)
 // Scenario 6: sithDSSThing_ProcessTake & sithDSSThing_Take stale cleanup
 static void test_process_take_and_host_take_cleanup(void)
 {
-    // 6a: Missing dynamic item on host -> broadcasts DSS_DESTROYTHING to -1 (all peers)
-    // and tombstones the GUID so a delayed DSS_CREATETHING from the creator does not
-    // spawn an orphan on host after peers already destroyed it.
+    // Two peers see a dynamic item before its create reaches the host.
     reset_world();
     sithNet_isServer = 1;
     SithMessage take1 = {0};
@@ -831,20 +841,43 @@ static void test_process_take_and_host_take_cleanup(void)
     take1.netMsg.msg_size = 8;
     take1.pktData[0] = 0x00020030;
     take1.pktData[1] = 1;
-    sithDSSThing_ProcessTake(&take1);
     int toId = 0;
-    CHECK(find_sent_destroy(0x00020030, &toId) && toId == -1,
-          "host broadcasts DSS_DESTROYTHING(-1) when dynamic item is missing on ProcessTake");
-    SithThing lateBp = g_curTemplates[1];
-    lateBp.guid = 0x00020030;
-    clear_sent();
-    sithDSSThing_CreateThing(&g_curTemplates[1], &lateBp, &g_things[1], NULL, NULL, NULL, 255, 1);
+    sithDSSThing_ProcessTake(&take1);
+    CHECK(g_sentCount == 0, "a missing dynamic item is not evidence of a permanent destruction");
+
+    SithThing lateItem = g_curTemplates[3];
+    lateItem.guid = 0x00020030;
+    sithDSSThing_CreateThing(&g_curTemplates[3], &lateItem, &g_things[1], NULL, NULL, NULL, 255, 1);
     SithMessage lateCreate = g_sent[0].msg;
-    lateCreate.netMsg.idx = 2;
+    clear_sent();
     g_createMarkerCalls = 0;
     sithDSSThing_ProcessCreateThing(&lateCreate);
-    CHECK(sithThing_GetGuidThing(0x00020030) == NULL && g_createMarkerCalls == 0,
-          "host drops delayed DSS_CREATETHING after broadcasting DSS_DESTROYTHING for missing TAKEITEM1");
+    SithThing *taken = sithThing_GetGuidThing(0x00020030);
+    CHECK(taken && (taken->flags & SITH_TF_DISABLED) && !(taken->flags & SITH_TF_DESTROYED),
+          "host applies a reordered take to a respawning item through normal item handling");
+    CHECK(g_sentCount == 1 && g_sent[0].msg.netMsg.cogMsgId == DSS_TAKEITEM2 &&
+          g_sent[0].msg.pktData[1] == 1 && g_sent[0].toId == -1,
+          "host confirms the take to all peers once it knows the item");
+    sithDSSThing_ProcessCreateThing(&lateCreate);
+    CHECK(g_createMarkerCalls == 1 && g_sentCount == 1, "duplicate create does not replay a deferred take");
+
+    for (int scenario = 0; scenario < 4; ++scenario)
+    {
+        reset_world();
+        sithNet_isServer = 1;
+        take1.pktData[1] = scenario == 0 ? 2 : 1;
+        sithDSSThing_ProcessTake(&take1);
+        if (scenario == 1)
+            g_packetClock += 5001;
+        if (scenario == 2)
+            sithDSSThing_ForgetRemovedGuidsForSlot(1);
+        if (scenario == 3)
+            sithDSSThing_ResetRemovedGuids();
+        sithDSSThing_ProcessCreateThing(&lateCreate);
+        taken = sithThing_GetGuidThing(0x00020030);
+        CHECK(taken && !(taken->flags & (SITH_TF_DESTROYED | SITH_TF_DISABLED)) && g_sentCount == 0,
+              "mismatched actor, expired request, player leave or world reset cannot consume a later item");
+    }
 
     // 6b: Item already SITH_TF_DESTROYED on host (same frame) -> broadcasts DSS_DESTROYTHING(-1)
     reset_world();
@@ -888,6 +921,14 @@ static void test_process_take_and_host_take_cleanup(void)
           "host sithDSSThing_Take broadcasts DSS_DESTROYTHING(-1) instead of stale idx");
     CHECK((unindexedBp.flags & SITH_TF_DESTROYED) != 0,
           "host sithDSSThing_Take destroys unindexed dynamic item locally");
+
+    clear_sent();
+    SithThing unindexedRespawn = g_curTemplates[3];
+    unindexedRespawn.guid = 0x00020034;
+    sithDSSThing_Take(&unindexedRespawn, &g_things[0], 255);
+    CHECK((unindexedRespawn.flags & SITH_TF_DISABLED) && !(unindexedRespawn.flags & SITH_TF_DESTROYED)
+          && g_sentCount == 1 && g_sent[0].msg.netMsg.cogMsgId == DSS_TAKEITEM2,
+          "an unindexed local respawning pickup gets a take confirmation instead of a permanent destroy");
 }
 
 // Scenario 8: MotS host take + racing client, sentinel negative GUID rejection,
