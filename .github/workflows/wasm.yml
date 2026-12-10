@@ -1,15 +1,9 @@
-name: WebAssembly
-
+name: Full upstream JKWeb workflow on the fork
 on:
   push:
-    branches:
-      - web-mp
-      - jkweb-duels
-  pull_request:
-    branches:
-      - web-mp
-      - jkweb-duels
-  workflow_dispatch:
+    branches: [validation/jkweb-mouse-full-d112c483]
+permissions:
+  contents: read
 
 jobs:
   build:
@@ -21,6 +15,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         name: Checkout
+        with:
+          ref: d112c483b334655ae94698d6cbfb20249f7e78b4
+          persist-credentials: false
       # The WASM target only builds zlib and libpng from submodules; SDL3, OpenAL
       # and GL come from Emscripten itself.
       - name: Checkout submodules
