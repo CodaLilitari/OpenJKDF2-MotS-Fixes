@@ -1,13 +1,14 @@
 #!/usr/bin/env python3
-"""Compile the actual projectile-emission and saber-admission code against generated fixtures."""
+"""Check projectile emission, light slot limits, and independent saved glow settings."""
 import argparse
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import tempfile
 
-from run_cog_locality_test import find_compiler
+from run_cog_locality_test import extract_block, find_compiler
 
 
 def collector_fixture(source, header):
@@ -34,9 +35,37 @@ def collector_fixture(source, header):
     return "\n".join([*lines, "}"])
 
 
+def test_profile(tests, work, compiler, sanitize):
+    src = tests.parent
+    player = (src / "World/jkPlayer.c").read_text(encoding="utf-8")
+    for function, fragment in (("jkPlayer_WriteConf", "write"), ("jkPlayer_ReadConf", "read")):
+        body = extract_block(player, rf"^\w+ {function}\(", function)
+        calls = [line for line in body.splitlines()
+                 if "stdJSON_" in line and ("jkPlayer_enableSaberGlow" in line
+                                            or "jkPlayer_enableProjectileGlow" in line)]
+        (work / f"{fragment}-profile.inc").write_text("\n".join(calls), encoding="utf-8")
+
+    # Provide the platform types and string aliases used by stdJSON.cpp.
+    (work / "types.h").write_text("#include <cstdint>\ntypedef float flex_t;\n", encoding="utf-8")
+    (work / "jk.h").write_text("#include <string>\n#define _strncpy std::strncpy\n"
+                               "#define _wcslen std::char_traits<char16_t>::length\n"
+                               "#define _wcsncpy std::char_traits<char16_t>::copy\n", encoding="utf-8")
+    (work / "stdPlatform.h").write_text("#include <cstdio>\n#define stdPlatform_Printf std::printf\n",
+                                        encoding="utf-8")
+    exe = work / ("profile.exe" if os.name == "nt" else "profile")
+    command = [compiler, "-std=c++17", "-I", str(work), "-I", str(src / "General"),
+               "-I", str(src.parent / "3rdparty/json/single_include"), str(src / "General/stdJSON.cpp"),
+               str(tests / "projectile_glow_profile_test.cpp"), "-o", str(exe)]
+    if sanitize:
+        command += ["-fsanitize=address,undefined", "-fno-sanitize-recover=all"]
+    subprocess.run(command, cwd=work, check=True, timeout=90)
+    subprocess.run([str(exe)], cwd=work, check=True, timeout=30)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--cc", default=os.environ.get("CC"))
+    parser.add_argument("--cxx", default=os.environ.get("CXX"))
     parser.add_argument("--sanitize", action="store_true")
     args = parser.parse_args()
     tests = Path(__file__).resolve().parent
@@ -61,6 +90,9 @@ def main():
                        str(tests / "projectile_glow_test.c"), "-o", str(binary)]
             subprocess.run(command, cwd=work, check=True, timeout=90)
             subprocess.run([str(binary)], cwd=work, check=True, timeout=30)
+        compiler_dir = str(Path(compiler).parent)
+        cxx = args.cxx or shutil.which("c++", path=compiler_dir) or shutil.which("clang++", path=compiler_dir) or "g++"
+        test_profile(tests, work, find_compiler(cxx), args.sanitize)
 
 
 if __name__ == "__main__":
