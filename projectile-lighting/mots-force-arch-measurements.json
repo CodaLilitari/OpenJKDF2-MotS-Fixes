@@ -1,0 +1,168 @@
+{
+  "source_shas": [
+    "3b9896e091e66ed449d0867bfc807ab20d710114",
+    "35b4b2f0e03c8cf16f6a97433ab33e5fc277bad2",
+    "ab19bf2cc1421f86129a98b9b4624230b5f61b6e"
+  ],
+  "sample_rect_xyxy_exclusive": [
+    235,
+    212,
+    241,
+    225
+  ],
+  "values": {
+    "3b9896e091e66ed449d0867bfc807ab20d710114": {
+      "roi": {
+        "baseline": [
+          6.436,
+          6.91,
+          27.692
+        ],
+        "force": [
+          10.59,
+          11.154,
+          33.115
+        ],
+        "postforce": [
+          6.436,
+          6.91,
+          27.692
+        ],
+        "forcefour": [
+          10.59,
+          11.154,
+          33.115
+        ],
+        "postforcefour": [
+          6.436,
+          6.91,
+          27.692
+        ],
+        "blastech": [
+          10.59,
+          11.154,
+          33.115
+        ],
+        "postblastech": [
+          6.436,
+          6.91,
+          27.692
+        ],
+        "eweb": [
+          10.59,
+          11.154,
+          33.115
+        ],
+        "posteweb": [
+          6.436,
+          6.91,
+          27.692
+        ]
+      },
+      "changed_after_force": 0,
+      "changed_after_rank_four": 0
+    },
+    "35b4b2f0e03c8cf16f6a97433ab33e5fc277bad2": {
+      "roi": {
+        "baseline": [
+          6.436,
+          6.91,
+          27.692
+        ],
+        "force": [
+          10.59,
+          11.154,
+          33.115
+        ],
+        "postforce": [
+          6.436,
+          6.91,
+          27.692
+        ],
+        "forcefour": [
+          10.59,
+          11.154,
+          33.115
+        ],
+        "postforcefour": [
+          6.436,
+          6.91,
+          27.692
+        ],
+        "blastech": [
+          10.59,
+          11.154,
+          33.115
+        ],
+        "postblastech": [
+          6.436,
+          6.91,
+          27.692
+        ],
+        "eweb": [
+          10.59,
+          11.154,
+          33.115
+        ],
+        "posteweb": [
+          6.436,
+          6.91,
+          27.692
+        ]
+      },
+      "changed_after_force": 0,
+      "changed_after_rank_four": 0
+    },
+    "ab19bf2cc1421f86129a98b9b4624230b5f61b6e": {
+      "roi": {
+        "baseline": [
+          6.436,
+          6.91,
+          27.692
+        ],
+        "force": [
+          12.679,
+          10.5,
+          30.923
+        ],
+        "postforce": [
+          6.436,
+          6.91,
+          27.692
+        ],
+        "forcefour": [
+          12.679,
+          10.5,
+          30.923
+        ],
+        "postforcefour": [
+          6.436,
+          6.91,
+          27.692
+        ],
+        "blastech": [
+          14.654,
+          9.795,
+          31.795
+        ],
+        "postblastech": [
+          6.436,
+          6.91,
+          27.692
+        ],
+        "eweb": [
+          14.654,
+          9.795,
+          31.795
+        ],
+        "posteweb": [
+          6.436,
+          6.91,
+          27.692
+        ]
+      },
+      "changed_after_force": 0,
+      "changed_after_rank_four": 0
+    }
+  }
+}
