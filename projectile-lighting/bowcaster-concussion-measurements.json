@@ -1,0 +1,645 @@
+{
+  "jk": {
+    "Upstream": {
+      "commit": "3b9896e",
+      "points": {
+        "baseline": {
+          "bow sample": [
+            31,
+            31,
+            31
+          ],
+          "conc sample": [
+            31,
+            31,
+            31
+          ]
+        },
+        "bow": {
+          "bow sample": [
+            87,
+            87,
+            87
+          ],
+          "conc sample": [
+            87,
+            87,
+            87
+          ]
+        },
+        "spread": {
+          "bow sample": [
+            87,
+            87,
+            87
+          ],
+          "conc sample": [
+            87,
+            87,
+            87
+          ]
+        },
+        "bounce": {
+          "bow sample": [
+            87,
+            87,
+            87
+          ],
+          "conc sample": [
+            87,
+            87,
+            87
+          ]
+        },
+        "conc": {
+          "bow sample": [
+            31,
+            31,
+            31
+          ],
+          "conc sample": [
+            31,
+            31,
+            31
+          ]
+        },
+        "postconc": {
+          "bow sample": [
+            31,
+            31,
+            31
+          ],
+          "conc sample": [
+            31,
+            31,
+            31
+          ]
+        },
+        "ray": {
+          "bow sample": [
+            31,
+            31,
+            31
+          ],
+          "conc sample": [
+            31,
+            31,
+            31
+          ]
+        }
+      }
+    },
+    "Candidate": {
+      "commit": "35b4b2f",
+      "points": {
+        "baseline": {
+          "bow sample": [
+            31,
+            31,
+            31
+          ],
+          "conc sample": [
+            31,
+            31,
+            31
+          ]
+        },
+        "bow": {
+          "bow sample": [
+            58,
+            98,
+            58
+          ],
+          "conc sample": [
+            58,
+            98,
+            58
+          ]
+        },
+        "spread": {
+          "bow sample": [
+            76,
+            91,
+            69
+          ],
+          "conc sample": [
+            76,
+            91,
+            69
+          ]
+        },
+        "bounce": {
+          "bow sample": [
+            57,
+            98,
+            57
+          ],
+          "conc sample": [
+            57,
+            98,
+            57
+          ]
+        },
+        "conc": {
+          "bow sample": [
+            46,
+            48,
+            52
+          ],
+          "conc sample": [
+            46,
+            48,
+            52
+          ]
+        },
+        "postconc": {
+          "bow sample": [
+            31,
+            31,
+            31
+          ],
+          "conc sample": [
+            31,
+            31,
+            31
+          ]
+        },
+        "ray": {
+          "bow sample": [
+            31,
+            31,
+            31
+          ],
+          "conc sample": [
+            31,
+            31,
+            31
+          ]
+        }
+      }
+    },
+    "Glow disabled": {
+      "commit": "35b4b2f",
+      "points": {
+        "baseline": {
+          "bow sample": [
+            31,
+            31,
+            31
+          ],
+          "conc sample": [
+            31,
+            31,
+            31
+          ]
+        },
+        "bow": {
+          "bow sample": [
+            86,
+            86,
+            86
+          ],
+          "conc sample": [
+            86,
+            86,
+            86
+          ]
+        },
+        "spread": {
+          "bow sample": [
+            86,
+            86,
+            86
+          ],
+          "conc sample": [
+            86,
+            86,
+            86
+          ]
+        },
+        "bounce": {
+          "bow sample": [
+            87,
+            87,
+            87
+          ],
+          "conc sample": [
+            87,
+            87,
+            87
+          ]
+        },
+        "conc": {
+          "bow sample": [
+            31,
+            31,
+            31
+          ],
+          "conc sample": [
+            31,
+            31,
+            31
+          ]
+        },
+        "postconc": {
+          "bow sample": [
+            31,
+            31,
+            31
+          ],
+          "conc sample": [
+            31,
+            31,
+            31
+          ]
+        },
+        "ray": {
+          "bow sample": [
+            31,
+            31,
+            31
+          ],
+          "conc sample": [
+            31,
+            31,
+            31
+          ]
+        }
+      }
+    }
+  },
+  "mots": {
+    "Upstream": {
+      "commit": "3b9896e",
+      "points": {
+        "baseline": {
+          "bow sample": [
+            28,
+            28,
+            28
+          ],
+          "conc sample": [
+            7,
+            7,
+            34
+          ],
+          "right column 11x30 mean": [
+            6.43,
+            6.9,
+            25.48
+          ]
+        },
+        "bow": {
+          "bow sample": [
+            32,
+            32,
+            32
+          ],
+          "conc sample": [
+            13,
+            13,
+            46
+          ],
+          "right column 11x30 mean": [
+            11.04,
+            11.51,
+            36.18
+          ]
+        },
+        "spread": {
+          "bow sample": [
+            32,
+            32,
+            32
+          ],
+          "conc sample": [
+            13,
+            13,
+            46
+          ],
+          "right column 11x30 mean": [
+            11.04,
+            11.51,
+            36.18
+          ]
+        },
+        "bounce": {
+          "bow sample": [
+            32,
+            32,
+            32
+          ],
+          "conc sample": [
+            13,
+            13,
+            46
+          ],
+          "right column 11x30 mean": [
+            11.04,
+            11.51,
+            36.18
+          ]
+        },
+        "conc": {
+          "bow sample": [
+            28,
+            28,
+            28
+          ],
+          "conc sample": [
+            7,
+            7,
+            34
+          ],
+          "right column 11x30 mean": [
+            6.43,
+            6.9,
+            25.48
+          ]
+        },
+        "postconc": {
+          "bow sample": [
+            28,
+            28,
+            28
+          ],
+          "conc sample": [
+            7,
+            7,
+            34
+          ],
+          "right column 11x30 mean": [
+            6.43,
+            6.9,
+            25.48
+          ]
+        },
+        "ray": {
+          "bow sample": [
+            28,
+            28,
+            28
+          ],
+          "conc sample": [
+            7,
+            7,
+            34
+          ],
+          "right column 11x30 mean": [
+            6.43,
+            6.9,
+            25.48
+          ]
+        }
+      }
+    },
+    "Candidate": {
+      "commit": "35b4b2f",
+      "points": {
+        "baseline": {
+          "bow sample": [
+            28,
+            28,
+            28
+          ],
+          "conc sample": [
+            7,
+            7,
+            34
+          ],
+          "right column 11x30 mean": [
+            6.43,
+            6.9,
+            25.48
+          ]
+        },
+        "bow": {
+          "bow sample": [
+            28,
+            39,
+            28
+          ],
+          "conc sample": [
+            13,
+            13,
+            46
+          ],
+          "right column 11x30 mean": [
+            11.04,
+            11.51,
+            36.17
+          ]
+        },
+        "spread": {
+          "bow sample": [
+            28,
+            35,
+            28
+          ],
+          "conc sample": [
+            13,
+            13,
+            46
+          ],
+          "right column 11x30 mean": [
+            11.04,
+            11.51,
+            36.17
+          ]
+        },
+        "bounce": {
+          "bow sample": [
+            28,
+            38,
+            28
+          ],
+          "conc sample": [
+            13,
+            13,
+            46
+          ],
+          "right column 11x30 mean": [
+            11.03,
+            11.51,
+            36.17
+          ]
+        },
+        "conc": {
+          "bow sample": [
+            28,
+            28,
+            28
+          ],
+          "conc sample": [
+            7,
+            7,
+            39
+          ],
+          "right column 11x30 mean": [
+            6.43,
+            6.9,
+            29.57
+          ]
+        },
+        "postconc": {
+          "bow sample": [
+            28,
+            28,
+            28
+          ],
+          "conc sample": [
+            7,
+            7,
+            34
+          ],
+          "right column 11x30 mean": [
+            6.43,
+            6.9,
+            25.48
+          ]
+        },
+        "ray": {
+          "bow sample": [
+            28,
+            28,
+            28
+          ],
+          "conc sample": [
+            7,
+            7,
+            34
+          ],
+          "right column 11x30 mean": [
+            6.43,
+            6.9,
+            25.48
+          ]
+        }
+      }
+    },
+    "Glow disabled": {
+      "commit": "35b4b2f",
+      "points": {
+        "baseline": {
+          "bow sample": [
+            28,
+            28,
+            28
+          ],
+          "conc sample": [
+            7,
+            7,
+            34
+          ],
+          "right column 11x30 mean": [
+            6.43,
+            6.9,
+            25.48
+          ]
+        },
+        "bow": {
+          "bow sample": [
+            32,
+            32,
+            32
+          ],
+          "conc sample": [
+            13,
+            13,
+            46
+          ],
+          "right column 11x30 mean": [
+            11.04,
+            11.51,
+            36.17
+          ]
+        },
+        "spread": {
+          "bow sample": [
+            32,
+            32,
+            32
+          ],
+          "conc sample": [
+            13,
+            13,
+            46
+          ],
+          "right column 11x30 mean": [
+            11.04,
+            11.51,
+            36.17
+          ]
+        },
+        "bounce": {
+          "bow sample": [
+            32,
+            32,
+            32
+          ],
+          "conc sample": [
+            13,
+            13,
+            46
+          ],
+          "right column 11x30 mean": [
+            11.03,
+            11.51,
+            36.17
+          ]
+        },
+        "conc": {
+          "bow sample": [
+            28,
+            28,
+            28
+          ],
+          "conc sample": [
+            7,
+            7,
+            34
+          ],
+          "right column 11x30 mean": [
+            6.43,
+            6.9,
+            25.48
+          ]
+        },
+        "postconc": {
+          "bow sample": [
+            28,
+            28,
+            28
+          ],
+          "conc sample": [
+            7,
+            7,
+            34
+          ],
+          "right column 11x30 mean": [
+            6.43,
+            6.9,
+            25.48
+          ]
+        },
+        "ray": {
+          "bow sample": [
+            28,
+            28,
+            28
+          ],
+          "conc sample": [
+            7,
+            7,
+            34
+          ],
+          "right column 11x30 mean": [
+            6.43,
+            6.9,
+            25.48
+          ]
+        }
+      }
+    }
+  }
+}

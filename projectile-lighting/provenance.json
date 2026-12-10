@@ -1,0 +1,42 @@
+{
+  "baseline": "3b9896e091e66ed449d0867bfc807ab20d710114",
+  "candidate": "35b4b2f0e03c8cf16f6a97433ab33e5fc277bad2",
+  "wasm_build": "https://github.com/CodaLilitari/OpenJKDF2-MotS-Fixes/actions/runs/48534972655",
+  "regressions": "https://github.com/CodaLilitari/OpenJKDF2-MotS-Fixes/actions/runs/48535039254",
+  "renderer": "accelerated, original game assets in JKWeb",
+  "retail_mots_exe_sha256": "23cd064217f904d36d896f52d3cdd17635bb85441a12e0415c0637504191d974",
+  "canvas": [
+    640,
+    480
+  ],
+  "bowcaster_samples_xy": {
+    "jk": [
+      282,
+      215
+    ],
+    "mots": [
+      274,
+      281
+    ]
+  },
+  "concussion_samples_xy": {
+    "jk": [
+      282,
+      215
+    ],
+    "mots": [
+      635,
+      144
+    ]
+  },
+  "sha256": {
+    "force-destruction.png": "1b693705c59d426e89d8f3c2afb5761ce8c27f36b7ac6136032dfb7099caf3e3",
+    "stock-energy-bolts.png": "445f626d9c855afe66e4601573c3825541969bd6b64dd1c81073a2f49e0f8519",
+    "energy-measurements.json": "20110e83be7cb4bd1c7f65a457ef2d4d5ca1993fb082c53b7665c7036285dd0f",
+    "jk-projectiles.png": "2efc67ef3fd976789b67414de20726dced40088589c03585196d87323a3ee12f",
+    "jk-normal-firing.png": "99fb4cd071d9f4704fa2db057cb99c0678dfd622e3b336024015554ca127e46d",
+    "mots-projectiles.png": "4c461c80119585de08712825422129e8045adf0d22e6ffd3aeb9171fc5632cef",
+    "mots-normal-firing.png": "b36c319fccc082fc3bdc6af2c337d0d48b2c7afbaf7bb23907ea09e7090efb58",
+    "bowcaster-concussion-measurements.json": "b0cf070f7178ed8666070cecff5f99dc94207a311c84697beaab35af451aab45"
+  }
+}
