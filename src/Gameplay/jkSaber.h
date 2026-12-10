@@ -14,6 +14,9 @@
 #define jkSaber_Enable_ADDR (0x0040BFC0)
 #define jkSaber_Disable_ADDR (0x0040C020)
 
+extern int jkSaber_rgbEnabled;
+extern float jkSaber_rgbRed, jkSaber_rgbGreen, jkSaber_rgbBlue;
+
 enum JKSABER_SPARKTYPE_E
 {
     SPARKTYPE_WALL = 0,

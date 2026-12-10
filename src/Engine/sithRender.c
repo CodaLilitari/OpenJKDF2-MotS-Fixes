@@ -1,4 +1,5 @@
 #include "sithRender.h"
+#include <limits.h>
 
 #include <math.h>
 #include <float.h>
@@ -25,6 +26,7 @@
 #include "Primitives/rdPrimit3.h"
 #include "World/jkPlayer.h"
 #include "Gameplay/sithPlayer.h"
+#include "Gameplay/jkSaber.h"
 #include "World/sithSector.h"
 #include "World/sithWorld.h"
 #include "World/sithExplosion.h"
@@ -60,7 +62,71 @@ int sithRender_008d1668 = 0;
 
 // Added: safeguard
 int sithRender_adjoinSafeguard = 0;
+#endif
 
+// Added: colored saber glow. Set when a lit saber added a colored light this frame,
+// and when the world's per-channel dynamic light for this frame is ready.
+static int sithRender_bColoredLights = 0;
+static int sithRender_bColoredWorld = 0;
+static flex_t* sithRender_aVertDynamicRGB = NULL; // red, green and blue blocks of numVertices each
+static int sithRender_numVertDynamicRGB = 0;
+
+// Added: colored saber glow. How far a lit saber's light goes from white toward the blade's color.
+#define SITHRENDER_SABER_TINT (0.6)
+
+// Added: colored saber glow. A lit saber's light is tinted by the blade's glow color but stays as
+// bright as the white light it replaces. The saber is often the strongest light near its holder, and
+// the blade's own color is far darker than white (green about 3/4, red and blue much less), so the
+// area went dim, and every white light that came and went (sparks, shots) took it back to normal.
+static void sithRender_SetSaberLightColor(rdLight* pLight, SithThing* pThing)
+{
+    rdVector_Set3(&pLight->rgb, 1.0, 1.0, 1.0);
+    if (!rdroid_curAcceleration || !jkPlayer_enableSaberGlow || !pThing->playerInfo)
+        return;
+
+    const rdVector3* pColor = &pThing->playerInfo->saberGlowColor;
+    rdVector3 bladeOverride;
+    if (jkSaber_rgbEnabled && pThing == sithPlayer_g_pLocalPlayerThing)
+    {
+        rdVector_Set3(&bladeOverride, jkSaber_rgbRed, jkSaber_rgbGreen, jkSaber_rgbBlue);
+        pColor = &bladeOverride;
+    }
+    if (pColor->x <= 0.0 && pColor->y <= 0.0 && pColor->z <= 0.0) // never worked out
+        return;
+    if (pColor->x == 1.0 && pColor->y == 1.0 && pColor->z == 1.0)
+        return;
+
+    rdVector3 tint;
+    tint.x = 1.0 + (pColor->x - 1.0) * SITHRENDER_SABER_TINT;
+    tint.y = 1.0 + (pColor->y - 1.0) * SITHRENDER_SABER_TINT;
+    tint.z = 1.0 + (pColor->z - 1.0) * SITHRENDER_SABER_TINT;
+    flex_t luma = 0.2126 * tint.x + 0.7152 * tint.y + 0.0722 * tint.z;
+
+    // A channel can go over 1; each is capped at full where the light lands.
+    rdVector_Scale3(&pLight->rgb, &tint, 1.0 / luma);
+    sithRender_bColoredLights = 1;
+}
+
+// Added: colored saber glow. Room for per-channel dynamic light on every world vertex.
+static int sithRender_EnsureDynamicRGB(int numVertices)
+{
+    if (numVertices <= 0 || numVertices > INT_MAX / 3 || (size_t)numVertices > SIZE_MAX / sizeof(flex_t) / 3)
+        return 0;
+    if (numVertices <= sithRender_numVertDynamicRGB)
+        return 1;
+
+    flex_t* pNew = (flex_t*)SITH_ALLOC(sizeof(flex_t) * 3 * numVertices);
+    if (!pNew)
+        return 0;
+    memset(pNew, 0, sizeof(flex_t) * 3 * numVertices);
+    if (sithRender_aVertDynamicRGB)
+        SITH_FREE(sithRender_aVertDynamicRGB);
+    sithRender_aVertDynamicRGB = pNew;
+    sithRender_numVertDynamicRGB = numVertices;
+    return 1;
+}
+
+#ifdef QOL_IMPROVEMENTS
 void sithRender_RenderDebugLight(flex_t intensity, rdVector3* pos)
 {
 #if 0
@@ -228,7 +294,29 @@ static int sithRender_LevelStoresSurfaceRGB(const SithWorld* pWorld)
 // colored surface light. The opaque and translucent world passes share this decision.
 static int sithRender_WorldDrawsStoredRGB(void)
 {
-    return LIKELY(rdroid_curAcceleration) && ((sithRender_renderflags & 0x80) || sithRender_bLevelSurfaceRGB);
+    return LIKELY(rdroid_curAcceleration) && ((sithRender_renderflags & 0x80) || sithRender_bLevelSurfaceRGB
+#ifdef JKM_LIGHTING
+        || sithRender_bColoredWorld
+#endif
+        );
+}
+
+// Every world pass can follow a model draw with independent lighting state.
+static void sithRender_BindWorldDynamicLight(void)
+{
+#ifdef JKM_LIGHTING
+    if (sithRender_bColoredWorld) {
+        int numWorldVertices = sithWorld_g_pCurrentWorld->numVertices;
+        sithRender_faceView.paDynamicRed = &sithRender_aVertDynamicRGB[0];
+        sithRender_faceView.paDynamicGreen = &sithRender_aVertDynamicRGB[numWorldVertices];
+        sithRender_faceView.paDynamicBlue = &sithRender_aVertDynamicRGB[numWorldVertices * 2];
+    }
+    else {
+        sithRender_faceView.paDynamicRed = NULL;
+        sithRender_faceView.paDynamicGreen = NULL;
+        sithRender_faceView.paDynamicBlue = NULL;
+    }
+#endif
 }
 
 // MOTS altered
@@ -289,6 +377,11 @@ void sithRender_Close()
     //rdThing_Free(lightDebugThing);
 
     sithRenderSky_Close();
+    rdModel3_FreeColoredLightBuffer();
+    if (sithRender_aVertDynamicRGB)
+        SITH_FREE(sithRender_aVertDynamicRGB);
+    sithRender_aVertDynamicRGB = NULL;
+    sithRender_numVertDynamicRGB = 0;
 #ifdef JKM_LIGHTING
     sithRender_FreeArchLightingBuffers();
 #endif
@@ -456,6 +549,12 @@ void sithRender_Draw()
     sithRender_numThingSectors = 0;
     sithRender_numThingLights = 0;
     sithRender_numSecorFrustrums = 0;
+
+    // Added: colored saber glow. Every light starts white; saber lights set their color as they're added.
+    sithRender_bColoredLights = 0;
+    sithRender_bColoredWorld = 0;
+    for (int i = 0; i < SITHREND_NUM_LIGHTS; i++)
+        rdVector_Set3(&sithRender_aThingLights[i].rgb, 1.0, 1.0, 1.0);
     sithRender_numAlphaAdjoins = 0;
     sithRender_numSpritesToDraw = 0;
     sithRender_numRenderedSectors = 0;
@@ -582,6 +681,10 @@ void sithRender_Draw()
     
     if ( (sithRender_renderflags & 2) != 0 )
         sithRender_BuildDynamicLights();
+
+    // Added: colored saber glow. Models drawn this frame (players, items, your
+    // first-person hands) take colored lights per channel.
+    rdModel3_bAllowColoredLights = sithRender_bColoredLights;
 
 #ifdef JKM_LIGHTING
     // MOTS added
@@ -793,6 +896,7 @@ void sithRender_BuildVisibleSectorList(SithSector *pSector, rdClipFrustum *pFrus
                     if ( thing->actorParams.timeLeftLengthChange > 0.0 )
                     {
                         sithRender_aThingLights[lightIdx].intensity = thing->actorParams.timeLeftLengthChange;
+                        sithRender_SetSaberLightColor(&sithRender_aThingLights[lightIdx], thing); // Added
                         rdCamera_AddLight(rdCamera_g_pCurCamera, &sithRender_aThingLights[lightIdx], &thing->actorParams.saberBladePos);
                         lightIdx = ++sithRender_numThingLights;
                     }
@@ -1141,6 +1245,7 @@ void sithRender_NoClip(SithSector *sector, rdClipFrustum *frustumArg, flex_t pre
                     if ( thing->actorParams.timeLeftLengthChange > 0.0 )
                     {
                         sithRender_aThingLights[lightIdx].intensity = thing->actorParams.timeLeftLengthChange;
+                        sithRender_SetSaberLightColor(&sithRender_aThingLights[lightIdx], thing); // Added
                         rdCamera_AddLight(rdCamera_g_pCurCamera, &sithRender_aThingLights[lightIdx], &thing->actorParams.saberBladePos);
                         lightIdx = ++sithRender_numThingLights;
                     }
@@ -1365,6 +1470,7 @@ void sithRender_KindaClipAssignFrustum(SithSector *sector, rdClipFrustum *frustu
                 if ( thing->actorParams.timeLeftLengthChange > 0.0 )
                 {
                     sithRender_aThingLights[lightIdx].intensity = thing->actorParams.timeLeftLengthChange;
+                    sithRender_SetSaberLightColor(&sithRender_aThingLights[lightIdx], thing); // Added
                     rdCamera_AddLight(rdCamera_g_pCurCamera, &sithRender_aThingLights[lightIdx], &thing->actorParams.saberBladePos);
                     lightIdx = ++sithRender_numThingLights;
                 }
@@ -1819,7 +1925,10 @@ void sithRender_RenderSectors()
     vertices_uvs = sithWorld_g_pCurrentWorld->aTexVerticies;
     sithRender_faceView.aVertices = sithWorld_g_pCurrentWorld->aTransformedVertices;
     sithRender_faceView.paDynamicLight = sithWorld_g_pCurrentWorld->aVertDynamicLights;
+    sithRender_BindWorldDynamicLight();
     sithRender_faceView.aTexVerticies = vertices_uvs;
+
+
     pFullCameraFrustum = rdCamera_g_pCurCamera->pClipFrustum;
 
     for (v72 = 0; v72 < sithRender_g_numVisibleSectors; v72++)
@@ -2467,6 +2576,13 @@ LABEL_150:
 
         // Surprisingly, this is a fairly minimal cost to the entire render, 3ms on landing terminal spawn
         rdSetProcFaceUserData(level_idk->id | 0x10000);
+
+        // Added: colored saber glow. Jedi Knight's level-geometry models are lit
+        // in mono mode as before (the model path adds the color itself).
+        int bJKSurfaceRGB = !(sithRender_renderflags & 0x80) && sithRender_WorldDrawsStoredRGB();
+        if (bJKSurfaceRGB)
+            rdSetVertexColorMode(0);
+
         int safeguard = 0;
         for ( i = level_idk->pFirstThingInSector; i; i = i->pNextThingInSector )
         {
@@ -2525,6 +2641,9 @@ LABEL_150:
                 ++sithRender_geoThingsDrawn;
         }
 
+        if (bJKSurfaceRGB)
+            rdSetVertexColorMode(1);
+
         ++sithRender_numRenderedSectors;
     }
     
@@ -2534,6 +2653,10 @@ LABEL_150:
     rdCache_Flush();
 //#endif
     rdCamera_g_pCurCamera->pClipFrustum = pFullCameraFrustum;
+
+    // Added: colored saber glow
+    if (!(sithRender_renderflags & 0x80))
+        rdSetVertexColorMode(0);
 }
 
 void sithRender_BuildVisibleSectorsThingList()
@@ -2614,6 +2737,7 @@ void sithRender_BuildSectorThingList(SithSector *pSector, flex_t curDistance, fl
                     if ( i->actorParams.timeLeftLengthChange > 0.0 )
                     {
                         sithRender_aThingLights[sithRender_numThingLights].intensity = i->actorParams.timeLeftLengthChange;
+                        sithRender_SetSaberLightColor(&sithRender_aThingLights[sithRender_numThingLights], i); // Added
                         rdCamera_AddLight(rdCamera_g_pCurCamera, &sithRender_aThingLights[sithRender_numThingLights], &i->actorParams.saberBladePos);
                         ++sithRender_numThingLights;
                     }
@@ -2664,6 +2788,11 @@ void sithRender_BuildDynamicLights()
     if (!sithRender_g_numVisibleSectors)
         return;
 
+    // Added: colored saber glow
+    int numWorldVertices = sithWorld_g_pCurrentWorld->numVertices;
+    int bColored = sithRender_bColoredLights && sithRender_EnsureDynamicRGB(numWorldVertices);
+    sithRender_bColoredWorld = bColored;
+
     for (int k = 0; k < sithRender_g_numVisibleSectors; k++)
     {
         sectorIter = sithRender_aVisibleSectors[k];
@@ -2703,6 +2832,29 @@ void sithRender_BuildDynamicLights()
                     // This vertex is as lit as it can be, stop adding aLights to it
                     if ( sithWorld_g_pCurrentWorld->aVertDynamicLights[idx] >= 1.0 )
                         break;
+                }
+
+                // Added: colored saber glow. The same light per channel, tinted by each light's color.
+                if (bColored)
+                {
+                    flex_t red = 0.0, green = 0.0, blue = 0.0;
+                    for (int i = 0; i < numSectorLights; i++)
+                    {
+                        int id = tmpLights[i]->id;
+                        flex_t distCalc = rdVector_Dist3(&rdCamera_g_pCurCamera->aLightPositions[id], &sithWorld_g_pCurrentWorld->aVertices[idx]);
+                        if ( distCalc < tmpLights[i]->maxRadius )
+                        {
+                            flex_t amount = tmpLights[i]->intensity - distCalc * rdCamera_g_pCurCamera->attenuationMax;
+                            red += amount * tmpLights[i]->rgb.x;
+                            green += amount * tmpLights[i]->rgb.y;
+                            blue += amount * tmpLights[i]->rgb.z;
+                        }
+                        if ( red >= 1.0 && green >= 1.0 && blue >= 1.0 )
+                            break;
+                    }
+                    sithRender_aVertDynamicRGB[idx] = red;
+                    sithRender_aVertDynamicRGB[numWorldVertices + idx] = green;
+                    sithRender_aVertDynamicRGB[(numWorldVertices * 2) + idx] = blue;
                 }
                 sithWorld_g_pCurrentWorld->alloc_unk9c[idx] = sithRender_lastRenderTick;
             }
@@ -3107,6 +3259,7 @@ void sithRender_RenderAlphaAdjoins()
     sithRender_faceView.aVertices = sithWorld_g_pCurrentWorld->aTransformedVertices;
     sithRender_faceView.aTexVerticies = sithWorld_g_pCurrentWorld->aTexVerticies;
     sithRender_faceView.paDynamicLight = sithWorld_g_pCurrentWorld->aVertDynamicLights;
+    sithRender_BindWorldDynamicLight();
 
     for (int i = 0; i < sithRender_numAlphaAdjoins; i++)
     {

@@ -53,7 +53,10 @@ static int sithRenderSky_Open(flex_t pixelsPerRev, flex_t distance, flex_t ceili
 static void sithRenderSky_Close(void) { ++skyCloses; }
 static void sithRender_FreeArchLightingBuffers(void) { ++archFrees; }
 
-static int sithRender_bLevelSurfaceRGB;
+static void rdModel3_FreeColoredLightBuffer(void) {}
+static int sithRender_bLevelSurfaceRGB, sithRender_bColoredWorld, sithRender_numVertDynamicRGB;
+static flex_t* sithRender_aVertDynamicRGB;
+#define SITH_FREE free
 #ifdef OLD_LEVEL_SCAN
 #include "old_level_scan.inc"
 #else

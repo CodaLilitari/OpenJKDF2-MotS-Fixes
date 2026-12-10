@@ -73,6 +73,8 @@ def prepare(work):
     # earlier decision: MotS render flag 0x80 alone, without a JK level's rows.
     stored = extract_block(render, r'^static int sithRender_WorldDrawsStoredRGB\(', 'stored-color predicate')
     write('actual_stored_rgb.inc', stored)
+    write('actual_world_dynamic.inc', extract_block(render,
+          r'^static void sithRender_BindWorldDynamicLight\(', 'world dynamic RGB bindings'))
     level_term = ' || sithRender_bLevelSurfaceRGB'
     if stored.count(level_term) != 1:
         raise RuntimeError('Stored-color control changed')

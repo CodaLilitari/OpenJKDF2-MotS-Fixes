@@ -1,4 +1,5 @@
 #include "rdModel3.h"
+#include <limits.h>
 
 #ifdef SITH_FLOOR_MISS_CACHE
 uint64_t rdModel3_geometryRevision;
@@ -36,6 +37,58 @@ uint64_t rdModel3_geometryRevision;
 extern int jkPlayer_bEnableTexturePrecache;
 extern int jkGuiBuildMulti_bRendering;
 #endif
+
+#include "Engine/rdLight.h"
+
+// Added: colored saber glow on models. While the caller allows it, a Gouraud-lit mesh
+// that a colored light reaches is lit per channel and drawn with vertex color mode 1.
+// The buffer holds red, green, blue and a block of zeros for the dynamic light slot.
+int rdModel3_bAllowColoredLights = 0;
+#ifdef JKM_LIGHTING
+const rdThing* rdModel3_pArchLightThing = NULL;
+#endif
+static int rdModel3_bMeshColored = 0;
+static flex_t* rdModel3_paColoredLight = NULL;
+static int rdModel3_coloredLightSize = 0;
+
+static int rdModel3_MeshLightsAreColored()
+{
+    for (int i = 0; i < rdModel3_numMeshLights; i++)
+    {
+        rdLight* pLight = apMeshLights[i];
+        if (pLight->rgb.x != 1.0 || pLight->rgb.y != 1.0 || pLight->rgb.z != 1.0)
+            return 1;
+    }
+    return 0;
+}
+
+static int rdModel3_EnsureColoredLightBuffer(int numVertices)
+{
+    if (numVertices <= 0 || numVertices > INT_MAX / 4 || (size_t)numVertices > SIZE_MAX / sizeof(flex_t) / 4)
+        return 0;
+    if (numVertices <= rdModel3_coloredLightSize)
+        return 1;
+
+    flex_t* pNew = (flex_t*)RDROID_ALLOC(sizeof(flex_t) * 4 * numVertices);
+    if (!pNew)
+        return 0;
+    memset(pNew, 0, sizeof(flex_t) * 4 * numVertices);
+    if (rdModel3_paColoredLight)
+        RDROID_FREE(rdModel3_paColoredLight);
+    rdModel3_paColoredLight = pNew;
+    rdModel3_coloredLightSize = numVertices;
+    return 1;
+}
+
+void rdModel3_FreeColoredLightBuffer(void)
+{
+    if (rdModel3_paColoredLight)
+        RDROID_FREE(rdModel3_paColoredLight);
+    rdModel3_paColoredLight = NULL;
+    rdModel3_coloredLightSize = 0;
+    rdModel3_bMeshColored = 0;
+    rdModel3_bAllowColoredLights = 0;
+}
 
 model3Loader_t rdModel3_RegisterLoader(model3Loader_t pfFunc)
 {
@@ -1522,7 +1575,9 @@ void rdModel3_DrawMesh(rdMesh *pMesh, rdMatrix34 *orient)
     RD_ASSERTREL(rdCamera_g_pCurCamera != NULL); // Added: J3D assert
     RD_ASSERTREL(pMesh != NULL); // Added: J3D assert
 
+    const int meshColorMode = rdGetVertexColorMode();
     pCurMesh = pMesh;
+    rdModel3_bMeshColored = 0; // Added
     if ( !pMesh->geometryMode )
         return;
     
@@ -1669,6 +1724,38 @@ void rdModel3_DrawMesh(rdMesh *pMesh, rdMatrix34 *orient)
             pCurMesh->vertices_unk,
             pCurMesh->numVertices,
             rdCamera_g_pCurCamera->attenuationMin);
+
+        // An ARCH-lit model carries its own static RGB. Preserve those channels when
+        // adding a colored light; the mono 3DO intensity belongs to a different draw.
+        int useBakedRGB = 0;
+#ifdef JKM_LIGHTING
+        useBakedRGB = meshColorMode == 1 && rdModel3_pArchLightThing && rdModel3_pArchLightThing == pCurThing
+            && pCurMesh->paRedIntensities && pCurMesh->paGreenIntensities && pCurMesh->paBlueIntensities;
+#endif
+        if (rdModel3_bAllowColoredLights && (meshColorMode == 0 || useBakedRGB)
+            && rdModel3_MeshLightsAreColored()
+            && rdModel3_EnsureColoredLightBuffer(pCurMesh->numVertices))
+        {
+            int n = rdModel3_coloredLightSize;
+            rdLight_CalcVertexIntensitiesRGBFromBase(
+                apMeshLights,
+                rdModel3_aLocalLightPos,
+#ifdef JKM_LIGHTING
+                rdModel3_aLocalLightDir,
+#endif
+                rdModel3_numMeshLights,
+                pCurMesh->vertexNormals,
+                pCurMesh->aVertices,
+                useBakedRGB ? pCurMesh->paRedIntensities : pCurMesh->vertices_i,
+                useBakedRGB ? pCurMesh->paGreenIntensities : pCurMesh->vertices_i,
+                useBakedRGB ? pCurMesh->paBlueIntensities : pCurMesh->vertices_i,
+                &rdModel3_paColoredLight[0],
+                &rdModel3_paColoredLight[n],
+                &rdModel3_paColoredLight[n*2],
+                pCurMesh->numVertices,
+                rdCamera_g_pCurCamera->attenuationMin);
+            rdModel3_bMeshColored = 1;
+        }
     }
     else if (rdModel3_lightingMode == RD_LIGHTMODE_6_UNK) // MOTS added
     {
@@ -1688,6 +1775,10 @@ void rdModel3_DrawMesh(rdMesh *pMesh, rdMatrix34 *orient)
 #ifdef TARGET_TWL
     rdroid_g_curRenderOptions |= 1;
 #endif
+
+    // Added: colored saber glow
+    if (rdModel3_bMeshColored)
+        rdSetVertexColorMode(1);
 
     for (int i = 0; i < pMesh->numFaces; i++)
     {
@@ -1711,6 +1802,13 @@ void rdModel3_DrawMesh(rdMesh *pMesh, rdMatrix34 *orient)
         // Everything except rdModel3_DrawFace: 2ms
         rdModel3_DrawFace(face, flags);
         ++face;
+    }
+
+    // Added: colored saber glow
+    if (rdModel3_bMeshColored)
+    {
+        rdSetVertexColorMode(meshColorMode);
+        rdModel3_bMeshColored = 0;
     }
 }
 
@@ -1773,9 +1871,21 @@ int rdModel3_DrawFace(rdFace *pFace, int lightFlags)
             rdPrimit3_NoClipFace(geometryMode, lightingMode, textureMode, &vertexSrc, &vertexDst, &pFace->texVertOffset);
     }
     else {
+        flex_t* pDynamicLight = vertexSrc.paDynamicLight;
         vertexSrc.paRedIntensities = pCurMesh->paRedIntensities;
         vertexSrc.paGreenIntensities = pCurMesh->paGreenIntensities;
         vertexSrc.paBlueIntensities = pCurMesh->paBlueIntensities;
+
+        // Added: colored saber glow. The per-channel light already includes the
+        // static vertex light, so the dynamic slot gets the block of zeros.
+        if (rdModel3_bMeshColored) {
+            int n = rdModel3_coloredLightSize;
+            vertexSrc.paRedIntensities = &rdModel3_paColoredLight[0];
+            vertexSrc.paGreenIntensities = &rdModel3_paColoredLight[n];
+            vertexSrc.paBlueIntensities = &rdModel3_paColoredLight[n*2];
+            vertexSrc.paDynamicLight = &rdModel3_paColoredLight[n*3];
+        }
+
         vertexDst.paRedIntensities = procEntry->paRedIntensities;
         vertexDst.paGreenIntensities = procEntry->paGreenIntensities;
         vertexDst.paBlueIntensities = procEntry->paBlueIntensities;
@@ -1784,6 +1894,7 @@ int rdModel3_DrawFace(rdFace *pFace, int lightFlags)
             rdPrimit3_ClipFaceRGB(rdCamera_g_pCurCamera->pClipFrustum, geometryMode, lightingMode, textureMode, &vertexSrc, &vertexDst, &pFace->texVertOffset);
         else
             rdPrimit3_NoClipFaceRGB(geometryMode, lightingMode, textureMode, &vertexSrc, &vertexDst, &pFace->texVertOffset);
+        vertexSrc.paDynamicLight = pDynamicLight; // Added
     }
 
     if ( vertexDst.numVertices < 3u )

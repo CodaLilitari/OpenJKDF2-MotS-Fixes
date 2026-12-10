@@ -57,7 +57,10 @@ typedef struct rdMesh {
     flex_t extraLight;
 } rdMesh;
 typedef struct { uint32_t numGeos; rdGeoset aGeos[4]; } rdModel3;
-typedef struct { int archlightIdx; struct { rdModel3* model3; int type; } renderData; } SithThing;
+typedef struct { rdModel3* model3; int type; } rdThing;
+typedef struct { int archlightIdx; rdThing renderData; } SithThing;
+static const rdThing* rdModel3_pArchLightThing;
+static int Main_bMotsCompat=1;
 typedef struct {
     rdClipFrustum* pClipFrustum;
     flex_t ambientLight, extraLight;
@@ -77,7 +80,7 @@ typedef struct {
     flex_t* aVertDynamicLights;
     int* alloc_unk98;
     rdColormap* colormaps;
-    int numArchLights;
+    int numVertices, numArchLights;
     sithArchLight* aArchlights;
 } SithWorld;
 typedef struct {
@@ -110,7 +113,7 @@ static void rdSetOcclusionMethod(int v) { occlusion = v; }
 static void rdSetSortingMethod(int v) { sorting = v; }
 static void rdSetProcFaceUserData(int v) { CHECK(v == 7); }
 static void rdCache_Flush(void) { ++flushes; }
-static rdProcEntry* rdCache_GetProcEntry(void) { return &entry; }
+static rdProcEntry* rdCache_GetProcEntry(void) { entry.bVertexRGB = rdGetVertexColorMode() == 1; return &entry; }
 static void rdCamera_SetAmbientLight(rdCamera* c, flex_t v) { c->ambientLight = v; }
 static void rdColormap_SetCurrent(rdColormap* c) { entry.colormap = c; }
 static void rdMatrix_TransformPoint34(rdVector3* d, const rdVector3* s, const int* m) { (void)m; *d = *s; }
@@ -153,7 +156,9 @@ static void rdVector_Add2Acc(rdVector2* a, const rdVector2* b) { a->x+=b->x; a->
 #include "actual_model_primitive.inc"
 // Production decision shared by the opaque and translucent world passes. The level
 // flag is what sithRender_Open sets for a JK-mode level with four-channel rows.
-static int sithRender_bLevelSurfaceRGB;
+static int sithRender_bLevelSurfaceRGB, sithRender_bColoredWorld;
+static flex_t* sithRender_aVertDynamicRGB;
+#include "actual_world_dynamic.inc"
 #ifdef OLD_STORED_RGB
 #include "old_stored_rgb.inc"
 #else
@@ -178,6 +183,7 @@ static void test_free(void* p) { ++releases; free(p); }
 static int sithRender_RenderThing(SithThing* t) {
     ++drawCalls;
     if(t->renderData.type!=RD_THING_MODEL3) return drawResult;
+    CHECK(rdModel3_pArchLightThing == (expectedArch && expectedRgb && rdroid_curAcceleration ? &t->renderData : NULL));
     CHECK(checkedMesh->vertices_unk == expectedScratch);
     CHECK(checkedMesh->vertices_i == (expectedArch && !expectedRgb ? checkedArch->aMono : expectedBase));
     if (expectedRgb) {
@@ -191,7 +197,6 @@ static int sithRender_RenderThing(SithThing* t) {
 }
 #include "actual_arch.inc"
 
-static int Main_bMotsCompat=1;
 static void rdVector_Sub3(rdVector3* out, const rdVector3* a, const rdVector3* b) {
     *out=(rdVector3){a->x-b->x,a->y-b->y,a->z-b->z};
 }
@@ -262,16 +267,18 @@ static void test_opaque(void) {
     table[31*256+7]=4; map.colors[4]=(rdColor24){22,44,66};
     for (int accelerated=0; accelerated<2; ++accelerated)
     for (int rgb=0; rgb<2; ++rgb)
+    for (int coloredLight=0; coloredLight<2; ++coloredLight)
     for (int levelRgb=0; levelRgb<2; ++levelRgb)
     for (int occlusionOff=0; occlusionOff<2; ++occlusionOff)
     for (int prior=0; prior<2; ++prior) {
         rdroid_curAcceleration=accelerated;
         sithRender_renderflags=(rgb ? 0x80 : 0) | (occlusionOff ? 0x20 : 0);
         // A JK-mode level with four-channel surface rows (no render flag 0x80).
+        sithRender_bColoredWorld=coloredLight;
         sithRender_bLevelSurfaceRGB=levelRgb;
         colorMode=prior; zbuffer=sorting=occlusion=-1;
         begin_opaque();
-        int stored = accelerated && (rgb || levelRgb);
+        int stored = accelerated && (rgb || levelRgb || coloredLight);
         CHECK(colorMode == stored);
         CHECK(zbuffer == (accelerated ? RD_ZBUFFER_READ_WRITE : RD_ZBUFFER_NOREAD_WRITE));
         CHECK(sorting == 0);
@@ -281,10 +288,12 @@ static void test_opaque(void) {
         flex_t r=.1f,g=.2f,b=.3f,mono=.5f;
         rdProcEntry e={.numVertices=1,.paRedIntensities=&r,.paGreenIntensities=&g,.paBlueIntensities=&b,
             .vertexIntensities=&mono,.colormap=&map};
+        e.bVertexRGB = colorMode;
         rdColor24 got=solid(&e,3,0,7);
         if (stored) CHECK(got.r==35 && got.g==80 && got.b==146);
         else CHECK(got.r==22 && got.g==44 && got.b==66);
     }
+    sithRender_bColoredWorld=0;
     sithRender_bLevelSurfaceRGB=0;
 }
 
@@ -340,6 +349,27 @@ static void test_alpha(void) {
         for(int i=0;i<3;++i) { NEAR(outR[i],.2+.1*i); NEAR(outG[i],.3+.1*i); NEAR(outB[i],.4+.1*i); }
         if(geo==4) { NEAR(outUv[0].x,1); NEAR(outUv[1].x,6); NEAR(outUv[2].x,3); }
     }
+    /* World vertex indices are nonsequential. Independent dynamic channels add to
+       the authored face-local RGB, then a later scalar frame drops those bindings. */
+    flex_t channels[3 * 9] = {0};
+    setup_alpha();
+    world.numVertices = 9;
+    sithRender_bColoredWorld = 1;
+    sithRender_aVertDynamicRGB = channels;
+    channels[indices[0]] = .40f;
+    channels[9 + indices[1]] = .25f;
+    channels[18 + indices[2]] = .35f;
+    render_alpha();
+    for (int i = 0; i < 3; ++i) {
+        NEAR(outR[i], .10 + (i == 0 ? .40 : 0));
+        NEAR(outG[i], .20 + (i == 1 ? .25 : 0));
+        NEAR(outB[i], .30 + (i == 2 ? .35 : 0));
+    }
+    sithRender_bColoredWorld = 0;
+    sithRender_aVertDynamicRGB = NULL;
+    setup_alpha();
+    render_alpha();
+    CHECK(!sithRender_faceView.paDynamicRed && !sithRender_faceView.paDynamicGreen && !sithRender_faceView.paDynamicBlue);
     setup_alpha(); surface.flags=0; render_alpha();
     for(int i=0;i<3;++i) { NEAR(outR[i],1); NEAR(outG[i],1); NEAR(outB[i],1); }
     setup_alpha(); sithRender_renderflags=0; colorMode=1; render_alpha();
@@ -396,6 +426,8 @@ static void test_solid(void) {
     flex_t r=.1f,g=.2f,b=.3f,mono=.4f;
     rdProcEntry e={.numVertices=1,.paRedIntensities=&r,.paGreenIntensities=&g,.paBlueIntensities=&b,
         .vertexIntensities=&mono,.colormap=&map};
+    e.bVertexRGB = 1;
+    colorMode = 0; // Flush after a later draw selected scalar mode.
     rdColor24 got=solid(&e,3,0,7);
     CHECK(got.r==35); CHECK(got.g==80); CHECK(got.b==146);
     NEAR(r,.1); NEAR(g,.2); NEAR(b,.3); NEAR(rdCache_aHWVertices[0].lightLevel,.18596);
@@ -403,11 +435,11 @@ static void test_solid(void) {
     got=solid(&e,3,.25f,7);
     CHECK(got.r==73); CHECK(got.g==106); CHECK(got.b==255);
     NEAR(r,.25); NEAR(g,.3); NEAR(b,1);
-    colorMode=0; e.extralight=0; mono=.5f;
+    e.bVertexRGB=0; colorMode=1; e.extralight=0; mono=.5f;
     table[31*256+7]=4; map.colors[4]=(rdColor24){22,44,66};
     got=solid(&e,3,0,7); CHECK(got.r==22 && got.g==44 && got.b==66); NEAR(mono,31.5);
     map.colors[7]=(rdColor24){11,33,55}; got=solid(&e,0,0,7); CHECK(got.r==11 && got.g==33 && got.b==55);
-    colorMode=1; e.extralight=.25f; r=.7f; g=.8f; b=.9f;
+    e.bVertexRGB=1; colorMode=0; e.extralight=.25f; r=.7f; g=.8f; b=.9f;
     got=solid(&e,1,.5f,7); CHECK(got.r==22 && got.g==44 && got.b==66);
     NEAR(r,.7); NEAR(g,.8); NEAR(b,.9);
     e.light_level_static=.1f; e.extralight=.2f;

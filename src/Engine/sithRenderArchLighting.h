@@ -99,7 +99,9 @@ static int sithRender_DrawLevelGeometryThing(SithThing* thing)
             }
         }
     }
-    int rgb = rdGetVertexColorMode() == 1;
+    int previousMode = rdGetVertexColorMode();
+    int forceRGB = arch && !Main_bMotsCompat && rdroid_curAcceleration && previousMode == 0;
+    int rgb = forceRGB || previousMode == 1;
     if (!meshCount || (!arch && !rgb)) return sithRender_RenderThing(thing);
     SithRenderMeshLightBinding local[32];
     SithRenderMeshLightBinding* saved = local;
@@ -124,7 +126,12 @@ static int sithRender_DrawLevelGeometryThing(SithThing* thing)
             }
         }
     }
+    const rdThing* priorArchThing = rdModel3_pArchLightThing;
+    rdModel3_pArchLightThing = arch && rgb && rdroid_curAcceleration ? &thing->renderData : NULL;
+    if (forceRGB) rdSetVertexColorMode(1);
     int result = sithRender_RenderThing(thing);
+    if (forceRGB) rdSetVertexColorMode(previousMode);
+    rdModel3_pArchLightThing = priorArchThing;
     for (size_t j = 0; j < meshCount; ++j) {
         rdMesh* mesh = saved[j].mesh;
         mesh->vertices_i = saved[j].mono;
