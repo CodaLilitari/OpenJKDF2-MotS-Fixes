@@ -24,6 +24,7 @@ enum JKSABER_SPARKTYPE_E
     SPARKTYPE_SABER = 2,
 };
 
+int jkSaber_SetWeaponModel(jkPlayerInfo* info, rdModel3* model, SithThing* owner);
 #ifdef TARGET_RETRO_HOMEBREW
 #define jkSaber_RefreshGlowForWeapon(info) ((void)0)
 #else

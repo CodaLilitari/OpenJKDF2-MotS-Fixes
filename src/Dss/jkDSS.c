@@ -722,14 +722,7 @@ int jkDSS_ProcessSetSaberInfo2(SithMessage *msg)
     thing->playerInfo = playerInfo;
     playerInfo->actorThing = thing;
     rdModel3* model = sithModel_GetModelByIndex(modelIdx);
-    int weaponChanged = 0;
-    if (model)
-    {
-        rdThing* weapon = &playerInfo->rd_thing;
-        int different = weapon->type != RD_THING_MODEL3 || weapon->model3 != model;
-        rdThing_NewEntry(weapon, 0);
-        weaponChanged = rdThing_SetModel3(weapon, model) && different;
-    }
+    int weaponChanged = jkSaber_SetWeaponModel(playerInfo, model, NULL);
 
     playerInfo->maxTwinkles = NETMSG_POPS16();
     playerInfo->twinkleSpawnRate = NETMSG_POPS16();
@@ -807,14 +800,8 @@ int jkDSS_ProcessJKSetWeaponMesh(SithMessage *msg)
     }
 
     rdModel3* pModel = sithModel_GetModelByIndex(arg1);
-    if ( pModel )
-    {
-        rdThing* weapon = &pPlayerInfo->rd_thing;
-        int different = weapon->type != RD_THING_MODEL3 || weapon->model3 != pModel;
-        rdThing_NewEntry(weapon, 0);
-        if (rdThing_SetModel3(weapon, pModel) && different)
-            jkSaber_RefreshGlowForWeapon(pPlayerInfo);
-    }
+    if (jkSaber_SetWeaponModel(pPlayerInfo, pModel, NULL))
+        jkSaber_RefreshGlowForWeapon(pPlayerInfo);
     pPlayerInfo->maxTwinkles = arg2;
     pPlayerInfo->twinkleSpawnRate = arg3;
     return 1;

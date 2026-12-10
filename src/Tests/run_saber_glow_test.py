@@ -16,11 +16,13 @@ def main():
     compiler = find_compiler(args.cc)
     tests = Path(__file__).resolve().parent
     source = (tests.parent / "Gameplay" / "jkSaber.c").read_text(encoding="utf-8")
+    binding = source.index("int jkSaber_SetWeaponModel(")
+    binding_end = source.index("\n}\n", binding) + 3
     first = source.index("typedef struct jkSaberBladeColor")
     last = source.index("#endif // !TARGET_RETRO_HOMEBREW", first)
     with tempfile.TemporaryDirectory(prefix="openjk-saber-glow-") as directory:
         work = Path(directory)
-        (work / "saber-glow.inc").write_text(source[first:last], encoding="utf-8")
+        (work / "saber-glow.inc").write_text(source[binding:binding_end] + source[first:last], encoding="utf-8")
         binary = work / ("saber-glow.exe" if os.name == "nt" else "saber-glow")
         command = [compiler, "-std=c11", "-Wall", "-Wextra", "-Werror",
                    "-I", str(work), str(tests / "saber_glow_test.c"),

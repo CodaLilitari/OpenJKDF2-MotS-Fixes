@@ -22,7 +22,15 @@ typedef struct {
 typedef struct { int num_mipmaps, alpha_en, color_transparent; tVBuffer* texture_struct[1]; } rdTexture;
 typedef struct { int num_textures, bDataLoaded; char mat_fpath[48]; rdTexture* textures; rdColor24* palette_alloc; } rdMaterial;
 typedef struct { int sizeMaterials; rdMaterial** aMaterials; } rdModel3;
-typedef struct { int type; rdModel3* model3; } rdThing;
+typedef struct { int id; } SithThing;
+typedef struct {
+    int type;
+    rdModel3* model3;
+    int* paJointMatrices;
+    int* hierarchyNodes2;
+    int* paJointAmputationFlags;
+    SithThing* pThing;
+} rdThing;
 typedef struct { rdMaterial* material; } rdFace;
 typedef struct { struct { rdFace face, tipFace; } polyline; rdThing rd_thing; rdVector3 saberGlowColor; int saberGlowFromWeapon; } jkPlayerInfo;
 enum { RD_THING_MODEL3 = 1 };
@@ -34,6 +42,30 @@ static void stdDisplay_VBufferUnlock(tVBuffer* buf) { assert(buf && locks > 0); 
 static void rdVector_Set3(rdVector3* o, flex_t x, flex_t y, flex_t z) { o->x = x; o->y = y; o->z = z; }
 static void rdVector_Copy3(rdVector3* o, const rdVector3* src) { *o = *src; }
 static void stdString_SafeStrCopy(char* dst, const char* src, size_t n) { snprintf(dst, n, "%s", src); }
+
+/* Simulate the engine's three independent joint allocations and failure points. */
+static int allocation, failure, outstanding;
+static int* jointBuffer(void) {
+    if (++allocation == failure)
+        return NULL;
+    ++outstanding;
+    return malloc(sizeof(int));
+}
+static void rdThing_NewEntry(rdThing* t, SithThing* owner) { t->pThing = owner; }
+static int rdThing_SetModel3(rdThing* t, rdModel3* model) {
+    t->type = RD_THING_MODEL3;
+    t->model3 = model;
+    allocation = 0;
+    return (t->paJointMatrices = jointBuffer()) &&
+           (t->hierarchyNodes2 = jointBuffer()) &&
+           (t->paJointAmputationFlags = jointBuffer());
+}
+static void releaseJoint(int* p) { if (p) { free(p); --outstanding; } }
+static void rdThing_FreeEntry(rdThing* t) {
+    releaseJoint(t->paJointMatrices);
+    releaseJoint(t->hierarchyNodes2);
+    releaseJoint(t->paJointAmputationFlags);
+}
 
 #include "saber-glow.inc"
 
@@ -90,7 +122,7 @@ static void testMaterialPrecedence(void)
     rdMaterial hilt = {1, 1, "hilt.mat", &tipTex, palette};
     rdMaterial* materials[] = {&hilt, &mesh};
     rdModel3 model = {2, materials};
-    jkPlayerInfo saber = {{{&side}, {NULL}}, {RD_THING_MODEL3, &model}, {0, 0, 0}, 0};
+    jkPlayerInfo saber = {{{&side}, {NULL}}, {.type = RD_THING_MODEL3, .model3 = &model}, {0, 0, 0}, 0};
     jkSaber_CalcGlowColor(&saber, side.mat_fpath, NULL);
     expect(saber.saberGlowColor, 0.5f, 0, 0.5f);
     /* A later model-only switch presents green while the picker still says
@@ -137,8 +169,39 @@ static void testMaterialPrecedence(void)
     expect(saber.saberGlowColor, 1, 1, 1);
 }
 
+static void testWeaponReplacement(void)
+{
+    jkPlayerInfo actor = {0};
+    rdModel3 first = {0}, second = {0};
+    SithThing owner = {0};
+    assert(jkSaber_SetWeaponModel(&actor, &first, &owner));
+    rdThing initial = actor.rd_thing;
+    assert(initial.model3 == &first && initial.pThing == &owner && outstanding == 3);
+    for (int failAt = 1; failAt <= 3; ++failAt) {
+        failure = failAt;
+        assert(!jkSaber_SetWeaponModel(&actor, &second, NULL));
+        assert(actor.rd_thing.model3 == &first && actor.rd_thing.pThing == &owner);
+        assert(actor.rd_thing.paJointMatrices == initial.paJointMatrices && outstanding == 3);
+    }
+    allocation = 0;
+    assert(!jkSaber_SetWeaponModel(&actor, &first, NULL));
+    assert(actor.rd_thing.pThing == NULL && allocation == 0);
+    assert(!jkSaber_SetWeaponModel(&actor, NULL, &owner));
+    assert(actor.rd_thing.model3 == &first && outstanding == 3);
+    failure = 0;
+    assert(jkSaber_SetWeaponModel(&actor, &second, &owner));
+    assert(actor.rd_thing.model3 == &second && actor.rd_thing.pThing == &owner && outstanding == 3);
+    releaseJoint(actor.rd_thing.hierarchyNodes2);
+    actor.rd_thing.hierarchyNodes2 = NULL;
+    assert(jkSaber_SetWeaponModel(&actor, &second, NULL)); /* repair an incomplete old bind */
+    assert(outstanding == 3 && actor.rd_thing.hierarchyNodes2);
+    rdThing_FreeEntry(&actor.rd_thing);
+    assert(outstanding == 0);
+}
+
 int main(void)
 {
+    testWeaponReplacement();
     testRetailIdentity();
     testMaterialPrecedence();
     puts("saber glow tests passed");
