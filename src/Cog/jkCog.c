@@ -240,9 +240,11 @@ void jkCog_SetWeaponMesh(sithCog *ctx)
                 if ( model3->numGeos == 1 && model3->aGeos[0].numMeshes == 1 )
                 {
                     v5 = &v4->rd_thing;
+                    int changedMesh = v5->type != RD_THING_MODEL3 || v5->model3 != model3;
                     rdThing_FreeEntry(v5); // Added: fix memleak
                     rdThing_NewEntry(&v4->rd_thing, v3);
-                    rdThing_SetModel3(v5, model3);
+                    if (rdThing_SetModel3(v5, model3) && changedMesh)
+                        jkSaber_RefreshGlowForWeapon(v4);
                     if ( COG_SHOULD_SYNC(ctx) )
                     {
                         jkDSS_SendJKSetWeaponMesh(v3);
