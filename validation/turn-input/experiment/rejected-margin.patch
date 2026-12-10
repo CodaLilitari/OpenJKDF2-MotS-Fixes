@@ -1,0 +1,68 @@
+--- a/src/Engine/sithPuppet.c
++++ b/src/Engine/sithPuppet.c
+@@ -21,6 +21,7 @@
+ // Added: how long the standing turn check averages the yaw rate before it picks stand or turn.
+ // It ran every 4th frame, which is 67 ms apart at 60 fps.
+ #define SITHPUPPET_TURN_SAMPLE_SECS (0.04)
++#define SITHPUPPET_TURN_MARGIN_DEG (0.3)
+ 
+ // Added: Turbo Mode doubles AI firing animation speed.
+ extern int jkDev_bTurbo;
+@@ -551,15 +552,33 @@
+             flex_t turnThreshold = pThing->puppet->turnTimeAccum * 50;
+             pThing->puppet->turnYawAccum = 0.0;
+             pThing->puppet->turnTimeAccum = 0.0;
+-            if ( turnYaw >= -turnThreshold )
+-            {
+-                anim = SITH_ANIM_TURNRIGHT;
+-                if ( turnYaw <= turnThreshold )
+-                    anim = SITH_ANIM_STAND;
++            // Mouse reports and physics steps rarely align. Carry at most 0.3
++            // degrees of evidence across windows so a single missing report cannot
++            // restart the shuffle. A window without yaw returns to stand.
++            int direction = turnYaw < 0 ? SITH_ANIM_TURNLEFT : SITH_ANIM_TURNRIGHT;
++            anim = SITH_ANIM_STAND;
++            if (turnYaw == 0)
++            {
++                pThing->puppet->turnMargin = 0;
+             }
+             else
+             {
+-                anim = SITH_ANIM_TURNLEFT;
++                flex_t magnitude = turnYaw < 0 ? -turnYaw : turnYaw;
++                flex_t margin = pThing->puppet->turnMargin + (magnitude - turnThreshold);
++                if (margin >= SITHPUPPET_TURN_MARGIN_DEG)
++                {
++                    margin = SITHPUPPET_TURN_MARGIN_DEG;
++                    anim = direction;
++                }
++                else if (margin <= -SITHPUPPET_TURN_MARGIN_DEG)
++                {
++                    margin = -SITHPUPPET_TURN_MARGIN_DEG;
++                }
++                else if (pThing->puppet->currentAnimation == direction)
++                {
++                    anim = direction;
++                }
++                pThing->puppet->turnMargin = margin;
+             }
+ #else
+             if ( (((jkPlayer_currentTickIdx & 0xFF) + (pThing->idx & 0xFF)) & 3) != 0 )
+@@ -625,6 +644,7 @@
+     {
+         v18->turnYawAccum = 0.0;
+         v18->turnTimeAccum = 0.0;
++        v18->turnMargin = 0.0;
+     }
+ #endif
+     v18->currentAnimation = anim;
+--- a/src/types.h
++++ b/src/types.h
+@@ -1357,6 +1357,7 @@
+     int32_t animStartedMs;
+     flex_t turnYawAccum; // Added: yaw turned and time passed since sithPuppet_UpdateThingMove last chose stand or turn
+     flex_t turnTimeAccum; // Added
++    flex_t turnMargin; // Signed angular distance above or below the stand/turn threshold
+ };
+ 
+ typedef struct SithPuppetClassSubmode
