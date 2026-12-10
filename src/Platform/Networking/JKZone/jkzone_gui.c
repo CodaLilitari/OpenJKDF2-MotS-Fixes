@@ -49,7 +49,7 @@ static char16_t jkGuiJKZone_wInput[404]; // the lobby takes 400 characters a lin
 static int32_t jkGuiJKZone_aListBitmaps[2] = {0xd, 0xe};
 static char16_t jkGuiJKZone_wEmpty[1] = {0};
 
-static jkGuiElement jkGuiJKZone_aElements[JKZG_END + 1] = {
+static const jkGuiElement jkGuiJKZone_elementDefaults[JKZG_END + 1] = {
     {ELEMENT_TEXT,  0,  6, NULL,  3, {20, 20, 600, 40},  1,  0,  0,  0,  0,  0, {0},  0},
     {ELEMENT_TEXT,  0,  0, NULL,  3, {20, 62, 600, 20},  1,  0,  0,  0,  0,  0, {0},  0},
     {ELEMENT_TEXT,  0,  0, NULL,  2, {20, 90, 190, 20},  1,  0,  0,  0,  0,  0, {0},  0},
@@ -63,12 +63,13 @@ static jkGuiElement jkGuiJKZone_aElements[JKZG_END + 1] = {
     {ELEMENT_END,  0,  0,  0,  0, {0},  0,  0,  0,  0,  0,  0, {0},  0},
 };
 
+static jkGuiElement jkGuiJKZone_aElements[JKZG_END + 1];
+
 // The menu has no hint line (-1). Element 0 is the title, and whenever the
 // mouse moves onto or off an element, jkGuiRend_UpdateDrawMenu writes that
 // element's hint, or nothing, into the hint line's element.
 static jkGuiMenu jkGuiJKZone_menu = {jkGuiJKZone_aElements, -1, 0xFFFF, 0xFFFF, 0xF, 0, 0, jkGui_stdBitmaps, jkGui_stdFonts, 0, NULL, "thermloop01.wav", "thrmlpu2.wav", 0, 0, 0, 0, 0, 0};
 
-static int jkGuiJKZone_bInitted = 0;
 static Darray jkGuiJKZone_onlineList;
 static Darray jkGuiJKZone_chatList;
 static uint32_t jkGuiJKZone_msLastStatus = 0;
@@ -230,14 +231,19 @@ static void jkGuiJKZone_Idle(jkGuiMenu* pMenu)
     }
 }
 
+static void jkGuiJKZone_PrepareMenu(void)
+{
+    // JK/MotS and mod switches replace the GUI bitmaps in the same process.
+    // Start from the original elements so initialization sees resource keys,
+    // never label or list pointers left over from a previous opening.
+    memcpy(jkGuiJKZone_aElements, jkGuiJKZone_elementDefaults, sizeof(jkGuiJKZone_aElements));
+    jkGui_InitMenu(&jkGuiJKZone_menu, jkGui_stdBitmaps[JKGUI_BM_BK_MULTI]);
+    jkGuiJKZone_SetLabels();
+}
+
 void jkGuiJKZone_ShowLobby(void)
 {
-    if (!jkGuiJKZone_bInitted)
-    {
-        jkGui_InitMenu(&jkGuiJKZone_menu, jkGui_stdBitmaps[JKGUI_BM_BK_MULTI]);
-        jkGuiJKZone_bInitted = 1;
-    }
-    jkGuiJKZone_SetLabels();
+    jkGuiJKZone_PrepareMenu();
     jkGuiJKZone_menu.idkFunc = jkGuiJKZone_Idle;
 
     jkZoneLobby_SetOnlineWrap(JKZONEGUI_ONLINE_COLS);

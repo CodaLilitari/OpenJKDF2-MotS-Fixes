@@ -8,6 +8,7 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 #include <uchar.h>
 
 typedef struct jkGuiElement jkGuiElement;
@@ -36,6 +37,7 @@ struct jkGuiMenu
     jkGuiElement* paElements;
     int32_t clickableIdxIdk;
     jkGuiElement* lastMouseOverClickable;
+    const void *palette, *texture;
 };
 
 static int g_app_suspended = 1;
@@ -53,7 +55,21 @@ static void jkGuiRend_UpdateAndDrawClickable(jkGuiElement* pElement, jkGuiMenu* 
 /* JKZONE_DECLARATIONS */
 
 static jkGuiElement jkGuiJKZone_aElements[JKZG_END + 1];
-static jkGuiMenu jkGuiJKZone_menu = {jkGuiJKZone_aElements, JKZONE_MENU_HINT_IDX, NULL};
+static const jkGuiElement jkGuiJKZone_elementDefaults[JKZG_END + 1];
+static jkGuiMenu jkGuiJKZone_menu = {jkGuiJKZone_aElements, JKZONE_MENU_HINT_IDX, NULL, NULL, NULL};
+
+typedef struct { const void *palette, *texture; } TestBitmap;
+enum { JKGUI_BM_BK_MULTI = 0 };
+static TestBitmap *jkGui_stdBitmaps[1];
+static void jkGui_InitMenu(jkGuiMenu *menu, TestBitmap *bitmap)
+{
+    // No original lobby element has a string-table key. Initialization must
+    // never receive a previous session's wide label or destroyed list.
+    for (int i = 0; i < JKZG_END; ++i)
+        assert(!menu->paElements[i].str);
+    menu->palette = bitmap->palette;
+    menu->texture = bitmap->texture;
+}
 
 /* NATIVE_FUNCTIONS */
 
@@ -101,6 +117,21 @@ static void Hover(int idx, const char* pHint, const char* pWhat)
 
 int main(void)
 {
+    // Different bitmap generations for JK, MotS, and JK again. The two
+    // consecutive MotS opens also cover reopening without a restart.
+    char resource[6];
+    TestBitmap backgrounds[] = {
+        { &resource[0], &resource[1] }, { &resource[2], &resource[3] }, { &resource[4], &resource[5] }
+    };
+    const int opens[] = {0, 1, 1, 2};
+    for (unsigned i = 0; i < sizeof(opens) / sizeof(opens[0]); ++i) {
+        TestBitmap *next = &backgrounds[opens[i]];
+        jkGui_stdBitmaps[JKGUI_BM_BK_MULTI] = next;
+        jkGuiJKZone_PrepareMenu();
+        assert(jkGuiJKZone_menu.palette == next->palette && jkGuiJKZone_menu.texture == next->texture);
+        assert(Same(jkGuiJKZone_aElements[JKZG_TITLE].wstr, "JK Zone"));
+        checks++;
+    }
     /* As the screen's table has them: every element visible, none with a
      * hover of its own, no hints. */
     for (int i = 0; i < JKZG_END; i++)

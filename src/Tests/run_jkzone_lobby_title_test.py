@@ -39,7 +39,11 @@ def production_code():
     if not menu:
         raise ValueError(f"Missing jkGuiJKZone_menu's hint line in {GUI}")
     declarations.append(f"#define JKZONE_MENU_HINT_IDX ({menu.group(1)})")
+    show = function(gui, GUI, "jkGuiJKZone_ShowLobby")
+    if show.index("jkGuiJKZone_PrepareMenu();") > show.index("jkZoneLobby_Open();"):
+        raise ValueError("Opening the lobby must prepare its current GUI resources first")
     functions = [function(gui, GUI, "jkGuiJKZone_SetLabels"),
+                 function(gui, GUI, "jkGuiJKZone_PrepareMenu"),
                  function(rend, REND, "jkGuiRend_UpdateDrawMenu")]
     return "\n".join(declarations), "\n".join(functions)
 
