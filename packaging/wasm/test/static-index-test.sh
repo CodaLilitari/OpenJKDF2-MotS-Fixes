@@ -63,6 +63,11 @@ parts = [
     "#ifdef PLATFORM_WSRELAY\n" + extract_func(dssthing, "static int sithDSSThing_DuelOwner(") + "\n#endif",
     # Present once the ghost-item fix is merged; the create handlers then call it.
     extract_func(dssthing, "static int sithDSSThing_RemovedGuidOp(", optional=True),
+    # The ghost-item fix also hands a create to its deferred pickup requests.
+    # Those take paths are covered by ghost-items-test; these index tests
+    # never queue one, so a no-op stands in for it here.
+    "static void sithDSSThing_ApplyPendingTake(SithThing *item) { (void)item; }"
+    if "sithDSSThing_ApplyPendingTake(" in dssthing else "",
     extract_func(dssthing, "int sithDSSThing_ProcessFullDescription("),
     extract_func(dssthing, "void sithDSSThing_CreateThing("),
     extract_func(dssthing, "int sithDSSThing_ProcessCreateThing("),
