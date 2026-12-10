@@ -1,0 +1,37 @@
+flags=0x241
+symbols
+message loading
+template probe=ghost local
+thing anchor=2 local
+thing made local
+int high local
+int capacity local
+int scan local
+int observed local
+end
+code
+loading:
+Print("TCOUNT BASE");
+call report;
+made=CreateThing(probe,anchor);
+Print("TCOUNT CREATED"); PrintInt(made);
+call report;
+made=CreateThing(probe,anchor);
+Print("TCOUNT CREATED"); PrintInt(made);
+call report;
+Print("TCOUNT END");
+return;
+report:
+capacity=GetThingCount();
+high=-1;
+observed=0;
+for(scan=0; scan<capacity; scan=scan+1) {
+ if(GetThingType(scan)>0) {
+  high=scan;
+  if(GetThingTemplate(scan)==probe) observed=observed+1;
+ }
+}
+Print("TCOUNT LIMIT HIGH ORACLE VERB");
+PrintInt(capacity); PrintInt(high); PrintInt(observed); PrintInt(GetThingTemplateCount(probe));
+return;
+end
