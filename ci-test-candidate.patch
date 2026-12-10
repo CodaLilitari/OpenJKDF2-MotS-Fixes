@@ -1,0 +1,202 @@
+--- a/src/Engine/sithRender.c
++++ b/src/Engine/sithRender.c
+@@ -1967,7 +1967,11 @@
+     if (bForcedRGB)
+         rdSetVertexColorMode(1);
+ 
++    // Only a validated JK ARCH binding may mix the saber with baked model RGB.
++    const rdThing* previousArchThing = rdModel3_pJKArchLightThing;
++    rdModel3_pJKArchLightThing = pArch && !Main_bMotsCompat && rdroid_curAcceleration ? &pThing->renderData : NULL;
+     int result = sithRender_RenderThing(pThing);
++    rdModel3_pJKArchLightThing = previousArchThing;
+ 
+     if (bForcedRGB)
+         rdSetVertexColorMode(0);
+@@ -2052,25 +2056,22 @@
+     sithRender_renderflags &= ~0x8; // Drops render time by 2/3 by rendering by n-gons instead of tris
+ #endif
+ 
+-    // Added: colored saber glow. Jedi Knight's walls go through MotS's per-channel
+-    // path while a colored saber light is in view. Its walls keep equal red, green and
+-    // blue copies of their light (sithSurface), so they look the same otherwise.
++    // JK can draw colored walls from the level or a saber. Its models still
++    // choose their own lighting mode. With flag 0x80 the whole pass uses RGB.
+ #ifdef JKM_LIGHTING
+-    // Altered: a world already drawn from its stored color needs no per-frame switch.
+-    int bStoredWorldRGB = sithRender_WorldDrawsStoredRGB(); // Added: a JK level's own colored surface light
+-    int bGlowWorldRGB = LIKELY(rdroid_curAcceleration) && !bStoredWorldRGB && sithRender_bColoredWorld;
++    int bJKSurfaceRGB = LIKELY(rdroid_curAcceleration) && !(sithRender_renderflags & 0x80)
++        && (sithRender_bLevelSurfaceRGB || sithRender_bColoredWorld);
+ #else
+-    int bStoredWorldRGB = (sithRender_renderflags & 0x80);
+-    int bGlowWorldRGB = 0;
++    int bJKSurfaceRGB = 0;
+ #endif
+ 
+     if (LIKELY(rdroid_curAcceleration))
+     {
+         rdSetZBufferMethod(RD_ZBUFFER_READ_WRITE);
+-        if (bStoredWorldRGB) { // Altered: was (sithRender_renderflags & 0x80)
++        if (sithRender_renderflags & 0x80) {
+             rdSetVertexColorMode(1);
+         }
+-        else if (bGlowWorldRGB) { // Added
++        else if (bJKSurfaceRGB) { // Added
+             rdSetVertexColorMode(1);
+         }
+         else {
+@@ -2763,7 +2764,7 @@
+ 
+         // Added: colored saber glow. Jedi Knight's level-geometry models are lit
+         // in mono mode as before (the model path adds the color itself).
+-        if (bGlowWorldRGB)
++        if (bJKSurfaceRGB)
+             rdSetVertexColorMode(0);
+ 
+         int safeguard = 0;
+@@ -2826,7 +2827,7 @@
+         }
+ 
+         // Added: colored saber glow
+-        if (bGlowWorldRGB)
++        if (bJKSurfaceRGB)
+             rdSetVertexColorMode(1);
+ 
+         ++sithRender_numRenderedSectors;
+@@ -2840,7 +2841,7 @@
+     rdCamera_g_pCurCamera->pClipFrustum = pFullCameraFrustum;
+ 
+     // Added: colored saber glow
+-    if (bGlowWorldRGB)
++    if (bJKSurfaceRGB)
+         rdSetVertexColorMode(0);
+ }
+ 
+--- a/src/Primitives/rdModel3.c
++++ b/src/Primitives/rdModel3.c
+@@ -38,6 +38,9 @@
+ // that a colored light reaches is lit per channel and drawn with vertex color mode 1.
+ // The buffer holds red, green, blue and a block of zeros for the dynamic light slot.
+ int rdModel3_bAllowColoredLights = 0;
++#ifdef JKM_LIGHTING
++const rdThing* rdModel3_pJKArchLightThing = NULL;
++#endif
+ static int rdModel3_bMeshColored = 0;
+ static flex_t* rdModel3_paColoredLight = NULL;
+ static int rdModel3_coloredLightSize = 0;
+@@ -1685,6 +1688,7 @@
+     RD_ASSERTREL(rdCamera_g_pCurCamera != NULL); // Added: J3D assert
+     RD_ASSERTREL(pMesh != NULL); // Added: J3D assert
+ 
++    const int meshColorMode = rdGetVertexColorMode();
+     pCurMesh = pMesh;
+     rdModel3_bMeshColored = 0; // Added
+     if ( !pMesh->geometryMode )
+@@ -1834,15 +1838,19 @@
+             pCurMesh->numVertices,
+             rdCamera_g_pCurCamera->attenuationMin);
+ 
+-        // Added: colored saber glow. Only for meshes drawn in mono vertex color mode,
+-        // so MotS level geometry keeps its own RGB lighting.
+-        if (rdModel3_bAllowColoredLights
+-            && rdGetVertexColorMode() == 0
++        // JK architecture can carry its own static RGB. Preserve those channels when
++        // adding a colored light; the mono 3DO intensity belongs to a different draw.
++        int useBakedRGB = 0;
++#ifdef JKM_LIGHTING
++        useBakedRGB = meshColorMode == 1 && rdModel3_pJKArchLightThing && rdModel3_pJKArchLightThing == pCurThing
++            && pCurMesh->paRedIntensities && pCurMesh->paGreenIntensities && pCurMesh->paBlueIntensities;
++#endif
++        if (rdModel3_bAllowColoredLights && (meshColorMode == 0 || useBakedRGB)
+             && rdModel3_MeshLightsAreColored()
+             && rdModel3_EnsureColoredLightBuffer(pCurMesh->numVertices))
+         {
+             int n = rdModel3_coloredLightSize;
+-            rdLight_CalcVertexIntensitiesRGB(
++            rdLight_CalcVertexIntensitiesRGBFromBase(
+                 apMeshLights,
+                 rdModel3_aLocalLightPos,
+ #ifdef JKM_LIGHTING
+@@ -1851,7 +1859,9 @@
+                 rdModel3_numMeshLights,
+                 pCurMesh->vertexNormals,
+                 pCurMesh->aVertices,
+-                pCurMesh->vertices_i,
++                useBakedRGB ? pCurMesh->paRedIntensities : pCurMesh->vertices_i,
++                useBakedRGB ? pCurMesh->paGreenIntensities : pCurMesh->vertices_i,
++                useBakedRGB ? pCurMesh->paBlueIntensities : pCurMesh->vertices_i,
+                 &rdModel3_paColoredLight[0],
+                 &rdModel3_paColoredLight[n],
+                 &rdModel3_paColoredLight[n*2],
+@@ -1910,7 +1920,7 @@
+     // Added: colored saber glow
+     if (rdModel3_bMeshColored)
+     {
+-        rdSetVertexColorMode(0);
++        rdSetVertexColorMode(meshColorMode);
+         rdModel3_bMeshColored = 0;
+     }
+ }
+--- a/src/Primitives/rdModel3.h
++++ b/src/Primitives/rdModel3.h
+@@ -210,6 +210,9 @@
+ MATH_FUNC int rdModel3_ReplaceMesh(rdModel3 *pModel, int geosetNum, int meshNum, rdMesh *pSrcMesh);
+ MATH_FUNC int rdModel3_Draw(rdThing *pThing, rdMatrix34 *pPlacement);
+ MATH_FUNC void rdModel3_DrawHNode(rdHierarchyNode *pNode);
++#ifdef JKM_LIGHTING
++extern const rdThing* rdModel3_pJKArchLightThing;
++#endif
+ extern int rdModel3_bAllowColoredLights; // Added: colored saber glow
+ extern int rdModel3_bSkipMaterials; // Added
+ int rdModel3_FitSkeleton(rdModel3* pModel, const rdModel3* pOther); // Added
+--- a/src/Engine/rdLight.c
++++ b/src/Engine/rdLight.c
+@@ -267,6 +267,20 @@
+ #endif
+     int numLights, rdVector3 *aVertexNormal, rdVector3 *aVertices, flex_t *aVertexColors, flex_t *aRed, flex_t *aGreen, flex_t *aBlue, int numVertices, flex_t scalar)
+ {
++    rdLight_CalcVertexIntensitiesRGBFromBase(apLights, aLightPos,
++#ifdef JKM_LIGHTING
++        localLightDirs,
++#endif
++        numLights, aVertexNormal, aVertices, aVertexColors, aVertexColors, aVertexColors,
++        aRed, aGreen, aBlue, numVertices, scalar);
++}
++
++void rdLight_CalcVertexIntensitiesRGBFromBase(rdLight **apLights, rdVector3 *aLightPos,
++#ifdef JKM_LIGHTING
++    rdVector3 *localLightDirs,
++#endif
++    int numLights, rdVector3 *aVertexNormal, rdVector3 *aVertices, const flex_t *baseRed, const flex_t *baseGreen, const flex_t *baseBlue, flex_t *aRed, flex_t *aGreen, flex_t *aBlue, int numVertices, flex_t scalar)
++{
+     rdVector3 diff;
+ #ifdef JKM_LIGHTING
+     int bMotsLighting = localLightDirs && Main_bMotsCompat;
+@@ -276,10 +290,9 @@
+ 
+     for (int j = 0; j < numVertices; j++)
+     {
+-        // Each vertex starts from its own light, as rdLight_CalcVertexIntensities does
+-        flex_t red = aVertexColors[j];
+-        flex_t green = red;
+-        flex_t blue = red;
++        flex_t red = baseRed ? baseRed[j] : 0.0;
++        flex_t green = baseGreen ? baseGreen[j] : 0.0;
++        flex_t blue = baseBlue ? baseBlue[j] : 0.0;
+ 
+         for (int i = 0; i < numLights; i++)
+         {
+--- a/src/Engine/rdLight.h
++++ b/src/Engine/rdLight.h
+@@ -32,6 +32,11 @@
+     rdVector3 *localLightDirs, 
+ #endif
+     int numLights, rdVector3 *aVertexNormal, rdVector3 *aVertices, flex_t *aVertexColors, flex_t *aColors, int numVertices, flex_t scalar);
++MATH_FUNC void rdLight_CalcVertexIntensitiesRGBFromBase(rdLight **apLights, rdVector3 *aLightPos,
++#ifdef JKM_LIGHTING
++    rdVector3 *localLightDirs,
++#endif
++    int numLights, rdVector3 *aVertexNormal, rdVector3 *aVertices, const flex_t *baseRed, const flex_t *baseGreen, const flex_t *baseBlue, flex_t *aRed, flex_t *aGreen, flex_t *aBlue, int numVertices, flex_t scalar);
+ MATH_FUNC void rdLight_CalcVertexIntensitiesRGB(rdLight **apLights, rdVector3 *aLightPos,
+ #ifdef JKM_LIGHTING
+     rdVector3 *localLightDirs,
