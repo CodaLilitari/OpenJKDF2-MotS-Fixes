@@ -25,6 +25,14 @@ def production_functions():
                 raise ValueError(f"Missing definition for {name} in {path}")
             end = source.index("\n}", match.end()) + 2
             code.append(source[match.start():end])
+    # Exercise the real message-dispatch guard and WM_PAINT route with a recorder
+    # standing in for the renderer. Other input events need a full window.
+    handler = source[source.index("int jkGuiRend_WindowHandler("):]
+    guard = handler[handler.index("    if ("):handler.index("    switch ( a2 )")]
+    paint = handler[handler.index("        case WM_PAINT:"):handler.index("        case WM_SETCURSOR:")]
+    code.append("static int dispatch_paint(void) {\n"
+                "    int ret, hWnd = 0, Rect, Paint;\n" + guard +
+                "    switch (WM_PAINT) {\n" + paint + "    }\n    return 0;\n}")
     return "\n".join(code)
 
 

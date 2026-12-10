@@ -98,6 +98,36 @@ void jkGuiRend_UpdateAndDrawClickable(jkGuiElement *clickable, jkGuiMenu *menu, 
 void jkGuiRend_RenderIdk2_alt(jkGuiMenu *menu);
 void jkGuiRend_SetVisibleAndDraw(jkGuiElement *clickable, jkGuiMenu *menu, int32_t bVisible);
 
+static jkGuiMenu *jkGuiRend_activeMenu;
+enum { WM_PAINT = 15 };
+typedef int *LPRECT;
+typedef int PAINTSTRUCT;
+static int updateRegion, begins, ends, paints;
+
+static int jk_GetUpdateRect(int window, LPRECT rect, int erase)
+{
+    (void)window; (void)rect; (void)erase;
+    return updateRegion;
+}
+
+static void jk_BeginPaint(int window, PAINTSTRUCT *paint)
+{
+    (void)window; (void)paint;
+    ++begins;
+}
+
+static void jk_EndPaint(int window, const PAINTSTRUCT *paint)
+{
+    (void)window; (void)paint;
+    ++ends;
+}
+
+static void jkGuiRend_Paint(jkGuiMenu *menu)
+{
+    assert(menu != NULL);
+    ++paints;
+}
+
 /* NATIVE_FUNCTIONS */
 
 /* A label, a list, a text box, a button: the shape of JK Zone's lobby screen
@@ -166,6 +196,14 @@ int main(void)
     assert(menu.focusedElement == NULL);
     assert(draws == 1 && copies == 0);
 
-    puts("gui focus: 5 cases passed");
+    /* Window events can arrive during room or game transitions, between menus. */
+    updateRegion = 1;
+    assert(dispatch_paint() == 0 && paints == 0 && begins == 0 && ends == 0);
+    jkGuiRend_activeMenu = &menu;
+    assert(dispatch_paint() == 1 && paints == 1 && begins == 1 && ends == 1);
+    updateRegion = 0;
+    assert(dispatch_paint() == 1 && paints == 2 && begins == 1 && ends == 1);
+
+    puts("gui focus: 5 focus and 3 paint dispatch cases passed");
     return 0;
 }

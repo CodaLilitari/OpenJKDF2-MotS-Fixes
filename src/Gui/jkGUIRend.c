@@ -1927,7 +1927,8 @@ int jkGuiRend_WindowHandler(HWND hWnd, UINT a2, WPARAM wParam, LPARAM lParam, LR
     rdRect Rect; // [esp+10h] [ebp-50h]
     struct tagPAINTSTRUCT Paint; // [esp+20h] [ebp-40h]
 
-    if ( !g_app_suspended || jkGuiRend_bIsSurfaceValid )
+    // Window messages can arrive between menus during a game or room transition.
+    if ( !jkGuiRend_activeMenu || !g_app_suspended || jkGuiRend_bIsSurfaceValid )
         return 0;
 
     switch ( a2 )
