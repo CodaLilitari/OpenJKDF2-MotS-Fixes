@@ -1,15 +1,9 @@
-name: WebAssembly
-
+name: Full upstream JKWeb workflow on the fork
 on:
   push:
-    branches:
-      - web-mp
-      - jkweb-duels
-  pull_request:
-    branches:
-      - web-mp
-      - jkweb-duels
-  workflow_dispatch:
+    branches: [validation/jkweb-mouse-full-28a2bc0a]
+permissions:
+  contents: read
 
 jobs:
   build:
@@ -21,6 +15,9 @@ jobs:
     steps:
       - uses: actions/checkout@v4
         name: Checkout
+        with:
+          ref: 28a2bc0a8f5a64223e04106bbb120bedb072fbb0
+          persist-credentials: false
       # The WASM target only builds zlib and libpng from submodules; SDL3, OpenAL
       # and GL come from Emscripten itself.
       - name: Checkout submodules
@@ -66,6 +63,17 @@ jobs:
       - name: Check the engines' lost-graphics recovery against Emscripten's GL code
         run: node packaging/wasm/test/glrestore-check.mjs build_emcc build_emcc_jspi
       # Map downloads for joiners, with made-up GOBs (no game files).
+      - name: Collect both engines for the in-game input replay
+        run: |
+          mkdir -p early/jspi
+          cp build_emcc/openjkdf2.{js,wasm} early/
+          cp build_emcc_jspi/openjkdf2.{js,wasm} early/jspi/
+          git rev-parse HEAD > early/SOURCE.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mouse-engines
+          path: early/
+          retention-days: 3
       - name: Test map downloads
         run: node packaging/wasm/test/maps-test.mjs
       # The host's mod for joiners, with made-up files (no game files).
