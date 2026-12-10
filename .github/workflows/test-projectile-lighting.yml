@@ -1,0 +1,20 @@
+name: Projectile regression tests
+on:
+  push:
+    branches: [validation/projectile-regression-35b4b2f0]
+permissions:
+  contents: read
+jobs:
+  projectiles:
+    runs-on: ubuntu-24.04
+    strategy:
+      matrix:
+        cc: [gcc, clang]
+    env:
+      CC: ${{ matrix.cc }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: 35b4b2f0e03c8cf16f6a97433ab33e5fc277bad2
+          persist-credentials: false
+      - run: sh packaging/wasm/test/projectile-glow-test.sh
