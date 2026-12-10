@@ -1,0 +1,63 @@
+name: Build JKWeb fractional mouse test
+on:
+  push:
+    branches: [validation/jkweb-fractional-mouse-eb5d7ebd]
+permissions:
+  contents: read
+jobs:
+  web:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - {label: "mouse", sha: "eb5d7ebde35410c263b8c1d347d16b9901983e97"}
+    defaults:
+      run:
+        working-directory: game
+    env:
+      EMSDK_VERSION: 6.0.12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: harness
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: CodaLilitari/OpenJKDF2-MotS-Fixes
+          ref: ${{ matrix.sha }}
+          path: game
+          persist-credentials: false
+      # The WASM target only builds zlib and libpng from submodules; SDL3, OpenAL
+      # and GL come from Emscripten itself.
+      - name: Checkout submodules
+        run: git submodule update --init --depth 1 lib/zlib lib/libpng
+      - name: Install Emscripten
+        run: |
+          git clone --depth 1 https://github.com/emscripten-core/emsdk.git "$RUNNER_TEMP/emsdk"
+          "$RUNNER_TEMP/emsdk/emsdk" install "$EMSDK_VERSION"
+          "$RUNNER_TEMP/emsdk/emsdk" activate "$EMSDK_VERSION"
+      - name: Exercise jump filtering and raw mouse settings
+        run: |
+          cc -std=c11 -Wall -Wextra -Werror -Isrc packaging/wasm/test/mouse-spikes-test.c src/Platform/SDL2/stdMouseSpikes.c -lm -o "$RUNNER_TEMP/mouse-spikes"
+          "$RUNNER_TEMP/mouse-spikes"
+          node packaging/wasm/test/raw-mouse-test.mjs
+      - name: Generate CMake Build System
+        run: |
+          source "$RUNNER_TEMP/emsdk/emsdk_env.sh"
+          cmake -B build_emcc --toolchain cmake_modules/toolchain_wasm.cmake
+      - name: Make
+        run: |
+          source "$RUNNER_TEMP/emsdk/emsdk_env.sh"
+          make -C build_emcc -j"$(nproc)"
+      - name: Identify the tested engine
+        run: |
+          mkdir -p web
+          cp build_emcc/openjkdf2.js build_emcc/openjkdf2.wasm web/
+          git rev-parse HEAD > web/SOURCE.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: web-fractional-mouse
+          retention-days: 5
+          path: game/web/
