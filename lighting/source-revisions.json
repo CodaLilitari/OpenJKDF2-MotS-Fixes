@@ -1,0 +1,23 @@
+{
+  "baseline": "3b9896e091e66ed449d0867bfc807ab20d710114",
+  "saber_pr": "4d63043dfa342f9837743e2280b66dcfab0f910f",
+  "combined": "ca24618f6c776dc84ec5574676d731113cc3be55",
+  "combined_parents": {
+    "scoped": "1e57db83c9921e7a4bca5f43e84129f763145280",
+    "model": "0aa8c0255465252f1619377fc57710a59a1d7d9e",
+    "hue": "4d63043dfa342f9837743e2280b66dcfab0f910f"
+  },
+  "baseline_build": "https://github.com/CodaLilitari/OpenJKDF2-MotS-Fixes/actions/runs/48526891201",
+  "saber_build": "https://github.com/CodaLilitari/OpenJKDF2-MotS-Fixes/actions/runs/48530502695",
+  "combined_build": "https://github.com/CodaLilitari/OpenJKDF2-MotS-Fixes/actions/runs/48530582519",
+  "stock_jk_level_sha256": "938f8a892bcdc90a7f54f25aed4fd58baba750293c5d01ac2dec68ef170eef9a",
+  "synthetic_fixture_sha256": "76ef379760b6c03e29e0aac00c8632fb50e1b06ffeb5646e2c0f8408f7cfa9ef",
+  "screenshots": {
+    "stock-jk.png": "b8d3f7d9cc15a304924fb09c6ae248f42f93eeb55e6b24e350d80fa7c045aefd",
+    "sbx-jk.png": "976dbad45d50b510ee0888a2cfdaa202dcb7b4ac5583e20c9cb9164890d290e5",
+    "sbx-mesh-switch.png": "c91610745c03639996fadc368318990aa0785e123f9d366e9fc5de7f7ac8e59b",
+    "enhanced-jk.png": "393716d572ca2840bcb936f1007d5e9deb6554ca36e562890210538449f1ef91",
+    "enhanced-jk-full.png": "f5f2d329abbd3b66b9c7ce7320b10dc447b46c1e25664ea4d8b6032501dd1926",
+    "measurements.json": "c3026790da0a88b86d74dac2a8898fb729a248826d2ac56c1aaf1395d0db6c56"
+  }
+}
