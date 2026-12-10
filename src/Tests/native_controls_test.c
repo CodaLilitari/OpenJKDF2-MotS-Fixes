@@ -37,12 +37,53 @@ static jkGuiKeyboardEntry *jkGuiRend_GetId(jkGuiKeyboardEntry *entry, int index)
 static void jkGuiRend_MenuSetReturnKeyShortcutElement(jkGuiMenu *menu, jkGuiElement *element) { menu->enter = element; }
 static void jkGuiRend_MenuSetEscapeKeyShortcutElement(jkGuiMenu *menu, jkGuiElement *element) { menu->escape = element; }
 
+/* Standalone SDL relative input. Cursor positioning and buttons are outside this test. */
+#define NO_JK_MMAP
+#define SDL2_RENDER
+/* AXIS_VALUE_TYPE */
+typedef double flex_d_t;
+#ifndef _MSC_VER
+#define __int64 int64_t
+#endif
+typedef struct { uint64_t timestamp; float x, y, xrel, yrel; } SDL_MouseMotionEvent;
+enum { AXIS_MOUSE_X, AXIS_MOUSE_Y, AXIS_MOUSE_Z };
+enum { KEY_MOUSE_WHEELUP, KEY_MOUSE_WHEELDOWN, KEY_MOUSE_B1, KEY_MOUSE_B2, KEY_MOUSE_B3, KEY_MOUSE_B4, KEY_MOUSE_B5 };
+enum { SDL_BUTTON_MMASK = 2, SDL_BUTTON_X1MASK = 8, SDL_BUTTON_X2MASK = 16 };
+static struct { int flags, dwXoffs, dwYoffs, uMinVal, uMaxVal; double fRangeConversion; } stdControl_aAxes[JK_NUM_AXES];
+static int Window_lastMouseX, Window_lastMouseY, Window_mouseX, Window_mouseY;
+static int Window_lastSampleMs, Window_lastSampleTime, jkQuakeConsole_bOpen;
+static int Window_mouseWheelX, Window_mouseWheelY, Window_bMouseLeft, Window_bMouseRight;
+int stdControl_readDeltaTime, stdControl_dwLastMouseX, stdControl_dwLastMouseY;
+static int Window_screenXSize = 640, stdControl_bReadMouse = 1, stdControl_curReadTime, stdControl_bControlsIdle;
+#define Window_TranslateMouseToCanvas(x, y, ox, oy) (*(ox) = (x), *(oy) = (y))
+#define Window_msg_main_handler(hwnd, msg, param, pos) ((void)(pos))
+#define SDL_GetMouseState(x, y) ((void)(x), (void)(y), 0u)
+#define stdControl_UpdateKeyState(key, down, time) ((void)(key), (void)(down), (void)(time))
+
 /* NATIVE_FUNCTIONS */
 
 static int handler(SithMessage *msg) { return msg->netMsg.cogMsgId + 10; }
 
+static void test_fractional_mouse_axes(void)
+{
+    SDL_MouseMotionEvent event = { .xrel = 0.25f, .yrel = -0.375f };
+    stdControl_bControlsActive = 1;
+    stdControl_aAxes[AXIS_MOUSE_X].flags = stdControl_aAxes[AXIS_MOUSE_Y].flags = 2;
+
+    Window_HandleMouseMove(&event);
+    Window_HandleMouseMove(&event);
+    stdControl_ReadMouse();
+    assert(stdControl_ReadAxisRaw(AXIS_MOUSE_X) == 0.5);
+    assert(stdControl_ReadAxisRaw(AXIS_MOUSE_Y) == -0.75);
+
+    stdControl_ReadMouse();
+    assert(stdControl_ReadAxisRaw(AXIS_MOUSE_X) == 0);
+    assert(stdControl_ReadAxisRaw(AXIS_MOUSE_Y) == 0);
+}
+
 int main(void)
 {
+    test_fractional_mouse_axes();
     jkGuiMenu menu = {0};
     jkGuiKeyboard_darrEntries.dxKeyNum = 100;
     jkGuiKeyboard_UpdateCaptureUi(&menu, 1);
@@ -102,6 +143,6 @@ int main(void)
     assert(sithMessage_Process(&msg) == 1);
     assert(!strcmp(sithDSS_IdToStr(DSS_MAX - 1), "DSS_MAX"));
     assert(!strcmp(sithDSS_IdToStr(DSS_MAX), "UNK_TOOLARGE"));
-    puts("native binding, profiles, restart and DSS checks passed");
+    puts("native mouse axes, binding, profiles, restart and DSS checks passed");
     return 0;
 }
