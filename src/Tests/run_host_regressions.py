@@ -123,6 +123,7 @@ def command_plan(work, cc, cxx):
         ("team-model", "team_model", ["--ubsan"]),
         ("bitmap", "bitmap", []),
         ("native-controls", "native_controls", ["--sanitize"]),
+        ("player-yaw", "player_yaw", ["--sanitize"]),
         ("render-preload", "render_preload", ["--sanitize"]),
         ("mots-lighting", "mots_lighting", ["--sanitize"]),
         ("saber-glow", "saber_glow", ["--sanitize"]),
