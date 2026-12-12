@@ -1,0 +1,59 @@
+name: Verify JKWeb yaw and pointer-lock integration
+on:
+  push:
+    branches: [validation/web-turn-e436d9ad]
+permissions:
+  contents: read
+jobs:
+  web:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      EMSDK_VERSION: 6.0.12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: e436d9ad0c1496d4a2dbdd09af46a3e31476b369
+          persist-credentials: false
+      # The WASM target only builds zlib and libpng from submodules; SDL3, OpenAL
+      # and GL come from Emscripten itself.
+      - name: Checkout submodules
+        run: git submodule update --init --depth 1 lib/zlib lib/libpng
+      - name: Install Emscripten
+        run: |
+          git clone --depth 1 https://github.com/emscripten-core/emsdk.git "$RUNNER_TEMP/emsdk"
+          "$RUNNER_TEMP/emsdk/emsdk" install "$EMSDK_VERSION"
+          "$RUNNER_TEMP/emsdk/emsdk" activate "$EMSDK_VERSION"
+      - name: Generate CMake Build System
+        run: |
+          source "$RUNNER_TEMP/emsdk/emsdk_env.sh"
+          cmake -B build_emcc --toolchain cmake_modules/toolchain_wasm.cmake
+      - name: Make
+        run: |
+          source "$RUNNER_TEMP/emsdk/emsdk_env.sh"
+          make -C build_emcc -j"$(nproc)"
+      # The JSPI engine, which the page loads where the browser has JSPI
+      # (cmake_modules/toolchain_wasm.cmake), from the same source.
+      - name: Make the JSPI engine
+        run: |
+          source "$RUNNER_TEMP/emsdk/emsdk_env.sh"
+          cmake -B build_emcc_jspi --toolchain cmake_modules/toolchain_wasm.cmake -DOPENJKDF2_WASM_JSPI=ON
+          make -C build_emcc_jspi -j"$(nproc)"
+      - name: Verify control and turn regressions
+        run: |
+          source "$RUNNER_TEMP/emsdk/emsdk_env.sh"
+          sh packaging/wasm/test/mots-controls-test.sh build_emcc
+          sh packaging/wasm/test/spin-test.sh
+          python3 src/Tests/run_player_yaw_test.py --cc clang
+          node packaging/wasm/test/raw-mouse-test.mjs
+      - name: Collect runtime
+        run: |
+          mkdir -p web/jspi
+          cp build_emcc/openjkdf2.js build_emcc/openjkdf2.wasm web/
+          cp build_emcc_jspi/openjkdf2.js build_emcc_jspi/openjkdf2.wasm web/jspi/
+          git rev-parse HEAD > web/SOURCE.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: web-player-yaw
+          path: web/
+          retention-days: 3
