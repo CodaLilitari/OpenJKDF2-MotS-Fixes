@@ -56,7 +56,7 @@ void sithPlayerActions_Activate(SithThing *thing)
         if ( thing->type == SITH_THING_ACTOR || thing->type == SITH_THING_PLAYER )
         {
             rdVector3 head = thing->actorParams.headPYR;
-            sithControl_ApplyInputView(&out, &head, thing);
+            sithControl_ApplyInputView(&out, &head, thing, 0);
             rdMatrix_PreRotate34(&out, &head);
             rdVector_Add3Acc(&thingPos, &thing->actorParams.eyeOffset);
         }

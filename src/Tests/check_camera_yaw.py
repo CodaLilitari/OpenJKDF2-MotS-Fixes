@@ -99,25 +99,33 @@ int main(void){
     assert(drawnYaw==.25f && pl.orient.lvec.x==0);
     assert(fabs(atan2(out.lvec.x,out.lvec.y)*57.295779513+.25)<1e-5);
     out=pl.orient;
-    sithControl_ApplyInputView(&out,&head,&pl);
+    sithControl_ApplyInputView(&out,&head,&pl,0);
     assert(out.lvec.x==0);
+    sithControl_ApplyInputView(&out,&head,&pl,1);
+    assert(fabs(atan2(out.lvec.x,out.lvec.y)*57.295779513+.25)<1e-5);
+    pl.orient.lvec.x=.01f;
+    out=pl.orient;
+    sithControl_ApplyInputView(&out,&head,&pl,1);
+    assert(out.lvec.x==.01f);
+    pl.orient.lvec.x=0;
+    out=pl.orient;
     sithControl_ReadControls();
     readingControls=1;
     sithControl_physStepsThisFrame=1;
     sithControl_SetYaw(&pl,sithControl_TakeTurn(-.125f));
     assert(fabs(turnSpeed*DELTA_PHYSTICK_FPS-.125)<1e-5);
     head.x=12;
-    sithControl_ApplyInputView(&out,&head,&pl);
+    sithControl_ApplyInputView(&out,&head,&pl,0);
     assert(head.x==15 && fabs(atan2(out.lvec.x,out.lvec.y)*57.295779513+.25)<1e-5);
     incoming=(rdVector3){40,0,0};
     sithCogFunctionThing_SetHeadPYR(NULL);
     head=pl.actorParams.headPYR;
     out=pl.orient;
-    sithControl_ApplyInputView(&out,&head,&pl);
+    sithControl_ApplyInputView(&out,&head,&pl,0);
     assert(head.x==40 && out.lvec.x==0);
     sithControl_physStepsThisFrame=5;
     head.x=12;
-    sithControl_ApplyInputView(&out,&head,&pl);
+    sithControl_ApplyInputView(&out,&head,&pl,0);
     assert(head.x==12 && out.lvec.x==0);
     #define PRIME() do { \
         sithControl_ReadControls(); \
@@ -131,7 +139,7 @@ int main(void){
     incoming=(rdVector3){1,0,0};
     sithCogFunctionThing_SetThingLook(NULL);
     out=pl.orient;
-    sithControl_ApplyInputView(&out,&head,&pl);
+    sithControl_ApplyInputView(&out,&head,&pl,0);
     assert(fabs(atan2(out.lvec.x,out.lvec.y)*57.295779513-90)<1e-5);
     assert(!sithControl_turnAxisBank && !pl.physicsParams.angularVelocity.y);
     rdMatrix_Identity34(&pl.orient);

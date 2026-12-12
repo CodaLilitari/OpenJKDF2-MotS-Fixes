@@ -61,6 +61,7 @@ static uint32_t scriptSignature;
 static uint32_t turnSignature;
 static int turnMulti, wroteTurn, readingControls, scriptTurn;
 static flex_t turnSpeed, drawnYaw, drawnPitch;
+static rdVector3 drawnForward;
 
 static int sithControl_CanPreview(SithThing *p)
 {
@@ -170,15 +171,18 @@ void sithControl_PreviewTurn(rdMatrix34 *orient, SithThing *p)
         !sithControl_CanPreview(p) || p->physicsParams.angularVelocity.y != turnSpeed) return;
     drawnYaw = sithControl_turnAxisBank;
     drawnPitch = p->actorParams.headPYR.x;
+    drawnForward = p->orient.lvec;
     sithControl_ApplyViewYaw(orient);
 }
 
 // Local actions run before the new input reaches physics. Use the sight
 // line from the preceding draw only while a preview was actually visible.
-void sithControl_ApplyInputView(rdMatrix34 *orient, rdVector3 *head, SithThing *p)
+void sithControl_ApplyInputView(rdMatrix34 *orient, rdVector3 *head, SithThing *p, int held)
 {
-    if (readingControls && drawnYaw && sithControl_physStepsThisFrame >= 0 &&
-        sithControl_SamePlayer(p) && !turnMulti && sithControl_CanPreview(p)) {
+    if ((readingControls || held) && drawnYaw && sithControl_physStepsThisFrame >= 0 &&
+        sithControl_SamePlayer(p) && !turnMulti && sithControl_CanPreview(p) &&
+        p->orient.lvec.x == drawnForward.x && p->orient.lvec.y == drawnForward.y &&
+        p->orient.lvec.z == drawnForward.z) {
         sithControl_ApplyViewYaw(orient);
         head->x = drawnPitch;
     }

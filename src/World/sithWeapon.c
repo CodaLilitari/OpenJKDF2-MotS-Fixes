@@ -1072,6 +1072,10 @@ void sithWeapon_SetFireWait(SithThing *pThing, flex32_t waitTime)
     }
 }
 
+// The held-button callback runs from the player tick, after input dispatch.
+// Keep unrelated COG timers on the actor's actual transform.
+static SithThing *sithWeapon_heldInput;
+
 void sithWeapon_UpdateActorWeaponState(SithThing *pThing)
 {
     SithInventoryType *v1; // eax
@@ -1105,7 +1109,12 @@ void sithWeapon_UpdateActorWeaponState(SithThing *pThing)
             {
                 v9 = pThing->idx;
                 sithWeapon_fireWait = sithWeapon_fireRate + sithTime_g_secGameTime;
+                SithThing *previous = sithWeapon_heldInput;
+                if (sithWeapon_CurWeaponMode >= 0 && sithWeapon_CurWeaponMode < 2 &&
+                    sithWeapon_a8BD030[sithWeapon_CurWeaponMode])
+                    sithWeapon_heldInput = pThing;
                 sithCog_SendMessageEx(v7->cog, SITH_MESSAGE_FIRE, SENDERTYPE_SYSTEM, sithWeapon_CurWeaponMode, SENDERTYPE_THING, v9, 0, 0.0, 0.0, 0.0, 0.0);
+                sithWeapon_heldInput = previous;
             }
         }
     }
@@ -1481,7 +1490,7 @@ SithThing* sithWeapon_FireProjectile(SithThing *pShooter, SithThing *pProjectile
     _memcpy(&senderOrient, &pShooter->orient, sizeof(senderOrient));
     if ( thingType == SITH_THING_ACTOR || thingType == SITH_THING_PLAYER ) {
         rdVector3 head = pShooter->actorParams.headPYR;
-        sithControl_ApplyInputView(&senderOrient, &head, pShooter);
+        sithControl_ApplyInputView(&senderOrient, &head, pShooter, pShooter == sithWeapon_heldInput);
         rdMatrix_PreRotate34(&senderOrient, &head);
     }
     if ( pFireOffset->x == 0.0 && pFireOffset->y == 0.0 && pFireOffset->z == 0.0 )

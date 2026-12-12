@@ -46,7 +46,7 @@ void sithControl_ForgetView(void);
 void sithControl_ReleaseTurn(SithThing *p);
 void sithControl_ResetFacing(SithThing *p);
 void sithControl_PreviewTurn(rdMatrix34 *orient, SithThing *p);
-void sithControl_ApplyInputView(rdMatrix34 *orient, rdVector3 *head, SithThing *p);
+void sithControl_ApplyInputView(rdMatrix34 *orient, rdVector3 *head, SithThing *p, int held);
 
 int sithControl_Startup();
 int sithControl_Shutdown();
