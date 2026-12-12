@@ -9,7 +9,8 @@ import tempfile
 
 SRC = Path(__file__).resolve().parents[1]
 FUNCTIONS = {
-    "Win95/Window.c": ("Window_HandleMouseMove",),
+    "Devices/sithControl.c": ("sithControl_ClearPendingTurn", "sithControl_GetTurnAxisVelocity"),
+    "Win95/Window.c": ("Window_ClearMouseMotion", "Window_HandleMouseMove"),
     "Platform/SDL2/stdControl.c": ("stdControl_RecordBindingKeydown", "stdControl_ReadBindingKey", "stdControl_ReadMouse"),
     "Platform/Common/stdControl.c": ("stdControl_ReadAxisRaw",),
     "Gui/jkGUIKeyboard.c": ("jkGuiKeyboard_DIKNumToStr", "jkGuiKeyboard_UpdateCaptureUi"),

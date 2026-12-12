@@ -60,7 +60,38 @@ static int Window_screenXSize = 640, stdControl_bReadMouse = 1, stdControl_curRe
 #define SDL_GetMouseState(x, y) ((void)(x), (void)(y), 0u)
 #define stdControl_UpdateKeyState(key, down, time) ((void)(key), (void)(down), (void)(time))
 
+typedef float flex_t;
+static flex_t sithControl_turnAxisBank, sithTime_g_fps = 600;
+static int sithControl_physStepsThisFrame;
+#define DELTA_PHYSTICK_FPS (1.0f / 150.0f)
+#define INPUT_FUNC_TURN AXIS_MOUSE_X
+static flex_t sithControl_GetAxis(int axis);
+
 /* NATIVE_FUNCTIONS */
+
+static flex_t sithControl_GetAxis(int axis)
+{
+    return stdControl_ReadAxisRaw(axis);
+}
+
+static void test_pending_turn_on_reset(void)
+{
+    SDL_MouseMotionEvent event = { .xrel = 0.25f };
+    for (int clear = 0; clear <= 1; ++clear)
+    {
+        sithControl_physStepsThisFrame = 0;
+        Window_HandleMouseMove(&event);
+        stdControl_ReadMouse();
+        assert(sithControl_GetTurnAxisVelocity() == 150.0f);
+        if (clear)
+            Window_ClearMouseMotion();
+        stdControl_ReadMouse();
+        sithControl_physStepsThisFrame = 1;
+        flex_t turn = sithControl_GetTurnAxisVelocity() * DELTA_PHYSTICK_FPS;
+        assert(turn == (clear ? 0.0f : 0.25f));
+        assert(sithControl_GetTurnAxisVelocity() == 0.0f);
+    }
+}
 
 static int handler(SithMessage *msg) { return msg->netMsg.cogMsgId + 10; }
 
@@ -84,6 +115,7 @@ static void test_fractional_mouse_axes(void)
 int main(void)
 {
     test_fractional_mouse_axes();
+    test_pending_turn_on_reset();
     jkGuiMenu menu = {0};
     jkGuiKeyboard_darrEntries.dxKeyNum = 100;
     jkGuiKeyboard_UpdateCaptureUi(&menu, 1);
