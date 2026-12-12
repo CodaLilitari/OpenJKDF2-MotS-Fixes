@@ -82,14 +82,14 @@ static void test_pending_turn_on_reset(void)
         sithControl_physStepsThisFrame = 0;
         Window_HandleMouseMove(&event);
         stdControl_ReadMouse();
-        assert(sithControl_GetTurnAxisVelocity() == 150.0f);
+        assert(sithControl_GetTurnAxisVelocity(1.0) == 150.0f);
         if (clear)
             Window_ClearMouseMotion();
         stdControl_ReadMouse();
         sithControl_physStepsThisFrame = 1;
-        flex_t turn = sithControl_GetTurnAxisVelocity() * DELTA_PHYSTICK_FPS;
+        flex_t turn = sithControl_GetTurnAxisVelocity(1.0) * DELTA_PHYSTICK_FPS;
         assert(turn == (clear ? 0.0f : 0.25f));
-        assert(sithControl_GetTurnAxisVelocity() == 0.0f);
+        assert(sithControl_GetTurnAxisVelocity(1.0) == 0.0f);
     }
 }
 
