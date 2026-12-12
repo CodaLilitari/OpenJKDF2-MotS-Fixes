@@ -1,0 +1,74 @@
+[
+  {
+    "label": "beforedupe2",
+    "source": "0981e3e332fe85becac020b8f4f944c6b040013e",
+    "probe": "da58deb76a1006f76731b817b37c6f5f37d86cce",
+    "level": "Nar Shaddaa",
+    "turn_degrees": [
+      3.97814989102838,
+      3.9781492999953514,
+      0.0
+    ],
+    "trace": "dbbed4da774aa6f7cb251ae1cfc9abbe8354b20e1ec4620c5cddd084435c003f"
+  },
+  {
+    "label": "beforedupe2",
+    "source": "0981e3e332fe85becac020b8f4f944c6b040013e",
+    "probe": "da58deb76a1006f76731b817b37c6f5f37d86cce",
+    "level": "Rebel Base",
+    "turn_degrees": [
+      4.690014309798698,
+      4.690013707634989,
+      0.0
+    ],
+    "trace": "b734fed3fe4da652f895f4951afb4f2fb495861945c0fc308587ead3d43b5d95"
+  },
+  {
+    "label": "checknative2",
+    "source": "2eef5fd86bd4a99009ddcfad610fa9f7f27aad71",
+    "probe": "8254b4392ca1c34b812c6bd4e72e4bb506ba2095",
+    "level": "Nar Shaddaa",
+    "turn_degrees": [
+      3.97814989102838,
+      3.9781492999953514,
+      3.9781498180262815
+    ],
+    "trace": "799c40e4a339b50446be0e38e77ff04a9e2862652ee32726b178ad96c3b0bc69"
+  },
+  {
+    "label": "checknative2",
+    "source": "2eef5fd86bd4a99009ddcfad610fa9f7f27aad71",
+    "probe": "8254b4392ca1c34b812c6bd4e72e4bb506ba2095",
+    "level": "Rebel Base",
+    "turn_degrees": [
+      4.690014309798698,
+      4.690013707634989,
+      4.690012660761681
+    ],
+    "trace": "85797c871180baa52e26b74b96a2767367ea8d6d60ed1101a46f777193e91cbc"
+  },
+  {
+    "label": "checkfork2",
+    "source": "df11262542eec704978ae9c237705b295a3ccbce",
+    "probe": "6096924e1d96d5fb9738173e03ba007682ad34f9",
+    "level": "Nar Shaddaa",
+    "turn_degrees": [
+      3.9999985826702016,
+      3.999999856756972,
+      4.0000011675843155
+    ],
+    "trace": "0dedfeba52a382c7033c5565ae194bcd3d4e1afc02aa1587f298faddc450679a"
+  },
+  {
+    "label": "checkfork2",
+    "source": "df11262542eec704978ae9c237705b295a3ccbce",
+    "probe": "6096924e1d96d5fb9738173e03ba007682ad34f9",
+    "level": "Rebel Base",
+    "turn_degrees": [
+      4.711813589291637,
+      4.711813456178675,
+      4.711814006275233
+    ],
+    "trace": "f5acbb80a1e4cfc3e38f1d489312924ca8cf88eb2764359988fdb8e48d3ba2ea"
+  }
+]
