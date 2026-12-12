@@ -18,6 +18,8 @@ static SithPlayer player;
 static SithThing thing={.idx=7,.actorParams={.pPlayer=&player}};
 static sithCog weaponCog={0},binCog={0};
 static SithInventoryType sithInventory_g_aTypes[SITHBIN_NUMBINS];
+static SithThing *sithWeapon_heldInput;
+static int sithWeapon_a8BD030[4];
 static int sithWeapon_8BD024=-1,sithWeapon_8BD05C,sithWeapon_CurWeaponMode,sithWeapon_senderIndex;
 static flex_t sithWeapon_secMountWait,sithWeapon_fireWait,sithWeapon_fireRate,sithWeapon_LastFireTimeSecs,sithWeapon_8BD0A0[2];
 static int jkPlayer_bJankyPhysics,sithNet_isMulti,sithNet_isServer=1,sithNet_tickrate=30;
