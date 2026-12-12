@@ -4,6 +4,13 @@ This file records behavior, compatibility, build, and validation changes made
 for this fork.  Upstream history remains available in Git; this log describes
 the fork-specific delta and the evidence used to justify it.
 
+## Unreleased · Optional level fog
+
+- Integrated Vespera's depth fog renderer with signed starts, a per-player
+  Advanced Display checkbox, and [authoring guidance](docs/level-fog.md).
+  The default is off. Profiles are supplied by mods or the player.
+  The host test covers profile lookup, blending, toggles and level transitions.
+
 ## 2026-12-09 · Releases carry ready-to-run games (`feat/binary-releases`)
 
 - Each published release now gets games for Windows x64 and Linux x86-64, built from its tag by the new `release-binaries.yml` workflow and attached as each finishes. Run by hand on a release's tag, the workflow builds that release's games again, and on a pull request that changes it, it builds and packages without attaching. [Playing a release build](docs/BINARY_RELEASES.md) says which file to take, where the game looks for Jedi Knight's data, and how to start it, with or without Mysteries of the Sith. macOS players build from source, as before.

@@ -23,6 +23,7 @@ GROUPS = (
     ("team-model", "Team models", ["undefined"]),
     ("bitmap", "Bitmap conversion", ["undefined"]),
     ("mots-lighting", "MotS lighting, JK four-channel levels and placed-thing loader", ["address", "undefined"]),
+    ("level-fog", "Optional level fog profiles and transitions", []),
     ("saber-glow", "Saber emission colors and weapon model rebinding", ["address", "undefined"]),
     ("projectile-glow", "Projectile colors and light collection limits", ["address", "undefined"]),
     ("pov-lighting", "POV lighting", ["address", "undefined"]),
@@ -93,6 +94,7 @@ def command_plan(work, cc, cxx):
         return [[compiler, *flags, source, *libraries, "-o", binary], [binary]]
 
     commands = {
+        "level-fog": [python + ["src/Tests/run_fog_test.py", "--cxx", cxx]],
         "fork-helpers": compiled(cxx, [*cpp_flags, "-DQOL_IMPROVEMENTS"],
                                  "src/Tests/fork_regression_test.cpp", "fork-helpers"),
         "capture-contract": [python + ["src/Tests/run_capture_test.py", "--output",

@@ -6,6 +6,7 @@
 #include "Platform/std3D.h"
 #include "Engine/rdColormap.h"
 #include "General/stdMath.h"
+#include "General/sithFog.h"
 #include "stdPlatform.h"
 #include "World/jkPlayer.h"
 
@@ -376,6 +377,9 @@ int rdCache_SendFaceListToHardware()
     rdCache_ResetRenderList();
     v7 = rdCamera_g_pCurCamera->pClipFrustum;
     invZFar = 1.0 / v7->farPlane;
+#ifdef JK_HAS_LEVEL_FOG
+    const int useFogMaterials = sithFog_IsActive() && sithFog_HasMaterialOverrides();
+#endif
     rend_6c_current_idx = 0;
     
     for (rend_6c_current_idx = 0; rend_6c_current_idx < rdCache_numProcFaces; rend_6c_current_idx++)
@@ -390,6 +394,22 @@ int rdCache_SendFaceListToHardware()
         {
             flags_idk_ |= RD_TRI_FLAG_SABER_RGB;
         }
+#ifdef JK_HAS_LEVEL_FOG
+        if (active_6c->light_flags & RD_PROC_FLAG_SKY)
+        {
+            flags_idk_ |= RD_TRI_FLAG_SKY;
+        }
+        if (useFogMaterials && active_6c->material)
+        {
+            int matFogClass = sithFog_GetMaterialFogClass(active_6c->material);
+            if (matFogClass == SITH_FOG_SURFACE_EXEMPT) {
+                flags_idk_ |= RD_TRI_FLAG_FOG_EXEMPT;
+            }
+            else if (matFogClass == SITH_FOG_SURFACE_SKY) {
+                flags_idk_ |= RD_TRI_FLAG_SKY;
+            }
+        }
+#endif
         if ( (rdroid_g_curRenderOptions & 2) != 0 )
             v148 = active_6c->ambientLight;
         else
@@ -397,7 +417,7 @@ int rdCache_SendFaceListToHardware()
 
         // Added: We need to know if a face is flex_d_t-sided
         if ((active_6c->type & RD_FF_DOUBLE_SIDED) &&
-            (active_6c->light_flags & ~RD_PROC_FLAG_SABER_RGB))
+            (active_6c->light_flags & ~(RD_PROC_FLAG_SABER_RGB | RD_PROC_FLAG_SKY)))
         {
             flags_idk_ |= 0x10000;
         }

@@ -12,6 +12,7 @@
 #include "Gui/jkGUIRend.h"
 #include "World/jkPlayer.h"
 #include "General/stdBitmap.h"
+#include "General/sithFog.h"
 #include "stdPlatform.h"
 
 #include "jk.h"
@@ -43,7 +44,7 @@ __declspec(dllexport) int AmdPowerXpressRequestHighPerformance = 1;
 #define TEX_MODE_BILINEAR_16BPP 6
 
 // Added: Custom RGB lightsaber triangle marker.
-#define RD_TRI_FLAG_SABER_RGB 0x40000
+#define RD_TRI_FLAG_SABER_RGB  0x40000
 
 typedef struct std3DSimpleTexStage
 {
@@ -126,6 +127,47 @@ GLint uniform_light_mult, uniform_displacement_factor, uniform_iResolution;
 // Added: Custom RGB lightsaber shader uniforms.
 static GLint uniform_saberRgbEnabled = -1;
 static GLint uniform_saberRgbColor = -1;
+
+// Added: Per-pixel depth fog uniforms & state.
+static GLint uniform_fogMode = -1;
+static GLint uniform_fogColor = -1;
+static GLint uniform_fogParams = -1;
+static GLint uniform_fogCameraParams = -1;
+static GLint uniform_fogEmissiveAtten = -1;
+static GLint uniform_fogSurfaceClass = -1;
+
+static std3DFogParams std3D_fogParams = {0};
+static int std3D_fogSuspended = 0;
+static int std3D_fogModeUploaded = 0;
+
+static float std3D_clamp01(float v)
+{
+    if (v < 0.0f) return 0.0f;
+    if (v > 1.0f) return 1.0f;
+    return v;
+}
+
+static int std3D_fogSurfaceClassFromFlags(int flags)
+{
+    if (flags & RD_TRI_FLAG_FOG_EXEMPT) return 2;
+    if (flags & RD_TRI_FLAG_SKY) return 1;
+    return 0;
+}
+
+void std3D_SetFogParams(const std3DFogParams* pParams)
+{
+    if (pParams) {
+        std3D_fogParams = *pParams;
+    }
+    else {
+        memset(&std3D_fogParams, 0, sizeof(std3D_fogParams));
+    }
+}
+
+void std3D_SetFogSuspended(int suspended)
+{
+    std3D_fogSuspended = suspended ? 1 : 0;
+}
 
 // RGB state defined in jkSaber.c.
 extern float jkSaber_rgbRed;
@@ -555,6 +597,14 @@ int init_resources()
     uniform_saberRgbColor = std3D_tryFindUniform(
         programDefault, "saberRgbColor"
     );
+
+    std3D_fogModeUploaded = 0; // New programs default to zero.
+    uniform_fogMode = std3D_tryFindUniform(programDefault, "fogMode");
+    uniform_fogColor = std3D_tryFindUniform(programDefault, "fogColor");
+    uniform_fogParams = std3D_tryFindUniform(programDefault, "fogParams");
+    uniform_fogCameraParams = std3D_tryFindUniform(programDefault, "fogCameraParams");
+    uniform_fogEmissiveAtten = std3D_tryFindUniform(programDefault, "fogEmissiveAtten");
+    uniform_fogSurfaceClass = std3D_tryFindUniform(programDefault, "fogSurfaceClass");
     
     programMenu_attribute_coord3d = std3D_tryFindAttribute(programMenu, "coord3d");
     programMenu_attribute_v_color = std3D_tryFindAttribute(programMenu, "v_color");
@@ -3190,6 +3240,73 @@ void std3D_DrawRenderList()
     glUniform1f(uniform_light_mult, jkGuiBuildMulti_bRendering ? 0.85 : (jkPlayer_enableBloom ? 0.9 : 0.85));
     glUniform1f(uniform_displacement_factor, 1.0);
 
+    // Added: Upload per-pixel depth fog uniforms for world perspective passes.
+    int fogActive = (std3D_fogParams.enabled
+        && std3D_fogParams.mode != 0
+        && !std3D_fogSuspended
+        && !jkGuiBuildMulti_bRendering
+        && rdCamera_g_pCurCamera
+        && rdCamera_g_pCurCamera->projectType == rdCameraProjectType_Perspective
+        && rdCamera_g_pCurCamera->pClipFrustum
+        && rdCamera_g_pCurCamera->pClipFrustum->farPlane > 1e-4f);
+
+    if (fogActive)
+    {
+        float fr = std3D_fogParams.r;
+        float fg = std3D_fogParams.g;
+        float fb = std3D_fogParams.b;
+
+        // Match rdCache vertex colorEffects modulation so fog fades cleanly to black
+        // during level transitions/cutscenes and respects tint/filter effects.
+        if (rdroid_curColorEffects.filter.x || rdroid_curColorEffects.filter.y || rdroid_curColorEffects.filter.z)
+        {
+            if (!rdroid_curColorEffects.filter.x) fr = 0.0f;
+            if (!rdroid_curColorEffects.filter.y) fg = 0.0f;
+            if (!rdroid_curColorEffects.filter.z) fb = 0.0f;
+        }
+        if (rdroid_curColorEffects.tint.x > 0.0f || rdroid_curColorEffects.tint.y > 0.0f || rdroid_curColorEffects.tint.z > 0.0f)
+        {
+            float tx = (float)rdroid_curColorEffects.tint.x;
+            float ty = (float)rdroid_curColorEffects.tint.y;
+            float tz = (float)rdroid_curColorEffects.tint.z;
+            fr += fr * (tx - 0.5f * (ty + tz));
+            fg += fg * (ty - 0.5f * (tx + tz));
+            fb += fb * (tz - 0.5f * (tx + ty));
+        }
+        if (rdroid_curColorEffects.fade < 1.0f)
+        {
+            float fd = std3D_clamp01((float)rdroid_curColorEffects.fade);
+            fr *= fd;
+            fg *= fd;
+            fb *= fd;
+        }
+        fr = std3D_clamp01(fr);
+        fg = std3D_clamp01(fg);
+        fb = std3D_clamp01(fb);
+
+        float farPlane = (float)rdCamera_g_pCurCamera->pClipFrustum->farPlane;
+        float focal = (float)rdCamera_g_pCurCamera->focalLength;
+        float halfWOverF = (focal > 1e-4f) ? ((internalWidth * 0.5f) / focal) : 0.0f;
+        float halfHOverF = (focal > 1e-4f) ? ((internalHeight * 0.5f) / focal) : 0.0f;
+        float radialFlag = (std3D_fogParams.radial && focal > 1e-4f) ? 1.0f : 0.0f;
+        float fogRange = std3D_fogParams.end - std3D_fogParams.start;
+        float paramY = (std3D_fogParams.mode == 1)
+            ? (1.0f / (fogRange > 1e-4f ? fogRange : 1e-4f))
+            : std3D_fogParams.density;
+
+        glUniform1i(uniform_fogMode, std3D_fogParams.mode);
+        std3D_fogModeUploaded = 1;
+        glUniform3f(uniform_fogColor, fr, fg, fb);
+        glUniform4f(uniform_fogParams, std3D_fogParams.start, paramY, std3D_fogParams.maxOpacity, std3D_fogParams.skyFogFactor);
+        glUniform4f(uniform_fogCameraParams, farPlane, halfWOverF, halfHOverF, radialFlag);
+        glUniform1f(uniform_fogEmissiveAtten, std3D_fogParams.emissiveAttenuation);
+    }
+    else if (std3D_fogModeUploaded)
+    {
+        glUniform1i(uniform_fogMode, 0);
+        std3D_fogModeUploaded = 0;
+    }
+
     rdTri* tris = GL_tmpTris;
     rdLine* lines = GL_tmpLines;
     
@@ -3231,6 +3348,11 @@ void std3D_DrawRenderList()
         jkSaber_rgbGreen,
         jkSaber_rgbBlue
     );
+
+    if (fogActive)
+    {
+        glUniform1i(uniform_fogSurfaceClass, std3D_fogSurfaceClassFromFlags(last_flags));
+    }
 
     if (last_flags & 0x800) {
         glDepthFunc(GL_LESS);
@@ -3306,6 +3428,14 @@ void std3D_DrawRenderList()
                 glUniform1i(
                     uniform_saberRgbEnabled,
                     (tris[j].flags & RD_TRI_FLAG_SABER_RGB) ? 1 : 0
+                );
+            }
+
+            if (fogActive && (changed_flags & (RD_TRI_FLAG_SKY | RD_TRI_FLAG_FOG_EXEMPT)))
+            {
+                glUniform1i(
+                    uniform_fogSurfaceClass,
+                    std3D_fogSurfaceClassFromFlags(tris[j].flags)
                 );
             }
 

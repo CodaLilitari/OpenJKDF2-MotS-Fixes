@@ -69,6 +69,9 @@ int jkPlayer_enableVsync = 1;
 flex_t jkPlayer_ssaaMultiple = 1.0;
 flex_t jkPlayer_gamma = 1.0;
 int jkPlayer_bEnableJkgm = 1;
+#ifdef JK_HAS_LEVEL_FOG
+int jkPlayer_bEnableFog = 0;
+#endif
 int jkPlayer_bEnableTexturePrecache = 1;
 int jkPlayer_bKeepCorpses = 0;
 int jkPlayer_bFastMissionText = FAST_MISSION_TEXT_DEFAULT;
@@ -197,6 +200,9 @@ void jkPlayer_StartupVars()
     sithCvar_RegisterFlex("r_ssaaMultiple",             1.0,                        &jkPlayer_ssaaMultiple,             CVARFLAG_LOCAL);
     sithCvar_RegisterFlex("r_gamma",                    1.0,                        &jkPlayer_gamma,                    CVARFLAG_LOCAL);
     sithCvar_RegisterBool("r_bEnableJkgm",              1,                          &jkPlayer_bEnableJkgm,              CVARFLAG_LOCAL|CVARFLAG_READONLY);
+#ifdef JK_HAS_LEVEL_FOG
+    sithCvar_RegisterBool("r_enableFog",                0,                          &jkPlayer_bEnableFog,               CVARFLAG_LOCAL);
+#endif
     sithCvar_RegisterBool("r_bEnableTexturePrecache",   1,                          &jkPlayer_bEnableTexturePrecache,   CVARFLAG_LOCAL|CVARFLAG_READONLY);
     sithCvar_RegisterBool("g_bKeepCorpses",             0,                          &jkPlayer_bKeepCorpses,             CVARFLAG_LOCAL);
     sithCvar_RegisterBool("menu_bFastMissionText",      FAST_MISSION_TEXT_DEFAULT,  &jkPlayer_bFastMissionText,         CVARFLAG_LOCAL);
@@ -248,6 +254,9 @@ void jkPlayer_ResetVars()
     jkPlayer_ssaaMultiple = 1.0;
     jkPlayer_gamma = 1.0;
     jkPlayer_bEnableJkgm = 1;
+#ifdef JK_HAS_LEVEL_FOG
+    jkPlayer_bEnableFog = 0;
+#endif
     jkPlayer_bEnableTexturePrecache = 1;
     jkPlayer_bKeepCorpses = 0;
     jkPlayer_bFastMissionText = FAST_MISSION_TEXT_DEFAULT;
@@ -603,6 +612,9 @@ void jkPlayer_WriteConf(char16_t *name)
         stdJSON_SaveInt(ext_fpath, "enablessao", jkPlayer_enableSSAO);
         stdJSON_SaveFloat(ext_fpath, "gamma", jkPlayer_gamma);
         stdJSON_SaveBool(ext_fpath, "bEnableJkgm", jkPlayer_bEnableJkgm);
+#ifdef JK_HAS_LEVEL_FOG
+        stdJSON_SaveBool(ext_fpath, "bEnableFog", jkPlayer_bEnableFog);
+#endif
         stdJSON_SaveBool(ext_fpath, "bEnableTexturePrecache", jkPlayer_bEnableTexturePrecache);
         stdJSON_SaveBool(ext_fpath, "bKeepCorpses", jkPlayer_bKeepCorpses);
         stdJSON_SaveBool(ext_fpath, "bFastMissionText", jkPlayer_bFastMissionText);
@@ -812,6 +824,10 @@ int jkPlayer_ReadConf(char16_t *name)
         jkPlayer_gamma = stdJSON_GetFloat(ext_fpath, "gamma", jkPlayer_gamma);
 
         jkPlayer_bEnableJkgm = stdJSON_GetBool(ext_fpath, "bEnableJkgm", jkPlayer_bEnableJkgm);
+#ifdef JK_HAS_LEVEL_FOG
+        // Seed from the legacy player setting. The per-player cvar wins if present.
+        sithCvar_SetBool("r_enableFog", stdJSON_GetBool(ext_fpath, "bEnableFog", 0));
+#endif
         jkPlayer_bEnableTexturePrecache = stdJSON_GetBool(ext_fpath, "bEnableTexturePrecache", jkPlayer_bEnableTexturePrecache);
         jkPlayer_bKeepCorpses = stdJSON_GetBool(ext_fpath, "bKeepCorpses", jkPlayer_bKeepCorpses);
 #ifndef TARGET_RETRO_HOMEBREW

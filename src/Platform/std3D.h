@@ -146,6 +146,32 @@ void std3D_DrawUIClearedRect(uint8_t palIdx, rdRect* dstRect);
 void std3D_DrawUIClearedRectRGBA(uint8_t color_r, uint8_t color_g, uint8_t color_b, uint8_t color_a, rdRect* dstRect);
 int std3D_IsReady();
 
+// The programmable SDL renderer supports level fog. Fixed-function and
+// retro backends keep their own triangle flags and require no fog stubs.
+#if defined(SDL2_RENDER) && !defined(RENDER_GL11) && defined(QOL_IMPROVEMENTS) && !defined(TARGET_RETRO_HOMEBREW)
+#define JK_HAS_LEVEL_FOG 1
+#endif
+
+// Added: Per-pixel depth fog state (opt-in via sidecar fog.json + r_enableFog cvar)
+typedef struct std3DFogParams
+{
+    int enabled;
+    int mode;                // 0 = off, 1 = linear, 2 = exp2
+    int radial;              // 0 = planar view Z, 1 = Euclidean eye-space distance
+    float r;
+    float g;
+    float b;
+    float start;
+    float end;
+    float density;
+    float maxOpacity;
+    float skyFogFactor;
+    float emissiveAttenuation;
+} std3DFogParams;
+
+void std3D_SetFogParams(const std3DFogParams* pParams);
+void std3D_SetFogSuspended(int suspended);
+
 #ifdef __cplusplus
 }
 #endif

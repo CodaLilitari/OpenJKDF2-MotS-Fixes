@@ -20,6 +20,7 @@
 #include "Engine/sithAnimClass.h"
 #include "General/sithStrTable.h"
 #include "General/stdPalEffects.h"
+#include "General/sithFog.h"
 #include "General/stdString.h"
 #include "General/stdFnames.h"
 #include "General/stdConffile.h"
@@ -267,6 +268,9 @@ LABEL_11:
     sithEvent_Reset();
     stdPalEffects_FlushAllEffects();
     stdPalEffects_ResetEffectsState(&stdPalEffects_state);
+#ifdef JK_HAS_LEVEL_FOG
+    sithFog_ResetTransition();
+#endif
     if ( sithGamesave_func2 )
         sithGamesave_func2();
     if ( !stdConffile_Read(&curMs, sizeof(uint32_t)) )

@@ -23,6 +23,7 @@
 #include "Engine/rdCamera.h"
 #include "Engine/sithRenderSky.h"
 #include "General/stdMath.h"
+#include "General/sithFog.h"
 #include "Raster/rdFace.h"
 #include "Primitives/rdModel3.h"
 #include "Primitives/rdPrimit3.h"
@@ -489,6 +490,12 @@ void sithRender_RenderDebugLights()
 // Added: Fullbright console cheat
 int sithRender_bFullbright = 0;
 
+#ifdef JK_HAS_LEVEL_FOG
+static int sithRender_fogActive;
+#else
+#define sithRender_fogActive 0
+#endif
+
 int sithRender_Startup()
 {
     rdMaterial_RegisterLoader(sithMaterial_Load);
@@ -574,6 +581,10 @@ int sithRender_Open()
     rdColormap_SetIdentity(sithWorld_g_pCurrentWorld->colormaps);
 
     sithRenderSky_Open(sithWorld_g_pCurrentWorld->horizontalPixelsPerRev, sithWorld_g_pCurrentWorld->horizonDistance, sithWorld_g_pCurrentWorld->ceilingSkyHeight);
+#ifdef JK_HAS_LEVEL_FOG
+    sithFog_OnLevelOpen(sithWorld_g_pCurrentWorld->map_jkl_fname);
+    sithRender_fogActive = 0;
+#endif
 
     sithRender_lightingIRMode = 0; 
     sithRender_bResetCameraAspect = 0;
@@ -620,6 +631,10 @@ void sithRender_Close()
         SITH_FREE(sithRender_aVertDynamicRGB);
     sithRender_aVertDynamicRGB = NULL;
     sithRender_numVertDynamicRGB = 0;
+#ifdef JK_HAS_LEVEL_FOG
+    sithFog_OnLevelClose();
+    sithRender_fogActive = 0;
+#endif
 #ifdef JKM_LIGHTING
     sithRender_FreeArchLightingBuffers();
 #endif
@@ -754,6 +769,10 @@ void sithRender_Draw()
         return;
 
     sithPlayer_SetScreenTint(sithCamera_g_pCurCamera->sector->tint.x, sithCamera_g_pCurCamera->sector->tint.y, sithCamera_g_pCurCamera->sector->tint.z);
+#ifdef JK_HAS_LEVEL_FOG
+    sithFog_UpdateFrame(sithCamera_g_pCurCamera->sector, &sithCamera_g_pCurCamera->lookPos, sithTime_g_frameTimeFlex);
+    sithRender_fogActive = sithFog_IsActive();
+#endif
 
     // TODO: Verify this is expensive
 #ifndef TARGET_TWL
@@ -2547,7 +2566,7 @@ void sithRender_RenderSectors()
                 procEntry->extralight = v65->surfaceInfo.face.extraLight;
                 procEntry->material = v58;
                 v59 = procEntry->geometryMode;
-                procEntry->light_flags = 0;
+                procEntry->light_flags = sithRender_fogActive && (flags & (SITH_SURFACE_HORIZON_SKY | SITH_SURFACE_CEILING_SKY)) ? RD_PROC_FLAG_SKY : 0;
                 procEntry->type = v57;
                 rend_flags = 1;
                 if ( v59 >= 4 )
@@ -2781,7 +2800,7 @@ void sithRender_RenderSectors()
                     v20->extralight = v65->surfaceInfo.face.extraLight;
                     v20->material = v65->surfaceInfo.face.material;
                     v38 = v20->geometryMode;
-                    v20->light_flags = 0;
+                    v20->light_flags = sithRender_fogActive && (v65->flags & (SITH_SURFACE_HORIZON_SKY | SITH_SURFACE_CEILING_SKY)) ? RD_PROC_FLAG_SKY : 0;
                     v20->type = v65->surfaceInfo.face.type;
                     v39 = 1;
                     if ( v38 >= 4 )
