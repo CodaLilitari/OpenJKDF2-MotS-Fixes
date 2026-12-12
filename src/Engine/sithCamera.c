@@ -710,8 +710,14 @@ void sithCamera_BuildRenderView(SithCamera *pCamera)
         rdMatrix_Copy34(&turned, &orientR);
         if (lead != 0.0)
         {
+#if defined(QOL_IMPROVEMENTS) && !defined(EXPERIMENTAL_FIXED_POINT)
+            rdMatrix34 yawStep;
+            rdMatrix_BuildPlayerYaw34(&yawStep, lead);
+            rdMatrix_PreMultiply34(&turned, &yawStep);
+#else
             rdVector3 yaw = { 0.0, lead, 0.0 };
             rdMatrix_PreRotate34(&turned, &yaw);
+#endif
         }
         rdMatrix_Copy34(&trueRot, &pFocus->orient);
         rdVector_Zero3(&trueRot.scale);
@@ -904,6 +910,7 @@ void sithCamera_SetZoom(SithCamera *pCamera, flex_t zoomScale, flex_t zoomSpeed)
 
 #ifdef JKM_CAMERA
 #ifdef QOL_IMPROVEMENTS
+    if (!(zoomScale > 0.0)) return;
     flex_t zoomScaleNew = zoomScale;
     if (jkPlayer_fovIsVertical && pCamera->rdCamera.aspectRatio != 0.0) {
         flex_t horFov = (stdMath_ArcTan3(1.0, stdMath_Tan(jkPlayer_fov * 0.5) / pCamera->rdCamera.aspectRatio) *
@@ -912,13 +919,14 @@ void sithCamera_SetZoom(SithCamera *pCamera, flex_t zoomScale, flex_t zoomSpeed)
         zoomScaleNew = zoomFov / horFov;
     }
 
-    if (zoomSpeed != 0.0) 
+    // The next UpdateZoom reads the target even for an instant change.
+    pCamera->zoomScaleOrig = zoomScale;
+    pCamera->zoomScale = zoomScaleNew;
+    pCamera->invZoomScale = 1.0 / zoomScale;
+    if (zoomSpeed != 0.0)
     {
         pCamera->bZoomed = 1;
-        pCamera->zoomScaleOrig = zoomScale;
-        pCamera->zoomScale = zoomScaleNew;
         pCamera->zoomSpeed = zoomSpeed / 5.0; // TODO find a more exact scalar than just guessing
-        pCamera->invZoomScale = 1.0 / zoomScale;
         return;
     }
 
@@ -973,7 +981,7 @@ void sithCamera_UpdateZoom(SithCamera *pCamera)
 
     if (!pCamera->bZoomed) {
         if (Main_bMotsCompat) {
-            rdCamera_SetFOV(&sithCamera_g_pCurCamera->rdCamera, jkPlayer_fov / pCamera->zoomScale); 
+            rdCamera_SetFOV(&pCamera->rdCamera, jkPlayer_fov / pCamera->zoomScale);
         }
         //printf("Zoom: en=%x scale=%f, fov=%f, speed=%f, invScale=%f; %x %x %f\n", pCamera->bZoomed, pCamera->zoomScale, pCamera->zoomFov, pCamera->zoomSpeed, pCamera->invZoomScale, 999, 999, jkPlayer_fov / pCamera->zoomScale);
         return;
