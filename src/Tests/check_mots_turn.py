@@ -9,9 +9,9 @@ cfg = args.parse_args()
 roots = [p/'src' for p in (cfg.overlay, cfg.engine) if p]
 src = next((r/'Devices/sithControl.c').read_text(encoding='utf8') for r in roots if (r/'Devices/sithControl.c').exists())
 cog = next((r/'Cog/sithCogFunctionThing.c').read_text(encoding='utf8') for r in roots if (r/'Cog/sithCogFunctionThing.c').exists())
-fns=['sithControl_ReleaseTurnRate','sithControl_BeginPlayerTurn','sithControl_TurnSpeed','sithControl_GetPendingTurn','sithControl_NoteKeyYaw','sithControl_PlayerMovementMots','sithControl_FreeCam']
+fns=['sithControl_Open','sithControl_Close','sithControl_ReleaseTurnRate','sithControl_BeginPlayerTurn','sithControl_TurnSpeed','sithControl_GetPendingTurn','sithControl_NoteKeyYaw','sithControl_PlayerMovementMots','sithControl_FreeCam']
 def fn(src,n):
- m=re.search(r'^(?:static )?(?:void|flex_t) '+n+r'\([^\n;]*\)\n\{',src,re.M)
+ m=re.search(r'^(?:static )?(?:void|flex_t|int) '+n+r'\([^\n;]*\)\n\{',src,re.M)
  assert m,n
  return src[m.start():src.index('\n}',m.end())+2]
 pre=r"""
@@ -29,7 +29,11 @@ static flex_t sithControl_turnSecs,sithControl_turnCarry,sithControl_008d7f44;
 static flex_t sithControl_keyYawRate,sithControl_keyYawWritten,axis;
 static int sithControl_bTurnedThisUpdate, sithControl_bTurnVetoed;
 static SithThing *sithControl_turnPlayer, *sithPlayer_g_pLocalPlayerThing, *scriptTarget;
-static uint32_t sithControl_turnSignature;
+static uint32_t sithControl_turnSignature, sithControl_turnIndex;
+static int sithControl_bOpened, sithControl_msIdle;
+static SithWorld world, *sithWorld_g_pCurrentWorld = &world;
+#define stdControl_Open() 1
+#define stdControl_Close() 1
 static int sithControl_ownsYaw, sithNet_isMulti;
 static rdVector3 scriptRate;
 #define sithCogExec_PopVector(c,v) (*(v)=scriptRate)
@@ -204,6 +208,55 @@ int main(void) {
         CLOSE(player.physicsParams.angularVelocity.y,i==1?0:i==3?60:written);
         player.actorParams.flags&=~SITH_AF_CONTROLSDISABLED;
         sithNet_isMulti=0;
+    }
+    // A cutscene can reopen controls on the same, still disabled player.
+    // Only clear the input rate on the live player who received it.
+    for (int i=0;i<14;i++) {
+        world.aThings=world.pLocalPlayer=sithPlayer_g_pLocalPlayerThing=&player;
+        world.numThingsLoaded=1;
+        sithWorld_g_pCurrentWorld=&world;
+        player.idx=i==6?1:0;
+        player.type=SITH_THING_PLAYER;
+        player.moveType=SITH_MT_PHYSICS;
+        player.flags=0;
+        player.actorParams.flags=0;
+        sithNet_isMulti=0;
+        CHECK(sithControl_Open());
+        readTurn(1,1,wide,dt,0);
+        flex_t written=player.physicsParams.angularVelocity.y;
+        CHECK(written!=0);
+        other=player;
+        if (i==1) {
+            scriptTarget=&player;
+            scriptRate.y=written;
+            sithCogFunctionThing_SetThingRotVel(NULL);
+        }
+        if (i==2) player.signature++;
+        if (i==3) sithNet_isMulti=1;
+        if (i==4) world.pLocalPlayer=&other;
+        if (i==5) sithPlayer_g_pLocalPlayerThing=&other;
+        if (i==7) world.aThings=NULL;
+        if (i==8) sithWorld_g_pCurrentWorld=NULL;
+        if (i==9) player.flags=SITH_TF_DEAD;
+        if (i==10) player.type=0;
+        if (i==11) player.moveType=0;
+        if (i==12) player.physicsParams.angularVelocity.y=60;
+        if (i==13) world.aThings=world.pLocalPlayer=sithPlayer_g_pLocalPlayerThing=&other;
+        sithControl_Close();
+        CHECK(!sithControl_bOpened && !sithControl_turnPlayer && !sithControl_ownsYaw);
+        CLOSE(other.physicsParams.angularVelocity.y,written);
+        CLOSE(player.physicsParams.angularVelocity.y,i==0?0:i==12?60:written);
+        if (i==0) {
+            CHECK(sithControl_Open());
+            player.actorParams.flags|=SITH_AF_CONTROLSDISABLED;
+            readTurn(1,0,wide,dt,0);
+            CLOSE(player.physicsParams.angularVelocity.y,0);
+            player.actorParams.flags=0;
+            readTurn(1,1,wide,0,0);
+            CHECK(sithControl_GetPendingTurn()!=0);
+            sithControl_Close();
+            CHECK(!sithControl_turnCarry && !sithControl_GetPendingTurn());
+        }
     }
     if (errors) return 1;
     puts("MotS ground, airborne, zoom, strafe, veto, keyboard and control suspension passed");
