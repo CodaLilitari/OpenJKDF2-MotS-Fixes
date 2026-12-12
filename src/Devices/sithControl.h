@@ -104,12 +104,12 @@ int sithControl_GetLastSelected();
 // Added: how long physics turns the player for in this frame, set by
 // sithUpdate before sithControl_Update (see sithControl_TurnSpeed).
 extern flex_t sithControl_turnSecs;
-void sithControl_ClearPendingTurn(void);
 
 // Added: the turn (degrees of yaw) the mouse asked for in a frame that got no
 // physics step, which the next step applies; 0 once it has been, or when this
 // frame's input didn't turn the player.
 flex_t sithControl_GetPendingTurn(void);
+void sithControl_ClearPendingTurn(void);
 // Added: the turn keys' yaw in one physics step for pPlayer (render
 // interpolation draws the view that far back between steps); 0 when its yaw
 // rate isn't the one the controls wrote this frame.

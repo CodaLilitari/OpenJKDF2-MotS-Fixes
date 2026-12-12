@@ -80,11 +80,11 @@ cut_range() {
     echo 'static flex_t sithControl_turnCarry = 0.0;'
     echo 'static int sithControl_bTurnedThisUpdate = 0;'
     echo 'static int sithControl_bTurnVetoed = 0;'
-    cut_function 'void sithControl_ClearPendingTurn(' "$top/src/Devices/sithControl.c"
     cut_function 'static const char *sithControl_aFunctionStrs[' "$top/src/Devices/sithControl.c"
     cut_function 'int sithControl_IsOpen(' "$top/src/Devices/sithControl.c"
     cut_function 'int sithControl_Open(' "$top/src/Devices/sithControl.c"
     cut_function 'void sithControl_Close(' "$top/src/Devices/sithControl.c"
+    cut_function 'void sithControl_ClearPendingTurn(' "$top/src/Devices/sithControl.c"
     cut_function 'void sithControl_RegisterAxisFunction(' "$top/src/Devices/sithControl.c"
     cut_function 'void sithControl_Reset(' "$top/src/Devices/sithControl.c"
     cut_function 'void sithControl_RegisterControlFunctions(' "$top/src/Devices/sithControl.c"

@@ -117,18 +117,18 @@ static int sithControl_bTurnVetoed = 0;
 static flex_t sithControl_keyYawRate = 0.0;
 static flex_t sithControl_keyYawWritten = 0.0;
 
-// Flush a step-less frame's pending mouse turn along with the input axes.
-void sithControl_ClearPendingTurn(void)
-{
-    sithControl_turnCarry = 0.0;
-    sithControl_bTurnedThisUpdate = 0;
-}
-
 // The mouse's X and Y axes bound to turning or looking without "Map directly".
 static int sithControl_IsMouseLook(int axisId, int dxKeyNum)
 {
     return (axisId == INPUT_FUNC_TURN || axisId == INPUT_FUNC_PITCH)
         && (dxKeyNum == AXIS_MOUSE_X || dxKeyNum == AXIS_MOUSE_Y);
+}
+
+// Flush a step-less frame's pending mouse turn along with the input axes.
+void sithControl_ClearPendingTurn(void)
+{
+    sithControl_turnCarry = 0.0;
+    sithControl_bTurnedThisUpdate = 0;
 }
 
 // The turn speed (degrees a second) that turns the player by `degrees` in this
