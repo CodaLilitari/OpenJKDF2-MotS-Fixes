@@ -1,0 +1,62 @@
+name: Windows turn playback measurements
+on:
+  push:
+    branches: [validation/mouse-timing-offline-host]
+permissions:
+  contents: read
+jobs:
+  windows:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+        - {label: "joined", sha: "271912357a5d96e5df8564b7bffdcf467bb86c62"}
+    env:
+      OPENJKDF2_BUILD_DIR: ${{ github.workspace }}/game/build_win64
+    defaults:
+      run:
+        working-directory: game
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: harness
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          repository: CodaLilitari/OpenJKDF2-MotS-Fixes
+          ref: ${{ matrix.sha }}
+          submodules: recursive
+          path: game
+          persist-credentials: false
+      - name: Install Packages
+        run: |
+          sudo apt-get update -qq &&
+          sudo apt-get install \
+                       -y --no-install-suggests --no-install-recommends \
+                       build-essential devscripts cmake make python3 python3-pip imagemagick &&
+          sudo apt-get install -y zsh mingw-w64 clang libopenal-dev libglew-dev &&
+          sudo update-alternatives --set x86_64-w64-mingw32-gcc /usr/bin/x86_64-w64-mingw32-gcc-posix &&
+          sudo update-alternatives --set x86_64-w64-mingw32-g++ /usr/bin/x86_64-w64-mingw32-g++-posix &&
+          python3 -m venv "$RUNNER_TEMP/py" && "$RUNNER_TEMP/py/bin/pip" install cogapp && echo "$RUNNER_TEMP/py/bin" >> "$GITHUB_PATH"
+      - name: Generate CMake Build System
+        run: |
+          cmake --toolchain cmake_modules/toolchain_mingw.cmake \
+                -DCMAKE_BUILD_TYPE=Debug -DGITHUB_RUNNER_COMPILE=1 \
+                -B "$OPENJKDF2_BUILD_DIR"
+      - name: Make
+        run: make -C "$OPENJKDF2_BUILD_DIR" -j $(nproc)
+
+      - name: Gather game executable and libraries
+        run: |
+          zsh scripts/helper_CopyMinGWDLLs.sh || true
+          mkdir -p "$GITHUB_WORKSPACE/package"
+          cp build_win64/openjkdf2-64.exe "$GITHUB_WORKSPACE/package"
+          find build_win64 -maxdepth 1 -iname '*.dll' -exec cp '{}' "$GITHUB_WORKSPACE/package/" \;
+          git rev-parse HEAD > "$GITHUB_WORKSPACE/package/SOURCE.txt"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: win-${{ matrix.label }}
+          path: package/
+          retention-days: 2
