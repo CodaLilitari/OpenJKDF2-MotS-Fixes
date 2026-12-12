@@ -3345,7 +3345,7 @@ void sithRender_RenderThings()
 
             if ( (thingIter->flags & (SITH_TF_DISABLED|SITH_TF_10|SITH_TF_DESTROYED)) == 0
               && (thingIter->flags & SITH_TF_LEVELGEO) == 0
-              // Added: 0x1FC (was 0xFC) â€” draw the focus thing for the DW
+              // Added: 0x1FC (was 0xFC) — draw the focus thing for the DW
               // third-person follow camera (type 0x100) too; see the note above.
               && ((sithCamera_g_pCurCamera->type & 0x1FC) != 0 || thingIter != sithCamera_g_pCurCamera->pPrimaryFocusThing) )
             {
