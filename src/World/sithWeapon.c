@@ -1479,8 +1479,11 @@ SithThing* sithWeapon_FireProjectile(SithThing *pShooter, SithThing *pProjectile
     SITH_ASSERTREL(pShooter); // Added: from OpenJones3D
     thingType = pShooter->type;
     _memcpy(&senderOrient, &pShooter->orient, sizeof(senderOrient));
-    if ( thingType == SITH_THING_ACTOR || thingType == SITH_THING_PLAYER )
-        rdMatrix_PreRotate34(&senderOrient, &pShooter->actorParams.headPYR);
+    if ( thingType == SITH_THING_ACTOR || thingType == SITH_THING_PLAYER ) {
+        rdVector3 head = pShooter->actorParams.headPYR;
+        sithControl_ApplyInputView(&senderOrient, &head, pShooter);
+        rdMatrix_PreRotate34(&senderOrient, &head);
+    }
     if ( pFireOffset->x == 0.0 && pFireOffset->y == 0.0 && pFireOffset->z == 0.0 )
     {
         *pFireOffset = pShooter->position;

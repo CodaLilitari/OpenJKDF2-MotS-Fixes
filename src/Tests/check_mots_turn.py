@@ -34,6 +34,7 @@ static int sithWeapon_controlOptions=4,g_debugmodeFlags=0,slide=0,veto=0;
 static float sideways=0,keyYaw=0;
 static int sithControl_physStepsThisFrame;
 static flex_t sithControl_turnAxisBank, sithTime_g_fps=150;
+static void sithControl_SetYaw(SithThing *p, flex_t speed) {p->physicsParams.angularVelocity.y=speed;}
 #define jkRoleplay_IsLocalWalking() 0
 #define sithControl_GetStrafeSpeedScale() 0.7
 static int sithControl_GetKey(int key,int *num){if(num)*num=0;return key==INPUT_FUNC_SLIDETOGGLE?slide:0;}

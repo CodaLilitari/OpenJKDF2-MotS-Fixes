@@ -1,4 +1,5 @@
 #include "sithCogFunctionThing.h"
+#include "Devices/sithControl.h"
 
 #include <stdint.h>
 #include "World/sithSector.h"
@@ -1374,6 +1375,7 @@ void sithCogFunctionThing_TeleportThing(sithCog *pCog)
         if ( pThing->attach_flags )
             sithThing_DetachThing(pThing);
 
+        sithControl_ResetFacing(pThing);
         rdMatrix_Copy34(&pThing->orient, &thingTo->orient);
         rdVector_Copy3(&pThing->position, &thingTo->position);
         sithThing_SetSector(pThing, thingTo->sector, 0);
@@ -2039,6 +2041,7 @@ void sithCogFunctionThing_SetThingRotVel(sithCog *pCog)
     SithThing* pThing = sithCogExec_PopThing(pCog);
     if ( pThing && pThing->moveType == SITH_MT_PHYSICS)
     {
+        sithControl_ReleaseTurn(pThing);
         rdVector_Copy3(&pThing->physicsParams.angularVelocity, &popped_vector3);
         if (COG_SHOULD_SYNC(pCog))
         {
@@ -2066,6 +2069,7 @@ void sithCogFunctionThing_SetThingLook(sithCog *pCog)
     if ( pThing && pop_v3_retval == 1)
     {
         rdVector_Normalize3Acc(&popped_vector3);
+        sithControl_ResetFacing(pThing);
         rdMatrix_BuildFromLook34(&pThing->orient, &popped_vector3);
 
         if (COG_SHOULD_SYNC(pCog))
@@ -2591,6 +2595,7 @@ void sithCogFunctionThing_SetHeadPYR(sithCog *pCog)
     SithThing* pThing = sithCogExec_PopThing(pCog);
     if (pThing && (pThing->type == SITH_THING_ACTOR || pThing->type == SITH_THING_PLAYER))
     {
+        if (pThing == sithPlayer_g_pLocalPlayerThing) sithControl_ForgetView();
         rdVector_Copy3(&pThing->actorParams.headPYR, &tmp);
     }
 }
@@ -2722,6 +2727,7 @@ void sithCogFunctionThing_SetThingLookPYR(sithCog *pCog)
     {
         rdMatrix_BuildRotate34(&tmp_mat, &pyr);
         rdVector_Normalize3Acc(&tmp_mat.lvec);
+        sithControl_ResetFacing(pThing);
         rdMatrix_BuildFromLook34(&pThing->orient, &tmp_mat.lvec);
         if (COG_SHOULD_SYNC(pCog)) {
             sithThing_SyncThing(pThing, 1);

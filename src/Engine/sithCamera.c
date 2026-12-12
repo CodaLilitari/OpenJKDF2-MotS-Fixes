@@ -1,4 +1,5 @@
 #include "sithCamera.h"
+#include "Devices/sithControl.h"
 
 #include "World/sithSector.h"
 #include "World/sithThing.h"
@@ -105,6 +106,7 @@ int sithCamera_Open(rdCanvas *pCanvas, flex_t aspect)
 
 void sithCamera_Close()
 {
+    sithControl_ForgetView();
     if ( sithCamera_bOpen ) {
         sithCamera_bOpen = 0;
 
@@ -134,6 +136,7 @@ void sithCamera_Close()
 
 void sithCamera_ResetAllCameras()
 {
+    sithControl_ForgetView();
     SithThing *v0; // eax
     rdVector3 rot; // [esp+Ch] [ebp-Ch] BYREF
 
@@ -233,7 +236,20 @@ int sithCamera_NewEntry(SithCamera *pCamera, uint32_t a2, uint32_t type, flex_t 
 }
 
 // MOTS altered
+static void sithCamera_UpdateInternal(SithCamera *pCamera, int draw);
+
 void sithCamera_Update(SithCamera *pCamera)
+{
+    sithCamera_UpdateInternal(pCamera, 0);
+}
+
+void sithCamera_UpdateForDraw(SithCamera *pCamera)
+{
+    sithControl_ForgetView();
+    sithCamera_UpdateInternal(pCamera, 1);
+}
+
+static void sithCamera_UpdateInternal(SithCamera *pCamera, int draw)
 {
     rdVector3 mode64Tmp;
     rdVector3 v76;
@@ -266,6 +282,7 @@ void sithCamera_Update(SithCamera *pCamera)
 #endif
 
             rdMatrix_Copy34(&pCamera->orient, &focusThing->orient);
+            if (draw) sithControl_PreviewTurn(&pCamera->orient, focusThing);
             if ( focusThing->moveType == SITH_MT_PATH && focusThing->renderData.paJointMatrices)
             {
                 rdMatrix_Copy34(&pCamera->orient, focusThing->renderData.paJointMatrices);
@@ -615,6 +632,7 @@ int sithCamera_SetCurrentCamera(SithCamera *pCamera)
 #ifdef DW_CAMERA
     SithCamera* pPrevCamera = sithCamera_g_pCurCamera; // Added: DW follow-cam reset wants the pre-switch camera
 #endif
+    if (sithCamera_g_pCurCamera != pCamera) sithControl_ForgetView();
     sithCamera_g_pCurCamera = pCamera;
     sithCamera_g_bCurCameraSet = 1;
     rdCamera_SetCurrent(&pCamera->rdCamera);
@@ -638,6 +656,8 @@ int sithCamera_SetCurrentCamera(SithCamera *pCamera)
 void sithCamera_SetCameraFocus(SithCamera *pCamera, SithThing *pPrimaryFocusThing, SithThing *pSecondaryFocusThing)
 {
     SITH_ASSERTREL(pCamera); // Added: J3D assert
+    if (pCamera == sithCamera_g_pCurCamera && pCamera->pPrimaryFocusThing != pPrimaryFocusThing)
+        sithControl_ForgetView();
     pCamera->pPrimaryFocusThing = pPrimaryFocusThing;
     pCamera->pSecondaryFocusThing = pSecondaryFocusThing;
 }

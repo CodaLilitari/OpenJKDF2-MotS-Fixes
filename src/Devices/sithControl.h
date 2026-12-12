@@ -42,6 +42,11 @@
 // Added: physics steps sithMain runs after this frame's controls, or -1 when unstepped
 extern int sithControl_physStepsThisFrame;
 void sithControl_ClearPendingTurn(void);
+void sithControl_ForgetView(void);
+void sithControl_ReleaseTurn(SithThing *p);
+void sithControl_ResetFacing(SithThing *p);
+void sithControl_PreviewTurn(rdMatrix34 *orient, SithThing *p);
+void sithControl_ApplyInputView(rdMatrix34 *orient, rdVector3 *head, SithThing *p);
 
 int sithControl_Startup();
 int sithControl_Shutdown();

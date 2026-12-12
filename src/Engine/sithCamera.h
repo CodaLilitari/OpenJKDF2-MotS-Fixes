@@ -41,6 +41,7 @@ void sithCamera_ResetAllCameras();
 int sithCamera_NewEntry(SithCamera *pCamera, uint32_t a2, uint32_t type, flex_t fov, flex_t aspect, rdCanvas *pCanvas, SithThing *pPrimaryFocus, SithThing *pSecondaryFocus);
 
 MATH_FUNC void sithCamera_Update(SithCamera *pCamera);
+void sithCamera_UpdateForDraw(SithCamera *pCamera);
 void sithCamera_RenderScene();
 void sithCamera_SetCurrentToCycleCamera();
 int sithCamera_SetCurrentCamera(SithCamera *pCamera);

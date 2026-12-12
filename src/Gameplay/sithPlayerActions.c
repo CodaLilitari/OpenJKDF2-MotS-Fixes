@@ -1,4 +1,5 @@
 #include "sithPlayerActions.h"
+#include "Devices/sithControl.h"
 #include "stdPlatform.h" // Added
 
 #include "World/sithThing.h"
@@ -54,7 +55,9 @@ void sithPlayerActions_Activate(SithThing *thing)
         rdVector_Copy3(&thingPos, &thing->position);
         if ( thing->type == SITH_THING_ACTOR || thing->type == SITH_THING_PLAYER )
         {
-            rdMatrix_PreRotate34(&out, &thing->actorParams.headPYR);
+            rdVector3 head = thing->actorParams.headPYR;
+            sithControl_ApplyInputView(&out, &head, thing);
+            rdMatrix_PreRotate34(&out, &head);
             rdVector_Add3Acc(&thingPos, &thing->actorParams.eyeOffset);
         }
         v4 = sithCollision_FindSectorInRadius(thing->sector, &thing->position, &thingPos, 0.0);

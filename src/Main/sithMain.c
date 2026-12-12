@@ -544,7 +544,7 @@ void sithDrawScene()
 #endif
 
         //sithCamera_g_pCurCamera->rdCamera.aspectRatio += 0.01;
-        sithCamera_Update(sithCamera_g_pCurCamera);
+        sithCamera_UpdateForDraw(sithCamera_g_pCurCamera);
         stdCapture_ApplyCamera();
         sithCamera_RenderScene();
     }
