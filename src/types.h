@@ -1351,6 +1351,10 @@ struct sithPuppet
     int32_t field_18;
     int32_t currentTrack;
     int32_t animStartedMs;
+    flex_t turnYawAccum; // Added: yaw turned and time passed since sithPuppet_UpdateThingMove last chose stand or turn
+    flex_t turnTimeAccum; // Added
+    flex_t turnMargin; // Added: bounded excess angle for standing pose selection
+    int turnDirection; // Added: discard previous samples on a reversal
 };
 
 typedef struct SithPuppetClassSubmode

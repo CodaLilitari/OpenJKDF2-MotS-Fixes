@@ -9,7 +9,7 @@ import tempfile
 
 SRC = Path(__file__).resolve().parents[1]
 FUNCTIONS = {
-    "Devices/sithControl.c": ("sithControl_ClearPendingTurn", "sithControl_GetTurnAxisVelocity"),
+    "Devices/sithControl.c": ("sithControl_ClearPendingTurn", "sithControl_TakeTurn", "sithControl_GetTurnAxisVelocity"),
     "Win95/Window.c": ("Window_ClearMouseMotion", "Window_HandleMouseMove"),
     "Platform/SDL2/stdControl.c": ("stdControl_RecordBindingKeydown", "stdControl_ReadBindingKey", "stdControl_ReadMouse"),
     "Platform/Common/stdControl.c": ("stdControl_ReadAxisRaw",),
