@@ -1,0 +1,11 @@
+version,chrome,lock,first,fraction,returnJump,quickMovement,idle
+prior,Chrome/158.0.8127.108,plain,0,-0.25,0,-255,0
+prior,Chrome/158.0.8127.108,raw,0,-0.25,0,-255,0
+jspi,Chrome/158.0.8127.108,plain,0,-0.25,0,-55,0
+jspi,Chrome/158.0.8127.108,raw,0,-0.25,0,-55,0
+async,Chrome/158.0.8127.108,plain,0,-0.25,0,-55,0
+async,Chrome/158.0.8127.108,raw,0,-0.25,0,-55,0
+base,Chrome/158.0.8127.108,plain,0,-0.25,0,0,0
+base,Chrome/158.0.8127.108,raw,0,-0.25,0,-255,0
+lock,Chrome/158.0.8127.108,plain,0,-0.25,0,-55,0
+lock,Chrome/158.0.8127.108,raw,0,-0.25,0,-55,0
