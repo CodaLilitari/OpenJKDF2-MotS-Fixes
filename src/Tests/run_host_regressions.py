@@ -38,6 +38,7 @@ GROUPS = (
     ("pixel-unpack-gl", "Surfaceless EGL pixel-unpack readback", []),
     ("agent-workspace", "Linux agent protocol, sessions and mod workflows", ["address", "undefined"]),
     ("native-controls", "Native MotS control and profile behavior", ["address", "undefined"]),
+    ("player-yaw", "Player yaw direction and compatibility", ["address", "undefined"]),
     ("roleplay-mod", "Roleplay mod pure host tests", ["address", "undefined"]),
     ("dual-saber", "Dual-saber helper and keyretarget.dat key swap", ["address", "undefined"]),
     ("gui-focus", "Menu focus when a focused element hides", ["address", "undefined"]),
