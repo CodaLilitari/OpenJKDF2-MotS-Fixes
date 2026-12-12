@@ -1,0 +1,27 @@
+{
+  "schemaVersion": 1,
+  "levels": {
+    "my_canyon.jkl": {
+      "mode": "linear",
+      "color": [180, 196, 215],
+      "start": -2,
+      "end": 18,
+      "radial": false,
+      "skyFogFactor": 0.35,
+      "transitionSec": 0.4,
+      "heightZones": [
+        { "maxZ": -3, "end": 10 }
+      ],
+      "sectors": {
+        "4-9": { "start": 1, "end": 8 },
+        "6": { "enabled": false }
+      },
+      "underwater": {
+        "enabled": true,
+        "color": [24, 75, 85],
+        "start": -1,
+        "end": 4
+      }
+    }
+  }
+}

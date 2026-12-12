@@ -69,6 +69,14 @@ uniform vec2 iResolution;
 uniform int saberRgbEnabled;
 uniform vec3 saberRgbColor;
 
+// Added: Per-pixel depth fog (opt-in via fog.json sidecar + r_enableFog cvar).
+uniform int fogMode;
+uniform vec3 fogColor;
+uniform vec4 fogParams;         // (start, invRangeOrDensity, maxOpacity, skyFogFactor)
+uniform vec4 fogCameraParams;   // (farPlane, halfWOverFocal, halfHOverFocal, radialFlag)
+uniform float fogEmissiveAtten;
+uniform int fogSurfaceClass;    // 0 = normal, 1 = sky, 2 = exempt
+
 in vec4 f_color;
 in float f_light;
 in vec2 f_uv;
@@ -410,6 +418,48 @@ if (saberRgbEnabled != 0)
     );
 }
 
+    // Added: Per-pixel depth fog (blend-mode safe for opaque & premultiplied alpha).
+    float fogFactor = 0.0;
+    if (fogMode != 0 && fogSurfaceClass != 2)
+    {
+        if (fogSurfaceClass == 1)
+        {
+            fogFactor = fogParams.w;
+        }
+        else
+        {
+            float viewDepth = 1.0 / (max(gl_FragCoord.w, 1e-7) * max(fogCameraParams.x, 1e-4));
+            float fogDist = viewDepth;
+            if (fogCameraParams.w > 0.5)
+            {
+                vec2 ndc = (gl_FragCoord.xy / max(iResolution, vec2(1.0))) * 2.0 - 1.0;
+                float rx = ndc.x * fogCameraParams.y;
+                float ry = ndc.y * fogCameraParams.z;
+                fogDist = viewDepth * sqrt(1.0 + rx * rx + ry * ry);
+            }
+            if (fogMode == 1)
+            {
+                fogFactor = clamp((fogDist - fogParams.x) * fogParams.y, 0.0, 1.0);
+            }
+            else
+            {
+                float d = max(fogDist - fogParams.x, 0.0) * fogParams.y;
+                fogFactor = 1.0 - exp(-(d * d));
+            }
+            fogFactor = min(fogFactor, fogParams.z);
+        }
+
+        if (fogFactor > 0.0)
+        {
+            vec3 fogTarget = fogColor;
+            if (blend_mode == D3DBLEND_SRCALPHA || blend_mode == D3DBLEND_INVSRCALPHA)
+            {
+                fogTarget *= main_color.a;
+            }
+            main_color.rgb = mix(main_color.rgb, fogTarget, fogFactor);
+        }
+    }
+
     fragColor = main_color + effectAdd_color;// + color_add;
 
     color_add.a = orig_alpha;
@@ -470,6 +520,11 @@ if (saberRgbEnabled != 0)
     );
 
     finalEmiss.rgb = saberRgbColor * emissBrightness;
+}
+
+if (fogFactor > 0.0)
+{
+    finalEmiss.rgb *= (1.0 - fogFactor * fogEmissiveAtten);
 }
 
 fragColorEmiss = finalEmiss;

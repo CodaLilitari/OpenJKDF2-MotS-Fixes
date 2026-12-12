@@ -1,4 +1,4 @@
-MSGS 129          # <--- DON'T FORGET TO UPDATE THIS COUNT
+MSGS 131          # <--- DON'T FORGET TO UPDATE THIS COUNT
 
 #  "<key>"     <unused number>   "<string>"
 
@@ -51,6 +51,8 @@ MSGS 129          # <--- DON'T FORGET TO UPDATE THIS COUNT
    "GUIEXT_EN_JKGFXMOD_HINT"              0 "Override in-game textures with textures from jkgm folder?"
    "GUIEXT_EN_TEXTURE_PRECACHE"           0 "Enable texture precaching"
    "GUIEXT_EN_TEXTURE_PRECACHE_HINT"      0 "Load all material textures ahead-of-time instead of just-in-time?"
+   "GUIEXT_EN_LEVEL_FOG"                  0 "Enable Level Fog"
+   "GUIEXT_EN_LEVEL_FOG_HINT"             0 "Show fog in levels that provide a fog profile."
 
 # TWL-only for now
    "GUIEXT_EN_EMISSIVE_TEXTURES"          0 "Enable emissive textures"

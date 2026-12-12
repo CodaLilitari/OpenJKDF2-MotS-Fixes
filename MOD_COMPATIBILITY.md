@@ -4,6 +4,11 @@ Compatibility with MotS gameplay mods is a required validation target for this
 fork. A successful archive load or short host run does not establish complete
 gameplay, rendering, multiplayer synchronization, or crash-free compatibility.
 
+## Optional display features
+
+[Level fog](docs/level-fog.md) is available to custom episodes in the modern
+OpenGL renderer. It requires both a player preference and a matching level profile.
+
 ## Engine and loading
 
 Run the source-port executable with the owned **MotS** data:
