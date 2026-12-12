@@ -3345,7 +3345,7 @@ void sithRender_RenderThings()
 
             if ( (thingIter->flags & (SITH_TF_DISABLED|SITH_TF_10|SITH_TF_DESTROYED)) == 0
               && (thingIter->flags & SITH_TF_LEVELGEO) == 0
-              // Added: 0x1FC (was 0xFC) — draw the focus thing for the DW
+              // Added: 0x1FC (was 0xFC) â€” draw the focus thing for the DW
               // third-person follow camera (type 0x100) too; see the note above.
               && ((sithCamera_g_pCurCamera->type & 0x1FC) != 0 || thingIter != sithCamera_g_pCurCamera->pPrimaryFocusThing) )
             {
@@ -3657,9 +3657,15 @@ static int sithRender_InterpPush(SithThing *pThing, sithRender_InterpSaved* pSav
         rdMatrix_Copy34(&drawn, &pThing->orient);
         if (lead != 0.0)
         {
-            rdVector3 yaw = { 0.0, lead, 0.0 };
             rdVector_Zero3(&drawn.scale);
+#if defined(QOL_IMPROVEMENTS) && !defined(EXPERIMENTAL_FIXED_POINT)
+            rdMatrix34 yawStep;
+            rdMatrix_BuildPlayerYaw34(&yawStep, lead);
+            rdMatrix_PreMultiply34(&drawn, &yawStep);
+#else
+            rdVector3 yaw = { 0.0, lead, 0.0 };
             rdMatrix_PreRotate34(&drawn, &yaw);
+#endif
         }
         drawn.scale = posR;
     }
