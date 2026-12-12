@@ -1,0 +1,378 @@
+name: Check JKWeb camera, turn rejection and existing web tests
+on:
+  push:
+    branches: [validation/web-camera-close-22d7c1e6]
+permissions:
+  contents: read
+jobs:
+  web:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {label: "closedweb", sha: "22d7c1e6fbfbe7137a7a224272257fccf2fd6b2e"}
+    env:
+      EMSDK_VERSION: 6.0.12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ matrix.sha }}
+          persist-credentials: false
+      # The WASM target only builds zlib and libpng from submodules; SDL3, OpenAL
+      # and GL come from Emscripten itself.
+      - name: Checkout submodules
+        run: git submodule update --init --depth 1 lib/zlib lib/libpng
+      - name: Install Emscripten
+        run: |
+          git clone --depth 1 https://github.com/emscripten-core/emsdk.git "$RUNNER_TEMP/emsdk"
+          "$RUNNER_TEMP/emsdk/emsdk" install "$EMSDK_VERSION"
+          "$RUNNER_TEMP/emsdk/emsdk" activate "$EMSDK_VERSION"
+      - name: Generate CMake Build System
+        run: |
+          source "$RUNNER_TEMP/emsdk/emsdk_env.sh"
+          cmake -B build_emcc --toolchain cmake_modules/toolchain_wasm.cmake
+      - name: Make
+        run: |
+          source "$RUNNER_TEMP/emsdk/emsdk_env.sh"
+          make -C build_emcc -j"$(nproc)"
+      # The JSPI engine, which the page loads where the browser has JSPI
+      # (cmake_modules/toolchain_wasm.cmake), from the same source.
+      - name: Make the JSPI engine
+        run: |
+          source "$RUNNER_TEMP/emsdk/emsdk_env.sh"
+          cmake -B build_emcc_jspi --toolchain cmake_modules/toolchain_wasm.cmake -DOPENJKDF2_WASM_JSPI=ON
+          make -C build_emcc_jspi -j"$(nproc)"
+      - name: Collect runtime
+        run: |
+          mkdir -p web/jspi
+          cp build_emcc/openjkdf2.js build_emcc/openjkdf2.wasm web/
+          cp build_emcc_jspi/openjkdf2.js build_emcc_jspi/openjkdf2.wasm web/jspi/
+          git rev-parse HEAD > web/SOURCE.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.label }}
+          path: web/
+          retention-days: 3
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      # The JSPI engine: no invoke_* or JavaScript exception imports (a
+      # JavaScript frame under a pause), only the expected imports can pause,
+      # only main is promising, and no other export reaches a pause through
+      # direct calls (jspi-check.mjs; callbacks through function pointers
+      # aren't followed).
+      - name: Check the JSPI engine
+        if: ${{ !cancelled() }}
+        run: |
+          source "$RUNNER_TEMP/emsdk/emsdk_env.sh"
+          node packaging/wasm/test/jspi-check.mjs build_emcc_jspi --reach "$(em-config BINARYEN_ROOT)/bin/wasm-dis"
+      # Both engines: what getting the graphics back after a lost WebGL
+      # context (std3D_wasmGlPoll in std3D.c) takes from Emscripten's own GL
+      # code, which isn't its public API: the GL tables and string caches,
+      # initExtensions and its initExtensionsDone flag, getNewId and
+      # Module.ctx (glrestore-check.mjs). A rename in a later Emscripten would
+      # otherwise only show when a player's graphics are lost.
+      - name: Check the engines' lost-graphics recovery against Emscripten's GL code
+        if: ${{ !cancelled() }}
+        run: node packaging/wasm/test/glrestore-check.mjs build_emcc build_emcc_jspi
+      # Map downloads for joiners, with made-up GOBs (no game files).
+      - name: Test map downloads
+        if: ${{ !cancelled() }}
+        run: node packaging/wasm/test/maps-test.mjs
+      # The host's mod for joiners, with made-up files (no game files).
+      - name: Test mod sharing
+        if: ${{ !cancelled() }}
+        run: node packaging/wasm/test/mods-test.mjs
+      # The page's mod list and zipped mods, with made-up files.
+      - name: Test the mod list
+        if: ${{ !cancelled() }}
+        run: node packaging/wasm/test/picker-test.mjs
+      # The Mod Library's page side (modlibrary.js): its list, what each mod
+      # changes, Get Mod and Restart With It, with made-up mods served as the
+      # site serves them.
+      - name: Test the Mod Library
+        if: ${{ !cancelled() }}
+        run: node packaging/wasm/test/modlibrary-test.mjs
+      # The Level Library's game menu (src/Gui/jkGUILibrary.c) on its own,
+      # with Emscripten and AddressSanitizer, on a made-up menu system and a
+      # made-up page: what it shows, what it tells the page, what it gives the
+      # Host screen back.
+      - name: Test the Level Library menu
+        if: ${{ !cancelled() }}
+        run: |
+          source "$RUNNER_TEMP/emsdk/emsdk_env.sh"
+          sh packaging/wasm/test/library-menu-test.sh build_emcc
+      # Level playlists (src/Main/jkPlaylist.c) and the Playlist screen
+      # (src/Gui/jkGUIPlaylist.c), the same way: what's kept in the browser,
+      # which level comes next, what the score screen says and how long it
+      # waits, and the screen's buttons.
+      - name: Test level playlists
+        if: ${{ !cancelled() }}
+        run: |
+          source "$RUNNER_TEMP/emsdk/emsdk_env.sh"
+          sh packaging/wasm/test/playlist-test.sh build_emcc
+      # MotS and JK controls, profile persistence, read-only spectator startup,
+      # .ctm/.ctl control sets and POSIX search paths, with Emscripten and
+      # AddressSanitizer.
+      - name: Test MotS controls, profile persistence and POSIX paths
+        if: ${{ !cancelled() }}
+        run: |
+          source "$RUNNER_TEMP/emsdk/emsdk_env.sh"
+          sh packaging/wasm/test/mots-controls-test.sh build_emcc
+      # unzip.js, the zip methods the browser can't unpack: zips made by
+      # PKZIP, 7-Zip, xz, zstd and others (packaging/wasm/test/fixtures).
+      - name: Test unzipping
+        if: ${{ !cancelled() }}
+        run: node packaging/wasm/test/unzip-test.mjs
+      # Screenshots: storing them, their names and the zip, with made-up pictures.
+      - name: Test screenshots
+        if: ${{ !cancelled() }}
+        run: node packaging/wasm/test/screenshots-test.mjs
+      # The graphics acceleration and Edge enhanced security notices, with a
+      # made-up browser.
+      - name: Test the graphics acceleration and enhanced security notices
+        if: ${{ !cancelled() }}
+        run: node packaging/wasm/test/graphics-test.mjs
+      # The tab's icon: in the page, in the page's colors.
+      - name: Test the tab's icon
+        if: ${{ !cancelled() }}
+        run: node packaging/wasm/test/icon-test.mjs
+      # The engine failing to start or stopping: only its own errors show the
+      # box with Reload, with made-up errors from the engine and elsewhere.
+      - name: Test the engine's error box
+        if: ${{ !cancelled() }}
+        run: node packaging/wasm/test/errors-test.mjs
+      # The browser taking the graphics away and giving them back: the note, the
+      # timers and the box with Reload, with a made-up canvas and engine events.
+      - name: Test losing the graphics
+        if: ${{ !cancelled() }}
+        run: node packaging/wasm/test/glloss-test.mjs
+      # What the game reports to the lobby for the match record, and the latest
+      # matches on the page, with a made-up socket and clock.
+      - name: Test the match record
+        if: ${{ !cancelled() }}
+        run: node packaging/wasm/test/ladder-test.mjs
+      # The engine downloading and compiling from when the player asks to
+      # play, and what happens when that fails, with tiny made-up wasm.
+      - name: Test getting the engine ready early
+        if: ${{ !cancelled() }}
+        run: node packaging/wasm/test/engine-early-test.mjs
+      # Quit: back to the lobby once the saves are stored, with made-up storage.
+      - name: Test Quit
+        if: ${{ !cancelled() }}
+        run: node packaging/wasm/test/quit-test.mjs
+      # The room list: every room opens its game's room window, and the room
+      # pictures (rooms/) are named by their content.
+      - name: Test the room list
+        if: ${{ !cancelled() }}
+        run: node packaging/wasm/test/rooms-test.mjs
+      # HD menu pictures: the files the page names (rooms/hdmenu-*), the sizes
+      # the engine knows them by, and how the engine fetches them and makes
+      # their textures.
+      - name: Test the HD menu pictures
+        if: ${{ !cancelled() }}
+        run: node packaging/wasm/test/hdmenus-test.mjs
+      # A page the browser keeps in its back/forward cache closes its sockets,
+      # so the lobby doesn't count it as watching or playing.
+      - name: Test leaving for another page
+        if: ${{ !cancelled() }}
+        run: node packaging/wasm/test/pagehide-test.mjs
+      # The viewing page's box showing the match itself: one frame of the page
+      # per match, kept while the page is drawn again, and counted once.
+      - name: Test the match in the viewing page's box
+        if: ${{ !cancelled() }}
+        run: node packaging/wasm/test/watch-box-test.mjs
+      # Touch controls for watching a match in the game on a phone: the
+      # engine's commands, the message, and Watch going straight in.
+      - name: Test the touch controls for watching
+        if: ${{ !cancelled() }}
+        run: node packaging/wasm/test/touch-watch-test.mjs
+      # Sharpness: canvas pixels per page pixel at each step, where a phone
+      # and a computer start, the step down when slow, Enable HiDPI.
+      - name: Test the sharpness
+        if: ${{ !cancelled() }}
+        run: node packaging/wasm/test/sharpness-test.mjs
+      # The files the page loads or opens by name beside itself: all in the
+      # web folder collected below and in build_run_openjkdf2_wasm.sh's.
+      - name: Test the web folder's files
+        if: ${{ !cancelled() }}
+        run: node packaging/wasm/test/web-files-test.mjs
+      # The Raw mouse input box: how it starts in each browser (ticked for a
+      # new Firefox player on Windows) and what it says, with made-up browsers
+      # and storage.
+      - name: Test the Raw mouse input box
+        if: ${{ !cancelled() }}
+        run: node packaging/wasm/test/raw-mouse-test.mjs
+      # Keys: every key of a standard keyboard reaches the game, and the
+      # default binds, read from the sources.
+      - name: Test keys and default binds
+        if: ${{ !cancelled() }}
+        run: node packaging/wasm/test/keys-test.mjs
+      # Per-game save isolation (jk1 vs mots), /controls persistence and
+      # migration, failed-load recovery and saved-game selection, with made-up tabs and storage.
+      - name: Test JK and MotS save isolation and control sets
+        if: ${{ !cancelled() }}
+        run: node packaging/wasm/test/mots-persistence-test.mjs
+      # Frame times read from the game, the slow-frame note and ?bench, with
+      # made-up frames and browsers.
+      - name: Test frame times, the slow-frame note and ?bench
+        if: ${{ !cancelled() }}
+        run: node packaging/wasm/test/frames-test.mjs
+      # Network measurements, the hit ledger and ?netsim, with made-up games
+      # and links.
+      - name: Test network measurements
+        if: ${{ !cancelled() }}
+        run: node packaging/wasm/test/netstats-test.mjs
+      # The network code's own JavaScript (stdComm_WSRelay.c): the fast lane
+      # for positions, the switch to a link and back, links between joiners
+      # and TURN credentials, with made-up browsers, WebRTC and lobby.
+      - name: Test network paths
+        if: ${{ !cancelled() }}
+        run: node packaging/wasm/test/transport-test.mjs
+      # Joining a room with a password, in C with the tree's own list, join
+      # and reply code cut out of stdComm_WSRelay.c: what the join sends of
+      # the password and logs, and what the lobby's answers become.
+      - name: Test joining a room with a password
+        if: ${{ !cancelled() }}
+        run: sh packaging/wasm/test/passwords-test.sh
+      # A level whose script keeps the score (a co-op level's points for its
+      # enemies), in C with the tree's own code cut out of
+      # sithCogFunctionPlayer.c and stdComm_WSRelay.c: what the host's game
+      # tells the match record when a script sets a player's score, kills,
+      # deaths or suicides, and when it's forgotten again.
+      - name: Test a level whose script keeps the score
+        if: ${{ !cancelled() }}
+        run: sh packaging/wasm/test/scripted-test.sh
+      # Things made from a mod's static.jkl templates, in C with the tree's own
+      # create and full-description readers cut out of sithDSSThing.c: the
+      # 0x8000 static-world template and COG indices resolve on the receiving
+      # peer instead of being sign-extended and dropped.
+      - name: Test static-world template and COG indices
+        if: ${{ !cancelled() }}
+        run: sh packaging/wasm/test/static-index-test.sh
+      # The milliseconds each fixed physics step counts, in C with the tree's
+      # own sithTime_StepMs cut out of sithTime.c and sithUpdate's step loop
+      # rebuilt around it, at 30 to 1000 Hz: a 60 s item respawn takes 60 s,
+      # not the 66.7 s that 6 ms steps took.
+      - name: Test the time each physics step counts
+        if: ${{ !cancelled() }}
+        run: sh packaging/wasm/test/steptime-test.sh
+      # A spinning pickup, with the engine's own matrix code and sithUpdate's
+      # step loop at 30 to 1000 Hz: its orient keeps its size, and the angles
+      # a message sends for it are upright, not tipped over as a game watching
+      # the room drew them from a host at 240 Hz.
+      - name: Test a spinning pickup's angles
+        if: ${{ !cancelled() }}
+        run: sh packaging/wasm/test/spin-test.sh
+      # A JK level that stores red, green and blue light for its walls
+      # (MotS-style four-channel surface rows), in C with the tree's own
+      # sithRender_LevelStoresSurfaceRGB and sithRender_WorldDrawsStoredRGB cut
+      # out of sithRender.c: it is drawn from its stored color, as MotS levels
+      # are, and stock JK levels, MotS mode and the software renderer are
+      # drawn as before.
+      - name: Test a JK level's own colored surface light
+        if: ${{ !cancelled() }}
+        run: sh packaging/wasm/test/surface-rgb-test.sh
+      # A host's map upload to a player joining mid-match, over a modelled
+      # upload with queues the page can't see, through the lobby, over the
+      # map channel and on the Imperial Network Protocol: the map comes, sent
+      # once and soon at a fast upload's speed, and the host's game packets
+      # don't wait behind it as they do with the live build's.
+      - name: Test paced map uploads
+        if: ${{ !cancelled() }}
+        run: node packaging/wasm/test/pacing-test.mjs
+      # The Imperial Network Protocol's transfer pump, on its own in C, with
+      # a made-up queue and socket: its 1 MiB/s ceiling, and nothing while
+      # the socket has 16 KiB waiting. Then the request it times on the relay
+      # server, at most one each 2 s once the server has answered.
+      - name: Test the Imperial transfer pump
+        if: ${{ !cancelled() }}
+        run: node packaging/wasm/test/xferpump-test.mjs
+      # Hit what you see's check on a hit claim, on its own in C, with
+      # made-up records of where a player was and made-up claims.
+      - name: Test the hit claim check
+        if: ${{ !cancelled() }}
+        run: |
+          cc -std=c11 -O2 -Wall -Werror -o hitcheck-test packaging/wasm/test/hitcheck-test.c \
+             src/Platform/Networking/WSRelay/stdComm_WSRelayHitCheck.c -lm
+          ./hitcheck-test
+      # Hit what you see's buffer of another player's timed updates, on its
+      # own in C: the delay it draws them at over steady, jittery, lossy and
+      # changing links, where it puts them between and past updates, and
+      # their messages that wait for the moment they're drawn at.
+      - name: Test drawing other players from their timed updates
+        if: ${{ !cancelled() }}
+        run: |
+          cc -std=c11 -O2 -Wall -Werror -o motion-test packaging/wasm/test/motion-test.c \
+             src/Platform/Networking/WSRelay/stdComm_WSRelayPlayout.c -lm
+          ./motion-test
+      # One frame's sudden jump in the mouse's movement: left out, while real
+      # flicks (held a frame at most), fast steady turning and the frame after
+      # a stall are all used, with made-up movement.
+      - name: Test leaving out sudden mouse jumps
+        if: ${{ !cancelled() }}
+        run: |
+          cc -std=c11 -O2 -Wall -Werror -o mouse-spikes-test packaging/wasm/test/mouse-spikes-test.c \
+             src/Platform/SDL2/stdMouseSpikes.c -lm
+          ./mouse-spikes-test
+      # The resend buffer for reliable game messages, in C with the tree's
+      # own code and made-up games and network: acks for every message id,
+      # the count of messages waiting, resends and when they stop, a player
+      # index that changes hands, and how a receiver acks and drops repeats.
+      - name: Test reliable messages
+        if: ${{ !cancelled() }}
+        run: sh packaging/wasm/test/sithcomm-test.sh
+      # Dynamic multiplayer pickups (backpacks and Force-Pulled guns) cut out of
+      # src/: out-of-sector destruction and sync-queue eviction in multi-step
+      # frames, late state-sync resurrection, out-of-order removals before
+      # creation, host/client expiry, bystander copies, takes that reach the host
+      # before the item, and stale take cleanup.
+      - name: Test ghost backpacks and pulled guns
+        if: ${{ !cancelled() }}
+        run: sh packaging/wasm/test/ghost-items-test.sh
+      - name: Test private duel consent, lifecycle and wire validation
+        if: ${{ !cancelled() }}
+        run: sh packaging/wasm/test/duel-state-test.sh
+      - name: Test private duel combat isolation and recovery
+        if: ${{ !cancelled() }}
+        run: sh packaging/wasm/test/duelcombat-test.sh
+      - name: Test private duel body-update authority
+        if: ${{ !cancelled() }}
+        run: sh packaging/wasm/test/duel-mutations-test.sh
+
+      - name: Roleplay poses in Watch and player aiming
+        if: ${{ !cancelled() }}
+        run: sh packaging/wasm/test/roleplay-watch-test.sh
+      - name: Test private duels across three independent peers
+        if: ${{ !cancelled() }}
+        run: sh packaging/wasm/test/duel-integration-test.sh
+      - name: Test several private duels at once and the host's box
+        if: ${{ !cancelled() }}
+        run: sh packaging/wasm/test/duel-pairs-test.sh
+      - name: Test private duel controls and saved bindings
+        if: ${{ !cancelled() }}
+        run: sh packaging/wasm/test/duel-controls-test.sh
+      - name: Test colored projectile lights
+        if: ${{ !cancelled() }}
+        run: sh packaging/wasm/test/projectile-glow-test.sh
+      # MotS and engine bugfix ports across COG VM, 3DO/MAT/model/sound caches,
+      # inventory/backpack/DSS bounds, renderer lighting/RGB clip, stepped
+      # clocks, voice priority, physics and puppet handles, on both host (with
+      # ASan+UBSan) and wasm32.
+      - name: Test blade emission colors
+        if: ${{ !cancelled() }}
+        run: sh packaging/wasm/test/saber-glow-test.sh
+      - name: Test MotS and engine bugfix ports
+        if: ${{ !cancelled() }}
+        run: |
+          source "$RUNNER_TEMP/emsdk/emsdk_env.sh"
+          sh packaging/wasm/test/mots-engine-ports-test.sh
+
+      - name: Recheck centering and zoom
+        if: always()
+        run: python3 src/Tests/check_camera_controls.py . --cc clang
+      - name: Recheck turn carry and veto
+        if: always()
+        run: python3 src/Tests/check_mots_turn.py . --cc clang
