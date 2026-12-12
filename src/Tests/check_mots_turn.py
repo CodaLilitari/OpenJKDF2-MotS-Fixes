@@ -117,6 +117,24 @@ int main(void) {
     readTurn(1,0,wide,dt,1);
     readTurn(1,0,wide,dt,1);
     CHECK(stops==1);
+    // A key can trigger a turn callback even on a frame without a physics step.
+    // Rejecting that turn must also discard its queued mouse component.
+    for (int ground=0;ground<=1;ground++)
+    for (int strafe=0;strafe<=1;strafe++)
+    for (int reject=0;reject<=1;reject++) {
+        starts=0;
+        keyYaw=.5;
+        veto=reject;
+        readTurn(1,1,zoom,0,0);
+        CHECK(starts==1);
+        CLOSE(sithControl_GetPendingTurn(),reject?0:zoom);
+        keyYaw=0;
+        veto=0;
+        readTurn(ground,0,wide,dt,strafe);
+        CLOSE(player.physicsParams.angularVelocity.y*dt,reject?0:zoom);
+        readTurn(ground,0,wide,dt,0);
+        CLOSE(player.physicsParams.angularVelocity.y,0);
+    }
     keyYaw=.5;
     readTurn(1,0,zoom,dt,0);
     CLOSE(player.physicsParams.angularVelocity.y,75*zoom);

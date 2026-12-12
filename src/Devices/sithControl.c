@@ -166,8 +166,8 @@ static void sithControl_NoteKeyYaw(flex_t rate, flex_t written)
 // Pending mouse input is in degrees, already scaled at the time of
 // the movement. MotS scales ground turns by FOV, but not free movement.
 // In MotS the action cog can refuse a turn; the refusal shown here is the one
-// from the last update that turned (the cog isn't asked on frames with no
-// step), so a refusal that starts or ends in between shows for one frame.
+// from the last turn callback. A mouse-only frame with no physics step
+// doesn't ask the cog, so a change in its decision can show for one frame.
 flex_t sithControl_GetPendingTurn(void)
 {
     if (!sithControl_bTurnedThisUpdate)
@@ -2191,6 +2191,8 @@ void sithControl_PlayerMovementMots(SithThing *player)
             iVar2 = sithThing_MotsTick(5,0,fVar4);
 #ifdef QOL_IMPROVEMENTS
             sithControl_bTurnVetoed = (iVar2 == 0); // Added: see sithControl_GetPendingTurn
+            // A turn key can trigger the callback while mouse input is still queued.
+            if (sithControl_bTurnVetoed) sithControl_turnCarry = 0.0;
 #endif
             if (iVar2 == 0) {
                 thing->physicsParams.angularVelocity.y = 0.0;
