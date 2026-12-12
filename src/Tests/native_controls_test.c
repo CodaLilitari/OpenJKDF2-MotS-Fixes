@@ -61,6 +61,7 @@ static int Window_screenXSize = 640, stdControl_bReadMouse = 1, stdControl_curRe
 #define stdControl_UpdateKeyState(key, down, time) ((void)(key), (void)(down), (void)(time))
 
 typedef float flex_t;
+static void *scriptOwner;
 static flex_t drawnYaw, sithControl_turnAxisBank, sithTime_g_fps = 600;
 static int sithControl_physStepsThisFrame;
 #define DELTA_PHYSTICK_FPS (1.0f / 150.0f)
