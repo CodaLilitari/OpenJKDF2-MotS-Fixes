@@ -24,6 +24,10 @@ preamble=r"""
 #include <math.h>
 static SithThing pl,other,*sithPlayer_g_pLocalPlayerThing=&pl;
 static SithSector sector;
+static SithWorld world, *sithWorld_g_pCurrentWorld = &world;
+static int sithControl_msIdle, sithControl_bOpened;
+static int stdControl_Open(void) { return 1; }
+static int stdControl_Close(void) { return 1; }
 static SithCamera sithCamera_g_aCameras[2], *sithCamera_g_pCurCamera=&sithCamera_g_aCameras[0];
 static int sithNet_isMulti, sithNet_tickrate, g_sithMode, g_debugmodeFlags;
 static flex_t sithTime_g_fps=500, sample;
@@ -134,6 +138,32 @@ int main(void){
         sithControl_FinishRead(); \
         out=pl.orient; sithControl_PreviewTurn(&out,&pl); \
     } while(0)
+    world.aThings = world.pLocalPlayer = &pl;
+    world.numThingsLoaded = 1;
+    assert(sithControl_Open());
+    for (int i=0; i<7; i++) {
+        pl.idx = i==4 ? 5 : 0;
+        PRIME();
+        sithControl_ReadControls();
+        sithControl_SetYaw(&pl,75);
+        if (i==1) sithControl_ReleaseTurn(&pl);
+        if (i==2) sithWorld_g_pCurrentWorld=NULL;
+        if (i==3) pl.signature++;
+        if (i==5) sithNet_isMulti=1;
+        if (i==6) world.pLocalPlayer=&other;
+        sithControl_Close();
+        assert(!turnOwner && !drawnYaw && !sithControl_turnAxisBank);
+        assert(pl.physicsParams.angularVelocity.y==(i?75:0));
+        assert(sithControl_Open());
+        if (!i) {
+            sithControl_SetYaw(&pl,19);
+            assert(!pl.physicsParams.angularVelocity.y);
+        }
+        sithControl_FinishRead();
+        world.pLocalPlayer=&pl;
+        sithNet_isMulti=0;
+        sithWorld_g_pCurrentWorld=&world;
+    }
     PRIME();
     assert(drawnYaw==.25f);
     incoming=(rdVector3){1,0,0};
@@ -196,7 +226,7 @@ int main(void){
 with tempfile.TemporaryDirectory() as folder:
  unit=Path(folder)/'check.c'
  binary=Path(folder)/('check.exe' if os.name=='nt' else 'check')
- unit.write_text('\n'.join([pre,*[extract(m,'rdMatrix_'+n)for n in ('Copy34','Multiply34','PreMultiply34','BuildPlayerYaw34','BuildFromLook34')],c[c.index('int sithControl_physStepsThisFrame ='):c.index('// Added: Toggle crouch state')],*[extract(c,'sithControl_'+n) for n in ('ReadControls','FinishRead')],extract(cam,'sithCamera_SetCameraFocus'),*[extract(cog,'sithCogFunctionThing_'+n) for n in ('SetThingLook','SetHeadPYR','SetThingRotVel')],driver]),encoding='utf8')
+ unit.write_text('\n'.join([pre,*[extract(m,'rdMatrix_'+n)for n in ('Copy34','Multiply34','PreMultiply34','BuildPlayerYaw34','BuildFromLook34')],c[c.index('int sithControl_physStepsThisFrame ='):c.index('// Added: Toggle crouch state')],*[extract(c,'sithControl_'+n) for n in ('ReadControls','FinishRead','Open','Close')],extract(cam,'sithCamera_SetCameraFocus'),*[extract(cog,'sithCogFunctionThing_'+n) for n in ('SetThingLook','SetHeadPYR','SetThingRotVel')],driver]),encoding='utf8')
  platform=['-DWIN32','-DPLATFORM_MINGW'] if os.name=='nt' else ['-DLINUX','-DPLATFORM_POSIX']
  subprocess.run([args.cc,'-O2','-DSTDSOUND_NULL','-DQOL_IMPROVEMENTS',*platform,*['-I'+str(r)for r in roots],str(unit),'-o',str(binary),*([]if os.name=='nt'else['-lm'])],timeout=45,check=True)
  subprocess.run([str(binary)],timeout=12,check=True)

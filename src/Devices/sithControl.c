@@ -58,7 +58,7 @@ static flex_t sithControl_turnAxisBank = 0.0;
 // Never integrate the preview into the player or the network state.
 static SithThing *turnOwner, *scriptOwner;
 static uint32_t scriptSignature;
-static uint32_t turnSignature;
+static uint32_t turnSignature, turnIndex;
 static int turnMulti, wroteTurn, readingControls, scriptTurn;
 static flex_t turnSpeed, drawnYaw, drawnPitch;
 static rdVector3 drawnForward;
@@ -148,6 +148,7 @@ static void sithControl_SetYaw(SithThing *p, flex_t speed)
     }
     turnOwner = p;
     turnSignature = p->signature;
+    turnIndex = p->idx;
     turnMulti = !!sithNet_isMulti;
     turnSpeed = speed;
 }
@@ -416,6 +417,20 @@ int sithControl_Open()
 
 void sithControl_Close()
 {
+    // MotS can briefly close controls while recording a cutscene. Resolve
+    // the owner against a live slot before retiring the old input rate.
+    SithWorld *world = sithWorld_g_pCurrentWorld;
+    if (sithControl_bOpened && turnOwner && !turnMulti && !sithNet_isMulti &&
+        world && world->aThings && world->numThingsLoaded > 0 &&
+        turnIndex < (uint32_t)world->numThingsLoaded) {
+        SithThing *p = &world->aThings[turnIndex];
+        if (p == world->pLocalPlayer && p == sithPlayer_g_pLocalPlayerThing &&
+            sithControl_SamePlayer(p) && p->type == SITH_THING_PLAYER &&
+            !(p->flags & (SITH_TF_DEAD | SITH_TF_DESTROYED)) &&
+            p->moveType == SITH_MT_PHYSICS && p->physicsParams.angularVelocity.y == turnSpeed)
+            p->physicsParams.angularVelocity.y = 0;
+    }
+    if (readingControls && !sithNet_isMulti) scriptTurn = 1;
     turnOwner = NULL;
     sithControl_ClearPendingTurn();
     if ( sithControl_bOpened )
