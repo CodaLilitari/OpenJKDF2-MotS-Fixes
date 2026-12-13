@@ -301,6 +301,10 @@ flex_t rdVector_Dot3(const rdVector3 *a, const rdVector3 *b)
 
 static uint32_t g_packetClock;
 #define stdPlatform_GetTimeMsec() g_packetClock
+#define STDCOMM_WSRELAY_HITS_HWYS 1
+#define stdComm_WSRelay_InMatch() 0
+#define stdComm_WSRelay_GetHitRules(reach) 0
+#define stdComm_WSRelay_MotionWith(slot) 0
 #include "ghost-items-code.inc"
 #undef stdPlatform_GetTimeMsec
 

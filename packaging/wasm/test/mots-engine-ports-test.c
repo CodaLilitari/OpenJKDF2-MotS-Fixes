@@ -318,6 +318,9 @@ int g_submodeFlags = 0;
 int g_sithMode = 1;
 int g_debugmodeFlags = 0;
 int stdComm_WSRelay_bViewer = 0;
+int stdComm_WSRelay_InMatch(void) { return 0; }
+int stdComm_WSRelay_GetHitRules(int *reach) { (void)reach; return 0; }
+int stdComm_WSRelay_MotionWith(int slot) { (void)slot; return 0; }
 int stdComm_Imperial_bActive = 0;
 int sithComm_version = 6;
 int sithComm_msgInProgress = 0;

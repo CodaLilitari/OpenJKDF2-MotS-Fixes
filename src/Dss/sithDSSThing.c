@@ -507,6 +507,21 @@ int sithDSSThing_ProcessStateUpdate(SithMessage *pMsg)
         return 0;
     if ( !pThing->sector )
         return 0;
+#ifdef PLATFORM_WSRELAY
+    // MotS can echo a state update for our dead player after we have
+    // respawned. Applying it moves us back and sets DEAD with positive
+    // health, so even the next valid hit is refused. With timed hit
+    // claims our own game decides when we die. Drop the stale snapshot
+    // before it changes anything. Flags follow the 28-byte state prefix.
+    if (Main_bMotsCompat && pThing == sithPlayer_g_pLocalPlayerThing
+        && pThing->type == SITH_THING_PLAYER && pThing->actorParams.health > 0.0
+        && !(pThing->flags & (SITH_TF_DEAD | SITH_TF_DESTROYED | SITH_TF_DISABLED))
+        && pMsg->netMsg.msg_size >= 32 && (pMsg->pktData[7] & SITH_TF_DEAD)
+        && stdComm_WSRelay_InMatch()
+        && stdComm_WSRelay_GetHitRules(NULL) == STDCOMM_WSRELAY_HITS_HWYS
+        && stdComm_WSRelay_MotionWith((int)sithPlayer_GetPlayerNum(pMsg->netMsg.idx)))
+        return 1;
+#endif
     pThing->jkFlags = NETMSG_POPS32();
     pThing->msecLifeLeft = NETMSG_POPS32();
     SithSector* pSector = sithSector_GetPtrFromIdx(NETMSG_POPS16());

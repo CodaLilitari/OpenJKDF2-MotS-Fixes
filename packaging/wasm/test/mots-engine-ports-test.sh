@@ -155,6 +155,7 @@ jk_team_tables = extract_between(
     "\n\n".join([
         "#define SITHINVENTORY_NUM_HOTKEYS (SITHINVENTORY_NUM_POWERKEYBINDS - 1)",
         extract_func(sith_inv, "int sithInventory_GetNumBackpackItems("),
+        extract_func(sith_inv, "void sithInventory_SetInventoryAvailable("),
         extract_func(sith_inv, "void sithInventory_PickupBackpack("),
         extract_func(sith_inv, "int sithInventory_GetBackpackItemID("),
         extract_func(sith_inv, "flex_t sithInventory_GetBackpackItemValue("),

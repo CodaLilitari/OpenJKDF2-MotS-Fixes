@@ -86,6 +86,13 @@ static int stdComm_WSRelay_TakeMotion(SithThing *p, SithMessage *msg)
 #define stdComm_WSRelay_NotePos(...) ((void)0)
 #define stdComm_WSRelay_SendOwnPos(...) 0
 
+#define STDCOMM_WSRELAY_HITS_HWYS 1
+static int inMatch, hitRules, timedPeer;
+#define stdComm_WSRelay_InMatch() inMatch
+#define stdComm_WSRelay_GetHitRules(reach) hitRules
+#define sithPlayer_GetPlayerNum(netId) ((netId) - 1)
+#define stdComm_WSRelay_MotionWith(slot) (timedPeer && (slot) == 2)
+
 #include "handlers.inc"
 
 static void deliver(int (*receive)(SithMessage *), unsigned sender)
@@ -198,6 +205,44 @@ static void destroyAndDeath(void)
     assert(evidenceCount == 2 && killCount == 2);
 }
 
+/* A peer may echo the old body after the local player has respawned. */
+static void respawnState(void)
+{
+    phase = 0;
+    sithPlayer_g_pLocalPlayerThing = &body;
+    Main_bMotsCompat = inMatch = hitRules = timedPeer = 1;
+    body.actorParams.health = 100;
+    body.flags = SITH_TF_DEAD;
+    body.jkFlags = 19;
+    body.position.x = 55;
+    sithDSSThing_UpdateState(&body, -1, 1);
+
+    /* Drop the entire contradictory snapshot only for the timed MotS peer. */
+    for (int i = 0; i < 6; i++)
+    {
+        body.flags = body.jkFlags = 0;
+        body.position.x = 0;
+        Main_bMotsCompat = i != 1;
+        hitRules = i != 2;
+        timedPeer = i != 3;
+        inMatch = i != 4;
+        sithPlayer_g_pLocalPlayerThing = i == 5 ? &outsider : &body;
+        deliver(sithDSSThing_ProcessStateUpdate, 3);
+        if (i == 0)
+            assert(body.flags == 0 && body.jkFlags == 0 && body.position.x == 0);
+        else
+            assert((body.flags & SITH_TF_DEAD) && body.jkFlags == 19 && body.position.x == 55);
+    }
+
+    /* Ordinary live updates still apply. */
+    sithPlayer_g_pLocalPlayerThing = &body;
+    body.flags = 0;
+    sithDSSThing_UpdateState(&body, -1, 1);
+    body.position.x = 0;
+    deliver(sithDSSThing_ProcessStateUpdate, 3);
+    assert(!(body.flags & SITH_TF_DEAD) && body.position.x == 55);
+}
+
 int main(void)
 {
     reset();
@@ -211,5 +256,7 @@ int main(void)
     sithDSSThing_DestroyThing(body.guid, -1);
     deliver(sithDSSThing_ProcessDestroyThing, 3);
     assert(body.flags & SITH_TF_DESTROYED); /* The original rule outside a duel. */
+    reset();
+    respawnState();
     puts("Private duel thing-update authority passed.");
 }
