@@ -145,6 +145,8 @@ void std3D_DrawUIBitmap(stdBitmap* pBmp, int mipIdx, flex_t dstX, flex_t dstY, r
 void std3D_DrawUIClearedRect(uint8_t palIdx, rdRect* dstRect);
 void std3D_DrawUIClearedRectRGBA(uint8_t color_r, uint8_t color_g, uint8_t color_b, uint8_t color_a, rdRect* dstRect);
 int std3D_IsReady();
+rdColormap* std3D_GetSceneColormap(void);
+size_t std3D_GetTextureCacheSlot(void);
 
 // The programmable SDL renderer supports level fog. Fixed-function and
 // retro backends keep their own triangle flags and require no fog stubs.

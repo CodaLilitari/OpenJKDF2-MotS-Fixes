@@ -35,6 +35,7 @@ uint64_t rdModel3_geometryRevision;
 #include "Engine/rdMaterial.h"
 #include "Platform/std3D.h"
 extern int jkPlayer_bEnableTexturePrecache;
+extern int jkPlayer_bEnableJkgm;
 extern int jkGuiBuildMulti_bRendering;
 #endif
 
@@ -2068,6 +2069,13 @@ void rdModel3_PreloadMaterials(rdModel3 *pModel3) {
                 if (pTex->alphaMats[mip].texture_loaded) {
                     continue;
                 }
+#ifdef TARGET_CAN_JKGM
+                // Defer indexed model precaching until signatures can be matched.
+                if (jkPlayer_bEnableJkgm && !pTex->texture_struct[mip]->format.format.is16bit
+                    && !std3D_GetSceneColormap()) {
+                    continue;
+                }
+#endif
                 // The GL cache can return success without a slot when it is full.
                 if (!rdMaterial_AddToTextureCache(pMat, pTex, (int)mip, 0, (int)cel)
                     || !pTex->alphaMats[mip].texture_loaded) {

@@ -23,6 +23,9 @@ void jkgm_aligned_free(void* p);
 
 #ifdef SDL2_RENDER
 #if defined(TARGET_CAN_JKGM)
+// A path-only match or original MAT drawn before the scene palette is ready
+// remains provisional. The next material request with a palette retries it.
+enum { JKGM_PENDING_PALETTE = -1 };
 void jkgm_startup();
 void jkgm_populate_cache();
 void jkgm_populate_shortcuts(tVBuffer *vbuf, rdDDrawSurface *texture, rdMaterial* material, int is_alpha_tex, int mipmap_level, int cel);

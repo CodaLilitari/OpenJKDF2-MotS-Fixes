@@ -66,9 +66,8 @@ extern "C" {
 
 #include <png.h>
 
-extern void* worldpal_data;
-extern rdDDrawSurface* std3D_aLoadedSurfaces[1024];
-extern GLuint std3D_aLoadedTextures[1024];
+extern rdDDrawSurface* std3D_aLoadedSurfaces[STD3D_MAX_TEXTURES];
+extern GLuint std3D_aLoadedTextures[STD3D_MAX_TEXTURES];
 extern size_t std3D_loadedTexturesAmt;
 extern int jkPlayer_enableTextureFilter;
 extern int jkPlayer_bEnableJkgm;
@@ -544,29 +543,46 @@ void jkgm_populate_cache()
 
 std::string jkgm_get_tex_hash(tVBuffer *vbuf, rdDDrawSurface *texture, rdMaterial* material, int is_alpha_tex)
 {
-    if (!vbuf || !texture) return "AAAAAAAAAA";
+    if (!vbuf || !texture || !vbuf->sdlSurface || !vbuf->sdlSurface->pixels)
+        return {};
 
-    uint8_t* image_8bpp = (uint8_t*)vbuf->sdlSurface->pixels;
-    uint16_t* image_16bpp = (uint16_t*)vbuf->sdlSurface->pixels;
-    uint8_t* pal = (uint8_t*)vbuf->palette;
-    
-    uint32_t width, height;
-    width = vbuf->format.width;
-    height = vbuf->format.height;
+    const SDL_Surface* surface = vbuf->sdlSurface;
+    if (vbuf->format.width <= 0 || vbuf->format.height <= 0 ||
+        vbuf->format.width > surface->w || vbuf->format.height > surface->h ||
+        surface->pitch <= 0)
+        return {};
+
+    uint32_t width = vbuf->format.width, height = vbuf->format.height;
+    const bool indexed = !vbuf->format.format.is16bit;
+    const size_t rowBytes = (size_t)width * (indexed ? 1 : sizeof(uint16_t));
+    if (rowBytes > (size_t)surface->pitch)
+        return {};
+
+    const rdColormap* scene = indexed ? std3D_GetSceneColormap() : nullptr;
+    if (indexed && !scene)
+        return {};
 
     MD5Context ctx;
     md5Init(&ctx);
     md5Update(&ctx, (uint8_t *)&width, sizeof(uint32_t));
     md5Update(&ctx, (uint8_t *)&height, sizeof(uint32_t));
 
-    if (!vbuf->format.format.is16bit)
+    // MATs are tightly packed on disk. SDL may pad narrow rows in memory.
+    for (uint32_t y = 0; y < height; ++y)
     {
-        for (int i = 0; i < width*height; i++)
+        uint8_t* row = (uint8_t*)surface->pixels + (size_t)y * surface->pitch;
+        if (!indexed) {
+            md5Update(&ctx, row, rowBytes);
+            continue;
+        }
+
+        const uint8_t* palette = (const uint8_t*)scene->colors;
+        for (uint32_t x = 0; x < width; ++x)
         {
-            uint8_t val = image_8bpp[i];
-            uint8_t b = ((uint8_t*)worldpal_data)[val*3];
-            uint8_t g = ((uint8_t*)worldpal_data)[(val*3)+1];
-            uint8_t r = ((uint8_t*)worldpal_data)[(val*3)+2];
+            uint8_t val = row[x];
+            uint8_t b = palette[val*3];
+            uint8_t g = palette[(val*3)+1];
+            uint8_t r = palette[(val*3)+2];
 
             if (is_alpha_tex) {
                 uint16_t rgb565 = (((b >> 3) & 0x1F)<<0) | (((g >> 2) & 0x3F)<<5) | (((r >> 3) & 0x1F) << (6+5));
@@ -579,11 +595,6 @@ std::string jkgm_get_tex_hash(tVBuffer *vbuf, rdDDrawSurface *texture, rdMateria
             }
         }
     }
-    else
-    {
-        md5Update(&ctx, (uint8_t *)image_8bpp, width * height * sizeof(uint16_t));
-    }
-    //
     md5Finalize(&ctx);
 
     std::string hash = jkgm_hash_to_str(ctx.digest);
@@ -607,6 +618,20 @@ void jkgm_populate_shortcuts(tVBuffer *vbuf, rdDDrawSurface *texture, rdMaterial
     if (!vbuf || !texture || jkgm_fastpath_disable) return;
 
     jkgm_populate_cache();
+
+    // As in shimstock22's OpenJKDF2 #547, indexed identities are only
+    // meaningful at upload with the right CPU colormap. Never cache a miss
+    // against the previous scene's GPU staging buffer.
+    if (!vbuf->format.format.is16bit && jkPlayer_bEnableJkgm && !jkgm_fastpath_disable)
+    {
+        texture->cache_entry = nullptr;
+        texture->skip_jkgm = 0;
+        if (!jkGuiBuildMulti_bRendering && jkPlayer_bEnableTexturePrecache && std3D_GetSceneColormap()) {
+            if (!jkgm_std3D_AddToTextureCache(vbuf, texture, is_alpha_tex, 0, material, &material->textures[cel], cel))
+                std3D_AddToTextureCache(vbuf, texture, is_alpha_tex, 0);
+        }
+        return;
+    }
 
     std::string hash = jkgm_get_tex_hash(vbuf, texture, material, is_alpha_tex);
 
@@ -682,32 +707,42 @@ int jkgm_std3D_AddToTextureCache(tVBuffer *vbuf, rdDDrawSurface *texture, int is
         return 0;
     }
 
-    if (!jkPlayer_bEnableJkgm || jkgm_fastpath_disable || texture->skip_jkgm) {
+    if (!vbuf || !jkPlayer_bEnableJkgm || jkgm_fastpath_disable)
         return 0;
-    }
 
-    // same limit as std3D_AddToTextureCache
-    if (std3D_loadedTexturesAmt >= STD3D_MAX_TEXTURES) {
+    jkgm_populate_cache();
+    if (jkgm_fastpath_disable)
         return 0;
-    }
 
-    if (!jkgm_cache_once) {
-        if (!fs::exists(jkgm_materials_path)) {
-            jkgm_fastpath_disable = true;
-            return 0;
+    const std::string cache_key = std::string(material->mat_full_fpath) + std::to_string(cel);
+    // Indexed identities depend on the active palette. Opaque surfaces
+    // and reordered cels may also miss the initial true-color shortcut.
+    const bool indexed = !vbuf->format.format.is16bit;
+    if (indexed || (!texture->cache_entry && !texture->skip_jkgm))
+    {
+        jkgm_cache_entry_t* previous = texture->cache_entry;
+        if (!indexed || std3D_GetSceneColormap()) {
+            const std::string hash = jkgm_get_tex_hash(vbuf, texture, material, is_alpha_tex);
+            texture->cache_entry = jkgm_find_cache_entry(
+                jkgm_cache, cache_key, jkgm_cache_hash, hash);
+            texture->skip_jkgm = texture->cache_entry == nullptr;
+        } else {
+            // Preserve path-only packs until the signature can take precedence.
+            const auto path = jkgm_cache.find(cache_key);
+            texture->cache_entry = path == jkgm_cache.end() ? nullptr : &path->second;
+            texture->skip_jkgm = JKGM_PENDING_PALETTE;
         }
+        if (previous && previous != texture->cache_entry)
+            jkgm_free_cache_entry(previous);
     }
-    
-    uint32_t width, height;
-    width = vbuf->format.width;
-    height = vbuf->format.height;
+    if (!texture->cache_entry)
+        return 0;
 
-    //std::string hash = jkgm_get_tex_hash(vbuf, texture, material, is_alpha_tex);
+    const size_t slot = std3D_GetTextureCacheSlot();
+    if (slot >= STD3D_MAX_TEXTURES)
+        return 0;
 
     jkgm_cache_entry_t* entry = NULL;
-
-    std::string full_fpath_str = std::string(material->mat_full_fpath);
-    std::string cache_key = full_fpath_str + std::to_string(cel);
     std::string albedo_tex = "";
     std::string emissive_tex = "";
     std::string displacement_tex = "";
@@ -717,8 +752,6 @@ int jkgm_std3D_AddToTextureCache(tVBuffer *vbuf, rdDDrawSurface *texture, int is
     bool found_replace = false;
     bool has_emissive = false;
     bool has_displacement = false;
-
-    jkgm_populate_cache();
 
     if (texture->cache_entry)
     {
@@ -967,8 +1000,9 @@ int jkgm_std3D_AddToTextureCache(tVBuffer *vbuf, rdDDrawSurface *texture, int is
         texture->albedo_factor[3] = albedo_factor[3];
         texture->displacement_factor = displacement_factor;
 
-        std3D_aLoadedSurfaces[std3D_loadedTexturesAmt] = texture;
-        std3D_aLoadedTextures[std3D_loadedTexturesAmt++] = image_texture;
+        std3D_aLoadedSurfaces[slot] = texture;
+        std3D_aLoadedTextures[slot] = image_texture;
+        if (slot == std3D_loadedTexturesAmt) ++std3D_loadedTexturesAmt;
 
         texture->is_16bit = 1;
         texture->texture_loaded = 1;

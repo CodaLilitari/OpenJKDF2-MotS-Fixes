@@ -518,7 +518,11 @@ LABEL_22:
             surface->texture_loaded = 0;
 
 #if defined(TARGET_CAN_JKGM)
-            jkgm_populate_shortcuts(mipmap, surface, material, texture->alpha_en & 1, j, i);
+            // A texture record number is not necessarily its cel number.
+            // Defer reordered records until the real cel is known.
+            if (i < material->num_texinfo && material->texinfos[i] &&
+                    material->texinfos[i]->texture_ptr == texture)
+                jkgm_populate_shortcuts(mipmap, surface, material, texture->alpha_en & 1, j, i);
 #endif
         }
     }
@@ -633,6 +637,20 @@ void rdMaterial_Free(rdMaterial *pMaterial)
     RDROID_FREE(pMaterial);
 }
 
+#if defined(TARGET_CAN_JKGM) && (defined(SDL2_RENDER) || defined(TARGET_RETRO_HOMEBREW))
+static void rdMaterial_FreeReplacementPixels(rdTexture* texture, size_t mip)
+{
+    rdDDrawSurface* alpha = &texture->alphaMats[mip];
+    rdDDrawSurface* opaque = &texture->opaqueMats[mip];
+    // Either surface can resolve the override first. They may share a cache
+    // entry, and more than one cel can refer to this texture.
+    if (opaque->cache_entry != alpha->cache_entry)
+        jkgm_free_cache_entry(opaque->cache_entry);
+    jkgm_free_cache_entry(alpha->cache_entry);
+    alpha->cache_entry = opaque->cache_entry = NULL;
+}
+#endif
+
 void rdMaterial_FreeEntry(rdMaterial* pMaterial)
 {
     if (!pMaterial) {
@@ -659,7 +677,7 @@ void rdMaterial_FreeEntry(rdMaterial* pMaterial)
                     rdDDrawSurface* surface = &pTex->alphaMats[j];
 
 #if defined(SDL2_RENDER) || defined(TARGET_RETRO_HOMEBREW)
-                    if (surface->texture_loaded) {
+                    if (surface->texture_loaded || pTex->opaqueMats[j].texture_loaded) {
                         stdPlatform_Printf("OpenJKDF2: rdMaterial_FreeEntry %s %x\n", pMaterial->mat_fpath, surface->texture_id);
                         std3D_PurgeSurfaceRefs(&pTex->alphaMats[j]);
                         std3D_PurgeSurfaceRefs(&pTex->opaqueMats[j]);
@@ -671,7 +689,7 @@ void rdMaterial_FreeEntry(rdMaterial* pMaterial)
                         pTex->opaqueMats[j].frameNum = 0;
                     }
 #if defined(TARGET_CAN_JKGM)
-                    jkgm_free_cache_entry(surface->cache_entry);
+                    rdMaterial_FreeReplacementPixels(pTex, j);
 #endif
 #endif
                     if (pTex->texture_struct[j]) { // Added
@@ -701,7 +719,7 @@ void rdMaterial_FreeEntry(rdMaterial* pMaterial)
             rdDDrawSurface* surface = &pTex->alphaMats[j];
 
 #if defined(SDL2_RENDER) || defined(TARGET_RETRO_HOMEBREW)
-            if (surface->texture_loaded) {
+            if (surface->texture_loaded || pTex->opaqueMats[j].texture_loaded) {
                 stdPlatform_Printf("OpenJKDF2: rdMaterial_FreeEntry %s %x\n", pMaterial->mat_fpath, surface->texture_id);
                 std3D_PurgeSurfaceRefs(&pTex->alphaMats[j]);
                 std3D_PurgeSurfaceRefs(&pTex->opaqueMats[j]);
@@ -713,7 +731,7 @@ void rdMaterial_FreeEntry(rdMaterial* pMaterial)
                 pTex->opaqueMats[j].frameNum = 0;
             }
 #if defined(TARGET_CAN_JKGM)
-            jkgm_free_cache_entry(surface->cache_entry);
+            rdMaterial_FreeReplacementPixels(pTex, j);
 #endif
 #endif
             if (pTex->texture_struct[j]) { // Added
@@ -850,6 +868,13 @@ int rdMaterial_AddToTextureCache(rdMaterial *pMaterial, rdTexture *texture, int 
 #ifdef SDL2_RENDER
     if (mipmap) {
         mipmap->palette = pMaterial->palette_alloc;
+#if defined(TARGET_CAN_JKGM)
+        rdDDrawSurface* surface = no_alpha ? &texture->opaqueMats[mipmap_level] : &texture->alphaMats[mipmap_level];
+        if (surface->texture_loaded && surface->skip_jkgm == JKGM_PENDING_PALETTE && std3D_GetSceneColormap()) {
+            std3D_PurgeSurfaceRefs(surface);
+            texture->has_jkgm_override = 0;
+        }
+#endif
     }
 #endif
 

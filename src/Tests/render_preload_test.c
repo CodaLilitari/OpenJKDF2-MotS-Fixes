@@ -6,11 +6,12 @@
 #define TARGET_CAN_JKGM 1
 #define RDMATERIAL_MAX_TEXINFOS 8
 
-typedef struct { int is_16bit, texture_loaded; } rdDDrawSurface;
-typedef struct { void *palette; } tVBuffer;
+enum { JKGM_PENDING_PALETTE = -1 };
+typedef struct { int is_16bit, texture_loaded, skip_jkgm; } rdDDrawSurface;
+typedef struct { void *palette; struct { struct { int is16bit; } format; } format; } tVBuffer;
 typedef struct {
     unsigned num_mipmaps;
-    int alpha_en;
+    int alpha_en, has_jkgm_override;
     tVBuffer *texture_struct[4];
     rdDDrawSurface opaqueMats[4], alphaMats[4];
 } rdTexture;
@@ -25,6 +26,9 @@ typedef struct { unsigned sizeMaterials; rdMaterial **aMaterials; } rdModel3;
 typedef struct { int v1, v2, v3, flags; rdDDrawSurface *texture; } rdTri;
 
 static int jkPlayer_bEnableTexturePrecache = 1, jkGuiBuildMulti_bRendering, ready = 1;
+static int jkPlayer_bEnableJkgm = 1, palette_ready, purges;
+static int std3D_GetSceneColormap(void) { return palette_ready; }
+static void std3D_PurgeSurfaceRefs(rdDDrawSurface *s) { ++purges; s->texture_loaded = 0; }
 static int full, uploads, last_cel;
 static int std3D_IsReady(void) { return ready; }
 static void std3D_UpdateFrameCount(rdDDrawSurface *surface) { (void)surface; }
@@ -63,7 +67,10 @@ static void check_preload(void)
     ready = 0;
     rdModel3_PreloadMaterials(&model);
     assert(uploads == 0);
-    ready = full = 1;
+    ready = 1;
+    rdModel3_PreloadMaterials(&model);
+    assert(uploads == 0);
+    palette_ready = full = 1;
     rdModel3_PreloadMaterials(&model);
     assert(uploads == 1 && !texture.alphaMats[0].texture_loaded);
     full = uploads = 0;
@@ -73,6 +80,15 @@ static void check_preload(void)
     assert(uploads == 1);
     assert(rdMaterial_AddToTextureCache(&material, &texture, 0, 1, 2));
     assert(uploads == 2 && last_cel == 2);
+
+    texture.alphaMats[0].skip_jkgm = texture.opaqueMats[0].skip_jkgm = JKGM_PENDING_PALETTE;
+    palette_ready = 0;
+    assert(rdMaterial_AddToTextureCache(&material, &texture, 0, 0, 1));
+    assert(uploads == 2 && purges == 0);
+    palette_ready = 1;
+    assert(rdMaterial_AddToTextureCache(&material, &texture, 0, 0, 1));
+    assert(rdMaterial_AddToTextureCache(&material, &texture, 0, 1, 2));
+    assert(uploads == 4 && purges == 2);
 }
 
 static void check_sort(void)

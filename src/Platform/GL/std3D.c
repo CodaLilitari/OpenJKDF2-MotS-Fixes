@@ -875,6 +875,15 @@ void std3D_FreeResources()
     has_initted = false;
 }
 
+// Keep the palette used for indexed JKGM signatures and the shader in sync.
+// This fork uses jkGuiBuildMulti_bRendering for the offscreen player preview.
+rdColormap* std3D_GetSceneColormap(void)
+{
+    if (jkGuiBuildMulti_bRendering && rdColormap_pCurMap)
+        return rdColormap_pCurMap;
+    return sithWorld_g_pCurrentWorld ? sithWorld_g_pCurrentWorld->colormaps : NULL;
+}
+
 int std3D_StartScene()
 {
     if (Main_bHeadless) return 1;
@@ -924,36 +933,21 @@ int std3D_StartScene()
     glClearColor(0.0, 0.0, 0.0, jkGuiBuildMulti_bRendering ? 0.0 : 1.0);
     glClear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
     
-    if (jkGuiBuildMulti_bRendering && rdColormap_pCurMap && loaded_colormap != rdColormap_pCurMap)
+    rdColormap* scene = std3D_GetSceneColormap();
+    if (scene && loaded_colormap != scene)
     {
         glBindTexture(GL_TEXTURE_2D, worldpal_texture);
-        memcpy(worldpal_data, rdColormap_pCurMap->colors, 0x300);
+        memcpy(worldpal_data, scene->colors, 0x300);
         glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, 256, 1, GL_RGB, GL_UNSIGNED_BYTE, worldpal_data);
-    
-        if (rdColormap_pCurMap->lightlevel)
+
+        if (scene->lightlevel)
         {
             glBindTexture(GL_TEXTURE_2D, worldpal_lights_texture);
-            memcpy(worldpal_lights_data, rdColormap_pCurMap->lightlevel, 0x4000);
+            memcpy(worldpal_lights_data, scene->lightlevel, 0x4000);
             glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, 256, 0x40, GL_RED, GL_UNSIGNED_BYTE, worldpal_lights_data);
         }
-
-        loaded_colormap = rdColormap_pCurMap;
     }
-    else if (sithWorld_g_pCurrentWorld && sithWorld_g_pCurrentWorld->colormaps && loaded_colormap != sithWorld_g_pCurrentWorld->colormaps)
-    {
-        glBindTexture(GL_TEXTURE_2D, worldpal_texture);
-        memcpy(worldpal_data, sithWorld_g_pCurrentWorld->colormaps->colors, 0x300);
-        glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, 256, 1, GL_RGB, GL_UNSIGNED_BYTE, worldpal_data);
-    
-        if (sithWorld_g_pCurrentWorld->colormaps->lightlevel)
-        {
-            glBindTexture(GL_TEXTURE_2D, worldpal_lights_texture);
-            memcpy(worldpal_lights_data, sithWorld_g_pCurrentWorld->colormaps->lightlevel, 0x4000);
-            glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, 256, 0x40, GL_RED, GL_UNSIGNED_BYTE, worldpal_lights_data);
-        }
-
-        loaded_colormap = sithWorld_g_pCurrentWorld->colormaps;
-    }
+    loaded_colormap = scene;
 
     if (memcmp(displaypal_data, stdDisplay_masterPalette, 0x300))
     {
@@ -3653,13 +3647,9 @@ int std3D_ClearZBuffer()
     return 1;
 }
 
-int std3D_AddToTextureCache(tVBuffer *vbuf, rdDDrawSurface *texture, int is_alpha_tex, int no_alpha)
+// A late JKGM correction can free a slot even at the high-water limit.
+size_t std3D_GetTextureCacheSlot(void)
 {
-    if (Main_bHeadless) return 1;
-    if (!has_initted) return 0;
-    if (!vbuf || !texture) return 1;
-    if (texture->texture_loaded) return 1;
-
     // Added: when the list is full, reuse a slot std3D_PurgeTextureEntry emptied. A material freed
     // on its own (the character screen's model, each time you change skin) leaves a hole, and the
     // count only goes back to 0 when a level loads, so going through a few hundred skins filled it.
@@ -3669,7 +3659,17 @@ int std3D_AddToTextureCache(tVBuffer *vbuf, rdDDrawSurface *texture, int is_alph
             if (!std3D_aLoadedSurfaces[slot] && !std3D_aLoadedTextures[slot]) break;
         }
     }
+    return slot;
+}
 
+int std3D_AddToTextureCache(tVBuffer *vbuf, rdDDrawSurface *texture, int is_alpha_tex, int no_alpha)
+{
+    if (Main_bHeadless) return 1;
+    if (!has_initted) return 0;
+    if (!vbuf || !texture) return 1;
+    if (texture->texture_loaded) return 1;
+
+    size_t slot = std3D_GetTextureCacheSlot();
     if (slot >= STD3D_MAX_TEXTURES) {
         stdPlatform_Printf("ERROR: Texture cache exhausted!! Ask ShinyQuagsire to increase the size.\n");
         return 1;
@@ -3698,7 +3698,7 @@ int std3D_AddToTextureCache(tVBuffer *vbuf, rdDDrawSurface *texture, int is_alph
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_BASE_LEVEL, 0);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, 0);
 
-    if (jkPlayer_enableTextureFilter && texture->is_16bit)
+    if (jkPlayer_enableTextureFilter && vbuf->format.format.is16bit)
     {
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
