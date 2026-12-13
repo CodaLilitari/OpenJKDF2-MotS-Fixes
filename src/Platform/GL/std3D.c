@@ -608,7 +608,8 @@ int init_resources()
         glUniform1i(writeZ, 1);
         glUseProgram(std3D_ssaoStage.program);
         glUniform1i(readZ, 1);
-        glUseProgram(previous);
+        // On reinit, switching away can finish deleting a pending program.
+        glUseProgram(previous && glIsProgram((GLuint)previous) ? (GLuint)previous : 0);
         std3D_compactPositionZ = 1;
     }
 #endif
