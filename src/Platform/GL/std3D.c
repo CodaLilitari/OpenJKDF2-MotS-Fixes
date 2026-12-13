@@ -253,6 +253,21 @@ int std3D_bInitted = 0;
 rdColormap std3D_ui_colormap;
 int std3D_bReinitHudElements = 0;
 
+// The desktop GL_LINEAR filters sample level zero, even with a bias.
+// Keep the GLES/WebGL attachment and mip policies unchanged.
+#if defined(ARCH_WASM) || defined(TARGET_ANDROID) || defined(TARGET_IOS)
+#define STD3D_DESKTOP_POST 0
+#else
+#define STD3D_DESKTOP_POST 1
+#endif
+
+static void std3D_initPostLevels(void)
+{
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, STD3D_DESKTOP_POST ? 0 : 1);
+    if (!STD3D_DESKTOP_POST)
+        glGenerateMipmap(GL_TEXTURE_2D);
+}
+
 void std3D_generateIntermediateFbo(int32_t width, int32_t height, std3DIntermediateFbo* pFbo, int isFloat)
 {
     // Generate the framebuffer
@@ -277,20 +292,21 @@ void std3D_generateIntermediateFbo(int32_t width, int32_t height, std3DIntermedi
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_BASE_LEVEL, 0);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, 1);
-    glGenerateMipmap(GL_TEXTURE_2D);
-    
+    std3D_initPostLevels();
+
     // Attach fbTex to our currently bound framebuffer fb
     glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, pFbo->tex, 0);
 
-    // Set up our render buffer
-    glGenRenderbuffers(1, &pFbo->rbo);
-    glBindRenderbuffer(GL_RENDERBUFFER, pFbo->rbo);
-    glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH24_STENCIL8, width, height);
-    glBindRenderbuffer(GL_RENDERBUFFER, 0);
-    
-    // Bind it to our framebuffer fb
-    glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, GL_RENDERBUFFER, pFbo->rbo);
+    // Adapted from Trist's JKWeb #103. Bloom uses floating point targets.
+    // Keep depth for the SSAO filters, where removing it changed output on some drivers.
+    if (!STD3D_DESKTOP_POST || !isFloat)
+    {
+        glGenRenderbuffers(1, &pFbo->rbo);
+        glBindRenderbuffer(GL_RENDERBUFFER, pFbo->rbo);
+        glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH24_STENCIL8, width, height);
+        glBindRenderbuffer(GL_RENDERBUFFER, 0);
+        glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, GL_RENDERBUFFER, pFbo->rbo);
+    }
     if(glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE)
         stdPlatform_Printf("std3D: ERROR, Framebuffer is incomplete!\n");
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
@@ -308,6 +324,9 @@ static void std3D_SetSceneDrawBuffers()
     static const GLenum bufs[4] = {GL_COLOR_ATTACHMENT0, GL_COLOR_ATTACHMENT1, GL_COLOR_ATTACHMENT2, GL_COLOR_ATTACHMENT3};
     glDrawBuffers(jkPlayer_enableSSAO ? 4 : 2, bufs);
 }
+
+// The uniform defaults to false with older engines and shader combinations.
+static int std3D_compactPositionZ = 0;
 
 void std3D_generateFramebuffer(int32_t width, int32_t height, std3DFramebuffer* pFb)
 {
@@ -343,36 +362,39 @@ void std3D_generateFramebuffer(int32_t width, int32_t height, std3DFramebuffer* 
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_BASE_LEVEL, 0);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, 1);
-    glGenerateMipmap(GL_TEXTURE_2D);
-    //glGenerateMipmap(GL_TEXTURE_2D);
-    
+    std3D_initPostLevels();
+
     // Attach fbTex to our currently bound framebuffer fb
     glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT1, GL_TEXTURE_2D, pFb->tex1, 0);
 
-    // Set up our position fb texture
-    glGenTextures(1, &pFb->tex2);
-    glBindTexture(GL_TEXTURE_2D, pFb->tex2);
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16F, width, height, 0, GL_RGBA, GL_FLOAT, NULL);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    // StartScene rebuilds each framebuffer on first enabling SSAO.
+    if (!STD3D_DESKTOP_POST || jkPlayer_enableSSAO)
+    {
+        // Set up our position fb texture
+        glGenTextures(1, &pFb->tex2);
+        glBindTexture(GL_TEXTURE_2D, pFb->tex2);
+        glTexImage2D(GL_TEXTURE_2D, 0, std3D_compactPositionZ ? GL_R16F : GL_RGBA16F,
+                     width, height, 0, std3D_compactPositionZ ? GL_RED : GL_RGBA, GL_FLOAT, NULL);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
 
-    // Attach fbTex to our currently bound framebuffer fb
-    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT2, GL_TEXTURE_2D, pFb->tex2, 0);
+        // Attach fbTex to our currently bound framebuffer fb
+        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT2, GL_TEXTURE_2D, pFb->tex2, 0);
 
-    // Set up our normal fb texture
-    glGenTextures(1, &pFb->tex3);
-    glBindTexture(GL_TEXTURE_2D, pFb->tex3);
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16F, width, height, 0, GL_RGBA, GL_FLOAT, NULL);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-    
-    // Attach fbTex to our currently bound framebuffer fb
-    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT3, GL_TEXTURE_2D, pFb->tex3, 0);
+        // Set up our normal fb texture
+        glGenTextures(1, &pFb->tex3);
+        glBindTexture(GL_TEXTURE_2D, pFb->tex3);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16F, width, height, 0, GL_RGBA, GL_FLOAT, NULL);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+
+        // Attach fbTex to our currently bound framebuffer fb
+        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT3, GL_TEXTURE_2D, pFb->tex3, 0);
+    }
 
     // Set up our render buffer
     glGenRenderbuffers(1, &pFb->rbo);
@@ -382,6 +404,15 @@ void std3D_generateFramebuffer(int32_t width, int32_t height, std3DFramebuffer* 
     
     // Bind it to our framebuffer fb
     glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, GL_RENDERBUFFER, pFb->rbo);
+    // Keep reading red if this driver requires the full allocation. Both
+    // channels carry the same Z, preserving the blend used for translucent draws.
+    if (std3D_compactPositionZ && jkPlayer_enableSSAO
+        && glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE)
+    {
+        glBindTexture(GL_TEXTURE_2D, pFb->tex2);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16F, width, height, 0, GL_RGBA, GL_FLOAT, NULL);
+    }
+
     if(glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE)
         stdPlatform_Printf("std3D: ERROR, Framebuffer is incomplete!\n");
 
@@ -553,12 +584,6 @@ int init_resources()
     int32_t tex_w = Window_xSize;
     int32_t tex_h = Window_ySize;
 
-    std3D_generateFramebuffer(tex_w, tex_h, &std3D_framebuffers[0]);
-    std3D_generateFramebuffer(tex_w, tex_h, &std3D_framebuffers[1]);
-
-    std3D_activeFb = 1;
-    std3D_pFb = &std3D_framebuffers[0];
-    
     if ((programDefault = std3D_loadProgram("shaders/default")) == 0) return false;
     if ((programMenu = std3D_loadProgram("shaders/menu")) == 0) return false;
     if (!std3D_loadSimpleTexProgram("shaders/ui", &std3D_uiProgram)) return false;
@@ -566,6 +591,34 @@ int init_resources()
     if (!std3D_loadSimpleTexProgram("shaders/blur", &std3D_blurStage)) return false;
     if (!std3D_loadSimpleTexProgram("shaders/ssao", &std3D_ssaoStage)) return false;
     if (!std3D_loadSimpleTexProgram("shaders/ssao_mix", &std3D_ssaoMixStage)) return false;
+
+    std3D_compactPositionZ = 0;
+#if STD3D_DESKTOP_POST
+    // LadyEebs suggested reducing position bandwidth. Retain blended Z because
+    // transparent surfaces can contribute a value different from hardware depth.
+    // The position draw and SSAO reader must agree. A stock or older shader
+    // at either end keeps the full position target and the original channels.
+    GLint writeZ = glGetUniformLocation(programDefault, "jkCompactPositionZ");
+    GLint readZ = glGetUniformLocation(std3D_ssaoStage.program, "jkCompactPositionZ");
+    if (writeZ >= 0 && readZ >= 0)
+    {
+        GLint previous = 0;
+        glGetIntegerv(GL_CURRENT_PROGRAM, &previous);
+        glUseProgram(programDefault);
+        glUniform1i(writeZ, 1);
+        glUseProgram(std3D_ssaoStage.program);
+        glUniform1i(readZ, 1);
+        // On reinit, switching away can finish deleting a pending program.
+        glUseProgram(previous && glIsProgram((GLuint)previous) ? (GLuint)previous : 0);
+        std3D_compactPositionZ = 1;
+    }
+#endif
+
+    std3D_generateFramebuffer(tex_w, tex_h, &std3D_framebuffers[0]);
+    std3D_generateFramebuffer(tex_w, tex_h, &std3D_framebuffers[1]);
+
+    std3D_activeFb = 1;
+    std3D_pFb = &std3D_framebuffers[0];
 
     // Attributes/uniforms
     attribute_coord3d = std3D_tryFindAttribute(programDefault, "coord3d");
@@ -2970,7 +3023,7 @@ void std3D_DrawSceneFbo()
         glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
         
         std3D_DrawSimpleTex(&std3D_ssaoStage, &std3D_pFb->ssaoBlur1, std3D_pFb->tex2, std3D_pFb->tex3, tiledrand_texture, frameNum, 0.0, 0.0, 0); // test ssao output
-        std3D_DrawSimpleTex(&std3D_blurStage, &std3D_pFb->ssaoBlur2, std3D_pFb->ssaoBlur1.tex, 0, 0, 14.0, 3.0, 1.0 * rad_scale, 1);
+        std3D_DrawSimpleTex(&std3D_blurStage, &std3D_pFb->ssaoBlur2, std3D_pFb->ssaoBlur1.tex, 0, 0, 14.0, 3.0, 1.0 * rad_scale, !STD3D_DESKTOP_POST);
         //std3D_DrawSimpleTex(&std3D_blurStage, &std3D_pFb->ssaoBlur3, std3D_pFb->ssaoBlur2.tex, 0, 0, 8.0, 3.0, 4.0);
 
         glBlendFunc(GL_SRC_ALPHA, GL_SRC_ALPHA);
@@ -2985,10 +3038,12 @@ void std3D_DrawSceneFbo()
     {
         glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
         
-        std3D_DrawSimpleTex(&std3D_blurStage, &std3D_pFb->blur1, std3D_pFb->tex1, 0, 0, 16.0, 3.0, 2.0 * rad_scale, 1);
-        std3D_DrawSimpleTex(&std3D_blurStage, &std3D_pFb->blur2, std3D_pFb->blur1.tex, 0, 0, 16.0, 3.0, 2.0 * rad_scale, 1);
-        std3D_DrawSimpleTex(&std3D_blurStage, &std3D_pFb->blur3, std3D_pFb->blur2.tex, 0, 0, 16.0, 3.0, 2.0 * rad_scale, 1);
-        std3D_DrawSimpleTex(&std3D_blurStage, &std3D_pFb->blur4, std3D_pFb->blur3.tex, 0, 0, 16.0, 3.0, 2.0 * rad_scale, 1);
+        // The bloom chain explicitly downsamples with GL_LINEAR at level zero.
+        // Skip the unused mip generation on desktop as in JKWeb #103.
+        std3D_DrawSimpleTex(&std3D_blurStage, &std3D_pFb->blur1, std3D_pFb->tex1, 0, 0, 16.0, 3.0, 2.0 * rad_scale, !STD3D_DESKTOP_POST);
+        std3D_DrawSimpleTex(&std3D_blurStage, &std3D_pFb->blur2, std3D_pFb->blur1.tex, 0, 0, 16.0, 3.0, 2.0 * rad_scale, !STD3D_DESKTOP_POST);
+        std3D_DrawSimpleTex(&std3D_blurStage, &std3D_pFb->blur3, std3D_pFb->blur2.tex, 0, 0, 16.0, 3.0, 2.0 * rad_scale, !STD3D_DESKTOP_POST);
+        std3D_DrawSimpleTex(&std3D_blurStage, &std3D_pFb->blur4, std3D_pFb->blur3.tex, 0, 0, 16.0, 3.0, 2.0 * rad_scale, !STD3D_DESKTOP_POST);
 
         float bloom_intensity = 1.0;
         float bloom_gamma = 1.0;
