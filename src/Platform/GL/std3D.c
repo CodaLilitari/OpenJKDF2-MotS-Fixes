@@ -243,7 +243,11 @@ static void std3D_initPostLevels(void)
         glGenerateMipmap(GL_TEXTURE_2D);
 }
 
-void std3D_generateIntermediateFbo(int32_t width, int32_t height, std3DIntermediateFbo* pFbo, int isFloat)
+// Adapted from LadyEebs's R8 ambient occlusion targets. Keep the full
+// and half resolution passes and require compatible shaders at every stage.
+static int std3D_scalarAO = 0;
+
+static void std3D_generateIntermediateFboEx(int32_t width, int32_t height, std3DIntermediateFbo* pFbo, int isFloat, int scalar)
 {
     if (width < 1) width = 1;
     if (height < 1) height = 1;
@@ -264,7 +268,14 @@ void std3D_generateIntermediateFbo(int32_t width, int32_t height, std3DIntermedi
     // Set up our framebuffer texture
     glGenTextures(1, &pFbo->tex);
     glBindTexture(GL_TEXTURE_2D, pFbo->tex);
-    glTexImage2D(GL_TEXTURE_2D, 0, isFloat ? GL_RGBA16F : GL_RGBA8, width, height, 0, GL_RGBA, isFloat ? GL_FLOAT : GL_UNSIGNED_BYTE, NULL);
+    if (scalar)
+    {
+        // SDL2_helper.h aliases GL_R8 to unsized GL_RED on Windows.
+        const GLint r8 = 0x8229;
+        glTexImage2D(GL_TEXTURE_2D, 0, r8, width, height, 0, GL_RED, GL_UNSIGNED_BYTE, NULL);
+    }
+    else
+        glTexImage2D(GL_TEXTURE_2D, 0, isFloat ? GL_RGBA16F : GL_RGBA8, width, height, 0, GL_RGBA, isFloat ? GL_FLOAT : GL_UNSIGNED_BYTE, NULL);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
@@ -286,9 +297,21 @@ void std3D_generateIntermediateFbo(int32_t width, int32_t height, std3DIntermedi
         glBindRenderbuffer(GL_RENDERBUFFER, 0);
         glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, GL_RENDERBUFFER, pFbo->rbo);
     }
+    // The shaders still produce a usable red channel on an RGBA fallback.
+    if (scalar && glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE)
+    {
+        glBindTexture(GL_TEXTURE_2D, pFbo->tex);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
+    }
     if(glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE)
         stdPlatform_Printf("std3D: ERROR, Framebuffer is incomplete!\n");
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
+}
+
+void std3D_generateIntermediateFbo(int32_t width, int32_t height, std3DIntermediateFbo* pFbo, int isFloat)
+{
+    // The multiplayer character preview needs all four channels, including alpha.
+    std3D_generateIntermediateFboEx(width, height, pFbo, isFloat, 0);
 }
 
 void std3D_deleteIntermediateFbo(std3DIntermediateFbo* pFbo)
@@ -429,8 +452,8 @@ void std3D_generateFramebuffer(int32_t width, int32_t height, std3DFramebuffer* 
 
     if (jkPlayer_enableSSAO)
     {
-        std3D_generateIntermediateFbo(width, height, &pFb->ssaoBlur1, 0);
-        std3D_generateIntermediateFbo(pFb->ssaoBlur1.w/2, pFb->ssaoBlur1.h/2, &pFb->ssaoBlur2, 0);
+        std3D_generateIntermediateFboEx(width, height, &pFb->ssaoBlur1, 0, std3D_scalarAO);
+        std3D_generateIntermediateFboEx(pFb->ssaoBlur1.w/2, pFb->ssaoBlur1.h/2, &pFb->ssaoBlur2, 0, std3D_scalarAO);
         //std3D_generateIntermediateFbo(pFb->ssaoBlur2.w/2, pFb->ssaoBlur2.h/2, &pFb->ssaoBlur3, 0);
 
         pFb->enable_extra |= 2;
@@ -601,6 +624,24 @@ int init_resources()
     if (!std3D_loadSimpleTexProgram("shaders/blur", &std3D_blurStage)) return false;
     if (!std3D_loadSimpleTexProgram("shaders/ssao", &std3D_ssaoStage)) return false;
     if (!std3D_loadSimpleTexProgram("shaders/ssao_mix", &std3D_ssaoMixStage)) return false;
+
+    std3D_scalarAO = 0;
+#if STD3D_DESKTOP_POST_TARGETS
+    // Old engines leave the uniform off. Old or custom shaders without the
+    // two matching outputs or the mix uniform keep the original RGBA path.
+    GLint scalarMix = glGetUniformLocation(std3D_ssaoMixStage.program, "jkScalarAO");
+    if (scalarMix >= 0 &&
+        glGetFragDataLocation(std3D_ssaoStage.program, "jkOpaqueGrayscale") == 0 &&
+        glGetFragDataLocation(std3D_blurStage.program, "jkChannelwiseBlur") == 0)
+    {
+        GLint previous = 0;
+        glGetIntegerv(GL_CURRENT_PROGRAM, &previous);
+        glUseProgram(std3D_ssaoMixStage.program);
+        glUniform1i(scalarMix, 1);
+        glUseProgram(previous && glIsProgram((GLuint)previous) ? (GLuint)previous : 0);
+        std3D_scalarAO = 1;
+    }
+#endif
 
 #if STD3D_DESKTOP_POST_TARGETS
     std3D_configurePositionZ();

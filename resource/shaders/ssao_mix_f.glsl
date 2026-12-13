@@ -1,3 +1,4 @@
+uniform bool jkScalarAO;
 uniform sampler2D tex;
 uniform sampler2D tex2;
 uniform vec2 iResolution;
@@ -20,8 +21,10 @@ void main(void)
     vec4 sampled_color = texture(tex2, f_uv);
 #endif
     
-    // The background we're applying to
+    // tex carries the filtered occlusion. tex2 is the full-color scene.
     vec4 color = texture(tex, f_uv);
+    if (jkScalarAO)
+        color = vec4(color.rrr, 1.0);
 
     float scaleFactor = 1.1;
 
