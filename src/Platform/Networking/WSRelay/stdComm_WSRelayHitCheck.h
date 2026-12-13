@@ -38,6 +38,7 @@ typedef struct WSRelayHitRecord
     WSRelayHitSpot aSpots[WSRELAYHIT_RECORD_LEN];
     int next;
     int count;
+    double respawnAt;       // first live spot after the last death, even after it rolls out
 } WSRelayHitRecord;
 
 void stdComm_WSRelayHit_ClearRecord(WSRelayHitRecord* pRecord);
@@ -153,6 +154,10 @@ WSRelayHitVerdict stdComm_WSRelayHit_CheckThere(const WSRelayHitRecord* pRecord,
 #define WSRELAYHIT_MOMENT_AHEAD_MS (50.0)
 int stdComm_WSRelayHit_MomentWindow(double now, double reachMs, double r, double beforeMs, double afterMs,
                                     double* pFrom, double* pTo);
+
+// A moment past the reach can still count anywhere in the reach, but
+// not if the player has since come back to life.
+int stdComm_WSRelayHit_CanWiden(const WSRelayHitRecord* pRecord, double r);
 
 // Attacks that already counted on this player, by attacker, kind and number,
 // for 5 s. Seen: how many times one did (a blast's explosions each can).

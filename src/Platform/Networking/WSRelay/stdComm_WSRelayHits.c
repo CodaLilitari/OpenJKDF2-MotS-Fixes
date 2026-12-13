@@ -1030,7 +1030,8 @@ static void hits_TakeClaim(int fromNetId, int slot, WSRelayHitsIn* in, double no
                 tSent = stdComm_WSRelay_SeqSentAt(fromNetId, posSeq);
             from = stdComm_WSRelayHit_WindowFrom(clock, hits_reachMs, tSent < 0.0 ? -1.0 : tSent - (now - clock));
             to = clock;
-            window = WSRELAYHIT_OK;
+            if (!moment || !hits_IsAlive(pLocal) || stdComm_WSRelayHit_CanWiden(&hits_record, r))
+                window = WSRELAYHIT_OK;
         }
 
         if (window == WSRELAYHIT_OK)
@@ -1142,7 +1143,8 @@ int stdComm_WSRelay_ForceTakes(SithThing* pVictim, SithThing* pSource, const uin
         moment = STDCOMM_WSRELAY_MOMENT_PAST_REACH;
         from = stdComm_WSRelayHit_WindowFrom(clock, hits_reachMs, -1.0);
         to = clock;
-        v.result = WSRELAYHIT_OK;
+        if (stdComm_WSRelayHit_CanWiden(&hits_record, r))
+            v.result = WSRELAYHIT_OK;
     }
     if (v.result == WSRELAYHIT_OK)
         v = stdComm_WSRelayHit_CheckThere(&hits_record, hits_life, target, from, to);

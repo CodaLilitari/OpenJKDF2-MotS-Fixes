@@ -521,6 +521,33 @@ static void test_there(void)
     CHECK(v.result == WSRELAYHIT_OK && v.distance < 0.001f, "held still since: %d %f", v.result, v.distance);
 }
 
+// An old claim and a targeted power would both find the player at the
+// same spot in the last 300 ms. Neither should reach across a respawn.
+static void test_past_life(void)
+{
+    WSRelayHitVec spot = vec(0, 0, 0);
+    double from, to;
+    stdComm_WSRelayHit_ClearRecord(&record);
+    stdComm_WSRelayHit_Record(&record, 1000.0, spot, 1, 1);
+    stdComm_WSRelayHit_Record(&record, 1010.0, spot, 2, 0);
+    stdComm_WSRelayHit_Record(&record, 5200.0, spot, 2, 1);
+    stdComm_WSRelayHit_Record(&record, 5400.0, spot, 2, 1);
+    int result = stdComm_WSRelayHit_MomentWindow(5400.0, 300.0, 1000.0, 0.0, -1.0, &from, &to);
+    CHECK(result == WSRELAYHIT_LATE, "old moment: %d", result);
+    from = stdComm_WSRelayHit_WindowFrom(5400.0, 300.0, -1.0);
+    WSRelayHitVerdict v = stdComm_WSRelayHit_CheckThere(&record, 2, spot, from, 5400.0);
+    CHECK(v.result == WSRELAYHIT_OK, "same spot after respawn: %d", v.result);
+    CHECK(!stdComm_WSRelayHit_CanWiden(&record, 1000.0), "past life must stay late");
+
+    for (int i = 1; i <= WSRELAYHIT_RECORD_LEN; i++)
+        stdComm_WSRelayHit_Record(&record, 5400.0 + 8.0 * i, spot, 2, 1);
+    CHECK(!stdComm_WSRelayHit_CanWiden(&record, 1000.0), "respawn rolled out");
+    CHECK(stdComm_WSRelayHit_CanWiden(&record, 5199.5), "respawn rounding");
+    CHECK(stdComm_WSRelayHit_CanWiden(&record, 5300.0), "delayed in the same life");
+    stdComm_WSRelayHit_ClearRecord(&record);
+    CHECK(stdComm_WSRelayHit_CanWiden(&record, 1000.0), "level change");
+}
+
 static void test_seen(void)
 {
     WSRelayHitSeen seen;
@@ -553,6 +580,7 @@ int main(void)
     test_moment();
     test_moment_reach();
     test_there();
+    test_past_life();
     test_seen();
     printf("%d of %d checks passed\n", checks - failures, checks);
     return failures ? 1 : 0;

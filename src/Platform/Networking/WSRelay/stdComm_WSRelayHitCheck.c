@@ -16,6 +16,9 @@ void stdComm_WSRelayHit_Record(WSRelayHitRecord* pRecord, double t, WSRelayHitVe
         if (t < pLast->t)
             return;
 
+        if (!pLast->alive && alive)
+            pRecord->respawnAt = t;
+
         // While the last spot is within 4 ms of the one before it, a frame
         // moves it instead of adding one, so a fast game keeps as long a
         // record as a slow one.
@@ -260,6 +263,11 @@ int stdComm_WSRelayHit_MomentWindow(double now, double reachMs, double r, double
     *pFrom = r - beforeMs - WSRELAYHIT_MOMENT_SLACK_MS;
     *pTo = (afterMs < 0.0 ? r : r + afterMs) + WSRELAYHIT_MOMENT_SLACK_MS;
     return WSRELAYHIT_OK;
+}
+
+int stdComm_WSRelayHit_CanWiden(const WSRelayHitRecord* pRecord, double r)
+{
+    return !pRecord->respawnAt || r + WSRELAYHIT_MOMENT_SLACK_MS >= pRecord->respawnAt;
 }
 
 void stdComm_WSRelayHit_ClearSeen(WSRelayHitSeen* pSeen)
