@@ -344,6 +344,7 @@ static std::vector<uint8_t> hex_to_bytes(const std::string& hex) {
 typedef struct jkgm_cache_entry_t
 {
     std::string albedo_tex;
+    bool constant_albedo = false;
     std::string emissive_tex;
     std::string displacement_tex;
     float emissive_factor[3];
@@ -483,7 +484,13 @@ void jkgm_populate_cache()
                     entry.displacement_tex = "";
                 }
                     
-                entry.albedo_tex = base_path + it.value("albedo_map", "");
+                // JKNUP lights can specify a base color and an emissive map
+                // without an albedo image. A named image must still decode.
+                entry.constant_albedo = !it.contains("albedo_map") &&
+                    (!it["albedo_factor"].is_null() || !entry.emissive_tex.empty());
+                entry.albedo_tex = it.value("albedo_map", "");
+                if (!entry.albedo_tex.empty())
+                    entry.albedo_tex = base_path + entry.albedo_tex;
 
                 entry.albedo_data = NULL;
                 entry.emissive_data = NULL;
@@ -775,6 +782,27 @@ int jkgm_std3D_AddToTextureCache(tVBuffer *vbuf, rdDDrawSurface *texture, int is
 
     if (found_replace) // saberpurple0.mat
     {
+        // A broken emissive-only replacement must not turn into a white
+        // surface. Decode before allocating the neutral GL texture.
+        if (entry->constant_albedo && has_emissive && !entry->emissive_data) {
+            GLubyte* pixels = nullptr;
+            if (!loadPngImage(emissive_tex.c_str(), &entry->emissive_width,
+                    &entry->emissive_height, &entry->emissive_hasAlpha, &pixels, 0)) {
+#if !defined(TARGET_IOS) && !defined(TARGET_ANDROID) && !defined(ARCH_WASM)
+                if (Window_bRenderProbe) {
+                    const nlohmann::json receipt = {
+                        {"status", "decode_failed"}, {"kind", "emissive"},
+                        {"material", material->mat_full_fpath}, {"cel", cel}, {"path", emissive_tex}
+                    };
+                    printf("RENDERPROBE_JKGM_UPLOAD %s\n", receipt.dump().c_str());
+                    fflush(stdout);
+                }
+#endif
+                return 0;
+            }
+            entry->emissive_data = pixels;
+        }
+
         GLuint image_texture;
         glGenTextures(1, &image_texture);
         glActiveTexture(GL_TEXTURE0);
@@ -806,11 +834,17 @@ int jkgm_std3D_AddToTextureCache(tVBuffer *vbuf, rdDDrawSurface *texture, int is
             const bool albedoWasCached = data != NULL;
 #endif
 
-            if (data) {
-                //printf("Using precached %s\n", path);
+            // The shader already multiplies the sample by the full RGBA
+            // factor. Keep the neutral texel out of the owned PNG cache.
+            const GLubyte white[3] = {255, 255, 255};
+            if (entry->constant_albedo) {
+                entry->albedo_width = entry->albedo_height = 1;
+                entry->albedo_hasAlpha = 0;
             }
 
-            if (data || loadPngImage(path, &entry->albedo_width, &entry->albedo_height, &entry->albedo_hasAlpha, &data, 0))
+            if (entry->constant_albedo || data ||
+                (!albedo_tex.empty() && loadPngImage(path, &entry->albedo_width,
+                    &entry->albedo_height, &entry->albedo_hasAlpha, &data, 0)))
             {
                 //printf("Loaded %s %p\n", path, data);
                 //glTexStorage2D(GL_TEXTURE_2D, 1, entry->albedo_hasAlpha ? GL_RGBA8 : GL_RGB8, width, height);
@@ -819,7 +853,8 @@ int jkgm_std3D_AddToTextureCache(tVBuffer *vbuf, rdDDrawSurface *texture, int is
                 glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAX_LEVEL, 0);
                 jkgm_upload_texture_2d(entry->albedo_hasAlpha ? GL_RGBA8 : GL_RGB8,
                     entry->albedo_width, entry->albedo_height,
-                    entry->albedo_hasAlpha ? GL_BGRA : GL_BGR, data);
+                    entry->constant_albedo ? GL_RGB : (entry->albedo_hasAlpha ? GL_BGRA : GL_BGR),
+                    entry->constant_albedo ? white : data);
                 //glGetTexImage(GL_TEXTURE_2D, 0, entry->albedo_hasAlpha ? GL_BGRA : GL_BGR, GL_UNSIGNED_BYTE, data);
                 //printf("%x\n", *(uint32_t*)data);
                 texture->texture_id = image_texture;
@@ -838,6 +873,7 @@ int jkgm_std3D_AddToTextureCache(tVBuffer *vbuf, rdDDrawSurface *texture, int is
                         {"status", allocated ? "uploaded" : "storage_mismatch"}, {"kind", "albedo"},
                         {"material", material->mat_full_fpath}, {"cel", cel}, {"path", path},
                         {"texture_id", image_texture}, {"cpu_cached", albedoWasCached},
+                        {"constant_albedo", entry->constant_albedo},
                         {"decoded_width", entry->albedo_width}, {"decoded_height", entry->albedo_height},
                         {"has_alpha", entry->albedo_hasAlpha != 0},
                         {"gpu_width", gpuWidth}, {"gpu_height", gpuHeight}, {"gpu_internal_format", gpuFormat}
