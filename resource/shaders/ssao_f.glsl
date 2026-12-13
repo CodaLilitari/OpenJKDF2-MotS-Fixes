@@ -1,3 +1,6 @@
+#ifdef JK_WEB_COMPACT_Z
+uniform bool jkCompactPositionZ;
+#endif
 uniform sampler2D tex;
 uniform sampler2D tex2;
 uniform sampler2D tex3;
@@ -53,7 +56,11 @@ vec3 hemisphereVolumeRandPoint()
 float depth(vec2 coord)
 {
     vec2 uv = coord*vec2(iResolution.y/iResolution.x,1.0);
-    return texture(tex, uv).z;
+    vec4 position = texture(tex, uv);
+#ifdef JK_WEB_COMPACT_Z
+    if (jkCompactPositionZ) return position.r;
+#endif
+    return position.z;
 }
 
 float SSAO(vec2 coord)

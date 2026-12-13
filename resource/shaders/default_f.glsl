@@ -1,3 +1,6 @@
+#ifdef JK_WEB_COMPACT_Z
+uniform bool jkCompactPositionZ;
+#endif
 #ifdef GL_ARB_texture_gather
 #define HAS_TEXTUREGATHER
 #endif
@@ -394,6 +397,10 @@ void main(void)
     //test_norms.xyz *= dot(vec3(1.0, 0.0, -0.7), face_normals);
     //fragColor = test_norms;
 
+#ifdef JK_WEB_COMPACT_Z
+    // Keep the original alpha for blending, including on translucent faces.
+    if (jkCompactPositionZ) adjusted_coords.x = adjusted_coords.z;
+#endif
     fragColorPos = vec4(adjusted_coords.x, adjusted_coords.y, adjusted_coords.z, should_write_normals);
     fragColorNormal = vec4(face_normals, should_write_normals);
     // No gl_FragDepth here: it only wrote back gl_FragCoord.z, the depth the GPU already

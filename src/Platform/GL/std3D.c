@@ -414,6 +414,34 @@ static void std3D_SetWindowViewport()
     glViewport(std3D_windowViewport[0], std3D_windowViewport[1], std3D_windowViewport[2], std3D_windowViewport[3]);
 }
 
+#ifdef ARCH_WASM
+// SSAO is the only position reader and needs only the blended Z. Keep
+// full positions with older or replacement shaders on either side.
+static int std3D_compactPositionZ;
+
+static void std3D_initCompactPositionZ(void)
+{
+    std3D_compactPositionZ = 0;
+    GLint writeZ = glGetUniformLocation(programDefault, "jkCompactPositionZ");
+    GLint readZ = glGetUniformLocation(std3D_ssaoStage.program, "jkCompactPositionZ");
+    if (writeZ < 0 || readZ < 0)
+        return;
+
+    EMSCRIPTEN_WEBGL_CONTEXT_HANDLE ctx = emscripten_webgl_get_current_context();
+    if (!ctx || !emscripten_webgl_enable_extension(ctx, "EXT_color_buffer_float"))
+        return;
+
+    GLint previous = 0;
+    glGetIntegerv(GL_CURRENT_PROGRAM, &previous);
+    glUseProgram(programDefault);
+    glUniform1i(writeZ, 1);
+    glUseProgram(std3D_ssaoStage.program);
+    glUniform1i(readZ, 1);
+    glUseProgram(previous && glIsProgram((GLuint)previous) ? (GLuint)previous : 0);
+    std3D_compactPositionZ = 1;
+}
+#endif
+
 void std3D_generateFramebuffer(int32_t width, int32_t height, std3DFramebuffer* pFb)
 {
     // Generate the framebuffer
@@ -464,7 +492,12 @@ void std3D_generateFramebuffer(int32_t width, int32_t height, std3DFramebuffer* 
     // Set up our position fb texture
     glGenTextures(1, &pFb->tex2);
     glBindTexture(GL_TEXTURE_2D, pFb->tex2);
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16F, width, height, 0, GL_RGBA, GL_FLOAT, NULL);
+#ifdef ARCH_WASM
+    if (std3D_compactPositionZ)
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_R16F, width, height, 0, GL_RED, GL_FLOAT, NULL);
+    else
+#endif
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16F, width, height, 0, GL_RGBA, GL_FLOAT, NULL);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
@@ -494,6 +527,17 @@ void std3D_generateFramebuffer(int32_t width, int32_t height, std3DFramebuffer* 
     
     // Bind it to our framebuffer fb
     glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, GL_RENDERBUFFER, pFb->rbo);
+#ifdef ARCH_WASM
+    // Both channels carry Z in compact mode. The reader can keep using
+    // red if this device requires the full attachment for the MRT set.
+    if (pFb->tex2 && std3D_compactPositionZ
+        && glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE)
+    {
+        glBindTexture(GL_TEXTURE_2D, pFb->tex2);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16F, width, height, 0, GL_RGBA, GL_FLOAT, NULL);
+        glBindTexture(GL_TEXTURE_2D, pFb->tex3);
+    }
+#endif
     if(glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE)
         stdPlatform_Printf("std3D: ERROR, Framebuffer is incomplete!\n");
 
@@ -667,9 +711,6 @@ int init_resources()
     int32_t tex_h = Window_ySize;
     std3D_ClampRenderTargetSize(&tex_w, &tex_h); // Added
 
-    std3D_generateFramebuffer(tex_w, tex_h, &std3D_framebuffers[0]);
-    std3D_pFb = &std3D_framebuffers[0];
-    
     if ((programDefault = std3D_loadProgram("shaders/default")) == 0) return false;
     if ((programMenu = std3D_loadProgram("shaders/menu")) == 0) return false;
     if (!std3D_loadSimpleTexProgram("shaders/ui", &std3D_uiProgram)) return false;
@@ -677,6 +718,12 @@ int init_resources()
     if (!std3D_loadSimpleTexProgram("shaders/blur", &std3D_blurStage)) return false;
     if (!std3D_loadSimpleTexProgram("shaders/ssao", &std3D_ssaoStage)) return false;
     if (!std3D_loadSimpleTexProgram("shaders/ssao_mix", &std3D_ssaoMixStage)) return false;
+
+#ifdef ARCH_WASM
+    std3D_initCompactPositionZ();
+#endif
+    std3D_generateFramebuffer(tex_w, tex_h, &std3D_framebuffers[0]);
+    std3D_pFb = &std3D_framebuffers[0];
 
     // Attributes/uniforms
     attribute_coord3d = std3D_tryFindAttribute(programDefault, "coord3d");

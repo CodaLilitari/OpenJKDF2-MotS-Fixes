@@ -115,7 +115,7 @@ GLuint create_shader(const char* shader, GLenum type) {
 #if defined(ARCH_WASM)
     version = "#version 300 es\n";
     extensions = "\n";
-    defines = "#define CAN_BILINEAR_FILTER\n";
+    defines = "#define CAN_BILINEAR_FILTER\n#define JK_WEB_COMPACT_Z\n";
 #endif
 
 #if defined(TARGET_ANDROID)
