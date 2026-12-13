@@ -16,6 +16,9 @@ void jkZoneHit_Record(JKZoneHitRecord* pRecord, double t, JKZoneHitVec pos, uint
         if (t < pLast->t)
             return;
 
+        if (!pLast->alive && alive)
+            pRecord->respawnAt = t;
+
         // While the last spot is within 4 ms of the one before it, a frame
         // moves it instead of adding one, so a fast game keeps as long a
         // record as a slow one.
@@ -260,6 +263,11 @@ int jkZoneHit_MomentWindow(double now, double reachMs, double r, double beforeMs
     *pFrom = r - beforeMs - JKZONEHIT_MOMENT_SLACK_MS;
     *pTo = (afterMs < 0.0 ? r : r + afterMs) + JKZONEHIT_MOMENT_SLACK_MS;
     return JKZONEHIT_OK;
+}
+
+int jkZoneHit_CanWiden(const JKZoneHitRecord* pRecord, double r)
+{
+    return !pRecord->respawnAt || r + JKZONEHIT_MOMENT_SLACK_MS >= pRecord->respawnAt;
 }
 
 void jkZoneHit_ClearSeen(JKZoneHitSeen* pSeen)

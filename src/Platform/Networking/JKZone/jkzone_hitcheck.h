@@ -41,6 +41,7 @@ typedef struct JKZoneHitRecord
     JKZoneHitSpot aSpots[JKZONEHIT_RECORD_LEN];
     int next;
     int count;
+    double respawnAt;       // first live spot after the last death, even after it rolls out
 } JKZoneHitRecord;
 
 void jkZoneHit_ClearRecord(JKZoneHitRecord* pRecord);
@@ -156,6 +157,10 @@ JKZoneHitVerdict jkZoneHit_CheckThere(const JKZoneHitRecord* pRecord, uint32_t l
 #define JKZONEHIT_MOMENT_AHEAD_MS (50.0)
 int jkZoneHit_MomentWindow(double now, double reachMs, double r, double beforeMs, double afterMs,
                                     double* pFrom, double* pTo);
+
+// A moment past the reach can still count anywhere in the reach, but
+// not if the player has since come back to life.
+int jkZoneHit_CanWiden(const JKZoneHitRecord* pRecord, double r);
 
 // Attacks that already counted on this player, by attacker, kind and number,
 // for 5 s. Seen: how many times one did (a blast's explosions each can).

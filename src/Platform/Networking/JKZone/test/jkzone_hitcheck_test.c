@@ -527,6 +527,33 @@ static void test_there(void)
     CHECK(v.result == JKZONEHIT_OK && v.distance < 0.001f, "held still since: %d %f", v.result, v.distance);
 }
 
+// An old claim and a targeted power would both find the player at the
+// same spot in the last 300 ms. Neither should reach across a respawn.
+static void test_past_life(void)
+{
+    JKZoneHitVec spot = vec(0, 0, 0);
+    double from, to;
+    jkZoneHit_ClearRecord(&record);
+    jkZoneHit_Record(&record, 1000.0, spot, 1, 1);
+    jkZoneHit_Record(&record, 1010.0, spot, 2, 0);
+    jkZoneHit_Record(&record, 5200.0, spot, 2, 1);
+    jkZoneHit_Record(&record, 5400.0, spot, 2, 1);
+    int result = jkZoneHit_MomentWindow(5400.0, 300.0, 1000.0, 0.0, -1.0, &from, &to);
+    CHECK(result == JKZONEHIT_LATE, "old moment: %d", result);
+    from = jkZoneHit_WindowFrom(5400.0, 300.0, -1.0);
+    JKZoneHitVerdict v = jkZoneHit_CheckThere(&record, 2, spot, from, 5400.0);
+    CHECK(v.result == JKZONEHIT_OK, "same spot after respawn: %d", v.result);
+    CHECK(!jkZoneHit_CanWiden(&record, 1000.0), "past life must stay late");
+
+    for (int i = 1; i <= JKZONEHIT_RECORD_LEN; i++)
+        jkZoneHit_Record(&record, 5400.0 + 8.0 * i, spot, 2, 1);
+    CHECK(!jkZoneHit_CanWiden(&record, 1000.0), "respawn rolled out");
+    CHECK(jkZoneHit_CanWiden(&record, 5199.5), "respawn rounding");
+    CHECK(jkZoneHit_CanWiden(&record, 5300.0), "delayed in the same life");
+    jkZoneHit_ClearRecord(&record);
+    CHECK(jkZoneHit_CanWiden(&record, 1000.0), "level change");
+}
+
 static void test_seen(void)
 {
     JKZoneHitSeen seen;
@@ -559,6 +586,7 @@ int main(void)
     test_moment();
     test_moment_reach();
     test_there();
+    test_past_life();
     test_seen();
     printf("%d of %d checks passed\n", checks - failures, checks);
     return failures ? 1 : 0;

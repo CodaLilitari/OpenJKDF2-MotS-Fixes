@@ -1030,7 +1030,8 @@ static void hits_TakeClaim(int fromNetId, int slot, JKZoneHitsIn* in, double now
                 tSent = stdComm_JKZone_SeqSentAt(fromNetId, posSeq);
             from = jkZoneHit_WindowFrom(clock, hits_reachMs, tSent < 0.0 ? -1.0 : tSent - (now - clock));
             to = clock;
-            window = JKZONEHIT_OK;
+            if (!moment || !hits_IsAlive(pLocal) || jkZoneHit_CanWiden(&hits_record, r))
+                window = JKZONEHIT_OK;
         }
 
         if (window == JKZONEHIT_OK)
@@ -1145,7 +1146,8 @@ int stdComm_JKZone_ForceTakes(SithThing* pVictim, SithThing* pSource, const uint
         moment = STDCOMM_JKZONE_MOMENT_PAST_REACH;
         from = jkZoneHit_WindowFrom(clock, hits_reachMs, -1.0);
         to = clock;
-        v.result = JKZONEHIT_OK;
+        if (jkZoneHit_CanWiden(&hits_record, r))
+            v.result = JKZONEHIT_OK;
     }
     if (v.result == JKZONEHIT_OK)
         v = jkZoneHit_CheckThere(&hits_record, hits_life, target, from, to);
