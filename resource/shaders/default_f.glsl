@@ -1,3 +1,4 @@
+uniform bool jkCompactPositionZ;
 #ifdef GL_ARB_texture_gather
 #define HAS_TEXTUREGATHER
 #endif
@@ -535,9 +536,10 @@ fragColorEmiss = finalEmiss;
     //test_norms.xyz *= dot(vec3(1.0, 0.0, -0.7), face_normals);
     //fragColor = test_norms;
 
-    fragColorPos = vec4(adjusted_coords.x, adjusted_coords.y, adjusted_coords.z, should_write_normals);
+    // Preserve output alpha for blending and the original blue value for full targets.
+    float posX = jkCompactPositionZ ? adjusted_coords.z : adjusted_coords.x;
+    fragColorPos = vec4(posX, adjusted_coords.y, adjusted_coords.z, should_write_normals);
     fragColorNormal = vec4(face_normals, should_write_normals);
-    // No gl_FragDepth here: it only wrote back gl_FragCoord.z, the depth the GPU already
-    // had, and writing depth from a shader turns off the early depth test, so every
-    // hidden pixel ran this whole shader.
+    // gl_FragCoord.z already supplies the default depth. Early rejection also
+    // depends on draw state, hardware and the discard paths above.
 }
