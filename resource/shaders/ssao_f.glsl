@@ -11,7 +11,8 @@ uniform float param3;
 in vec4 f_color;
 in vec2 f_uv;
 in vec3 f_coord;
-out vec4 fragColor;
+// Output name opts this stage into single-channel ambient occlusion.
+out vec4 jkOpaqueGrayscale;
 
 #define PI 3.14159265359
 #define AOradius 1.0
@@ -137,6 +138,6 @@ void main(void)
     color = pow(color, vec3(gamma));
 
     //vec3 normal = texture(tex2, f_uv).rgb;
-    //fragColor = vec4(normal, 1.0);
-    fragColor = vec4(color, 1.0);
+    //jkOpaqueGrayscale = vec4(normal, 1.0);
+    jkOpaqueGrayscale = vec4(color, 1.0);
 }

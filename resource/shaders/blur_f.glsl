@@ -6,7 +6,8 @@ uniform float param3;
 in vec4 f_color;
 in vec2 f_uv;
 in vec3 f_coord;
-out vec4 fragColor;
+// Output name opts this stage into single-channel ambient occlusion.
+out vec4 jkChannelwiseBlur;
 
 void main(void)
 {
@@ -42,8 +43,8 @@ void main(void)
     // Output to screen
     Color /= Quality * Directions;// - (Directions == 16.0 ? 15.0 : 0.0); // HACK
 
-    fragColor = Color;
-    //fragColor.a = 1.0;
+    jkChannelwiseBlur = Color;
+    //jkChannelwiseBlur.a = 1.0;
 
-    //fragColor = vec4(1.0, 1.0, 0.0, 0.5);
+    //jkChannelwiseBlur = vec4(1.0, 1.0, 0.0, 0.5);
 }
