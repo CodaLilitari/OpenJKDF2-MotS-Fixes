@@ -67,6 +67,36 @@ static int jkMain_JKZoneFollowLevel(void); // Added: the next level the host nam
 #define TICKRATE_MS (20) // 50fps
 #endif
 
+#if defined(SDL2_RENDER) && defined(QOL_IMPROVEMENTS) && defined(PLATFORM_POSIX) \
+    && !defined(ARCH_WASM) && !defined(TARGET_RETRO_HOMEBREW)
+#include "Main/Main.h"
+#include "Main/jkFramePacer.h"
+static jkFramePacer jkMain_pacer;
+#endif
+
+/* The simulation and draw must use the same admission decision. Rechecking
+ * only the integer clock after an early poll can redraw the previous tick. */
+static int jkMain_TickDue(unsigned int nowMs, int *draw)
+{
+#if defined(SDL2_RENDER) && defined(QOL_IMPROVEMENTS) && defined(PLATFORM_POSIX) \
+    && !defined(ARCH_WASM) && !defined(TARGET_RETRO_HOMEBREW)
+    if (!Main_bHeadless && jkPlayer_fpslimit > 0 && jkPlayer_fpslimit <= 1000) {
+        /* The integer game clock clamps zero-length steps to 1 ms. */
+        if (nowMs == jkMain_lastTickMs) {
+            *draw = 0;
+            return 0;
+        }
+        *draw = jkFramePacer_Due(&jkMain_pacer, Linux_TimeUs(), jkPlayer_fpslimit);
+        return *draw;
+    }
+    jkMain_pacer.rate = 0;
+#endif
+    /* Uncapped, dedicated servers and other targets retain their old rules. */
+    int due = nowMs > jkMain_lastTickMs + TICKRATE_MS;
+    *draw = due || jkMain_lastTickMs == nowMs;
+    return due;
+}
+
 char jkMain_aLevelJklFnameMots[128];
 char jkMain_motsIdk[128];
 
@@ -246,7 +276,8 @@ void jkMain_GuiAdvance()
             {
                 v1 = stdPlatform_GetTimeMsec();
                 
-                if (v1 > jkMain_lastTickMs + TICKRATE_MS)
+                int drawTick;
+                if (jkMain_TickDue(v1, &drawTick))
                 {
                     jkMain_lastTickMs = v1;
                     if (!sithUpdate()) return;
@@ -279,7 +310,7 @@ void jkMain_GuiAdvance()
                 v3 = stdPlatform_GetTimeMsec();
                 if ( g_app_suspended && jkSmack_currentGuiState != 6 ) {
 #if defined(SDL2_RENDER) || defined(TARGET_RETRO_HOMEBREW)
-                    if (jkMain_lastTickMs == v1)
+                    if (drawTick)
 #endif
                     jkGame_Update();
                 }
@@ -371,7 +402,8 @@ void jkMain_EscapeMenuTick(int a2)
 
     v1 = stdPlatform_GetTimeMsec();
     
-    if (v1 > jkMain_lastTickMs + TICKRATE_MS)
+    int drawTick;
+    if (jkMain_TickDue(v1, &drawTick))
     {
         jkMain_lastTickMs = v1;
         if (sithUpdate()) return;
@@ -404,7 +436,7 @@ void jkMain_EscapeMenuTick(int a2)
         v3 = stdPlatform_GetTimeMsec();
         if ( g_app_suspended && a2 != 6 ) {
 #ifdef SDL2_RENDER
-        if (jkMain_lastTickMs == v1)
+        if (drawTick)
 #endif
             jkGame_Update();
         }
@@ -776,7 +808,8 @@ void jkMain_GameplayTick(int a2)
 
     v1 = stdPlatform_GetTimeMsec();
 
-    if (v1 > jkMain_lastTickMs + TICKRATE_MS)
+    int drawTick;
+    if (jkMain_TickDue(v1, &drawTick))
     {
         jkMain_lastTickMs = v1;
         if (sithUpdate()) return;
@@ -809,7 +842,7 @@ void jkMain_GameplayTick(int a2)
         v3 = stdPlatform_GetTimeMsec();
         if ( g_app_suspended && a2 != 6 ) {
 #ifdef SDL2_RENDER
-            if (jkMain_lastTickMs == v1)
+            if (drawTick)
 #endif
             jkGame_Update();
         }
