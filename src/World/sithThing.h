@@ -89,6 +89,18 @@ void sithThing_RemoveWorldThings(SithWorld *pWorld);
 void sithThing_FreeWorldThings(SithWorld *pWorld);
 SithThing* sithThing_CreateThing(SithThing *pTemplate, SithThing *pMarker);
 SithThing* sithThing_CreateThingAtPos(SithThing *pTemplate, const rdVector3 *pos, const rdMatrix34 *orient, SithSector *pSector, SithThing *pParent);
+
+// Transient data for a single local effect spawn. No collision stack pointers.
+typedef struct SithSurfaceContact
+{
+    int thingIdx;
+    uint32_t signature;
+    int faceId;
+    rdVector3 normal;
+    flex_t clearance;
+} SithSurfaceContact;
+int sithThing_WantsContact(const SithThing *effect);
+SithThing* sithThing_CreateContactEffect(SithThing *pTemplate, const rdVector3 *pos, SithSector *sector, const SithSurfaceContact *contact);
 void sithThing_RemoveThing(SithThing* pThing);
 void sithThing_AttachThingToSurface(SithThing* pThing, SithSurface *pSurface, int bNoImpactUpdate);
 void sithThing_AttachThingToThingFace(SithThing *pThing, SithThing *pAttachThing, rdFace *pFace, rdVector3 *aVertices, int bNoImpactUpdate);
