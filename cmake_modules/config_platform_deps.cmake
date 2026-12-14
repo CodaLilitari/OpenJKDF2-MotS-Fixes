@@ -177,7 +177,7 @@ endif()
 
 # Build SDL3 from sources (n/a for WASM)
 if(TARGET_USE_SDL2 AND NOT PLAT_WASM)
-    message(STATUS "Going to build “SDL 3.4.12” from Git module")
+    message(STATUS "Going to build “SDL 3.4.22” from Git module")
     include(build_sdl)
 
     if(TARGET_USE_OPENAL)

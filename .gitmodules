@@ -41,7 +41,7 @@
 [submodule "SDL"]
 	path = lib/SDL
 	url = https://github.com/libsdl-org/SDL.git
-	branch = release-3.4.12
+	branch = release-3.4.x
 	shallow = true
 [submodule "SDL_mixer"]
 	path = lib/SDL_mixer

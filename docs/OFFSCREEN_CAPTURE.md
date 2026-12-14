@@ -102,9 +102,12 @@ python3 -B src/Tests/run_capture_offscreen_test.py \
   --output /tmp/capture-offscreen
 ```
 
-The tested SDL source pin is the engine's `lib/SDL` gitlink for release 3.4.12,
-`f87239e71e42da91ca317a12eefb82cfbf3393eb`. It includes SDL's offscreen/EGL
-backend. The check uses the production driver initialization, current-context
+The engine pins `lib/SDL` to SDL 3.4.22
+(`4efb4a0d95e8187a77f2574d197e6843e483c5bf`). The example receipt above
+uses SDL 3.4.12 (`f87239e71e42da91ca317a12eefb82cfbf3393eb`).
+To verify the new pin, rebuild the graphics prefix and rerun the test.
+
+The check uses the production driver initialization, current-context
 observation, GL loader policy and image/receipt writer. It compiles a GLSL 3.30
 shader, draws four color regions, verifies all 4,096 RGB pixels, checks PPM row
 orientation and rejects controls with drawing removed, a missing shader loader
