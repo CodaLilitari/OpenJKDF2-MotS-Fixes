@@ -49,6 +49,15 @@ static void jkSaberTraceSparks(jkPlayerInfo *info, rdVector3 *pos, SithSector *s
     if (kind == SPARKTYPE_BLOOD) bloodSparks++;
 }
 
+// The effect sees the same blocking contact as the trace. It cannot
+// advance to the next candidate or turn the wall spark into a hit.
+static void jkSaber_SpawnSparksAtHit(jkPlayerInfo *info, rdVector3 *pos, SithSector *sec,
+                                     int kind, const SithCollision *hit)
+{
+    assert(kind == SPARKTYPE_WALL && hit == &contacts[nextContact - 1]);
+    jkSaberTraceSparks(info, pos, sec, kind);
+}
+
 static void jkSaberTraceDamage(SithThing *target, SithThing *source, flex_t damage)
 {
     assert(sithDuelCombat_AllowsDamage(target, source, 1));

@@ -1,4 +1,6 @@
 #include "jkSaber.h"
+#include "World/sithThing.h"
+#include "Primitives/rdModel3.h"
 #ifdef PLATFORM_WSRELAY
 #include "Gameplay/sithDuelCombat.h"
 #endif
@@ -29,6 +31,8 @@
 
 #define JKSABER_EXTENDTIME (0.3000000)
 #define JKSABER_LENGTHCHANGE (0.6000000)
+
+static void jkSaber_SpawnSparksAtHit(jkPlayerInfo *pPlayerInfo, rdVector3 *pPos, SithSector *psector, int sparkType, const SithCollision *hit);
 
 void jkSaber_Startup()
 {
@@ -632,7 +636,7 @@ void  jkSaber_UpdateCollision2(SithThing *pPlayerThing,rdVector3 *pSaberPos,rdVe
             if (resultThing->actorParams.flags & SITH_AF_DROID 
                 || resultThing->type != SITH_THING_ACTOR && resultThing->type != SITH_THING_PLAYER )
             {
-                jkSaber_SpawnSparks(playerInfo, &local_54, pSectorIter, SPARKTYPE_WALL);
+                jkSaber_SpawnSparksAtHit(playerInfo, &local_54, pSectorIter, SPARKTYPE_WALL, searchResult);
             }
 #ifdef PLATFORM_WSRELAY
             /* Solid map things still stop the swing, even when the duel
@@ -848,7 +852,126 @@ void jkSaber_UpdateCollision(SithThing *player, int joint, int bSecondary)
     playerInfo->bHasLastJointMat = 1;
 }
 
+// A zero-radius cast already picked the contact. Use its polygon, never the
+// thing's bounding radius. Collision uses unposed geoset zero, so only report
+// a face when its rendered mesh uses that same space.
+static int jkSaber_StaticContact(const SithCollision *hit, const rdVector3 *pos, SithSurfaceContact *out)
+{
+    const SithThing *target = hit->pThingCollided;
+    if (hit->type != (SITHCOLLISION_THING | SITHCOLLISION_THINGADJOINCROSS) ||
+        !target || target->type != SITH_THING_COG || target->collide != SITH_COLLIDE_FACE ||
+        target->attach_flags || target->flags & (SITH_TF_DISABLED | SITH_TF_DESTROYED | SITH_TF_10) ||
+        target->renderData.type != RD_THING_MODEL3 || target->renderData.puppet ||
+        target->pPuppetClass)
+        return 0;
+
+    // Map props can have move=path with no path frames.
+    const SithPathMoveInfo *path = &target->trackParams;
+    if (target->moveType != SITH_MT_NONE &&
+        (target->moveType != SITH_MT_PATH || path->flags || path->aFrames ||
+         path->sizeFrames || path->loadedFrames))
+        return 0;
+
+    const rdModel3 *model = target->renderData.model3;
+    if (!model || !model->numGeos || !model->aGeos[0].aMeshes || !model->aHierarchyNodes ||
+        (target->renderData.geosetSelect == (uint32_t)-1 ? model->geosetSelect : target->renderData.geosetSelect) != 0)
+        return 0;
+
+    // A sphere/tree result can carry unrelated scratch pointers. Establish
+    // membership by equality before dereferencing either one.
+    const rdGeoset *geo = &model->aGeos[0];
+    uint32_t meshIdx = 0;
+    int id = 1;
+    while (meshIdx < geo->numMeshes && &geo->aMeshes[meshIdx] != hit->pMeshCollided)
+    {
+        int count = geo->aMeshes[meshIdx++].numFaces;
+        if (count < 0 || count > INT32_MAX - id) return 0;
+        id += count;
+    }
+    if (meshIdx == geo->numMeshes) return 0;
+    const rdMesh *mesh = &geo->aMeshes[meshIdx];
+    if (!mesh->faces || !mesh->aVertices || mesh->geometryMode < RD_GEOMETRY_SOLID) return 0;
+    int f = 0;
+    while (f < mesh->numFaces && &mesh->faces[f] != hit->face) ++f;
+    if (f >= mesh->numFaces || f > INT32_MAX - id) return 0;
+    const rdFace *face = &mesh->faces[f];
+    if (!face->vertexPosIdx || face->numVertices < 3 || face->geometryMode < RD_GEOMETRY_SOLID ||
+        (face->type & 2)) return 0;
+
+    int visible = 0;
+    for (uint32_t i = 0; i < model->numHNodes; ++i)
+    {
+        const rdHierarchyNode *node = &model->aHierarchyNodes[i];
+        if (node->meshIdx != meshIdx) continue;
+        uint32_t depth = 0;
+        for (; node; node = node->parent)
+        {
+            if (++depth > model->numHNodes || node->idx >= model->numHNodes ||
+                (target->renderData.paJointAmputationFlags && target->renderData.paJointAmputationFlags[node->idx]) ||
+                rdVector_Dot3(&node->pos, &node->pos) != 0 || rdVector_Dot3(&node->rot, &node->rot) != 0 ||
+                rdVector_Dot3(&node->pivot, &node->pivot) != 0)
+                return 0;
+        }
+        visible = 1;
+    }
+    if (!visible) return 0;
+
+    // rdMatrix_InvertOrtho34 uses the transpose. The engine's angle table
+    // rounds basis vectors (e.g. cos 30 = .865834), so the collision point
+    // must make the same trip to mesh space and back for the inset test.
+    const rdMatrix34 *axes = &target->orient;
+    rdVector3 diff, meshPoint, rendered;
+    rdVector_Sub3(&diff, pos, &target->position);
+    meshPoint.x = rdVector_Dot3(&diff, &axes->rvec);
+    meshPoint.y = rdVector_Dot3(&diff, &axes->lvec);
+    meshPoint.z = rdVector_Dot3(&diff, &axes->uvec);
+    rdMatrix_TransformVector34(&rendered, &meshPoint, axes);
+
+    // Inverse transpose of the mesh basis, up to a common scale.
+    rdVector3 normal, cross;
+    rdVector_Cross3(&normal, &axes->lvec, &axes->uvec);
+    rdVector_Scale3Acc(&normal, face->normal.x);
+    rdVector_Cross3(&cross, &axes->uvec, &axes->rvec);
+    rdVector_ScaleAdd3Acc(&normal, &cross, face->normal.y);
+    rdVector_Cross3(&cross, &axes->rvec, &axes->lvec);
+    rdVector_ScaleAdd3Acc(&normal, &cross, face->normal.z);
+    if (!(rdVector_Normalize3Acc(&normal) > 0)) return 0;
+    if (!(rdVector_Dot3(&normal, &hit->hitNorm) > 0.99)) return 0;
+    flex_t clearance = 0;
+    for (uint32_t i = 0; i < face->numVertices; ++i)
+    {
+        int a = face->vertexPosIdx[i], b = face->vertexPosIdx[(i + 1) % face->numVertices];
+        if (a < 0 || b < 0 || a >= mesh->numVertices || b >= mesh->numVertices) return 0;
+        rdVector3 edge, vertex, rel, side;
+        rdVector_Sub3(&edge, &mesh->aVertices[b], &mesh->aVertices[a]);
+        rdMatrix_TransformVector34Acc(&edge, &target->orient);
+        rdMatrix_TransformVector34(&vertex, &mesh->aVertices[a], &target->orient);
+        rdVector_Sub3(&rel, &rendered, &vertex);
+        flex_t plane = rdVector_Dot3(&normal, &rel);
+        if (!(plane >= -0.00004 && plane <= 0.00004)) return 0;
+        rdVector_Cross3(&side, &edge, &normal);
+        if (!(rdVector_Normalize3Acc(&side) > 0)) return 0;
+        flex_t dist = rdVector_Dot3(&side, &rel);
+        if (dist < 0) dist = -dist;
+        if (!(dist > 0)) return 0;
+        if (!i || dist < clearance) clearance = dist;
+    }
+
+    out->thingIdx = target->idx;
+    out->signature = target->signature;
+    out->faceId = id + f;
+    out->normal = normal;
+    out->clearance = clearance;
+    return 1;
+}
+
+
 void jkSaber_SpawnSparks(jkPlayerInfo *pPlayerInfo, rdVector3 *pPos, SithSector *psector, int sparkType)
+{
+    jkSaber_SpawnSparksAtHit(pPlayerInfo, pPos, psector, sparkType, NULL);
+}
+
+static void jkSaber_SpawnSparksAtHit(jkPlayerInfo *pPlayerInfo, rdVector3 *pPos, SithSector *psector, int sparkType, const SithCollision *hit)
 {
     SithThing *pCreateThingTemplate; // eax
     SithThing *pSpawned; // eax
@@ -870,7 +993,16 @@ void jkSaber_SpawnSparks(jkPlayerInfo *pPlayerInfo, rdVector3 *pPos, SithSector 
     }
     if ( pCreateThingTemplate )
     {
-        pSpawned = sithThing_CreateThingAtPos(pCreateThingTemplate, pPos, &rdroid_identMatrix34, psector, 0);
+        if (hit && (sithThing_WantsContact(pCreateThingTemplate) ||
+                    sithThing_WantsContact(pCreateThingTemplate->pCreateThingTemplate)))
+        {
+            SithSurfaceContact contact = {0};
+            if (!jkSaber_StaticContact(hit, pPos, &contact))
+                contact.thingIdx = -1;
+            pSpawned = sithThing_CreateContactEffect(pCreateThingTemplate, pPos, psector, &contact);
+        }
+        else
+            pSpawned = sithThing_CreateThingAtPos(pCreateThingTemplate, pPos, &rdroid_identMatrix34, psector, 0);
         if ( pSpawned )
         {
             pSpawned->pParent = pPlayerInfo->actorThing;

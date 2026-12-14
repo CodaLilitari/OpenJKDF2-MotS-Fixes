@@ -60,6 +60,7 @@ typedef enum eSithCogFlag
     SITH_COG_SERVER = 0x80,
     SITH_COG_GLOBAL = 0x100,
     SITHCOG_NOSYNC = 0x200,
+    SITH_COG_SURFACE_CONTACT = 0x400, // Local class effects only, see docs/saber-contact.md
 } SithCogFlag;
 
 enum OpenJKDF2RestartMode

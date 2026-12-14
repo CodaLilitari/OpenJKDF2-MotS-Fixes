@@ -1157,7 +1157,14 @@ SithThing* sithThing_SetThingBasedOn(SithThing *pThing, SithThing *pTemplate)
     return result;
 }
 
-SithThing* sithThing_CreateThingAtPos(SithThing *pTemplate, const rdVector3 *pos, const rdMatrix34 *orient, SithSector *pSector, SithThing *pParent)
+int sithThing_WantsContact(const SithThing *effect)
+{
+    const uint32_t required = SITH_COG_SURFACE_CONTACT | SITH_COG_CLASS | SITH_COG_LOCAL | SITHCOG_NOSYNC;
+    return effect && effect->pCog &&
+           (effect->pCog->flags & (required | SITH_COG_SERVER)) == required;
+}
+
+static SithThing* sithThing_CreateAtPosInternal(SithThing *pTemplate, const rdVector3 *pos, const rdMatrix34 *orient, SithSector *pSector, SithThing *pParent, const SithSurfaceContact *contact, int child)
 {
     // Added: assert ported from OpenJones3D
     SITH_ASSERTREL(pTemplate != NULL);
@@ -1183,11 +1190,27 @@ SithThing* sithThing_CreateThingAtPos(SithThing *pTemplate, const rdVector3 *pos
 
     if ( pThingRet->moveType == SITH_MT_PHYSICS && (pThingRet->physicsParams.flags & SITH_PF_20000) == 0 )
         rdMatrix_TransformVector34Acc(&pThingRet->physicsParams.vel, &pThingRet->orient);
-    if ( pThingRet->pCog )
+    if (contact && sithThing_WantsContact(pThingRet))
+    {
+        // The original CREATED, delivered once. Never re-enter a shared class
+        // script with another contact or expose data from a recycled slot.
+        SithThing *owner = sithThing_GetThingByIndex(contact->thingIdx);
+        if (!pThingRet->pCog->script_running)
+        {
+            if (owner && owner->signature == contact->signature)
+                sithCog_SendMessageEx(pThingRet->pCog, SITH_MESSAGE_CREATED, SENDERTYPE_THING, pThingRet->idx,
+                                      SENDERTYPE_THING, owner->idx, contact->faceId,
+                                      contact->normal.x, contact->normal.y, contact->normal.z, contact->clearance);
+            else
+                sithCog_SendMessage(pThingRet->pCog, SITH_MESSAGE_CREATED, SENDERTYPE_THING, pThingRet->idx, 0, 0, -1);
+        }
+    }
+    else if ( pThingRet->pCog )
         sithCog_SendMessage(pThingRet->pCog, SITH_MESSAGE_CREATED, 3, pThingRet->idx, 0, 0, 0);
     if ( pThingRet->pCreateThingTemplate )
     {
-        SithThing* v26 = sithThing_CreateThingAtPos(pThingRet->pCreateThingTemplate, pos, orient, pSector, pParent);
+        SithThing* v26 = sithThing_CreateAtPosInternal(pThingRet->pCreateThingTemplate, pos, orient, pSector, pParent,
+                                                      child ? NULL : contact, 1);
         if ( v26 )
         {
             if ( (pThingRet->flags & SITH_TF_INVULN) != 0 )
@@ -1203,6 +1226,16 @@ SithThing* sithThing_CreateThingAtPos(SithThing *pTemplate, const rdVector3 *pos
         }
     }
     return pThingRet;
+}
+
+SithThing* sithThing_CreateThingAtPos(SithThing *pTemplate, const rdVector3 *pos, const rdMatrix34 *orient, SithSector *pSector, SithThing *pParent)
+{
+    return sithThing_CreateAtPosInternal(pTemplate, pos, orient, pSector, pParent, NULL, 0);
+}
+
+SithThing* sithThing_CreateContactEffect(SithThing *pTemplate, const rdVector3 *pos, SithSector *sector, const SithSurfaceContact *contact)
+{
+    return sithThing_CreateAtPosInternal(pTemplate, pos, &rdroid_identMatrix34, sector, NULL, contact, 0);
 }
 
 SithThing* sithThing_CreateThing(SithThing *pTemplate, SithThing *pMarker)
