@@ -967,14 +967,16 @@ void Timers(Out& out)
         if (S.wantHostOffer && !S.peers.count(1))
         {
             bool turnDue = Net::Get().LobbyCan("turn") && !Net::Get().HaveTurn();
-            if (!turnDue || now - S.hostOfferAskedAt >= kTurnWaitMs)
+            if (!turnDue || (now >= S.hostOfferAskedAt && now - S.hostOfferAskedAt >= kTurnWaitMs))
             {
                 S.wantHostOffer = false;
                 Offer(1, out);
+                now = NowMs();
             }
         }
         auto it = S.peers.find(1);
-        if (it != S.peers.end() && !it->second->wasUp && it->second->offeredAt && now - it->second->offeredAt > kUpWithinMs)
+        if (it != S.peers.end() && !it->second->wasUp && it->second->offeredAt &&
+            now > it->second->offeredAt && now - it->second->offeredAt > kUpWithinMs)
             HostLinkDownLocked("not up after 15 s", out);
         if (S.hostRetryAt && now >= S.hostRetryAt && !S.peers.count(1))
         {
@@ -992,7 +994,7 @@ void Timers(Out& out)
             continue;
         if (!otherWay)
             Release(p, out);
-        else if (!p->held.empty() && now - p->holdSince > kHoldMs)
+        else if (!p->held.empty() && now > p->holdSince && now - p->holdSince > kHoldMs)
         {
             out.notes.push_back("JKZone: no switch from player " + std::to_string(p->id) + " after 3 s, taking what came over the link");
             Release(p, out);
