@@ -769,6 +769,9 @@ int jkDSS_ProcessSetSaberInfo2(SithMessage *msg)
     thing->playerInfo = playerInfo;
     playerInfo->actorThing = thing;
     rdModel3* model = sithModel_GetModelByIndex(modelIdx);
+#ifdef PLATFORM_WSRELAY
+    stdComm_WSRelay_ReplacePendingMesh(thing, msg->netMsg.idx);
+#endif
     int changedMesh = jkSaber_SetWeaponModel(playerInfo, model, NULL);
 
     playerInfo->maxTwinkles = NETMSG_POPS16();
@@ -816,6 +819,13 @@ void jkDSS_SendJKSetWeaponMesh(SithThing *pPlayerThing)
     NETMSG_PUSHS16(pPlayerInfo->maxTwinkles);
     NETMSG_PUSHS16(pPlayerInfo->twinkleSpawnRate);
 
+#ifdef PLATFORM_WSRELAY
+    // Match the owner's animation and attached sound on the remote timeline.
+    // Legacy receivers consume only the original twelve bytes.
+    uint32_t t32;
+    if ( stdComm_WSRelay_TimelineTime(pPlayerThing, &t32) )
+        NETMSG_PUSHU32(t32);
+#endif
     NETMSG_END(DSS_JKSETWEAPONMESH);
 
     sithComm_SendMsgToPlayer(&sithComm_netMsgTmp, -1, 255, 1);
@@ -847,6 +857,10 @@ int jkDSS_ProcessJKSetWeaponMesh(SithMessage *msg)
     }
 
     rdModel3* pModel = sithModel_GetModelByIndex(arg1);
+#ifdef PLATFORM_WSRELAY
+    if (msg->netMsg.msg_size == 12)
+        stdComm_WSRelay_ReplacePendingMesh(pThing, msg->netMsg.idx);
+#endif
     if (jkSaber_SetWeaponModel(pPlayerInfo, pModel, NULL))
         jkSaber_RefreshGlowForWeapon(pPlayerInfo);
     pPlayerInfo->maxTwinkles = arg2;

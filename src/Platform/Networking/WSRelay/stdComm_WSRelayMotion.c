@@ -528,6 +528,36 @@ static int motion_Hold(WSRelayMotionPeer* p, const SithMessage* pMsg, double t)
     return stdComm_WSRelayPlayout_Hold(&p->holds, t, motion_now, data, len);
 }
 
+// A full appearance snapshot or untimed mesh already includes the current
+// mesh. Discard older model changes queued for this player. Retain
+// all other waits in order, including attached sounds and key changes.
+void stdComm_WSRelay_ReplacePendingMesh(SithThing* pThing, int from)
+{
+    if (!motion_bRunning)
+        return;
+    int slot = motion_SlotOf(pThing);
+    if (slot < 0)
+        return;
+    WSRelayMotionPeer* p = &motion_aPeers[slot];
+    if (!from || from != p->netId)
+        return;
+
+    WSRelayPlayoutHolds* h = &p->holds;
+    int keep = 0;
+    for (int i = 0; i < h->count; ++i)
+    {
+        WSRelayPlayoutHeld* item = &h->aHeld[(h->first + i) % WSRELAYPLAYOUT_HOLDS];
+        net_msg msg;
+        memcpy(&msg, item->data, sizeof(msg));
+        if (msg.cogMsgId == DSS_JKSETWEAPONMESH)
+            continue;
+        if (i != keep)
+            h->aHeld[(h->first + keep) % WSRELAYPLAYOUT_HOLDS] = *item;
+        ++keep;
+    }
+    h->count = keep;
+}
+
 // The bytes a message the timeline can hold has before the time, and where
 // it names its thing: by guid, or by index (*pbIndex). 0 for the rest.
 static uint32_t motion_TimedFields(const SithMessage* pMsg, int* pAt, int* pbIndex)
@@ -536,6 +566,9 @@ static uint32_t motion_TimedFields(const SithMessage* pMsg, int* pAt, int* pbInd
     *pbIndex = 0;
     switch (pMsg->netMsg.cogMsgId)
     {
+        case DSS_JKSETWEAPONMESH:
+            // Player GUID, model id, and two 16-bit twinkle parameters.
+            return 12;
         case DSS_PLAYKEY:
             return 18;
         case DSS_PLAYKEYMODE:
