@@ -438,6 +438,7 @@ int InstallHelper_GetLocalDataDir(char* pOut, size_t pOut_sz, int bChdir)
             chdir(fname);
             stdPlatform_Printf("Using %s, root directory: %s\n", INSTALL_OVERRIDE_ENVVAR_NAME, fname);
         }
+        bIsOverride = 1;
     }
     else if ((homedir = getenv("AppData")) != NULL) {
         int bFound = 0;
@@ -1218,8 +1219,19 @@ int InstallHelper_AttemptInstall()
 #endif // TARGET_IOS
 }
 
+// Pure JK1 multiplayer demo root (episode/jk1mpdem.gob + resource/res1demo.gob,
+// no retail Res1hi/Res2/JK1MP) is a complete playable install on its own.
+static int InstallHelper_HasDemoAssets(void)
+{
+    return !Main_bMotsCompat && !Main_bDroidWorks
+        && util_FileExists("episode/jk1mpdem.gob")
+        && util_FileExists("resource/res1demo.gob");
+}
+
 void InstallHelper_CheckRequiredAssets(int doInstall)
 {
+    if (InstallHelper_HasDemoAssets())
+        return;
     if (stdCapture_IsRequested()) { fprintf(stderr, "capture: required assets unavailable; installation UI is disabled\n"); exit(6); }
     const char* msg = "OpenJKDF2 is missing the following required assets:\n";
 
@@ -1296,8 +1308,9 @@ void InstallHelper_SetCwd()
 
     stdFnames_MakePath(fname, 256, data_home, "resource/jk_.cd");
 
-    // If ~/.local/share/openjkdf2/resource/jk_cd exists, use that directory as resource root
-    if(openjkdf2_bSkipWorkingDirData || (util_FileExists(fname) && !util_FileExists("resource/jk_.cd"))) {
+    // OPENJKDF2_ROOT / OPENJKMOTS_ROOT always trumps CWD; otherwise prefer
+    // ~/.local/share/openjkdf2 when CWD has no resource/jk_.cd.
+    if(found_override || openjkdf2_bSkipWorkingDirData || (util_FileExists(fname) && !util_FileExists("resource/jk_.cd"))) {
         InstallHelper_UseLocalData();
         found_override = 1;
     }
@@ -1334,7 +1347,7 @@ void InstallHelper_SetCwd()
         //SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Error", "OpenJKDF2 could not find any game assets (`resource/jk_.cd` is missing). Would you like to install assets now?", NULL);
         InstallHelper_AttemptInstall();
     }*/
-    if (!util_FileExists("resource/jk_.cd")) {
+    if (!util_FileExists("resource/jk_.cd") && !InstallHelper_HasDemoAssets()) {
         InstallHelper_CheckRequiredAssets(1);
     }
 

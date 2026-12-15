@@ -38,9 +38,32 @@ void Startup();
 void Shutdown();
 void ResetSession();
 
-// The free multiplayer demo's episode (jk1mpdem.gob): its games run other
-// files, so they're listed only to demo players.
+// The free multiplayer demo's episode (jk1mpdem.gob): verified size, SHA-256,
+// and HTTP download path relative to the lobby's HTTP(S) origin.
+constexpr uint64_t kDemoEpisodeSize = 674061;
+extern const char* const kDemoEpisodeSha256;
+extern const char* const kDemoEpisodeHttpPath;
+
 bool IsDemoEpisode(const char* pGobName);
+
+// HTTP settings shared with the lobby (CA bundle PEM + User-Agent) for
+// verified demo-episode downloads.
+void SetHttpConfig(const std::string& caBundlePem, const std::string& userAgent);
+// Converts a JKZone lobby URL (wss://host[:port]/..., ws://..., or bare host)
+// to its HTTP(S) origin ("https://host[:port]" or "http://host[:port]").
+std::string LobbyHttpOrigin(const std::string& lobbyUrl);
+// Ensures episode/jk1mpdem.gob exists and matches exact size & SHA-256,
+// downloading from <lobby-http-origin>/levels/demo/jk1mpdem.b7bab76a6552.gob
+// if absent or mismatched. Never falls back to retail JK1MP.gob.
+bool EnsureDemoEpisode(std::string& errText, const std::string& lobbyUrlOverride = "", bool bRefreshEpisodes = true);
+
+// Demo res1demo.gob player look allowlist (10 models, 6 sounds) and session clamp.
+bool IsDemoModel(const char* pModel);
+bool IsDemoSound(const char* pSound);
+bool ClampDemoLook(char* pModel, size_t modelCap, char* pSound, size_t soundCap);
+void ApplyDemoSkinClamp(bool bDemoRoom, bool bModded);
+void RestoreDemoSkinClamp();
+bool IsUnmoddedDemoSession();
 
 // The mod tail for our lobby entry as host ("" for none), hex.
 std::string HostModTail();
@@ -62,6 +85,8 @@ void SetUi(ProgressUiFn progress, PumpUiFn pump);
 
 // Hosting: we serve our level and mod to joiners who lack them.
 void BeginHosting(const char* pEpisodeGob);
+void HostMap(const char* pEpisodeGob);
+void HostNext(const char* pEpisodeGob);
 void EndHosting();
 
 // The next level the host named (netcode 2): getting its GOB starts now if

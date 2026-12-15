@@ -83,6 +83,8 @@ bool ParseGob(const uint8_t* pData, size_t len, std::vector<GobEntry>& out);
 bool ParseGobFile(const std::string& path, std::vector<GobEntry>& out, uint64_t* pSize);
 // The SHA-256 of a file, hex; "" if it can't be read.
 std::string FileSha256(const std::string& path);
+// Atomically installs an episode GOB/GOO into episode/<name>.<ext>.
+bool InstallEpisode(const std::string& name, const std::string& ext, const std::vector<uint8_t>& bytes);
 
 // --- Mods: a folder of files the engine loads ahead of the game's own
 // (-path), packed into one GOB the same way everywhere (mods.js pack()), so

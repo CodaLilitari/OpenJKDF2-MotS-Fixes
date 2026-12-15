@@ -142,10 +142,23 @@ int jkDSS_idk4()
         {
             if ( sithMulti_quitGameState )
             {
-                sithComm_netMsgTmp.pktData[0] = jkEpisode_GetCurrentEpisodeEntry(&jkEpisode_mLoad)->level;
-                sithComm_netMsgTmp.netMsg.flag_maybe = 0;
-                sithComm_netMsgTmp.netMsg.cogMsgId = DSS_ENDLEVEL;
-                sithComm_netMsgTmp.netMsg.msg_size = 4;
+                NETMSG_START;
+                NETMSG_PUSHS32(jkEpisode_GetCurrentEpisodeEntry(&jkEpisode_mLoad)->level);
+#ifdef PLATFORM_JKZONE
+                if ( stdComm_JKZone_bActive && jkZoneLevel_HostPick() )
+                {
+                    NETMSG_PUSHU8(1); // its version
+                    NETMSG_PUSHU8(jkZoneLevel_next.bEnd ? 1 : 0);
+                    NETMSG_PUSHU8(jkZoneLevel_next.idx);
+                    NETMSG_PUSHU8(jkZoneLevel_next.count);
+                    NETMSG_PUSHU8(jkZoneLevel_next.bLoop ? 1 : 0);
+                    NETMSG_PUSHU8(0); // the title starts at an even byte
+                    NETMSG_PUSHSTR(jkZoneLevel_next.gob, JKZONE_LEVEL_GOB_LEN);
+                    NETMSG_PUSHSTR(jkZoneLevel_next.jkl, JKZONE_LEVEL_JKL_LEN);
+                    NETMSG_PUSHWSTR(jkZoneLevel_next.title, JKZONE_LEVEL_TITLE_LEN);
+                }
+#endif
+                NETMSG_END(DSS_ENDLEVEL);
                 sithComm_SendMsgToPlayer(&sithComm_netMsgTmp, -1, 255, 1);
                 sithComm_SendMsgToPlayer(&sithComm_netMsgTmp, -1, 255, 1);
                 sithComm_SendMsgToPlayer(&sithComm_netMsgTmp, -1, 255, 1);
@@ -263,12 +276,22 @@ int jkDSS_wrap_SendSaberInfo_alt()
                jkGuiMultiplayer_mpcInfo.personality);
     }
 #endif
-    return jkDSS_SendSaberInfo_alt(
-               sithPlayer_g_pLocalPlayerThing,
-               jkGuiMultiplayer_mpcInfo.model,
-               jkGuiMultiplayer_mpcInfo.soundClass,
-               jkGuiMultiplayer_mpcInfo.sideMat,
-               jkGuiMultiplayer_mpcInfo.tipMat);
+    {
+        char modelBuf[32];
+        char soundBuf[32];
+        stdString_SafeStrCopy(modelBuf, jkGuiMultiplayer_mpcInfo.model, sizeof(modelBuf));
+        stdString_SafeStrCopy(soundBuf, jkGuiMultiplayer_mpcInfo.soundClass, sizeof(soundBuf));
+#ifdef PLATFORM_JKZONE
+        if (stdComm_JKZone_bActive)
+            stdComm_JKZone_SanitizeOutgoingLook(modelBuf, sizeof(modelBuf), soundBuf, sizeof(soundBuf));
+#endif
+        return jkDSS_SendSaberInfo_alt(
+                   sithPlayer_g_pLocalPlayerThing,
+                   modelBuf,
+                   soundBuf,
+                   jkGuiMultiplayer_mpcInfo.sideMat,
+                   jkGuiMultiplayer_mpcInfo.tipMat);
+    }
 }
 
 // MOTS altered
