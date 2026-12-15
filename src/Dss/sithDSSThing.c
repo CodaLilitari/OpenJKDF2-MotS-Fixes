@@ -7,6 +7,7 @@
 
 #include "Cog/sithCog.h"
 #include "Gameplay/sithPlayer.h"
+#include "Gameplay/jkRoleplay.h"
 #include "World/sithSoundClass.h"
 #include "Devices/sithSoundMixer.h"
 #include "World/sithSurface.h"
@@ -836,7 +837,11 @@ int sithDSSThing_ProcessPlayKeyMode(SithMessage *pMsg)
     return 1;
 }
 
-void sithDSSThing_SetModel(SithThing *pThing, int idTo)
+/* Only /skin appends this tag. Older readers consume the usual GUID and
+ * model name. Scripted SetThingModel remains a model-only update. */
+#define SITHDSSTHING_RP_SKIN_MARK (0x5250534Bu)
+
+static void sithDSSThing_SendModel(SithThing *pThing, int idTo, int roleplaySkin)
 {
     if (!pThing || pThing->renderData.type != RD_THING_MODEL3 )
         return;
@@ -849,10 +854,23 @@ void sithDSSThing_SetModel(SithThing *pThing, int idTo)
 
     NETMSG_PUSHS32(pThing->guid);
     NETMSG_PUSHSTR(pFname, 0x20);
+    if (roleplaySkin) {
+        NETMSG_PUSHU32(SITHDSSTHING_RP_SKIN_MARK);
+    }
 
     NETMSG_END(DSS_SETTHINGMODEL);
 
     sithComm_SendMsgToPlayer(&sithComm_netMsgTmp, idTo, 255, 1);
+}
+
+void sithDSSThing_SetModel(SithThing *pThing, int idTo)
+{
+    sithDSSThing_SendModel(pThing, idTo, 0);
+}
+
+void sithDSSThing_SetRoleplaySkin(SithThing *pThing, int idTo)
+{
+    sithDSSThing_SendModel(pThing, idTo, 1);
 }
 
 int sithDSSThing_ProcessSetModel(SithMessage *pMsg)
@@ -869,6 +887,10 @@ int sithDSSThing_ProcessSetModel(SithMessage *pMsg)
         if ( pModel )
         {
             sithThing_SetThingModel(pThing, pModel);
+            if (pMsg->netMsg.msg_size == sizeof(int32_t) + sizeof(model_3do_fname) + sizeof(uint32_t) &&
+                NETMSG_POPU32() == SITHDSSTHING_RP_SKIN_MARK) {
+                jkRoleplay_ApplySkinSound(pThing, pModel->filename);
+            }
             return 1;
         }
     }

@@ -93,7 +93,7 @@ Type `/command` in **in-game chat (`T`)**, **browser touch chat**, or the **Quak
 | `/photo` | `rp_photo` | Toggle HUD & RP prompts visibility for clean screenshots. |
 | `/lock` / `/unlock` | `rp_lock` / `rp_unlock` | Lock or unlock a nearby door (singleplayer or room host in MP). |
 | `/knock` | `rp_knock` | Knock on a door with audible/narrative feedback (`* <RPName> knocks on the door. *`). |
-| `/skin [name\|next\|list]` | `rp_skin [...]` | Cycle through `misc/models.dat` multiplayer skins or switch to a named `ky*.3do` live in-game. |
+| `/skin [name\|next\|list]` | `rp_skin [...]` | Cycle through up to 1024 skins in `misc/models.dat` or switch by model name. With matching rosters, updated players also hear the listed voice. Missing or conflicting sound classes leave the current voice in place. |
 | `/credits` | `rp_credits` | Display your persisted RP credit balance. |
 | `/pay <name> <amount>` | `rp_pay <name> <amt>` | Reports that transfers are unavailable. Each peer stores its own wallet, so this command leaves both balances intact. |
 | `/givecredits <amount>` | `rp_givecredits <amt>` | Adjust/grant credits (sandbox economy helper). |

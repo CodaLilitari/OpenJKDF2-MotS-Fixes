@@ -61,6 +61,7 @@ void sithDSSThing_PlayKeyMode(SithThing *pThing, int16_t mode, int trackGUID, in
 int sithDSSThing_ProcessPlayKeyMode(SithMessage *pMsg);
 
 void sithDSSThing_SetModel(SithThing *pThing, int idTo);
+void sithDSSThing_SetRoleplaySkin(SithThing *pThing, int idTo);
 int sithDSSThing_ProcessSetModel(SithMessage *pMsg);
 
 void sithDSSThing_StopKey(SithThing *pThing, int trackGUID, flex32_t fadeTime, int idTo, int outstream);

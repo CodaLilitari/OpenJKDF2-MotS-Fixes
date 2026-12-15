@@ -38,6 +38,7 @@
 #include "World/jkPlayer.h"
 #include "World/sithActor.h"
 #include "World/sithModel.h"
+#include "World/sithSoundClass.h"
 #include "World/sithSector.h"
 #include "World/sithSurface.h"
 #include "World/sithTemplate.h"
@@ -66,7 +67,7 @@
 
 #define JKRP_MAX_STANDALONE_KEYS 24
 #define JKRP_MAX_SPAWNED_PROPS   32
-#define JKRP_MAX_SKINS           128
+#define JKRP_MAX_SKINS           1024
 
 typedef struct jkRpStandaloneKey {
     int loaded;
@@ -181,6 +182,7 @@ static struct {
     int numSkins;
     int curSkinIdx;
     char skinModels[JKRP_MAX_SKINS][32];
+    char skinSounds[JKRP_MAX_SKINS][32];
 
     /* HUD Prompt & Notice telemetry */
     uint32_t lastProbeMs;
@@ -2062,10 +2064,14 @@ static void rp_load_skins_list(void)
             while (stdConffile_ReadLine() && s_rp.numSkins < JKRP_MAX_SKINS) {
                 int idx = 0;
                 char mname[64], sname[64];
-                if (sscanf(stdConffile_g_aLine, "%d: %31s %63s", &idx, mname, sname) == 3) {
-                    snprintf(s_rp.skinModels[s_rp.numSkins], sizeof(s_rp.skinModels[0]), "%.31s", mname);
-                    ++s_rp.numSkins;
-                }
+                /* Read whole names before checking the 32-byte roster fields.
+                 * A truncated model must not turn its suffix into a class. */
+                if (sscanf(stdConffile_g_aLine, "%d: %63s %63s", &idx, mname, sname) != 3 ||
+                    strlen(mname) >= sizeof(s_rp.skinModels[0])) continue;
+                int row = s_rp.numSkins++;
+                memcpy(s_rp.skinModels[row], mname, strlen(mname) + 1);
+                if (strlen(sname) < sizeof(s_rp.skinSounds[0]))
+                    memcpy(s_rp.skinSounds[row], sname, strlen(sname) + 1);
             }
         }
         stdConffile_Close();
@@ -2078,6 +2084,30 @@ static void rp_load_skins_list(void)
             snprintf(s_rp.skinModels[s_rp.numSkins++], sizeof(s_rp.skinModels[0]), "%s", kDefaults[i]);
         }
     }
+}
+
+/* Both players resolve the model against their own roster. The message
+ * identifies a model, not a row. Some MotS rows disagree on its voice. */
+void jkRoleplay_ApplySkinSound(SithThing* pPlayer, const char* modelName)
+{
+    if (!jkRoleplay_IsOn() || !pPlayer || pPlayer->type != SITH_THING_PLAYER ||
+        !modelName || !sithWorld_g_pCurrentWorld) return;
+
+    rp_load_skins_list();
+    char* name = NULL;
+    for (int i = 0; i < s_rp.numSkins; ++i) {
+        if (__strcmpi(modelName, s_rp.skinModels[i])) continue;
+        if (name && __strcmpi(name, s_rp.skinSounds[i])) return;
+        name = s_rp.skinSounds[i];
+    }
+    if (!name || !*name || !__strcmpi(name, "none")) return;
+
+    /* Sound classes belong to the level. Cache names only. */
+    SithWorld* saved = sithWorld_g_pLastLoadedWorld;
+    sithWorld_g_pLastLoadedWorld = sithWorld_g_pCurrentWorld;
+    sithSoundClass* voice = sithSoundClass_Load(name);
+    sithWorld_g_pLastLoadedWorld = saved;
+    if (voice) sithSoundClass_SetThingClass(pPlayer, voice);
 }
 
 static void rp_cmd_skin(const char* arg)
@@ -2123,8 +2153,9 @@ static void rp_cmd_skin(const char* arg)
     }
 
     sithThing_SetThingModel(pPlayer, pModel);
+    jkRoleplay_ApplySkinSound(pPlayer, pModel->filename);
     if (sithNet_isMulti) {
-        sithDSSThing_SetModel(pPlayer, -1);
+        sithDSSThing_SetRoleplaySkin(pPlayer, -1);
     }
 
     char msg[128];

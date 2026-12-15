@@ -40,6 +40,7 @@ typedef struct jkRpTelemetry {
 #define JKRP_MULTIMODEFLAG_ROLEPLAY (0x800000)
 extern int jkRoleplay_bHostRoleplay;
 int jkRoleplay_IsOn(void);
+void jkRoleplay_ApplySkinSound(SithThing* pPlayer, const char* modelName);
 
 /* Startup / Shutdown / Lifecycle */
 void jkRoleplay_StartupCvars(void);

@@ -37,15 +37,29 @@ def main() -> int:
                 "jkRoleplay_StartupCommands", "rp_release_overrides",
             ],
         }
-        functions = []
-        for path, names in sources.items():
-            source = (ROOT / "src" / path).read_text(encoding="utf-8")
-            for name in names:
-                match = re.search(rf"^(?:static )?(?:int|void) {name}\([^\n]*\)\n\{{[\s\S]*?^\}}", source, re.M)
-                if not match:
-                    raise ValueError(f"Cannot find {name} in {path}")
-                functions.append(match.group())
-        (Path(tmpdir) / "roleplay_routing.inc").write_text("\n\n".join(functions), encoding="utf-8")
+
+        def extract(filename, groups, prefix=""):
+            functions = [prefix]
+            for path, names in groups.items():
+                source = (ROOT / "src" / path).read_text(encoding="utf-8")
+                for name in names:
+                    match = re.search(rf"^(?:static )?(?:int|void) {name}\([^\n]*\)\n\{{[\s\S]*?^\}}", source, re.M)
+                    if not match:
+                        raise ValueError(f"Cannot find {name} in {path}")
+                    functions.append(match.group())
+            (Path(tmpdir) / filename).write_text("\n\n".join(functions), encoding="utf-8")
+
+        extract("roleplay_routing.inc", sources)
+        roleplay = (ROOT / "src/Gameplay/jkRoleplay.c").read_text(encoding="utf-8")
+        dss = (ROOT / "src/Dss/sithDSSThing.c").read_text(encoding="utf-8")
+        limit = re.search(r"^#define JKRP_MAX_SKINS\s+\d+", roleplay, re.M).group()
+        marker = re.search(r"^#define SITHDSSTHING_RP_SKIN_MARK .*", dss, re.M).group()
+        fields = re.search(r"int skinsLoaded;.*?char skinSounds[^;]+;", roleplay, re.S).group()
+        extract("roleplay_skin.inc", {
+            "Gameplay/jkRoleplay.c": ["rp_load_skins_list", "jkRoleplay_ApplySkinSound", "rp_cmd_skin"],
+            "Dss/sithDSSThing.c": ["sithDSSThing_SendModel", "sithDSSThing_SetModel",
+                                  "sithDSSThing_SetRoleplaySkin", "sithDSSThing_ProcessSetModel"],
+        }, limit + "\n" + marker + "\nstatic struct {\n" + fields + "\n} s_rp;")
 
         compile_cmd = [
             cc,
@@ -61,7 +75,7 @@ def main() -> int:
             f"-I{tmpdir}",
             str(ROOT / "src/Gameplay/jkRoleplayPure.c"),
         ]
-        for suite in ("test_roleplay_host", "test_roleplay_routing"):
+        for suite in ("test_roleplay_host", "test_roleplay_routing", "test_roleplay_skin"):
             binary = Path(tmpdir) / suite
             cmd = compile_cmd + [str(ROOT / f"src/Tests/{suite}.c"), "-lm", "-o", str(binary)]
             print("$", " ".join(cmd), flush=True)
