@@ -1158,11 +1158,6 @@ int stdComm_JKZone_NextLevelReady(const char* pGob, char16_t* pErr, int maxChars
                     Utf8ToUtf16(err, (uint16_t*)pErr, (size_t)maxChars);
                 return 0;
             }
-            content::ApplyDemoSkinClamp(true, Main_path[0] != 0);
-        }
-        else
-        {
-            content::RestoreDemoSkinClamp();
         }
         return 1;
     }
@@ -1192,24 +1187,6 @@ int stdComm_JKZone_IsDemoMode(void)
 void stdComm_JKZone_SetDemoMode(int bDemo)
 {
     J.demoModeOverride = bDemo ? 1 : 0;
-}
-
-void stdComm_JKZone_SanitizeOutgoingLook(char* pModel, int modelCap, char* pSound, int soundCap)
-{
-    if (!stdComm_JKZone_bActive || Main_bMotsCompat || Main_path[0])
-        return;
-    bool bDemo = content::IsUnmoddedDemoSession() || content::IsDemoEpisode(jkRes_episodeGobName);
-    if (!bDemo)
-        return;
-    char origModel[32], origSound[32];
-    stdString_SafeStrCopy(origModel, pModel ? pModel : "", sizeof(origModel));
-    stdString_SafeStrCopy(origSound, pSound ? pSound : "", sizeof(origSound));
-    if (content::ClampDemoLook(pModel, modelCap > 0 ? (size_t)modelCap : 0,
-                               pSound, soundCap > 0 ? (size_t)soundCap : 0))
-    {
-        Logf("JKZone: Demo skin safety: clamped outgoing look %s/%s -> %s/%s for unmodded Demo room",
-             origModel, origSound, pModel ? pModel : "", pSound ? pSound : "");
-    }
 }
 
 void stdComm_JKZone_DescribeLine(char* pOut, int maxLen)
@@ -1262,7 +1239,6 @@ int stdComm_JKZone_OpenHost(jkMultiEntry* pEntry)
     if (!lobbyOpen)
     {
         Logf("JKZone: no lobby reachable, hosting offline.");
-        content::ApplyDemoSkinClamp(content::IsDemoEpisode(J.storedEntry.episodeGobName), Main_path[0] != 0);
         return 0;
     }
 
@@ -1322,7 +1298,6 @@ void stdComm_JKZone_SetSessionDesc(const char* pJklFname, DWORD maxPlayers)
     if (J.hosting && episodeChanged)
     {
         content::HostMap(J.storedEntry.episodeGobName);
-        content::ApplyDemoSkinClamp(content::IsDemoEpisode(J.storedEntry.episodeGobName), Main_path[0] != 0);
     }
     UpdateLobby();
 }

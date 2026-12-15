@@ -285,22 +285,12 @@ int jkDSS_wrap_SendSaberInfo_alt()
                jkGuiMultiplayer_mpcInfo.personality);
     }
 #endif
-    {
-        char modelBuf[32];
-        char soundBuf[32];
-        stdString_SafeStrCopy(modelBuf, jkGuiMultiplayer_mpcInfo.model, sizeof(modelBuf));
-        stdString_SafeStrCopy(soundBuf, jkGuiMultiplayer_mpcInfo.soundClass, sizeof(soundBuf));
-#ifdef PLATFORM_JKZONE
-        if (stdComm_JKZone_bActive)
-            stdComm_JKZone_SanitizeOutgoingLook(modelBuf, sizeof(modelBuf), soundBuf, sizeof(soundBuf));
-#endif
-        return jkDSS_SendSaberInfo_alt(
-                   sithPlayer_g_pLocalPlayerThing,
-                   modelBuf,
-                   soundBuf,
-                   jkGuiMultiplayer_mpcInfo.sideMat,
-                   jkGuiMultiplayer_mpcInfo.tipMat);
-    }
+    return jkDSS_SendSaberInfo_alt(
+               sithPlayer_g_pLocalPlayerThing,
+               jkGuiMultiplayer_mpcInfo.model,
+               jkGuiMultiplayer_mpcInfo.soundClass,
+               jkGuiMultiplayer_mpcInfo.sideMat,
+               jkGuiMultiplayer_mpcInfo.tipMat);
 }
 
 // MOTS altered
@@ -437,8 +427,7 @@ int jkDSS_ProcessSetSaberInfoMots(SithMessage *msg)
     return 1;
 }
 
-// MOTS altered
-void jkDSS_SendSetSaberInfo(SithThing *thing)
+static void jkDSS_SendSetSaberInfoWithLook(SithThing *thing, const char *pModelOverride, const char *pSoundOverride)
 {
     if (Main_bMotsCompat) {
         jk_fatal();
@@ -447,11 +436,13 @@ void jkDSS_SendSetSaberInfo(SithThing *thing)
     NETMSG_START;
 
     NETMSG_PUSHS32(thing->guid);
-    NETMSG_PUSHSTR(thing->renderData.model3->filename, 0x20);
+    const char *pModel = (pModelOverride && pModelOverride[0]) ? pModelOverride : thing->renderData.model3->filename;
+    NETMSG_PUSHSTR(pModel, 0x20);
 #ifdef SITH_DEBUG_STRUCT_NAMES
-    NETMSG_PUSHSTR(thing->pSoundClass ? thing->pSoundClass->aName : "ky.snd", 0x20);
+    const char *pSound = (pSoundOverride && pSoundOverride[0]) ? pSoundOverride : (thing->pSoundClass ? thing->pSoundClass->aName : "ky.snd");
+    NETMSG_PUSHSTR(pSound, 0x20);
 #else
-    const char* dummy = "ky.snd";
+    const char* dummy = (pSoundOverride && pSoundOverride[0]) ? pSoundOverride : "ky.snd";
     NETMSG_PUSHSTR(dummy, 0x20);
 #endif
 
@@ -466,6 +457,12 @@ void jkDSS_SendSetSaberInfo(SithThing *thing)
     NETMSG_END(DSS_SABERINFO2);
     
     sithComm_SendMsgToPlayer(&sithComm_netMsgTmp, JKDSS_LOOKS_SENDTO, 255, 1);
+}
+
+// MOTS altered
+void jkDSS_SendSetSaberInfo(SithThing *thing)
+{
+    jkDSS_SendSetSaberInfoWithLook(thing, NULL, NULL);
 }
 
 // MOTS altered
@@ -512,10 +509,13 @@ int jkDSS_ProcessSetSaberInfo(SithMessage *msg)
             stdString_SafeStrCopy(v14, "ky.snd", 32);
         }
     }
+    // If the requested 3DO isn't installed locally (e.g. a Demo peer receiving
+    // a retail-only skin), leave walkplayer on Kyle (ky.3do) instead of
+    // returning early — still apply soundclass, saber color, and host relay so
+    // saber colors aren't dropped and retail peers still receive the skin.
     rdModel3* v5 = sithModel_Load(model_3do_fname, 1);
-    if ( !v5 )
-        return 1; // MOTS removed
-    sithThing_SetThingModel(v2, v5);
+    if ( v5 )
+        sithThing_SetThingModel(v2, v5);
     sithSoundClass* v6 = sithSoundClass_Load(v14);
     if ( v6 )
         sithSoundClass_SetThingClass(v2, v6);
@@ -528,7 +528,7 @@ int jkDSS_ProcessSetSaberInfo(SithMessage *msg)
     {
         if ( msg->netMsg.cogMsgId == DSS_SABERINFO1 )
         {
-            jkDSS_SendSetSaberInfo(v2);
+            jkDSS_SendSetSaberInfoWithLook(v2, v5 ? NULL : model_3do_fname, v6 ? NULL : v14);
         }
     }
     return 1;

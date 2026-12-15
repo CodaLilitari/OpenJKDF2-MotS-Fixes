@@ -57,14 +57,6 @@ std::string LobbyHttpOrigin(const std::string& lobbyUrl);
 // if absent or mismatched. Never falls back to retail JK1MP.gob.
 bool EnsureDemoEpisode(std::string& errText, const std::string& lobbyUrlOverride = "", bool bRefreshEpisodes = true);
 
-// Demo res1demo.gob player look allowlist (10 models, 6 sounds) and session clamp.
-bool IsDemoModel(const char* pModel);
-bool IsDemoSound(const char* pSound);
-bool ClampDemoLook(char* pModel, size_t modelCap, char* pSound, size_t soundCap);
-void ApplyDemoSkinClamp(bool bDemoRoom, bool bModded);
-void RestoreDemoSkinClamp();
-bool IsUnmoddedDemoSession();
-
 // The mod tail for our lobby entry as host ("" for none), hex.
 std::string HostModTail();
 // A tail's mod in words for the join screen ("" for none).

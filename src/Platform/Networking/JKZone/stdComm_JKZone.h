@@ -110,10 +110,6 @@ int stdComm_JKZone_NextLevelReady(const char* pGob, char16_t* pErr, int maxChars
 int stdComm_JKZone_IsDemoMode(void);
 void stdComm_JKZone_SetDemoMode(int bDemo);
 
-// In an unmodded JK1 Demo session, clamp outgoing player model/sound to
-// res1demo.gob's allowlist (fallback kyE6.3do / kyMP2.snd).
-void stdComm_JKZone_SanitizeOutgoingLook(char* pModel, int modelCap, char* pSound, int soundCap);
-
 // Called while menus are up, so the lobby hears from us and our presence
 // follows the player's name and game.
 void stdComm_JKZone_Idle();

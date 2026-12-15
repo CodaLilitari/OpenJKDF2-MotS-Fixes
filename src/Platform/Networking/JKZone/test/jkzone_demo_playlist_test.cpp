@@ -418,94 +418,25 @@ static void TestIsDemoEpisode()
     CHECK(!IsDemoEpisode(nullptr), "null");
 }
 
-static void TestDemoSkinSafety()
+static void TestDemoPreservesPlayerLook()
 {
     using namespace jkzone::content;
 
-    const char* allowedModels[] = {
-        "ky.3do", "kyE6.3do", "kyH4.3do", "kyA9.3do", "kyA15.3do",
-        "kyA17.3do", "kyT0.3do", "kyU0.3do", "kyV0.3do", "kyX0.3do",
-        "KYE6.3DO", "3do\\kyH4.3do", "3do/kyT0.3do",
-    };
-    for (const char* m : allowedModels)
-        CHECK(IsDemoModel(m), "expected demo model allowed: %s", m);
-
-    const char* disallowedModels[] = {
-        "kyY1.3do", "kyB1.3do", "kyJedi.3do", "dlil.3do", "t800.3do", "", nullptr
-    };
-    for (const char* m : disallowedModels)
-        CHECK(!IsDemoModel(m), "expected model disallowed: %s", m ? m : "(null)");
-
-    const char* allowedSounds[] = {
-        "ky.snd", "kyMP2.snd", "kyBobaFett.snd", "kyFemale.snd", "kyTusken.snd", "kyGreedo.snd",
-        "KYMP2.SND", "misc\\snd\\kyFemale.snd",
-    };
-    for (const char* s : allowedSounds)
-        CHECK(IsDemoSound(s), "expected demo sound allowed: %s", s);
-
-    const char* disallowedSounds[] = {
-        "kyJerec.snd", "kyReeYees.snd", "kyStorm.snd", "", nullptr
-    };
-    for (const char* s : disallowedSounds)
-        CHECK(!IsDemoSound(s), "expected sound disallowed: %s", s ? s : "(null)");
-
-    // Partial clamps
-    char m[32] = "kyH4.3do";
-    char s[32] = "kyJerec.snd";
-    CHECK(ClampDemoLook(m, sizeof(m), s, sizeof(s)), "partial sound clamp");
-    CHECK(!strcmp(m, "kyH4.3do"), "valid model kept: %s", m);
-    CHECK(!strcmp(s, "kyMP2.snd"), "invalid sound clamped: %s", s);
-
-    strcpy(m, "kyY1.3do");
-    strcpy(s, "kyFemale.snd");
-    CHECK(ClampDemoLook(m, sizeof(m), s, sizeof(s)), "partial model clamp");
-    CHECK(!strcmp(m, "kyE6.3do"), "invalid model clamped: %s", m);
-    CHECK(!strcmp(s, "kyFemale.snd"), "valid sound kept: %s", s);
-
-    strcpy(m, "ky.3do");
-    strcpy(s, "ky.snd");
-    CHECK(!ClampDemoLook(m, sizeof(m), s, sizeof(s)), "both valid no clamp");
-
-    // Session clamp & restore for unmodded Demo room.
+    // Retail desktop players keep their chosen skin in unmodded Demo rooms
+    // (Demo peers without the 3DO naturally leave walkplayer on Kyle, and
+    // jkDSS_ProcessSetSaberInfo still preserves saber color and host relay).
     Main_bMotsCompat = 0;
     Main_path[0] = 0;
     stdComm_JKZone_bActive = 1;
     strcpy(jkGuiMultiplayer_mpcInfo.model, "kyB1.3do");
     strcpy(jkGuiMultiplayer_mpcInfo.soundClass, "kyJerec.snd");
-    size_t logsBefore = s_logs.size();
-    ApplyDemoSkinClamp(true, false);
-    CHECK(IsUnmoddedDemoSession(), "unmodded demo session active");
-    CHECK(!strcmp(jkGuiMultiplayer_mpcInfo.model, "kyE6.3do"), "mpcInfo model clamped");
-    CHECK(!strcmp(jkGuiMultiplayer_mpcInfo.soundClass, "kyMP2.snd"), "mpcInfo sound clamped");
-    CHECK(s_logs.size() == logsBefore + 1, "logged one-line skin safety notice");
-
-    // Outgoing look sanitizer also protects unmodded Demo sessions if overwritten later.
-    strcpy(m, "kyY1.3do");
-    strcpy(s, "kyStorm.snd");
-    stdComm_JKZone_SanitizeOutgoingLook(m, sizeof(m), s, sizeof(s));
-    CHECK(!strcmp(m, "kyE6.3do") && !strcmp(s, "kyMP2.snd"), "SanitizeOutgoingLook clamps unmodded demo");
-
+    BeginHosting("jk1mpdem");
+    CHECK(!strcmp(jkGuiMultiplayer_mpcInfo.model, "kyB1.3do"), "demo host preserves retail model");
+    CHECK(!strcmp(jkGuiMultiplayer_mpcInfo.soundClass, "kyJerec.snd"), "demo host preserves retail sound");
+    EndHosting();
     ResetSession();
-    CHECK(!IsUnmoddedDemoSession(), "session cleared");
-    CHECK(!strcmp(jkGuiMultiplayer_mpcInfo.model, "kyB1.3do"), "mpcInfo model restored");
-    CHECK(!strcmp(jkGuiMultiplayer_mpcInfo.soundClass, "kyJerec.snd"), "mpcInfo sound restored");
-
-    // Modded Demo room (tailHex non-empty / -path set): MUST NOT clamp custom skins (dlil/t800)!
-    strcpy(jkGuiMultiplayer_mpcInfo.model, "dlil.3do");
-    strcpy(jkGuiMultiplayer_mpcInfo.soundClass, "dlil.snd");
-    strcpy(Main_path, "jkmods/demo-skins");
-    strcpy(jkRes_episodeGobName, "jk1mpdem");
-    ApplyDemoSkinClamp(true, true);
-    CHECK(!IsUnmoddedDemoSession(), "modded demo room is not unmodded");
-    CHECK(!strcmp(jkGuiMultiplayer_mpcInfo.model, "dlil.3do"), "modded demo skin not clamped");
-    CHECK(!strcmp(jkGuiMultiplayer_mpcInfo.soundClass, "dlil.snd"), "modded demo sound not clamped");
-    strcpy(m, "t800.3do");
-    strcpy(s, "t800.snd");
-    stdComm_JKZone_SanitizeOutgoingLook(m, sizeof(m), s, sizeof(s));
-    CHECK(!strcmp(m, "t800.3do") && !strcmp(s, "t800.snd"), "SanitizeOutgoingLook skips modded demo");
-    Main_path[0] = 0;
-    jkRes_episodeGobName[0] = 0;
-    ResetSession();
+    CHECK(!strcmp(jkGuiMultiplayer_mpcInfo.model, "kyB1.3do"), "model unchanged after demo session");
+    CHECK(!strcmp(jkGuiMultiplayer_mpcInfo.soundClass, "kyJerec.snd"), "sound unchanged after demo session");
 }
 
 static void TestDemoRoomListFilteringAndTagging()
@@ -828,7 +759,7 @@ int main(int argc, char** argv)
 
     TestLobbyHttpOrigin();
     TestIsDemoEpisode();
-    TestDemoSkinSafety();
+    TestDemoPreservesPlayerLook();
     TestDemoRoomListFilteringAndTagging();
     TestDemoDownloadAndVerify(pGoodUrl, pBadShaUrl, pBadSizeUrl, p404Url);
     TestModNameOverride();
