@@ -1,4 +1,5 @@
 #include "jkMain.h"
+#include "AI/jkBot.h"
 
 #include "../jk.h"
 #include "Engine/rdroid.h"
@@ -458,7 +459,7 @@ void jkMain_EscapeMenuLeave(int a2, int a3)
             if ( sithNet_isServer )
                 DirectPlay_SetSessionFlagidk(0);
             jkMain_bInModalGui = 1;
-            v3 = jkGuiMultiTally_Show(sithNet_isMulti);
+            v3 = (Main_bHeadless || jkBot_IsEnabled()) ? 1 : jkGuiMultiTally_Show(sithNet_isMulti);
             jkMain_bInModalGui = 0;
             if ( v3 == -1 )
             {
@@ -477,6 +478,11 @@ void jkMain_EscapeMenuLeave(int a2, int a3)
 void jkMain_EndLevelScreenShow(int a1, int a2)
 {
     stdControl_SetActivation(0); // Added
+
+    if (Main_bHeadless || jkBot_IsEnabled()) {
+        jkMain_StartNextLevelInEpisode(0, 1);
+        return;
+    }
 
     if (!Main_bMotsCompat) {
         if ( jkEpisode_mLoad.type != JK_EPISODE_SINGLEPLAYER && jkSmack_gameMode == 2
@@ -865,7 +871,7 @@ void jkMain_GameplayLeave(int a2, int a3)
         if ( sithNet_isServer )
             DirectPlay_SetSessionFlagidk(0);
         jkMain_bInModalGui = 1;
-        v3 = jkGuiMultiTally_Show(sithNet_isMulti);
+        v3 = (Main_bHeadless || jkBot_IsEnabled()) ? 1 : jkGuiMultiTally_Show(sithNet_isMulti);
         jkMain_bInModalGui = 0;
         if ( v3 == -1 )
         {

@@ -1153,11 +1153,6 @@ int stdComm_JKZone_OpenHost(jkMultiEntry* pEntry)
     J.pendingRoom = -1;
     J.storedEntry.multiModeFlags = sithMulti_multiModeFlags;
     J.hostTail = content::HostModTail();
-    if (!J.hostTail.empty())
-    {
-        extern void jkzone_ApplyModNameOverride(std::string& tailHex);
-        jkzone_ApplyModNameOverride(J.hostTail);
-    }
     SendEntry("host", -1, &J.storedEntry);
 
     uint32_t until = stdPlatform_GetTimeMsec() + JKZONE_REPLY_MS;
@@ -1555,31 +1550,5 @@ void stdComm_JKZone_SetHostHitRules(int bClassic, int reachMs)
 }
 
 } // extern "C"
-
-void jkzone_ApplyModNameOverride(std::string& tailHex)
-{
-    const char* pOverride = getenv("OPENJKDF2_JKZONE_MOD_NAME");
-    if (!pOverride || !pOverride[0] || tailHex.size() < 14 || (tailHex.size() % 2) != 0)
-        return;
-    std::string bytes(tailHex.size() / 2, '\0');
-    if (!FromHex(tailHex.c_str(), &bytes[0], bytes.size()))
-        return;
-    if (bytes.size() < 7 || memcmp(bytes.data(), "JKMD", 4) != 0 || (uint8_t)bytes[4] != 2)
-        return;
-    uint8_t flags = (uint8_t)bytes[5];
-    size_t nameOff = 7 + ((flags & 1) ? 32u : 0u) + ((flags & 2) ? 16u : 0u);
-    if (bytes.size() < nameOff)
-        return;
-    std::string name(pOverride);
-    if (name.size() > 63)
-        name.resize(63);
-    for (char& c : name)
-        if ((unsigned char)c < 0x20 || (unsigned char)c > 0x7e)
-            c = '_';
-    bytes.resize(nameOff);
-    bytes[6] = (char)(uint8_t)name.size();
-    bytes += name;
-    tailHex = ToHex(bytes.data(), bytes.size());
-}
 
 #endif // PLATFORM_JKZONE
