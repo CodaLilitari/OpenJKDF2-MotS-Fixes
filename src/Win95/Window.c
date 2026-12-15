@@ -1,4 +1,8 @@
 #include "Window.h"
+#include "AI/jkBot.h"
+#if !defined(_WIN32)
+#include <sys/stat.h>
+#endif
 
 #include "Win95/stdGdi.h"
 #include "Platform/std3D.h"
@@ -714,6 +718,16 @@ static char Window_headlessBuffer[256];
 
 void Window_UpdateHeadless()
 {
+    if (jkBot_IsEnabled()) {
+        /* No terminal polling/prompts and no UI work for an isolated bot. */
+        static uint64_t nextTick = 0;
+        uint64_t now = SDL_GetTicks();
+        if (now < nextTick) SDL_Delay((uint32_t)(nextTick - now));
+        nextTick = SDL_GetTicks() + 33;
+        Window_lastSampleTime = (int)SDL_GetTicks();
+        g_app_active = g_window_active = g_app_suspended = 1;
+        return;
+    }
     char buffer[32];
     size_t bytes_read = 0;
 
@@ -1489,7 +1503,7 @@ void Window_SdlUpdateModal()
 
 void Window_SdlVblank()
 {
-    if (Main_bHeadless) return;
+    if (Main_bHeadless || (Window_bHeadlessStartup && !stdCapture_IsActive())) return;
 #if !defined(RENDER_GL11)
     if (stdCapture_FrameReady()) stdCapture_Complete(std3D_CaptureInspectionFrame());
 #endif
@@ -1543,7 +1557,7 @@ void Window_RecreateSDL2Window()
     onlyOnce = 1;
 #endif
 
-    if (Main_bHeadless) return;
+    if (Main_bHeadless || (Window_bHeadlessStartup && !stdCapture_IsActive())) return;
 
     stdPlatform_Printf("Recreating SDL2 Window!\n");
     Window_needsRecreate = 0;
@@ -1737,6 +1751,40 @@ int Window_Main_Linux(int argc, char** argv)
 {
     char cmdLine[1024];
     int result;
+    int botStartup = 0;
+    int motsArg = 0;
+    for (int i = 1; i < argc; ++i) {
+        if (!__strcmpi(argv[i], "-botConnect") || !__strcmpi(argv[i], "-botName")
+            || !__strcmpi(argv[i], "-botSkin") || !__strcmpi(argv[i], "-botSound")) botStartup = 1;
+        else if (!__strcmpi(argv[i], "-motsCompat") || !__strcmpi(argv[i], "/motsCompat")) motsArg = 1;
+    }
+    {
+        const char* envConnect = getenv("JK_BOT_CONNECT");
+        const char* envHost = getenv("JK_BOT_JKZONE_HOST");
+        const char* envJoin = getenv("JK_BOT_JKZONE_JOIN");
+        if ((envConnect && envConnect[0])
+            || (envHost && !strcmp(envHost, "1"))
+            || (envJoin && !strcmp(envJoin, "1")))
+            botStartup = 1;
+    }
+    if (botStartup) {
+        const char* rootEnv = getenv((motsArg || Main_bMotsCompat) ? "OPENJKMOTS_ROOT" : "OPENJKDF2_ROOT");
+        char cdPath[512], demoPath[512];
+        if (rootEnv && rootEnv[0]) {
+            snprintf(cdPath, sizeof(cdPath), "%s/resource/jk_.cd", rootEnv);
+            snprintf(demoPath, sizeof(demoPath), "%s/resource/res1demo.gob", rootEnv);
+        } else {
+            snprintf(cdPath, sizeof(cdPath), "resource/jk_.cd");
+            snprintf(demoPath, sizeof(demoPath), "resource/res1demo.gob");
+        }
+        struct stat marker;
+        int hasCd = !stat(cdPath, &marker) && S_ISREG(marker.st_mode) && marker.st_size == 4;
+        int hasDemo = !(motsArg || Main_bMotsCompat) && !stat(demoPath, &marker) && S_ISREG(marker.st_mode) && marker.st_size > 0;
+        if (!hasCd && !hasDemo) {
+            fprintf(stderr, "BOT_JOIN_REJECTED bot root requires installed resource/jk_.cd (%s)\n", cdPath);
+            exit(6);
+        }
+    }
 
 #ifdef OPENJKDF2_AGENT_HOOKS
     if (!stdAgent_Init(argc, argv)) { fprintf(stderr, "agent: invalid options or private staged session\n"); return 6; }
@@ -1779,7 +1827,7 @@ int Window_Main_Linux(int argc, char** argv)
 #endif
     }
 
-    Window_bHeadlessStartup = 0;
+    Window_bHeadlessStartup = botStartup;
     for (int i = 1; i < argc; i++) {
         if (!__strcmpi(argv[i], "-headless") || !__strcmpi(argv[i], "/headless")) {
             Window_bHeadlessStartup = 1;
@@ -1788,6 +1836,8 @@ int Window_Main_Linux(int argc, char** argv)
     }
 
     if (stdCapture_IsActive()) Window_bHeadlessStartup = 1;
+
+    int bZeroX11Headless = Window_bHeadlessStartup && !stdCapture_IsActive() && !Window_bRenderProbe;
 
     // Init SDL
     SDL_SetHint(SDL_HINT_NO_SIGNAL_HANDLERS, "1");
@@ -1821,6 +1871,12 @@ int Window_Main_Linux(int argc, char** argv)
     // what iosAudioSession_Initialize() installs, so SDL leaves the session alone.
 #endif
 
+    if (bZeroX11Headless) {
+        // True zero-X11 headless mode: skip SDL_INIT_VIDEO/AUDIO/GAMEPAD,
+        // skip creating an SDL window or GL context, and keep SDL timers alive.
+        Main_bHeadless = 1;
+        SDL_Init(0);
+    } else {
 #if !defined(TARGET_ANDROID) && !defined(TARGET_IOS) && !defined(ARCH_WASM) && !defined(RENDER_GL11)
     if (stdCapture_IsActive()) {
         if (!stdCapture_InitVideo()) {
@@ -1893,6 +1949,7 @@ int Window_Main_Linux(int argc, char** argv)
         return 6;
     }
 #endif
+    }
     
     //SDL_RenderClear(displayRenderer);
     //SDL_RenderPresent(displayRenderer);
@@ -1911,8 +1968,8 @@ int Window_Main_Linux(int argc, char** argv)
     {
         int probeArgSize = RenderProbe_OptionSize(argv[i]);
         if (probeArgSize) { i += probeArgSize-1; continue; }
-        if (Window_bRenderProbe && strlen(cmdLine)+strlen(argv[i])+2 >= sizeof(cmdLine)) {
-            fprintf(stderr,"Render probe engine command line is too long.\n"); exit(2);
+        if ((Window_bRenderProbe || botStartup) && strlen(cmdLine)+strlen(argv[i])+2 >= sizeof(cmdLine)) {
+            fprintf(stderr,"Engine command line is too long.\n"); exit(2);
         }
         strcat(cmdLine, argv[i]);
         strcat(cmdLine, " ");
@@ -1921,11 +1978,13 @@ int Window_Main_Linux(int argc, char** argv)
     result = Main_Startup(cmdLine);
     Window_RenderProbeApplySettings();
 
-    int fullscreen = wuRegistry_GetBool("Window_isFullscreen", 0);
-    int hidpi = wuRegistry_GetBool("Window_isHiDpi", 0);
-    Window_SetFullscreen(fullscreen);
-    Window_SetHiDpi(hidpi);
-    Window_RecreateSDL2Window();
+    if (!Main_bHeadless || stdCapture_IsActive()) {
+        int fullscreen = wuRegistry_GetBool("Window_isFullscreen", 0);
+        int hidpi = wuRegistry_GetBool("Window_isHiDpi", 0);
+        Window_SetFullscreen(fullscreen);
+        Window_SetHiDpi(hidpi);
+        Window_RecreateSDL2Window();
+    }
 
     if (!result) {
         if (Window_bRenderProbe) {
@@ -1947,29 +2006,20 @@ int Window_Main_Linux(int argc, char** argv)
     }
 
     g_window_not_destroyed = 1;
-    
-    Window_msg_main_handler(g_hWnd, 0x1, 0, 0); // WM_CREATE
-    Window_msg_main_handler(g_hWnd, 0x6, 2, 0); // WM_ACTIVATE
-    Window_msg_main_handler(g_hWnd, 0x1C, 1, 0); // WM_ACTIVATEAPP
-    Window_msg_main_handler(g_hWnd, 0x18, 0, 0); // WM_SHOWWINDOW
-    Window_msg_main_handler(g_hWnd, WM_PAINT, 0, 0);
 
+    if (!g_should_exit) {
+        Window_msg_main_handler(g_hWnd, 0x1, 0, 0); // WM_CREATE
+        Window_msg_main_handler(g_hWnd, 0x6, 2, 0); // WM_ACTIVATE
+        Window_msg_main_handler(g_hWnd, 0x1C, 1, 0); // WM_ACTIVATEAPP
+        Window_msg_main_handler(g_hWnd, 0x18, 0, 0); // WM_SHOWWINDOW
+        Window_msg_main_handler(g_hWnd, WM_PAINT, 0, 0);
 
-#ifdef ARCH_WASM
-    //int fps = 0; // Use browser's requestAnimationFrame
-    //emscripten_set_main_loop_arg(Window_Main_Loop, NULL, fps, 1);
-    while (1)
-    {
-        Window_Main_Loop();
-        if (g_should_exit) break;
+        while (1)
+        {
+            Window_Main_Loop();
+            if (g_should_exit) break;
+        }
     }
-#else
-    while (1)
-    {
-        Window_Main_Loop();
-        if (g_should_exit) break;
-    }
-#endif
 
     // Added
     if (jkPlayer_bHasLoadedSettingsOnce && !Window_bRenderProbe) {

@@ -1,4 +1,5 @@
 #include "sithSoundMixer.h"
+#include "AI/jkBot.h"
 
 #include "AI/sithAIAwareness.h"
 #include "Devices/sithControl.h"
@@ -373,7 +374,7 @@ LABEL_46:
     return result;
 }
 
-sithPlayingSound* sithSoundMixer_PlaySoundPos(sithSound *hSnd, rdVector3 *pos, SithSector *pSector, flex_t volume, flex_t minRadius, flex_t maxRadius, int playflags)
+static sithPlayingSound* sithSoundMixer_OutputPosition(sithSound *hSnd, rdVector3 *pos, SithSector *pSector, flex_t volume, flex_t minRadius, flex_t maxRadius, int playflags)
 {
     int32_t v7; // ebx
     flex_d_t v10; // st7
@@ -417,7 +418,7 @@ sithPlayingSound* sithSoundMixer_PlaySoundPos(sithSound *hSnd, rdVector3 *pos, S
     return NULL;
 }
 
-sithPlayingSound* sithSoundMixer_PlaySoundThing(sithSound *hSnd, SithThing *pThing, flex_t volume, flex_t minRadius, flex_t maxRadius, int playflags)
+static sithPlayingSound* sithSoundMixer_OutputThing(sithSound *hSnd, SithThing *pThing, flex_t volume, flex_t minRadius, flex_t maxRadius, int playflags)
 {
     sithPlayingSound *v11; // esi
     int v12; // eax
@@ -560,6 +561,29 @@ LABEL_51:
     return NULL;
 }
 
+sithPlayingSound* sithSoundMixer_PlaySpatial(sithSound *sound, SithThing *emitter, rdVector3 *position, SithSector *sector,
+    flex_t volume, flex_t minRadius, flex_t maxRadius, int flags, int soundClass)
+{
+    if (!sound || !position) return NULL;
+    jkBot_ObserveSound(emitter, sector, position, sound, volume, minRadius, maxRadius, flags, soundClass);
+    if ((flags & SITHSOUNDFLAG_FOLLOWSTHING) && emitter)
+        return sithSoundMixer_OutputThing(sound, emitter, volume, minRadius, maxRadius, flags);
+    return sithSoundMixer_OutputPosition(sound, position, sector, volume, minRadius, maxRadius, flags);
+}
+
+sithPlayingSound* sithSoundMixer_PlaySoundPos(sithSound *sound, rdVector3 *position, SithSector *sector, flex_t volume, flex_t minRadius, flex_t maxRadius, int flags)
+{
+    return sithSoundMixer_PlaySpatial(sound, NULL, position, sector, volume, minRadius, maxRadius,
+        flags | SITHSOUNDFLAG_ABSOLUTE, JKBOT_SOUND_RAW);
+}
+
+sithPlayingSound* sithSoundMixer_PlaySoundThing(sithSound *sound, SithThing *thing, flex_t volume, flex_t minRadius, flex_t maxRadius, int flags)
+{
+    if (!thing) return NULL;
+    return sithSoundMixer_PlaySpatial(sound, thing, &thing->position, thing->sector, volume, minRadius, maxRadius,
+        flags | SITHSOUNDFLAG_FOLLOWSTHING, JKBOT_SOUND_RAW);
+}
+
 void sithSoundMixer_PlayingSoundReset(sithPlayingSound *sound)
 {
     stdSound_BufferReset(sound->pSoundBuf);
@@ -626,6 +650,7 @@ void sithSoundMixer_FadeVolume(sithPlayingSound *hChannel, flex_t volume, flex_t
     flex_t a2; // [esp+0h] [ebp-4h]
 
     volume = stdMath_Clamp(volume, 0.0, 1.5);
+    jkBot_AdjustSound(hChannel,volume,secFadeTime);
     v3 = volume - hChannel->vol_2;
     if ( v3 != 0.0 )
     {
@@ -656,6 +681,7 @@ void sithSoundMixer_FadeVolume(sithPlayingSound *hChannel, flex_t volume, flex_t
 
 void sithSoundMixer_SetVolume(sithPlayingSound *hChannel, flex_t volume)
 {
+    jkBot_AdjustSound(hChannel,volume,0);
     hChannel->vol_2 = stdMath_Clamp(volume, 0.0, 1.5);
     if (!hChannel->pSoundBuf)
         return;
@@ -1298,6 +1324,8 @@ int32_t sithSoundMixer_GetThingSoundIdx(SithThing *thing, sithSound *sound)
 void sithSoundMixer_StopSound(sithPlayingSound *hChannel)
 {
     if (!hChannel) return; // Added
+    if ((hChannel->flags & (SITHSOUNDFLAG_FOLLOWSTHING|SITHSOUNDFLAG_LOOP)) ==
+        (SITHSOUNDFLAG_FOLLOWSTHING|SITHSOUNDFLAG_LOOP)) jkBot_StopSound(hChannel->thing,hChannel->sound);
 
     if ( (hChannel->flags & SITHSOUNDFLAG_PLAYING) != 0 )
     {

@@ -13,6 +13,9 @@ macro(plat_link_and_package)
     target_link_libraries(sith_engine PRIVATE nlohmann_json::nlohmann_json)
     target_link_libraries(sith_engine PRIVATE dl) # dlopen, dlsym
 
+    find_package(OpenSSL REQUIRED Crypto)
+    target_link_libraries(sith_engine PRIVATE OpenSSL::Crypto)
+
     if(TARGET_USE_CURL)
         target_link_libraries(sith_engine PRIVATE curl)
     endif()

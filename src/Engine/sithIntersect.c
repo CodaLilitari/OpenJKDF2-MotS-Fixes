@@ -707,6 +707,11 @@ int sithIntersect_CheckSphereHit(const rdVector3 *startPos, const rdVector3 *mov
             *pSphereHitDist = v13 / v18;
             if ( *pSphereHitDist < 0.0 )
                 *pSphereHitDist = 0.0;
+            // The float product in the acceptance check can round upward,
+            // while this division rounds one ULP past the sweep endpoint.
+            // Preserve that accepted boundary hit within the requested sweep.
+            if ( *pSphereHitDist > moveDistance )
+                *pSphereHitDist = moveDistance;
             SITH_ASSERTREL((*pSphereHitDist <= moveDistance) && (*pSphereHitDist >= 0.0f)); // Added: J3D assert
             return 1;
         }

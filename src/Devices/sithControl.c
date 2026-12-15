@@ -1,5 +1,7 @@
 #include "Primitives/rdMatrix.h"
 #include "sithControl.h"
+#include "AI/jkBot.h"
+#include "AI/jkBotPersona.h"
 
 #include "General/sithStrTable.h"
 #include "Platform/stdControl.h"
@@ -30,6 +32,10 @@
 // Altered: Optionally match sidestep thrust to forward thrust in QOL builds.
 static flex_d_t sithControl_GetStrafeSpeedScale(void)
 {
+    // Added: Keep stock 0.7 sidestep thrust for bots (matches retail JK/MotS,
+    // JKWeb, and Bot_ThrustAxes calibration; #480 defaults QOL to 1.0).
+    if (jkBot_IsEnabled())
+        return 0.7;
 #ifdef QOL_IMPROVEMENTS
     return jkPlayer_bEqualStrafeSpeed ? 1.0 : 0.7;
 #else
@@ -204,6 +210,13 @@ void sithControl_ClearPendingTurn(void)
 // rate yaw moved in coarse jumps. Bank the delta until a step consumes it.
 static flex_t sithControl_TakeTurn(flex_t turnAxis)
 {
+    if (jkBot_IsEnabled())
+    {
+        sithControl_turnAxisBank = 0.0;
+        if (sithControl_physStepsThisFrame <= 0)
+            return turnAxis * sithTime_g_fps;
+        return turnAxis / (sithControl_physStepsThisFrame * DELTA_PHYSTICK_FPS);
+    }
     if (sithControl_physStepsThisFrame < 0)
     {
         sithControl_turnAxisBank = 0.0;
@@ -525,6 +538,12 @@ void sithControl_Update(flex_t secDeltaTime, int msecDeltaTime)
 {
     if ( !sithControl_bOpened )
         return;
+
+    if (jkBot_IsEnabled()) {
+        jkBot_Tick(secDeltaTime);
+        jkBotPersona_Tick(secDeltaTime);
+        stdControl_bControlsIdle = 0;
+    }
 
     // MOTS altered
     if ( !sithPlayer_g_pLocalPlayerThing
@@ -993,6 +1012,7 @@ int sithControl_WriteConf()
 
 int sithControl_GetKey(int keyId, int *pState)
 {
+    if (jkBot_IsEnabled()) return jkBot_GetKey(keyId, pState);
     uint32_t v2; // ebx
     stdControlKeyInfoEntry *v3; // esi
     unsigned int v4; // eax
@@ -1046,6 +1066,7 @@ void sithControl_FinishRead()
 
 flex_t sithControl_GetKeyAsAxisNormalized(int axisId)
 {
+    if (jkBot_IsEnabled()) return jkBot_GetAxis(axisId);
     uint32_t v1; // ebp
     stdControlKeyInfoEntry *entryIter; // esi
     int v3; // ebx
@@ -1114,6 +1135,7 @@ LABEL_23:
 
 flex_t sithControl_GetKeyAsAxis(int axisId)
 {
+    if (jkBot_IsEnabled()) return jkBot_GetAxis(axisId);
     uint32_t v1; // ebp
     stdControlKeyInfoEntry *v2; // esi
     int v3; // ebx
@@ -1166,6 +1188,8 @@ LABEL_18:
 
 flex_t sithControl_GetAxis(int axisId)
 {
+    /* Bot aim: the bot's own per-frame look delta, never physical mouse input. */
+    if (jkBot_IsEnabled()) return jkBot_GetRawAxis(axisId);
     stdControlKeyInfoEntry *v1; // edi
     stdControlKeyInfoEntry *v2; // esi
     uint32_t v3; // ebp

@@ -1,4 +1,10 @@
 #include "Main.h"
+#include "AI/jkBot.h"
+#include "AI/jkBotMots.h"
+#include "AI/jkBotSbx.h"
+#include "AI/jkBotPersona.h"
+#include "Gameplay/sithPlayer.h"
+#include "World/sithWeapon.h"
 
 #include "../jk.h"
 #include "stdPlatform.h"
@@ -114,6 +120,157 @@ int32_t Main_bEnhancedCogVerbs = 0;
 char Main_strEpisode[129];
 char Main_strMap[128+4];
 static char Main_strAutostartCharacter[32];
+static char Main_botHost[256];
+static char Main_botName[16];
+static char Main_botModel[32];
+static char Main_botSound[32];
+static int Main_botJKZoneHost = 0;
+static int Main_botJKZoneJoin = 0;
+const char *Main_GetBotName(void) { return Main_botName; }
+const char *Main_GetBotModel(void) { return Main_botModel; }
+const char *Main_GetBotSound(void) { return Main_botSound; }
+
+static void Main_BotMapEnvAlias(const char *aliasName, const char *canonName)
+{
+#if !defined(_WIN32)
+    const char *v = getenv(aliasName);
+    if (v && v[0]) {
+        const char *existing = getenv(canonName);
+        if (!existing || !existing[0])
+            setenv(canonName, v, 0);
+    }
+#else
+    (void)aliasName;
+    (void)canonName;
+#endif
+}
+
+static int Main_BotSafeName(const char *value, size_t maximum, const char *suffix)
+{
+    size_t length = value ? strlen(value) : 0;
+    if (!length || length > maximum) return 0;
+    for (size_t i = 0; i < length; ++i) {
+        unsigned char c = value[i];
+        if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+              || (c >= '0' && c <= '9') || c == '_' || c == '-'
+              || (suffix && c == '.'))) return 0;
+    }
+    if (suffix) {
+        size_t n = strlen(suffix);
+        if (length <= n || __strcmpi(value + length - n, suffix)) return 0;
+        if (strchr(value, '.') != value + length - n) return 0;
+    }
+    return 1;
+}
+
+static int Main_BotSafeHost(const char *value)
+{
+    const char *colon;
+    size_t length = value ? strlen(value) : 0;
+    if (!length || length > 254) return 0;
+    for (size_t i = 0; i < length; ++i) {
+        unsigned char c = value[i];
+        if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+              || (c >= '0' && c <= '9') || c == '-' || c == '.' || c == ':')) return 0;
+    }
+    colon = strchr(value, ':');
+    if (colon) {
+        unsigned port = 0;
+        if (colon == value || !colon[1]) return 0;
+        for (const char *c = colon + 1; *c; ++c) {
+            if (*c < '0' || *c > '9') return 0;
+            port = port * 10 + (unsigned)(*c - '0');
+            if (port > 65535) return 0;
+        }
+        if (!port) return 0;
+    }
+    return 1;
+}
+
+static void Main_BotArg(char *destination, size_t capacity, const char *value)
+{
+    if (destination[0] || !value || !value[0] || strlen(value) >= capacity) {
+        fprintf(stderr, "BOT_JOIN_REJECTED invalid or repeated bot option\n");
+        exit(6);
+    }
+    stdString_SafeStrCopy(destination, value, capacity);
+}
+
+static int Main_StartupBot(void)
+{
+    char16_t name[32];
+    stdString_CharToWchar(name, Main_botName, 31);
+    name[31] = 0;
+    jkSmack_stopTick = 1;
+    jkSmack_nextGuiState = JK_GAMEMODE_TITLE;
+    Window_SetDrawHandlers(stdDisplay_DrawAndFlipGdi, stdDisplay_SetCooperativeLevel);
+    std3D_StartScene();
+    std3D_EndScene();
+    if (!sithOpenStatic("static.jkl")) {
+        fprintf(stderr, "BOT_JOIN_REJECTED cannot load stock static world\n");
+        exit(6);
+    }
+    jkHudInv_InitItems();
+    jkPlayer_CreateConf(name);
+    /* Headless normally marks the host as an editor; bots are real clients. */
+    g_debugmodeFlags &= ~DEBUGFLAG_IN_EDITOR;
+    sithWeapon_controlOptions |= 4; /* ordinary always-mouselook option */
+    jkPlayer_enableBloom = 0;
+    jkPlayer_enableSSAO = 0;
+    jkPlayer_enableVsync = 0;
+    jkPlayer_fpslimit = 30;
+    char bootModel[32], bootSound[32];
+    stdString_SafeStrCopy(bootModel, Main_botModel, sizeof(bootModel));
+    stdString_SafeStrCopy(bootSound, Main_botSound, sizeof(bootSound));
+    if (Main_bMotsCompat) {
+        /* Validate/substitute a temporary pre-discovery character skin without
+           overwriting Main_botModel/Main_botSound before host mode discovery! */
+        jkBotMots_ApplySkin(bootModel, sizeof(bootModel),
+                            bootSound, sizeof(bootSound),
+                            JKBM_PERS_JEDI, 0, 0);
+        jkPlayer_personality = JKBM_PERS_JEDI;
+    }
+    const char *saberEnv = getenv("JK_BOT_WEB_SABER_COLOR");
+    if (!saberEnv || !*saberEnv) saberEnv = getenv("JK_BOT_SABER_COLOR");
+    int saberCol = jkBotSbx_ParseColor(saberEnv, Main_botName);
+    char matCheckBuf[128];
+    int hasSbxMats = jkRes_FileExists("mat\\saberlblue1.mat", matCheckBuf, sizeof(matCheckBuf));
+    const char *sideMatConst = "sabergreen1.mat", *tipMatConst = "sabergreen0.mat";
+    jkBotSbx_MpcColorMats(saberCol, hasSbxMats, NULL, &sideMatConst, &tipMatConst);
+    jkPlayer_SetMpcInfo(name, bootModel, bootSound, (char *)sideMatConst, (char *)tipMatConst);
+    for (int i = SITHBIN_FP_START; i <= SITHBIN_FP_END; ++i)
+        sithPlayer_SetInvItemAmount(i, 0.0);
+    sithPlayer_SetInvItemAmount(SITHBIN_SPEND_STARS, 0.0);
+    jkPlayer_SetRank(0);
+    if (!jkPlayer_MPCWrite(NULL, name, name)
+        || !jkPlayer_MPCParse(&jkGuiMultiplayer_mpcInfo, NULL, name, name, 1)) {
+        fprintf(stderr, "BOT_JOIN_REJECTED cannot create isolated player character\n");
+        exit(6);
+    }
+    if (Main_botJKZoneHost) {
+        if (!jkGuiMultiplayer_BotHostJKZone()) {
+            fprintf(stderr, "BOT_JOIN_REJECTED cannot host requested JKZone game\n");
+            exit(6);
+        }
+        return 1;
+    }
+    if (Main_botJKZoneJoin) {
+        int jr = jkGuiMultiplayer_BotJoinJKZone();
+        if (jr == 2) return 1; /* STDCOMM_JKZONE_RESTART: main loop restarts into host mod */
+        if (!jr) {
+            fprintf(stderr, "BOT_JOIN_REJECTED cannot join requested JKZone game\n");
+            exit(6);
+        }
+        return 1;
+    }
+    printf("BOT_DISCOVER name=%s endpoint=%s skin=%s\n", Main_botName, Main_botHost, Main_botModel);
+    fflush(stdout);
+    if (!jkGuiMultiplayer_BotConnect(Main_botHost)) {
+        fprintf(stderr, "BOT_JOIN_REJECTED cannot open requested game\n");
+        exit(6);
+    }
+    return 1;
+}
 #endif
 
 #if defined(QOL_IMPROVEMENTS)
@@ -519,6 +676,7 @@ int Main_Startup(const char *cmdline)
         if (jkRes_LoadCD(0))
         {
 #if defined(QOL_IMPROVEMENTS)
+            if (jkBot_IsEnabled()) return Main_StartupBot();
             if (Main_bDedicatedServer || Main_bAutostart) {
                 if (Main_StartupDedicated(Main_bDedicatedServer))
                 {
@@ -636,6 +794,12 @@ void Main_Shutdown()
     memset(Main_strEpisode, 0, sizeof(Main_strEpisode));
     memset(Main_strMap, 0, sizeof(Main_strMap));
     memset(Main_strAutostartCharacter, 0, sizeof(Main_strAutostartCharacter));
+    memset(Main_botHost, 0, sizeof(Main_botHost));
+    memset(Main_botName, 0, sizeof(Main_botName));
+    memset(Main_botModel, 0, sizeof(Main_botModel));
+    memset(Main_botSound, 0, sizeof(Main_botSound));
+    Main_botJKZoneHost = 0;
+    Main_botJKZoneJoin = 0;
 
     stdPlatform_Printf("OpenJKDF2: %s done\n", __func__);
 
@@ -753,6 +917,22 @@ void Main_ParseCmdLine(char *cmdline)
             //Main_cogLogFp = fopen("cog.log", "wc");
         }
 #ifdef QOL_IMPROVEMENTS
+        else if (!__strcmpi(pArgTok, "-botConnect"))
+        {
+            Main_BotArg(Main_botHost, sizeof(Main_botHost), _strtok(0, " \t"));
+        }
+        else if (!__strcmpi(pArgTok, "-botName"))
+        {
+            Main_BotArg(Main_botName, sizeof(Main_botName), _strtok(0, " \t"));
+        }
+        else if (!__strcmpi(pArgTok, "-botSkin"))
+        {
+            Main_BotArg(Main_botModel, sizeof(Main_botModel), _strtok(0, " \t"));
+        }
+        else if (!__strcmpi(pArgTok, "-botSound"))
+        {
+            Main_BotArg(Main_botSound, sizeof(Main_botSound), _strtok(0, " \t"));
+        }
         else if (!__strcmpi(pArgTok, "-dedicatedServer") || !__strcmpi(pArgTok, "/dedicatedServer") )
         {
             Main_bDedicatedServer = 1;
@@ -845,6 +1025,84 @@ void Main_ParseCmdLine(char *cmdline)
         }
     }
 #ifdef QOL_IMPROVEMENTS
+    {
+        const char *envConnect = getenv("JK_BOT_CONNECT");
+        const char *envHost = getenv("JK_BOT_JKZONE_HOST");
+        const char *envJoin = getenv("JK_BOT_JKZONE_JOIN");
+        const char *envTransport = getenv("JK_BOT_TRANSPORT");
+        int jkzoneHost = envHost && !strcmp(envHost, "1");
+        int jkzoneJoin = envJoin && !strcmp(envJoin, "1");
+        if (jkzoneHost && jkzoneJoin) {
+            fprintf(stderr, "BOT_JOIN_REJECTED cannot set both JK_BOT_JKZONE_HOST and JK_BOT_JKZONE_JOIN\n");
+            exit(6);
+        }
+        if (!Main_botHost[0] && envConnect && envConnect[0] && !jkzoneHost && !jkzoneJoin)
+            Main_BotArg(Main_botHost, sizeof(Main_botHost), envConnect);
+        int anyBot = Main_botHost[0] || Main_botName[0] || Main_botModel[0] || Main_botSound[0]
+            || jkzoneHost || jkzoneJoin;
+        if (anyBot) {
+            int useJKZone = jkzoneHost || jkzoneJoin || (envTransport && !__strcmpi(envTransport, "jkzone"));
+            if (useJKZone) {
+                if (!jkzoneHost && !jkzoneJoin) {
+                    fprintf(stderr, "BOT_JOIN_REJECTED JK_BOT_TRANSPORT=jkzone requires JK_BOT_JKZONE_HOST=1 or JK_BOT_JKZONE_JOIN=1\n");
+                    exit(6);
+                }
+                const char *envName = getenv("JK_BOT_NAME");
+                const char *envSkin = getenv("JK_BOT_SKIN");
+                const char *envSound = getenv("JK_BOT_SOUND");
+                if (!Main_botName[0])
+                    stdString_SafeStrCopy(Main_botName, (envName && envName[0]) ? envName : "Bot_Player", sizeof(Main_botName));
+                if (!Main_botModel[0])
+                    stdString_SafeStrCopy(Main_botModel, (envSkin && envSkin[0]) ? envSkin : "ky.3do", sizeof(Main_botModel));
+                if (!Main_botSound[0])
+                    stdString_SafeStrCopy(Main_botSound, (envSound && envSound[0]) ? envSound : "ky.snd", sizeof(Main_botSound));
+                if (!Main_BotSafeName(Main_botName, 15, NULL)
+                    || !Main_BotSafeName(Main_botModel, 31, ".3do")
+                    || !Main_BotSafeName(Main_botSound, 31, ".snd")
+                    || Main_bDedicatedServer || Main_bAutostart || Main_bAutostartSp
+                    || Main_bDwCompat || Main_bDevMode || Main_bEnhancedCogVerbs
+                    || Main_strEpisode[0] || Main_strMap[0] || Main_strAutostartCharacter[0]
+                    || stdCapture_IsActive() || Window_bRenderProbe
+                ) {
+                    fprintf(stderr, "BOT_JOIN_REJECTED invalid JKZone bot options\n");
+                    exit(6);
+                }
+                Main_botJKZoneHost = jkzoneHost;
+                Main_botJKZoneJoin = jkzoneJoin;
+            } else {
+                const char *envName = getenv("JK_BOT_NAME");
+                const char *envSkin = getenv("JK_BOT_SKIN");
+                const char *envSound = getenv("JK_BOT_SOUND");
+                if (!Main_botName[0] && envName && envName[0])
+                    Main_BotArg(Main_botName, sizeof(Main_botName), envName);
+                if (!Main_botModel[0] && envSkin && envSkin[0])
+                    Main_BotArg(Main_botModel, sizeof(Main_botModel), envSkin);
+                if (!Main_botSound[0] && envSound && envSound[0])
+                    Main_BotArg(Main_botSound, sizeof(Main_botSound), envSound);
+                if (!Main_BotSafeHost(Main_botHost)
+                    || !Main_BotSafeName(Main_botName, 15, NULL)
+                    || strncmp(Main_botName, "Bot_", 4) || strlen(Main_botName) <= 4
+                    || !Main_BotSafeName(Main_botModel, 31, ".3do")
+                    || !Main_BotSafeName(Main_botSound, 31, ".snd")
+                    || Main_bDedicatedServer || Main_bAutostart || Main_bAutostartSp
+                    || Main_bDwCompat || Main_bDevMode || Main_bEnhancedCogVerbs
+                    || Main_strEpisode[0] || Main_strMap[0] || Main_strAutostartCharacter[0]
+                    || stdCapture_IsActive() || Window_bRenderProbe
+                ) {
+                    fprintf(stderr, "BOT_JOIN_REJECTED requires -botConnect host[:port] -botName Bot_name -botSkin stock.3do -botSound stock.snd; stock JK client mode only\n");
+                    exit(6);
+                }
+            }
+            // Map friendly JKZone/v170 env aliases to verbatim src/AI vars without clobbering.
+            Main_BotMapEnvAlias("JK_BOT_BEHAVIOR", "JK_BOT_BEHAVIOR_FILE");
+            Main_BotMapEnvAlias("JK_BOT_WEIGHTS", "JK_BOT_TACTICS_FILE");
+            Main_BotMapEnvAlias("JK_BOT_PROFILE", "JK_BOT_PERSONA_FILE");
+            Main_BotMapEnvAlias("JK_BOT_NAV_MEMORY", "ADJOIN_NAV_CACHE");
+            Main_bHeadless = 1;
+            jkBot_Configure(Main_botName, Main_botModel);
+            jkBotPersona_Configure();
+        }
+    }
     if (Main_strAutostartCharacter[0] && (!Main_bAutostart || Main_bAutostartSp)) {
         fprintf(stderr, "autostart: -character requires -autostart multiplayer mode\n");
         exit(6);

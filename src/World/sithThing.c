@@ -1,4 +1,5 @@
 #include "sithThing.h"
+#include "AI/jkBot.h"
 
 #include "General/stdHashtbl.h"
 #include "General/util.h"
@@ -500,6 +501,7 @@ flex_t sithThing_DamageThing(SithThing *pThing, SithThing *pDamageThing, flex_t 
 #endif
     if ( (pThing->flags & (SITH_TF_DISABLED|SITH_TF_DEAD|SITH_TF_DESTROYED)) != 0 )
         return 0.0;
+    jkBot_ObserveDamage(pThing,pDamageThing,damage);
     if ( (pThing->flags & SITH_TF_CAPTURED) != 0 && (pThing->flags & SITH_TF_INVULN) == 0 )
     {
         param1 = (flex_t)(unsigned int)hitType; // FLEXTODO

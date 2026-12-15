@@ -602,6 +602,8 @@ static bool s_loadingShown = false;
 
 static void UiProgress(const char* pWhat, uint64_t done, uint64_t total)
 {
+    if (Main_bHeadless)
+        return;
     if (!s_loadingShown)
     {
         static char16_t title[160];
@@ -631,6 +633,8 @@ static void UiProgressDone()
 
 static bool UiPump()
 {
+    if (Main_bHeadless)
+        return !g_should_exit;
     Window_MessageLoop();
     return !g_should_exit;
 }
@@ -1149,6 +1153,11 @@ int stdComm_JKZone_OpenHost(jkMultiEntry* pEntry)
     J.pendingRoom = -1;
     J.storedEntry.multiModeFlags = sithMulti_multiModeFlags;
     J.hostTail = content::HostModTail();
+    if (!J.hostTail.empty())
+    {
+        extern void jkzone_ApplyModNameOverride(std::string& tailHex);
+        jkzone_ApplyModNameOverride(J.hostTail);
+    }
     SendEntry("host", -1, &J.storedEntry);
 
     uint32_t until = stdPlatform_GetTimeMsec() + JKZONE_REPLY_MS;
@@ -1521,6 +1530,56 @@ void stdComm_JKZone_SendReceipt(int otherId, int kind, int outcome, float damage
     SendNs(otherId, JKZONE_NS_RECEIPT, body, sizeof(body));
 }
 
+// ---------------------------------------------------------------------------
+// Programmatic host/join helpers for headless bots.
+
+int stdComm_JKZone_BotRoomId(int idx)
+{
+    return (idx >= 0 && idx < J.numShown) ? J.shownRooms[idx] : 0;
+}
+
+int stdComm_JKZone_GetRoomId(void)
+{
+    return ((J.hosting || J.joined) && J.room > 0) ? J.room : 0;
+}
+
+int stdComm_JKZone_IsHosting(void)
+{
+    return J.hosting ? 1 : 0;
+}
+
+void stdComm_JKZone_SetHostHitRules(int bClassic, int reachMs)
+{
+    stdComm_JKZone_bClassicHits = bClassic ? 1 : 0;
+    stdComm_JKZone_hitReachMs = stdComm_JKZone_ClampReach(reachMs);
+}
+
 } // extern "C"
+
+void jkzone_ApplyModNameOverride(std::string& tailHex)
+{
+    const char* pOverride = getenv("OPENJKDF2_JKZONE_MOD_NAME");
+    if (!pOverride || !pOverride[0] || tailHex.size() < 14 || (tailHex.size() % 2) != 0)
+        return;
+    std::string bytes(tailHex.size() / 2, '\0');
+    if (!FromHex(tailHex.c_str(), &bytes[0], bytes.size()))
+        return;
+    if (bytes.size() < 7 || memcmp(bytes.data(), "JKMD", 4) != 0 || (uint8_t)bytes[4] != 2)
+        return;
+    uint8_t flags = (uint8_t)bytes[5];
+    size_t nameOff = 7 + ((flags & 1) ? 32u : 0u) + ((flags & 2) ? 16u : 0u);
+    if (bytes.size() < nameOff)
+        return;
+    std::string name(pOverride);
+    if (name.size() > 63)
+        name.resize(63);
+    for (char& c : name)
+        if ((unsigned char)c < 0x20 || (unsigned char)c > 0x7e)
+            c = '_';
+    bytes.resize(nameOff);
+    bytes[6] = (char)(uint8_t)name.size();
+    bytes += name;
+    tailHex = ToHex(bytes.data(), bytes.size());
+}
 
 #endif // PLATFORM_JKZONE

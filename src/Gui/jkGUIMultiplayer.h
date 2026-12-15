@@ -34,6 +34,10 @@
 void jkGuiMultiplayer_Startup();
 void jkGuiMultiplayer_Shutdown();
 int jkGuiMultiplayer_Show();
+int jkGuiMultiplayer_BotConnect(const char *endpoint);
+int jkGuiMultiplayer_BotHostJKZone(void);
+int jkGuiMultiplayer_BotJoinJKZone(void);
+void jkGuiMultiplayer_BotHostLevelReady(void);
 
 int jkGuiMultiplayer_ShowSynchronizing();
 

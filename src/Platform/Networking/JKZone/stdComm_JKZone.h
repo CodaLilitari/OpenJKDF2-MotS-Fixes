@@ -100,6 +100,12 @@ int stdComm_JKZone_NextLevelReady(const char* pGob, char16_t* pErr, int maxChars
 // follows the player's name and game.
 void stdComm_JKZone_Idle();
 
+// Programmatic host/join helpers for headless bots.
+int stdComm_JKZone_BotRoomId(int idx);
+int stdComm_JKZone_GetRoomId(void);
+int stdComm_JKZone_IsHosting(void);
+void stdComm_JKZone_SetHostHitRules(int bClassic, int reachMs);
+
 #endif // PLATFORM_JKZONE
 
 #ifdef __cplusplus

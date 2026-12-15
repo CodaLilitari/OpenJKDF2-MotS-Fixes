@@ -20,6 +20,7 @@
 #include "Main/sithMain.h"
 #include "Main/Main.h"
 #include "AI/sithAI.h"
+#include "AI/jkBot.h"
 #include "Devices/sithComm.h"
 #include "stdPlatform.h"
 
@@ -65,19 +66,20 @@ void sithMulti_SendChatTo(const char *pStr, int arg0, int arg1, int idTo)
 // MOTS altered
 int sithMulti_ProcessChat(SithMessage *pMsg)
 {
-    // Added: 132 -> 256
-    char v5[256];
-
-    NETMSG_IN_START(pMsg);
-
-    int arg0 = NETMSG_POPS32();
-    int arg1 = NETMSG_POPS32();
-    int arg2 = NETMSG_POPS32();
-
-    if ( arg2 >= 0x80 )
-        arg2 = 128;
-    NETMSG_POPSTR(v5, arg2);
-    v5[arg2 + 1] = 0;
+    if (!pMsg || pMsg->netMsg.msg_size<13 || pMsg->netMsg.msg_size>sizeof(pMsg->pktData)) return 0;
+    const unsigned char *payload=(const unsigned char *)pMsg->pktData;
+    int32_t destination, arg1;
+    uint32_t length;
+    memcpy(&destination,payload,4);
+    memcpy(&arg1,payload+4,4);
+    memcpy(&length,payload+8,4);
+    if (!length || length>128 || length>pMsg->netMsg.msg_size-12 ||
+        arg1>=(int32_t)jkPlayer_maxPlayers || arg1>=JKPLAYER_NUM_INFOS) return 0;
+    const char *v5=(const char *)(payload+12);
+    if (v5[length-1] || memchr(v5,0,length-1)) return 0;
+    for (uint32_t i=0;i+1<length;i++)
+        if ((unsigned char)v5[i]<32 || (unsigned char)v5[i]==127) return 0;
+    jkBot_ObserveChat(destination,arg1,pMsg->netMsg.idx,v5);
 
     if ( arg1 < 0 )
         jk_snwprintf(sithMulti_chatWStrTmp, 256, u"%S", v5); // Added: char -> wchar

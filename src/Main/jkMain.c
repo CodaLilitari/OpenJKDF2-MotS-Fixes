@@ -491,7 +491,7 @@ void jkMain_EndLevelScreenShow(int a1, int a2)
     else 
     { 
         // MOTS added
-        if (jkGuiSingleTally_Show() != -1) {
+        if ((jkEpisode_mLoad.type != JK_EPISODE_SINGLEPLAYER && jkSmack_gameMode == 2) || jkGuiSingleTally_Show() != -1) {
             if (sithPlayer_GetInvItemAmount(SITHBIN_NEW_STARS) <= 0.0 && sithPlayer_GetInvItemAmount(SITHBIN_SPEND_STARS) <= 0.0) {
                 jkMain_StartNextLevelInEpisode(0, 1);
                 return;
@@ -683,6 +683,10 @@ LABEL_28:
                 }
                 if ( sithNet_isMulti )
                     jkDSS_wrap_SendSaberInfo_alt();
+#if !defined(TARGET_NO_MULTIPLAYER_MENUS)
+                if ( sithNet_isServer )
+                    jkGuiMultiplayer_BotHostLevelReady();
+#endif
             }
         }
         else {

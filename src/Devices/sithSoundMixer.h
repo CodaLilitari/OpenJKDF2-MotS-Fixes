@@ -56,6 +56,8 @@ void sithSoundMixer_StopAll();
 void sithSoundMixer_ResumeAll();
 sithPlayingSound* sithSoundMixer_PlayingSoundFromSound(sithSound *sound, int flags);
 sithPlayingSound* sithSoundMixer_PlaySound(sithSound *hSnd, flex_t volume, flex_t pan, int playflags);
+sithPlayingSound* sithSoundMixer_PlaySpatial(sithSound *sound, SithThing *emitter, rdVector3 *position, SithSector *sector,
+    flex_t volume, flex_t minRadius, flex_t maxRadius, int flags, int soundClass);
 sithPlayingSound* sithSoundMixer_PlaySoundPos(sithSound *hSnd, rdVector3 *pos, SithSector *pSector, flex_t volume, flex_t minRadius, flex_t maxRadius, int playflags);
 sithPlayingSound* sithSoundMixer_PlaySoundThing(sithSound *hSnd, SithThing *a2, flex_t volume, flex_t minRadius, flex_t maxRadius, int playflags);
 void sithSoundMixer_PlayingSoundReset(sithPlayingSound *sound);

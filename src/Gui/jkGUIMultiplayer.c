@@ -2,6 +2,24 @@
 #ifdef PLATFORM_JKZONE
 #include "Platform/Networking/JKZone/stdComm_JKZone.h" // Added: JK Zone, the second connection
 #include "Platform/Networking/JKZone/jkzone_gui.h"
+#include "Platform/Networking/JKZone/jkzone_netcode.h"
+#endif
+#include "AI/jkBot.h"
+#include "AI/jkBotMots.h"
+#include "AI/red_custom.h"
+#include "AI/jkBotPersona.h"
+#include "AI/jkBotLoadout.h"
+#include "Gameplay/sithPlayer.h"
+#include "World/jkPlayer.h"
+#include "Dss/jkDSS.h"
+#include "Main/Main.h"
+#include "Main/jkRes.h"
+#include "General/stdConffile.h"
+#include "World/sithWorld.h"
+#include <stdlib.h>
+#include <string.h>
+#ifdef SDL2_RENDER
+#include <SDL3/SDL.h>
 #endif
 
 #include "General/stdBitmap.h"
@@ -476,8 +494,581 @@ LABEL_29:
     }
 }
 
+/* Count throwable SITH_THING_DEBRIS (type=debris, move=physics, mass>0) and
+ * total world pickups (SITH_THING_ITEM) generically from either an already-loaded
+ * SithWorld or the episode's .jkl file before saving the bot's legal multiplayer
+ * character. Zero map-name checks. */
+static int jkGuiMultiplayer_MapDebrisCount(const char *episodeGobName, const char *mapJklFname, int *itemCountOut)
+{
+    if (itemCountOut) *itemCountOut = 0;
+    if (sithWorld_g_pCurrentWorld && sithWorld_g_pCurrentWorld->aThings &&
+        sithWorld_g_pCurrentWorld->numThingsLoaded > 0 && mapJklFname &&
+        !__strcmpi(sithWorld_g_pCurrentWorld->map_jkl_fname, mapJklFname)) {
+        int count = 0, items = 0;
+        int last = sithWorld_g_pCurrentWorld->numThings;
+        if (last >= sithWorld_g_pCurrentWorld->numThingsLoaded)
+            last = sithWorld_g_pCurrentWorld->numThingsLoaded - 1;
+        for (int i = 0; i <= last; ++i) {
+            const SithThing *t = &sithWorld_g_pCurrentWorld->aThings[i];
+            if (t->flags & (SITH_TF_DISABLED | SITH_TF_DESTROYED | SITH_TF_DEAD)) continue;
+            if (t->type == SITH_THING_DEBRIS &&
+                t->moveType == SITH_MT_PHYSICS && t->physicsParams.mass > 0.0f) {
+                ++count;
+            } else if (t->type == SITH_THING_ITEM) {
+                ++items;
+            }
+        }
+        if (itemCountOut) *itemCountOut = items;
+        return count;
+    }
+    if (!episodeGobName || !*episodeGobName || !mapJklFname || !*mapJklFname) return 0;
+    jkRes_LoadGob((char *)episodeGobName);
+    char paths[3][160];
+    snprintf(paths[0], sizeof(paths[0]), "jkl\\%s", mapJklFname);
+    snprintf(paths[1], sizeof(paths[1]), "jkl/%s", mapJklFname);
+    snprintf(paths[2], sizeof(paths[2]), "%s", mapJklFname);
+    int opened = 0;
+    for (int i = 0; i < 3; ++i) {
+        if (stdConffile_Open(paths[i])) { opened = 1; break; }
+    }
+    if (!opened) return 0;
+    static jkBotDebrisScan scan;
+    jkBotDebrisScan_Init(&scan);
+    while (stdConffile_ReadLine()) {
+        if (stdConffile_g_aLine)
+            jkBotDebrisScan_FeedLine(&scan, stdConffile_g_aLine);
+    }
+    stdConffile_Close();
+    if (itemCountOut) *itemCountOut = jkBotDebrisScan_ItemCount(&scan);
+    return jkBotDebrisScan_Count(&scan);
+}
+
+/* Configure an isolated saved character after discovering the actual host
+ * rank, before the ordinary world/join lifecycle loads its inventory. */
+static int jkGuiMultiplayer_BotCharacter(int rank, int multiModeFlags, int debrisCount, int itemCount)
+{
+    if (Main_bMotsCompat) {
+        extern const char *Main_GetBotModel(void);
+        extern const char *Main_GetBotSound(void);
+        int reqPers = jkBotMots_ParsePersonality(getenv("JK_BOT_PERSONALITY"));
+        if (reqPers < 0) return 0;
+        const char *origModel = Main_GetBotModel();
+        const char *origSound = Main_GetBotSound();
+        if (origModel && origModel[0])
+            stdString_SafeStrCopy(jkPlayer_model, origModel, sizeof(jkPlayer_model));
+        if (origSound && origSound[0])
+            stdString_SafeStrCopy(jkPlayer_soundClass, origSound, sizeof(jkPlayer_soundClass));
+        uint32_t seed = jkBotMots_Hash(jkPlayer_model) ^ (uint32_t)rank;
+        int effPers = jkBotMots_EffectivePersonality(multiModeFlags, reqPers, seed);
+        const char *teamEnv = getenv("JK_BOT_TEAM");
+        int teamNum = (teamEnv && (teamEnv[0] == '1' || teamEnv[0] == '2')) ? (teamEnv[0] - '0') : 0;
+        int skinTeams = (multiModeFlags & (MULTIMODEFLAG_TEAMS | MULTIMODEFLAG_100)) ==
+                        (MULTIMODEFLAG_TEAMS | MULTIMODEFLAG_100);
+        jkBotMots_ApplySkin(jkPlayer_model, sizeof(jkPlayer_model),
+                            jkPlayer_soundClass, sizeof(jkPlayer_soundClass),
+                            effPers, skinTeams, teamNum);
+        jkPlayer_SetMpcInfo(jkPlayer_name, jkPlayer_model, jkPlayer_soundClass,
+                            jkGuiMultiplayer_mpcInfo.sideMat[0] ? jkGuiMultiplayer_mpcInfo.sideMat : "sabergreen1.mat",
+                            jkGuiMultiplayer_mpcInfo.tipMat[0] ? jkGuiMultiplayer_mpcInfo.tipMat : "sabergreen0.mat");
+        int sabers = (multiModeFlags & MULTIMODEFLAG_2000) != 0;
+        if (!jkBotMots_PlanLoadout(rank, multiModeFlags, reqPers, sabers, seed, NULL))
+            return 0;
+        if (!jkPlayer_MPCWrite(NULL, jkPlayer_playerShortName, jkPlayer_name) ||
+            !jkPlayer_MPCParse(&jkGuiMultiplayer_mpcInfo, NULL,
+                              jkPlayer_playerShortName, jkPlayer_name, 1))
+            return 0;
+        return 1;
+    }
+    const char *side = getenv("JK_BOT_FORCE_SIDE");
+    const char *style = getenv("JK_BOT_FORCE_STYLE");
+    int dark = side && !strcmp(side, "dark");
+    int forceStyle = jkBotLoadout_Style(style);
+    int throwTier = jkBotLoadout_ThrowTier(debrisCount, itemCount);
+    jkBotLoadout plan;
+    if ((side && strcmp(side, "dark") && strcmp(side, "light")) ||
+        !jkBotLoadout_PlanEx(rank, dark, forceStyle, throwTier, &plan)) return 0;
+    _Static_assert(SITHBIN_F_JUMP == 21 && SITHBIN_F_HEALING == 25 &&
+                   SITHBIN_F_THROW == 30 && SITHBIN_F_DEADLYSIGHT == 34,
+                   "Saved character planner requires original JK inventory bins");
+    for (int bin = SITHBIN_F_JUMP; bin <= SITHBIN_F_DEADLYSIGHT; ++bin)
+        sithPlayer_SetInvItemAmount(bin, (flex_t)plan.stars[bin]);
+    jkPlayer_SetRank(rank);
+    jkPlayer_SetChoice(0);
+    sithPlayer_SetInvItemAmount(SITHBIN_NEW_STARS, 0);
+    sithPlayer_SetInvItemAmount(SITHBIN_SPEND_STARS, (flex_t)plan.unspent);
+    jkPlayer_SetAccessiblePowers(rank);
+    jkPlayer_SetProtectionDeadlysight();
+    jkPlayer_DisallowOtherSide(rank);
+    jkPlayer_InitForceBins();
+    jkPlayer_CalcAlignment(1);
+    if (!jkPlayer_MPCWrite(NULL, jkPlayer_playerShortName, jkPlayer_name) ||
+        !jkPlayer_MPCParse(&jkGuiMultiplayer_mpcInfo, NULL,
+                          jkPlayer_playerShortName, jkPlayer_name, 1)) return 0;
+    fprintf(stderr, "BOT_LOADOUT rank=%d side=%s style=%s spent=%d remaining=%d\n",
+            rank, dark ? "dark" : "light", style ? style : "balanced",
+            rank*3-plan.unspent, plan.unspent);
+    fprintf(stderr, "BOT_LOADOUT_DEBRIS side=%s debris=%d items=%d throw=%d lightning=%d\n",
+            dark ? "dark" : "light", debrisCount, itemCount, plan.stars[SITHBIN_F_THROW], plan.stars[SITHBIN_F_LIGHTNING]);
+    fflush(stderr);
+    return 1;
+}
+
+/* Ordinary native client discovery/open path with only its GUI replaced. */
+int jkGuiMultiplayer_BotConnect(const char *endpoint)
+{
+#ifdef SDL2_RENDER
+    uint32_t started = stdPlatform_GetTimeMsec();
+    jkMultiEntry entry;
+    char16_t password[32] = {0};
+    stdString_CharToWchar(jkGuiMultiplayer_ipText, endpoint, 255);
+    jkGuiMultiplayer_ipText[255] = 0;
+    if (stdComm_OpenConnection(NULL)) return 0;
+    for (;;) {
+        if (stdComm_EnumSessions(1, password)) return 0;
+        if (dplay_dword_55D618 > 0) break;
+        if ((uint32_t)(stdPlatform_GetTimeMsec() - started) > 30000) {
+            fprintf(stderr, "BOT_JOIN_REJECTED discovery timeout\n");
+            exit(6);
+        }
+        SDL_Delay(100);
+    }
+    entry = jkGuiMultiplayer_aEntries[0];
+    int custom=Custom_Admission(endpoint,entry.episodeGobName,entry.mapJklFname,
+        !!(entry.multiModeFlags&MULTIMODEFLAG_TEAMS),!!(entry.multiModeFlags&MULTIMODEFLAG_100));
+    if (custom<0) { fprintf(stderr,"BOT_JOIN_REJECTED custom_admission_mismatch\n"); exit(6); }
+    int isCtf = custom==2 || (!Main_bMotsCompat && !__strcmpi(entry.episodeGobName, "JK1CTF"));
+    int isKtfy = Main_bMotsCompat && !__strcmpi(entry.episodeGobName, "JKM_KFY");
+    int isStockMots = Main_bMotsCompat &&
+        (!__strcmpi(entry.episodeGobName, "JKM_MP") ||
+         !__strcmpi(entry.episodeGobName, "JKM_KFY") ||
+         !__strcmpi(entry.episodeGobName, "JKM_SABER"));
+    int allowedModes = MULTIMODEFLAG_TEAMS | MULTIMODEFLAG_2 | MULTIMODEFLAG_4 |
+        MULTIMODEFLAG_TIMELIMIT | MULTIMODEFLAG_SCORELIMIT | MULTIMODEFLAG_20 |
+        MULTIMODEFLAG_SINGLE_LEVEL | MULTIMODEFLAG_100 |
+        (Main_bMotsCompat ? (MULTIMODEFLAG_1000 | MULTIMODEFLAG_2000) : 0);
+    if ((!custom && !isCtf && !isStockMots && (Main_bMotsCompat || __strcmpi(entry.episodeGobName, "JK1MP"))) || entry.field_E0 != 10 ||
+        entry.maxRank < 0 || entry.maxRank > 8
+        || entry.wPassword[0] || (entry.sessionFlags & (SESSIONFLAG_PASSWORD | SESSIONFLAG_20))
+        || (entry.multiModeFlags & ~allowedModes) ||
+        (!isCtf && !isKtfy && (entry.multiModeFlags & MULTIMODEFLAG_TEAMS) &&
+         !(entry.multiModeFlags & MULTIMODEFLAG_100))) {
+        fprintf(stderr, "BOT_JOIN_REJECTED requires open stock JK1MP/JK1CTF or MotS JKM_MP/JKM_KFY/JKM_SABER, rank 0..8; team deathmatch requires team skins\n");
+        exit(6);
+    }
+    int itemCount = 0;
+    int debrisCount = jkGuiMultiplayer_MapDebrisCount(entry.episodeGobName, entry.mapJklFname, &itemCount);
+    if (!jkGuiMultiplayer_BotCharacter(entry.maxRank, entry.multiModeFlags, debrisCount, itemCount)) {
+        fprintf(stderr, "BOT_JOIN_REJECTED cannot prepare legal saved character\n");
+        exit(6);
+    }
+    /* Open uses the discovered native transport and its genuine player ID. */
+    if (stdComm_Open(0, password)) return 0;
+    sithMulti_multiModeFlags = entry.multiModeFlags;
+    sithMulti_InitTick(entry.tickRateMs);
+    return jkMain_loadFile2(entry.episodeGobName, entry.mapJklFname);
+#else
+    (void)endpoint;
+    return 0;
+#endif
+}
+
+#ifdef PLATFORM_JKZONE
+static int jkGuiMultiplayer_BotParseIntEnv(const char *envName, int defaultVal, int minVal, int maxVal, int *outVal)
+{
+    const char *s = getenv(envName);
+    if (!s || !*s) {
+        *outVal = defaultVal;
+        return 1;
+    }
+    char *end = NULL;
+    long v = strtol(s, &end, 0);
+    if (!end || *end != '\0' || v < minVal || v > maxVal) {
+        fprintf(stderr, "BOT_JOIN_REJECTED invalid %s=%s (expected %d..%d)\n", envName, s, minVal, maxVal);
+        return 0;
+    }
+    *outVal = (int)v;
+    return 1;
+}
+
+static int jkGuiMultiplayer_BotSafeFileToken(const char *s, size_t maxLen, const char *suffix)
+{
+    size_t len = s ? strlen(s) : 0;
+    if (!len || len > maxLen) return 0;
+    for (size_t i = 0; i < len; ++i) {
+        unsigned char c = (unsigned char)s[i];
+        if (!((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+              || (c >= '0' && c <= '9') || c == '_' || c == '-'
+              || (suffix && c == '.'))) return 0;
+    }
+    if (suffix) {
+        size_t n = strlen(suffix);
+        if (len <= n || __strcmpi(s + len - n, suffix)) return 0;
+        if (strchr(s, '.') != s + len - n) return 0;
+    }
+    return 1;
+}
+
+static int jkGuiMultiplayer_BotSafeAsciiText(const char *s, size_t maxLen)
+{
+    size_t len = s ? strlen(s) : 0;
+    if (len > maxLen) return 0;
+    for (size_t i = 0; i < len; ++i) {
+        unsigned char c = (unsigned char)s[i];
+        if (c < 0x20 || c > 0x7e) return 0;
+    }
+    return 1;
+}
+#endif
+
+int jkGuiMultiplayer_BotHostJKZone(void)
+{
+#if defined(PLATFORM_JKZONE) && defined(SDL2_RENDER)
+    extern const char *Main_GetBotName(void);
+    const char *roomEnv = getenv("JK_BOT_ROOM_NAME");
+    const char *pwEnv = getenv("JK_BOT_PASSWORD");
+    const char *epEnv = getenv("JK_BOT_EPISODE");
+    const char *mapEnv = getenv("JK_BOT_MAP");
+    const char *flagsEnv = getenv("JK_BOT_MULTI_FLAGS");
+    const char *hitRulesEnv = getenv("JK_BOT_HIT_RULES");
+
+    char roomName[32];
+    if (roomEnv && roomEnv[0]) {
+        if (!jkGuiMultiplayer_BotSafeAsciiText(roomEnv, 31)) {
+            fprintf(stderr, "BOT_JOIN_REJECTED invalid JK_BOT_ROOM_NAME\n");
+            exit(6);
+        }
+        stdString_SafeStrCopy(roomName, roomEnv, sizeof(roomName));
+    } else {
+        const char *bn = Main_GetBotName();
+        snprintf(roomName, sizeof(roomName), "%s's Game", (bn && bn[0]) ? bn : "Bot_Player");
+    }
+    for (char *p = roomName; *p; ++p)
+        if (*p == ':') *p = '-';
+
+    char16_t wideRoom[32] = {0};
+    stdString_CharToWchar(wideRoom, roomName, 31);
+    wideRoom[31] = 0;
+
+    char16_t widePw[32] = {0};
+    int sessionFlags = 0;
+    if (pwEnv && pwEnv[0]) {
+        if (!jkGuiMultiplayer_BotSafeAsciiText(pwEnv, 31)) {
+            fprintf(stderr, "BOT_JOIN_REJECTED invalid JK_BOT_PASSWORD\n");
+            exit(6);
+        }
+        stdString_CharToWchar(widePw, pwEnv, 31);
+        widePw[31] = 0;
+        sessionFlags |= SESSIONFLAG_PASSWORD;
+    }
+
+    char episode[32];
+    const char *epSrc = (epEnv && epEnv[0]) ? epEnv : (Main_bMotsCompat ? "JKM_MP" : "JK1MP");
+    stdString_SafeStrCopy(episode, epSrc, sizeof(episode));
+    size_t epLen = strlen(episode);
+    if (epLen > 4 && (!__strcmpi(episode + epLen - 4, ".gob") || !__strcmpi(episode + epLen - 4, ".goo")))
+        episode[epLen - 4] = '\0';
+    if (!jkGuiMultiplayer_BotSafeFileToken(episode, 31, NULL)) {
+        fprintf(stderr, "BOT_JOIN_REJECTED invalid JK_BOT_EPISODE=%s\n", epSrc);
+        exit(6);
+    }
+
+    char mapName[32];
+    const char *mapSrc = (mapEnv && mapEnv[0]) ? mapEnv : (Main_bMotsCompat ? "jkm_mp1.jkl" : "m4.jkl");
+    if (!jkGuiMultiplayer_BotSafeFileToken(mapSrc, 31, ".jkl")) {
+        fprintf(stderr, "BOT_JOIN_REJECTED invalid JK_BOT_MAP=%s\n", mapSrc);
+        exit(6);
+    }
+    stdString_SafeStrCopy(mapName, mapSrc, sizeof(mapName));
+
+    int maxPlayers = 10, scoreLimit = 100, timeLimitMin = 0, hitReach = STDCOMM_JKZONE_REACH_DEFAULT, tickRateMs = 16;
+    if (!jkGuiMultiplayer_BotParseIntEnv("JK_BOT_MAX_PLAYERS", 10, 2, 32, &maxPlayers) ||
+        !jkGuiMultiplayer_BotParseIntEnv("JK_BOT_SCORE_LIMIT", 100, 0, 999, &scoreLimit) ||
+        !jkGuiMultiplayer_BotParseIntEnv("JK_BOT_TIME_LIMIT", 0, 0, 1000, &timeLimitMin) ||
+        !jkGuiMultiplayer_BotParseIntEnv("JK_BOT_HIT_REACH", STDCOMM_JKZONE_REACH_DEFAULT, STDCOMM_JKZONE_REACH_MIN, STDCOMM_JKZONE_REACH_MAX, &hitReach) ||
+        !jkGuiMultiplayer_BotParseIntEnv("JK_BOT_TICK_RATE", 16, TICKRATE_MIN, TICKRATE_MAX, &tickRateMs)) {
+        exit(6);
+    }
+
+    int multiModeFlags = 0;
+    if (flagsEnv && flagsEnv[0]) {
+        char *end = NULL;
+        long v = strtol(flagsEnv, &end, 0);
+        if (!end || *end != '\0' || v < 0) {
+            fprintf(stderr, "BOT_JOIN_REJECTED invalid JK_BOT_MULTI_FLAGS=%s\n", flagsEnv);
+            exit(6);
+        }
+        multiModeFlags = (int)v;
+    } else {
+        multiModeFlags = MULTIMODEFLAG_SINGLE_LEVEL;
+        if (scoreLimit > 0) multiModeFlags |= MULTIMODEFLAG_SCORELIMIT;
+        if (timeLimitMin > 0) multiModeFlags |= MULTIMODEFLAG_TIMELIMIT;
+        if (!Main_bMotsCompat && !__strcmpi(episode, "JK1CTF"))
+            multiModeFlags |= MULTIMODEFLAG_TEAMS;
+        if (Main_bMotsCompat && !__strcmpi(episode, "JKM_SABER"))
+            multiModeFlags |= (MULTIMODEFLAG_1000 | MULTIMODEFLAG_2000);
+    }
+
+    int defaultRank = (Main_bMotsCompat && !(multiModeFlags & MULTIMODEFLAG_1000)) ? 7 : 8;
+    int maxRank = defaultRank;
+    if (!jkGuiMultiplayer_BotParseIntEnv("JK_BOT_MAX_RANK", defaultRank, 0, 8, &maxRank))
+        exit(6);
+
+    int bClassicHits = 1;
+    if (hitRulesEnv && hitRulesEnv[0]) {
+        if (!strcmp(hitRulesEnv, "classic")) bClassicHits = 1;
+        else if (!strcmp(hitRulesEnv, "hit-what-you-see")) bClassicHits = 0;
+        else {
+            fprintf(stderr, "BOT_JOIN_REJECTED unknown JK_BOT_HIT_RULES=%s\n", hitRulesEnv);
+            exit(6);
+        }
+    }
+
+    int itemCount = 0;
+    int debrisCount = jkGuiMultiplayer_MapDebrisCount(episode, mapName, &itemCount);
+    if (!jkGuiMultiplayer_BotCharacter(maxRank, multiModeFlags, debrisCount, itemCount)) {
+        fprintf(stderr, "BOT_JOIN_REJECTED cannot prepare host saved character\n");
+        exit(6);
+    }
+
+    jkGuiNetHost_bIsDedicated = 0;
+    stdComm_JKZone_SetHostHitRules(bClassicHits, hitReach);
+    if (stdComm_OpenConnection((void *)(intptr_t)STDCOMM_JKZONE_CONNECTION)) {
+        fprintf(stderr, "BOT_JOIN_REJECTED cannot open JKZone connection\n");
+        exit(6);
+    }
+
+    sithNet_scorelimit = scoreLimit;
+    sithNet_multiplayer_timelimit = timeLimitMin * 60000;
+    sithMulti_multiModeFlags = multiModeFlags;
+
+    HRESULT hr = sithMulti_CreatePlayer(
+        wideRoom, widePw, episode, mapName, maxPlayers,
+        sessionFlags, multiModeFlags, tickRateMs, maxRank);
+    if (hr != 0 || !stdComm_JKZone_IsHosting() || stdComm_JKZone_GetRoomId() <= 0) {
+        fprintf(stderr, "BOT_JOIN_REJECTED JKZone lobby did not open room (hr=%x)\n", (unsigned)hr);
+        stdComm_CloseConnection();
+        exit(6);
+    }
+
+    printf("BOT_JKZONE_HOST room=%d episode=%s map=%s hit_rules=%s\n",
+           stdComm_JKZone_GetRoomId(), episode, mapName,
+           bClassicHits ? "classic" : "hit-what-you-see");
+    fflush(stdout);
+    return jkMain_loadFile2(episode, mapName);
+#else
+    fprintf(stderr, "BOT_JOIN_REJECTED JKZone not built\n");
+    return 0;
+#endif
+}
+
+int jkGuiMultiplayer_BotJoinJKZone(void)
+{
+#if defined(PLATFORM_JKZONE) && defined(SDL2_RENDER)
+    const char *roomIdEnv = getenv("JK_BOT_JKZONE_ROOM");
+    const char *roomNameEnv = getenv("JK_BOT_JKZONE_ROOM_NAME");
+    const char *pwEnv = getenv("JK_BOT_PASSWORD");
+
+    int targetRoomId = 0;
+    char16_t wideTarget[32] = {0};
+    if (roomIdEnv && roomIdEnv[0]) {
+        char *end = NULL;
+        long v = strtol(roomIdEnv, &end, 10);
+        if (!end || *end != '\0' || v <= 0 || v > 2147483647L) {
+            fprintf(stderr, "BOT_JOIN_REJECTED invalid JK_BOT_JKZONE_ROOM=%s\n", roomIdEnv);
+            exit(6);
+        }
+        targetRoomId = (int)v;
+    } else if (roomNameEnv && roomNameEnv[0]) {
+        if (!jkGuiMultiplayer_BotSafeAsciiText(roomNameEnv, 31)) {
+            fprintf(stderr, "BOT_JOIN_REJECTED invalid JK_BOT_JKZONE_ROOM_NAME\n");
+            exit(6);
+        }
+        stdString_CharToWchar(wideTarget, roomNameEnv, 31);
+        wideTarget[31] = 0;
+    } else {
+        fprintf(stderr, "BOT_JOIN_REJECTED requires JK_BOT_JKZONE_ROOM or JK_BOT_JKZONE_ROOM_NAME\n");
+        exit(6);
+    }
+
+    char16_t widePw[32] = {0};
+    if (pwEnv && pwEnv[0]) {
+        if (!jkGuiMultiplayer_BotSafeAsciiText(pwEnv, 31)) {
+            fprintf(stderr, "BOT_JOIN_REJECTED invalid JK_BOT_PASSWORD\n");
+            exit(6);
+        }
+        stdString_CharToWchar(widePw, pwEnv, 31);
+        widePw[31] = 0;
+    }
+
+    jkGuiNetHost_bIsDedicated = 0;
+    if (stdComm_OpenConnection((void *)(intptr_t)STDCOMM_JKZONE_CONNECTION)) {
+        fprintf(stderr, "BOT_JOIN_REJECTED cannot open JKZone connection\n");
+        exit(6);
+    }
+
+    uint32_t started = stdPlatform_GetTimeMsec();
+    uint32_t lastEnum = started - 1000;
+    int found = -1;
+    while (found < 0) {
+        uint32_t now = stdPlatform_GetTimeMsec();
+        if ((uint32_t)(now - started) > 30000) {
+            fprintf(stderr, "BOT_JOIN_REJECTED JKZone room discovery timeout\n");
+            stdComm_CloseConnection();
+            exit(6);
+        }
+        stdComm_JKZone_Idle();
+        int checkList = stdComm_JKZone_ListReady();
+        if (!checkList && (uint32_t)(now - lastEnum) >= 500) {
+            lastEnum = now;
+            if (stdComm_EnumSessions(1, widePw)) {
+                fprintf(stderr, "BOT_JOIN_REJECTED JKZone EnumSessions failed\n");
+                stdComm_CloseConnection();
+                exit(6);
+            }
+            checkList = 1;
+        }
+        if (checkList) {
+            for (int i = 0; i < dplay_dword_55D618 && i < 32; ++i) {
+                if (targetRoomId > 0) {
+                    if (stdComm_JKZone_BotRoomId(i) == targetRoomId) {
+                        found = i;
+                        break;
+                    }
+                } else if (!__wcscmp(wideTarget, jkGuiMultiplayer_aEntries[i].serverName)) {
+                    found = i;
+                    break;
+                }
+            }
+        }
+        if (found < 0)
+            SDL_Delay(25);
+    }
+
+    jkMultiEntry entry = jkGuiMultiplayer_aEntries[found];
+    if (entry.field_E0 != 10 || entry.maxRank < 0 || entry.maxRank > 8) {
+        fprintf(stderr, "BOT_JOIN_REJECTED incompatible JKZone room version=%d rank=%d\n",
+                entry.field_E0, entry.maxRank);
+        stdComm_CloseConnection();
+        exit(6);
+    }
+    if ((entry.sessionFlags & SESSIONFLAG_PASSWORD) &&
+        !stdComm_JKZone_LobbyChecksPassword(found) &&
+        __wcscmp(entry.wPassword, widePw) != 0) {
+        fprintf(stderr, "BOT_JOIN_REJECTED wrong room password\n");
+        stdComm_CloseConnection();
+        exit(6);
+    }
+
+    char preModel[32], preSound[32];
+    stdString_SafeStrCopy(preModel, jkPlayer_model, sizeof(preModel));
+    stdString_SafeStrCopy(preSound, jkPlayer_soundClass, sizeof(preSound));
+
+    int roomId = stdComm_JKZone_BotRoomId(found);
+    HRESULT err = stdComm_Open(found, widePw);
+    if (err == STDCOMM_JKZONE_RESTART) {
+        printf("BOT_JKZONE_RESTART room=%d\n", roomId);
+        fflush(stdout);
+        stdComm_CloseConnection();
+        return 2;
+    }
+    if (err != 0) {
+        char16_t wErr[256] = {0};
+        char errDetail[256] = {0};
+        if (stdComm_JKZone_JoinErrorText(wErr, 256))
+            stdString_WcharToChar(errDetail, wErr, sizeof(errDetail) - 1);
+        fprintf(stderr, "BOT_JOIN_REJECTED JKZone open failed hr=%x%s%s\n",
+                (unsigned)err, errDetail[0] ? ": " : "", errDetail);
+        stdComm_CloseConnection();
+        exit(6);
+    }
+
+    /* Preserve any demo-room skin/sound clamp applied during content::JoinReady. */
+    if (!Main_bMotsCompat) {
+        if (!strcmp(jkPlayer_model, preModel) && jkGuiMultiplayer_mpcInfo.model[0] &&
+            strcmp(jkGuiMultiplayer_mpcInfo.model, preModel) != 0)
+            stdString_SafeStrCopy(jkPlayer_model, jkGuiMultiplayer_mpcInfo.model, sizeof(jkPlayer_model));
+        if (!strcmp(jkPlayer_soundClass, preSound) && jkGuiMultiplayer_mpcInfo.soundClass[0] &&
+            strcmp(jkGuiMultiplayer_mpcInfo.soundClass, preSound) != 0)
+            stdString_SafeStrCopy(jkPlayer_soundClass, jkGuiMultiplayer_mpcInfo.soundClass, sizeof(jkPlayer_soundClass));
+    }
+
+    int itemCount = 0;
+    int debrisCount = jkGuiMultiplayer_MapDebrisCount(entry.episodeGobName, entry.mapJklFname, &itemCount);
+    if (!jkGuiMultiplayer_BotCharacter(entry.maxRank, entry.multiModeFlags, debrisCount, itemCount)) {
+        fprintf(stderr, "BOT_JOIN_REJECTED cannot prepare joiner saved character\n");
+        stdComm_CloseConnection();
+        exit(6);
+    }
+
+    sithMulti_multiModeFlags = entry.multiModeFlags;
+    sithMulti_InitTick(entry.tickRateMs);
+    return jkMain_loadFile2(entry.episodeGobName, entry.mapJklFname);
+#else
+    fprintf(stderr, "BOT_JOIN_REJECTED JKZone not built\n");
+    return 0;
+#endif
+}
+
+void jkGuiMultiplayer_BotHostLevelReady(void)
+{
+    if (!jkBot_IsEnabled() || !sithNet_isMulti || !sithNet_isServer ||
+        !sithPlayer_g_pLocalPlayerThing || !sithPlayer_g_pLocalPlayer)
+        return;
+    const char *requestedTeam = getenv("JK_BOT_TEAM");
+    if ((sithNet_MultiModeFlags & (MULTIMODEFLAG_TEAMS | MULTIMODEFLAG_100)) ==
+        (MULTIMODEFLAG_TEAMS | MULTIMODEFLAG_100) && requestedTeam &&
+        (!strcmp(requestedTeam, "1") || !strcmp(requestedTeam, "2")))
+        jkDSS_SendSetTeam((int16_t)(requestedTeam[0] - '0'));
+    jkBot_OnJoined();
+    jkBotPersona_OnJoined();
+    printf("BOT_JOINED slot=%d net=%u\n", playerThingIdx,
+           (unsigned)sithPlayer_g_pLocalPlayer->playerNetId);
+    fflush(stdout);
+}
+
 int jkGuiMultiplayer_ShowSynchronizing()
 {
+#ifdef SDL2_RENDER
+    if (jkBot_IsEnabled()) {
+        uint32_t started = stdPlatform_GetTimeMsec();
+        uint32_t lastRequest = started - 2001;
+        g_submodeFlags |= 8u;
+        while (g_submodeFlags & 8u) {
+            uint32_t now = stdPlatform_GetTimeMsec();
+            if (!stdComm_dword_8321E0 || (uint32_t)(now - started) > 60000) {
+                fprintf(stderr, "BOT_JOIN_REJECTED synchronization timeout or closed connection\n");
+                exit(6);
+            }
+            if ((uint32_t)(now - lastRequest) >= 2000) {
+                lastRequest = now;
+                if (!sithMulti_SendJoinRequest(sithNet_serverNetId)) {
+                    fprintf(stderr, "BOT_JOIN_REJECTED join request failed\n");
+                    exit(6);
+                }
+            }
+            sithMessage_ProcessMessages();
+            SDL_Delay(10);
+        }
+        if (!sithPlayer_g_pLocalPlayerThing || !sithPlayer_g_pLocalPlayer) {
+            fprintf(stderr, "BOT_JOIN_REJECTED welcome has no local player\n");
+            exit(6);
+        }
+        /* The stock team command applies only to skin-team deathmatch.
+         * CTF deliberately clears bit 0x100: its normal lobby corridors
+         * select the team, so the input driver must walk through them. */
+        const char *requestedTeam = getenv("JK_BOT_TEAM");
+        if ((sithNet_MultiModeFlags & (MULTIMODEFLAG_TEAMS | MULTIMODEFLAG_100)) ==
+            (MULTIMODEFLAG_TEAMS | MULTIMODEFLAG_100) && requestedTeam &&
+            (!strcmp(requestedTeam, "1") || !strcmp(requestedTeam, "2")))
+            jkDSS_SendSetTeam((int16_t)(requestedTeam[0]-'0'));
+        jkBot_OnJoined();
+        jkBotPersona_OnJoined();
+        printf("BOT_JOINED slot=%d net=%u\n", playerThingIdx,
+               (unsigned)sithPlayer_g_pLocalPlayer->playerNetId);
+        fflush(stdout);
+        return 1;
+    }
+#endif
     int v0; // esi
     void *v2; // [esp-4h] [ebp-8h]
 
@@ -498,6 +1089,14 @@ int jkGuiMultiplayer_ShowSynchronizing()
 
 int jkGuiMultiplayer_CogMsgHandleJoining(SithMessage *msg)
 {
+    if (jkBot_IsEnabled() && (g_submodeFlags & 8u)) {
+        unsigned status = msg->pktData[0];
+        if (status >= 3 && status <= 6) {
+            fprintf(stderr, "BOT_JOIN_REJECTED server status=%u\n", status);
+            exit(6);
+        }
+        return 1;
+    }
     char16_t *v2; // eax
     char16_t *v3; // [esp-4h] [ebp-4h]
 

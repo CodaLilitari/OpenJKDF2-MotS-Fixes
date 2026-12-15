@@ -1,3 +1,4 @@
+#include "AI/jkBot.h"
 #include "sithCog.h"
 
 #include "jk.h"
@@ -1380,6 +1381,10 @@ cog_flex_t sithCog_SendMessageEx(sithCog *pCog, int32_t messageType, int32_t sen
         }
         return -9999.9873046875;
     }
+
+    if (messageType==SITH_MESSAGE_SKILL && senderType==SENDERTYPE_THING && srcType==SENDERTYPE_THING &&
+        param0>=SITHBIN_F_JUMP && param0<=SITHBIN_F_DEADLYSIGHT && param0==(int)param0)
+        jkBot_ObserveSkill(sithThing_GetThingByIndex(senderIdx),sithThing_GetThingByIndex(srcIdx),(int)param0);
 
     // Added: Co-op
     if ((sithMulti_multiModeFlags & MULTIMODEFLAG_COOP) && messageType == SITH_MESSAGE_USER0 && sithCog_g_pMasterCog && pCog->idx == sithCog_g_pMasterCog->idx && sithNet_isMulti)

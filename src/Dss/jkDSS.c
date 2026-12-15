@@ -1,3 +1,4 @@
+#include "AI/jkBot.h"
 #include "jkDSS.h"
 
 #include "Cog/sithCog.h"
@@ -802,6 +803,7 @@ int jkDSS_ProcessJKSetWeaponMesh(SithMessage *msg)
     rdModel3* pModel = sithModel_GetModelByIndex(arg1);
     if (jkSaber_SetWeaponModel(pPlayerInfo, pModel, NULL))
         jkSaber_RefreshGlowForWeapon(pPlayerInfo);
+    jkBot_ObserveWeapon(pThing,pModel);
     pPlayerInfo->maxTwinkles = arg2;
     pPlayerInfo->twinkleSpawnRate = arg3;
     return 1;

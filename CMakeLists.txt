@@ -226,6 +226,10 @@ file(GLOB ENGINE_SOURCE_FILES ${PROJECT_SOURCE_DIR}/src/*.c
                        ${PROJECT_SOURCE_DIR}/src/Dw/*.cpp
                        ${PROJECT_SOURCE_DIR}/src/Platform/Common/*.c
                        ${PROJECT_SOURCE_DIR}/src/Platform/Common/*.cpp)
+list(APPEND ENGINE_SOURCE_FILES
+    ${PROJECT_SOURCE_DIR}/src/AI/jkBot.c
+    ${PROJECT_SOURCE_DIR}/src/AI/jkBotPersona.c)
+list(REMOVE_DUPLICATES ENGINE_SOURCE_FILES)
 
 # Game main
 file(GLOB GAME_MAIN_SOURCE_FILES ${PROJECT_SOURCE_DIR}/src/main.c)

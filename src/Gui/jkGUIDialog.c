@@ -1,4 +1,5 @@
 #include "jkGUIDialog.h"
+#include "AI/jkBot.h"
 #include "Main/stdCapture.h"
 #include "Win95/Window.h"
 
@@ -106,6 +107,12 @@ tVBuffer *jkGuiDialog_sub_416900()
 
 int jkGuiDialog_OkCancelDialog(char16_t *stringA, char16_t *stringB)
 {
+    if (jkBot_IsEnabled()) {
+        char detail[512] = {0};
+        stdString_WcharToChar(detail, stringB, sizeof(detail) - 1);
+        fprintf(stderr, "BOT_JOIN_REJECTED game dialog: %s\n", detail);
+        exit(6);
+    }
     if (Window_bRenderProbe) {
         char detail[1024]; stdString_WcharToChar(detail, stringB, sizeof(detail)-1); detail[sizeof(detail)-1] = 0;
         fprintf(stderr, "RENDERPROBE_FAILED unexpected game confirmation: %s\n", detail); exit(5);
@@ -159,6 +166,12 @@ int jkGuiDialog_OkCancelDialog(char16_t *stringA, char16_t *stringB)
 
 void jkGuiDialog_ErrorDialog(char16_t *stringA, char16_t *stringB)
 {
+    if (jkBot_IsEnabled()) {
+        char detail[512] = {0};
+        stdString_WcharToChar(detail, stringB, sizeof(detail) - 1);
+        fprintf(stderr, "BOT_JOIN_REJECTED game dialog: %s\n", detail);
+        exit(6);
+    }
     if (Window_bRenderProbe) {
         char detail[1024]; stdString_WcharToChar(detail, stringB, sizeof(detail)-1); detail[sizeof(detail)-1] = 0;
         fprintf(stderr, "RENDERPROBE_FAILED game error: %s\n", detail); exit(5);
@@ -208,6 +221,12 @@ void jkGuiDialog_ErrorDialog(char16_t *stringA, char16_t *stringB)
 
 int jkGuiDialog_YesNoDialog(char16_t *stringA, char16_t *stringB)
 {
+    if (jkBot_IsEnabled()) {
+        char detail[512] = {0};
+        stdString_WcharToChar(detail, stringB, sizeof(detail) - 1);
+        fprintf(stderr, "BOT_JOIN_REJECTED game dialog: %s\n", detail);
+        exit(6);
+    }
     int v2; // edi
     int v5; // esi
 
