@@ -561,7 +561,7 @@ void BeginHosting(const char* pEpisodeGob)
 {
     HostMap(pEpisodeGob);
     if (!CurrentModPath().empty() && !ModFingerprint().empty())
-        xfer::HostMod(CurrentModPath());
+        xfer::HostMod(CurrentModPath(), GameExt(), ModName());
 }
 
 void HostMap(const char* pEpisodeGob)
