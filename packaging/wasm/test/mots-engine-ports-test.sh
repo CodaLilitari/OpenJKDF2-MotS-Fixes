@@ -154,7 +154,10 @@ jk_team_tables = extract_between(
 (out / "gameplay_dss.inc").write_text(
     "\n\n".join([
         "#define SITHINVENTORY_NUM_HOTKEYS (SITHINVENTORY_NUM_POWERKEYBINDS - 1)",
+        extract_func(sith_inv, "flex_t sithInventory_SetInventory("),
+        extract_func(sith_inv, "flex_t sithInventory_ChangeInventory("),
         extract_func(sith_inv, "int sithInventory_GetNumBackpackItems("),
+        extract_func(sith_inv, "void sithInventory_SetInventoryAvailable("),
         extract_func(sith_inv, "void sithInventory_PickupBackpack("),
         extract_func(sith_inv, "int sithInventory_GetBackpackItemID("),
         extract_func(sith_inv, "flex_t sithInventory_GetBackpackItemValue("),
