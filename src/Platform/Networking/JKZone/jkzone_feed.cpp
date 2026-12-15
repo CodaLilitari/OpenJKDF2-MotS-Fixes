@@ -803,9 +803,6 @@ static bool PutWithRetries(const std::string& base, const std::string& query, co
 static bool ResolveOfferForUpload(const UploadJob& job, int& outKind, xfer::HostedOfferInfo& outOffer)
 {
     uint64_t waited = 0;
-    const int order[2] = { job.preferMap ? xfer::KIND_MAP : xfer::KIND_MAP,
-                           job.preferMap ? xfer::KIND_MOD : xfer::KIND_MOD };
-    (void)order;
     while (IsAliveGen(job.generation))
     {
         xfer::HostedOfferInfo mapInfo, modInfo;

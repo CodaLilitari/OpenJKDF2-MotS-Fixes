@@ -1182,11 +1182,12 @@ void Net::Shutdown()
         m->started = false;
         m->quit = true;
     }
-    feed::Shutdown();
+    feed::Stop(nullptr, true);
     xfer::Shutdown();
     rtc::Shutdown();
     if (m->thread.joinable())
         m->thread.join();
+    feed::Shutdown();
 }
 
 } // namespace jkzone
