@@ -1,6 +1,7 @@
 #include "Window.h"
 #include "AI/jkBot.h"
 #if !defined(_WIN32)
+#include <dirent.h>
 #include <sys/stat.h>
 #endif
 
@@ -1747,6 +1748,43 @@ void Window_Main_Loop()
     //Window_SdlUpdate();
 }
 
+#if !defined(_WIN32)
+static int Window_BotRootHasFile(const char* root, const char* subdir, const char* filename, off_t exactSize)
+{
+    const char* base = (root && root[0]) ? root : ".";
+    char dirPath[512];
+    dirPath[0] = '\0';
+    DIR* rd = opendir(base);
+    if (!rd) return 0;
+    struct dirent* ent;
+    while ((ent = readdir(rd)) != NULL) {
+        if (!__strcmpi(ent->d_name, subdir)) {
+            snprintf(dirPath, sizeof(dirPath), "%s/%s", base, ent->d_name);
+            break;
+        }
+    }
+    closedir(rd);
+    if (!dirPath[0]) return 0;
+    DIR* sd = opendir(dirPath);
+    if (!sd) return 0;
+    int found = 0;
+    while ((ent = readdir(sd)) != NULL) {
+        if (!__strcmpi(ent->d_name, filename)) {
+            char filePath[768];
+            struct stat st;
+            snprintf(filePath, sizeof(filePath), "%s/%s", dirPath, ent->d_name);
+            if (!stat(filePath, &st) && S_ISREG(st.st_mode) &&
+                (exactSize > 0 ? st.st_size == exactSize : st.st_size > 0)) {
+                found = 1;
+                break;
+            }
+        }
+    }
+    closedir(sd);
+    return found;
+}
+#endif
+
 int Window_Main_Linux(int argc, char** argv)
 {
     char cmdLine[1024];
@@ -1769,19 +1807,11 @@ int Window_Main_Linux(int argc, char** argv)
     }
     if (botStartup) {
         const char* rootEnv = getenv((motsArg || Main_bMotsCompat) ? "OPENJKMOTS_ROOT" : "OPENJKDF2_ROOT");
-        char cdPath[512], demoPath[512];
-        if (rootEnv && rootEnv[0]) {
-            snprintf(cdPath, sizeof(cdPath), "%s/resource/jk_.cd", rootEnv);
-            snprintf(demoPath, sizeof(demoPath), "%s/resource/res1demo.gob", rootEnv);
-        } else {
-            snprintf(cdPath, sizeof(cdPath), "resource/jk_.cd");
-            snprintf(demoPath, sizeof(demoPath), "resource/res1demo.gob");
-        }
-        struct stat marker;
-        int hasCd = !stat(cdPath, &marker) && S_ISREG(marker.st_mode) && marker.st_size == 4;
-        int hasDemo = !(motsArg || Main_bMotsCompat) && !stat(demoPath, &marker) && S_ISREG(marker.st_mode) && marker.st_size > 0;
+        int hasCd = Window_BotRootHasFile(rootEnv, "resource", "jk_.cd", 4);
+        int hasDemo = !(motsArg || Main_bMotsCompat) && Window_BotRootHasFile(rootEnv, "resource", "res1demo.gob", 0);
         if (!hasCd && !hasDemo) {
-            fprintf(stderr, "BOT_JOIN_REJECTED bot root requires installed resource/jk_.cd (%s)\n", cdPath);
+            fprintf(stderr, "BOT_JOIN_REJECTED bot root requires installed resource/jk_.cd (%s/resource/jk_.cd)\n",
+                    (rootEnv && rootEnv[0]) ? rootEnv : ".");
             exit(6);
         }
     }
