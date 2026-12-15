@@ -19,7 +19,7 @@ typedef struct { float x, y, z; } rdVector3;
 typedef struct SithSector SithSector;
 #include "backpack_structs.h"
 
-typedef struct { flex_t amount; } InventoryItem;
+typedef struct { flex_t amount; int available; } InventoryItem;
 typedef struct { InventoryItem aItems[SITHBIN_NUMBINS]; } SithPlayer;
 typedef struct { uint32_t flags; } SithInventoryType;
 typedef struct
@@ -99,6 +99,13 @@ static flex_t sithInventory_ChangeInventory(SithThing *player, int bin, flex_t v
     observed_bins[observed_count] = bin;
     observed_values[observed_count++] = value;
     return value;
+}
+
+static void sithInventory_SetInventoryAvailable(SithThing *player, int bin, int available)
+{
+    CHECK(player == observed_player);
+    CHECK(bin >= 0 && bin < SITHBIN_NUMBINS);
+    player->actorParams.pPlayer->aItems[bin].available = available;
 }
 
 #include "backpack_inventory.inc"
@@ -181,6 +188,19 @@ static void test_pickup(void)
     sithInventory_PickupBackpack(&player, &backpack);
     CHECK(observed_count == 1);
     CHECK(observed_bins[0] == 43 && observed_values[0] == 1.0f);
+
+    current_case = "modded-backpack-usable-item";
+    reset(&player, &inventory, &backpack);
+    backpack.itemParams.numBins = 3;
+    backpack.itemParams.contents[0] = (SithBackpackItem){43, 0, 1.0f};
+    backpack.itemParams.contents[1] = (SithBackpackItem){44, 0, 0.0f};
+    backpack.itemParams.contents[2] = (SithBackpackItem){45, 0, 2.0f};
+    sithInventory_g_aTypes[43].flags = carried | ITEMINFO_ITEM;
+    sithInventory_g_aTypes[44].flags = carried | ITEMINFO_ITEM;
+    sithInventory_g_aTypes[45].flags = carried;
+    sithInventory_PickupBackpack(&player, &backpack);
+    CHECK(observed_count == 3 && inventory.aItems[43].available == 1);
+    CHECK(!inventory.aItems[44].available && !inventory.aItems[45].available);
 
     current_case = "pickup-bin-descriptor-matrix";
     for (int bin = 0; bin < SITHBIN_NUMBINS; ++bin)

@@ -153,6 +153,15 @@ static void jkDSS_SendSetSaberInfo(SithThing *thing)
     ++jk_broadcasts;
 }
 
+static char forwarded_model[32], forwarded_sound[32];
+
+static void jkDSS_SendSetSaberInfoWithLook(SithThing *thing, const char *model, const char *snd)
+{
+    copy_name(forwarded_model, model ? model : "");
+    copy_name(forwarded_sound, snd ? snd : "");
+    jkDSS_SendSetSaberInfo(thing);
+}
+
 static void sithMulti_SyncScores(void) { ++scores; }
 static void jk_fatal(void) { CHECK(0); }
 
@@ -416,6 +425,21 @@ static void test_jk(void)
     SithMessage message = saber_packet(DSS_SABERINFO1, 0, 0);
     CHECK(jkDSS_ProcessSetSaberInfo(&message) == 1);
     expect_saber("custom.3do", "custom.snd");
+    CHECK(!forwarded_model[0] && !forwarded_sound[0]);
+
+    for (int i = 0; i < 2; ++i) {
+        reset("jk-missing-skin-preserves-color-and-host-relay");
+        Main_bMotsCompat = sithNet_MultiModeFlags = 0;
+        model_failures = 1;
+        sound_available = i;
+        message = saber_packet(DSS_SABERINFO1, 0, 0);
+        CHECK(jkDSS_ProcessSetSaberInfo(&message) == 1);
+        CHECK(model_assignments == 0 && sound_assignments == i);
+        CHECK(saber_calls == 1 && jk_broadcasts == 1);
+        CHECK(!strcmp(saber_side, "custom-side.mat") && !strcmp(saber_tip, "custom-tip.mat"));
+        CHECK(!strcmp(forwarded_model, "custom.3do"));
+        CHECK(!strcmp(forwarded_sound, i ? "" : "custom.snd"));
+    }
     reset("jk-forced-mode-early-return-unchanged");
     Main_bMotsCompat = 0;
     sithNet_MultiModeFlags = MULTIMODEFLAG_20;

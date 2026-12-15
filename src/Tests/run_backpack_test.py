@@ -87,7 +87,7 @@ def extract_production(directory):
           + named_typedef(types, "SithItemInfo"))
     enums = source["src/types_enums.h"]
     constants = []
-    for name in ("SITH_ITEM_BACKPACK", "SITH_THING_ITEM",
+    for name in ("SITH_ITEM_BACKPACK", "SITH_THING_ITEM", "ITEMINFO_ITEM",
                  "SITHINVENTORY_TYPE_REGISTERED", "SITHINVENTORY_TYPE_BACKPACKITEM",
                  "SITHBIN_ENERGY", "SITHBIN_MOTS_NONE", "SITHBIN_MOTS_CARBO_GUN"):
         match = unique_match(rf"^[ \t]*{name}\s*=\s*(0x[0-9a-fA-F]+|[0-9]+)", enums, name)
