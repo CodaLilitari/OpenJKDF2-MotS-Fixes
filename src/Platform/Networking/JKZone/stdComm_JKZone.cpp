@@ -19,6 +19,7 @@ extern "C" {
 extern "C" {
 #include "Gui/jkGUITitle.h" // no extern "C" of their own
 #include "Gui/jkGUIRend.h"
+#include "Main/jkRes.h"
 #include "World/sithWorld.h"
 #include "Win95/Window.h"
 }
@@ -90,13 +91,16 @@ static struct
     std::string listTails[JKZONE_MAX_LISTED];
     bool listPw[JKZONE_MAX_LISTED];
     int listHits[JKZONE_MAX_LISTED];
+    bool listIsDemo[JKZONE_MAX_LISTED];
     int numShown = 0;
     int shownRooms[JKZONE_MAX_LISTED];
     std::string shownTails[JKZONE_MAX_LISTED];
     bool shownPw[JKZONE_MAX_LISTED];
     int shownHits[JKZONE_MAX_LISTED];
+    bool shownIsDemo[JKZONE_MAX_LISTED];
     bool listAsked = false, listReceived = false, listGaveUp = false, listUnshown = false;
-    bool listDropped = false, listMots = false;
+    bool listDropped = false, listMots = false, listDemo = false;
+    int demoModeOverride = -1;
     uint32_t listAskedAt = 0;
     int pendingRoom = -1;
 
@@ -395,14 +399,27 @@ static void HandleList(const std::string& args)
         jkMultiEntry* pEntry = &J.listEntries[n];
         if (!EntryFromHex(tHex, pEntry, J.listTails[n]))
             continue;
-        // The free demo's games run different files: nobody can join across.
-        if (content::IsDemoEpisode(pEntry->episodeGobName))
-            continue;
+        // Never show JK1 Demo rooms in MotS mode. In JK1 mode: when demo-only
+        // mode (-jkzoneDemo / OPENJKDF2_JKZONE_DEMO=1) is active, list ONLY
+        // demo rooms (matching JKWeb Module.jkDemo); otherwise list both
+        // retail and [Demo] rooms.
+        bool isDemo = content::IsDemoEpisode(pEntry->episodeGobName);
+        if (Main_bMotsCompat)
+        {
+            if (isDemo)
+                continue;
+        }
+        else if (stdComm_JKZone_IsDemoMode())
+        {
+            if (!isDemo)
+                continue;
+        }
         int room = atoi(tRoom.c_str());
         J.listRooms[n] = room;
         pEntry->numPlayers = atoi(tPlayers.c_str());
         J.listHits[n] = EntryHits(pEntry);
         J.listPw[n] = lobbyPw;
+        J.listIsDemo[n] = isDemo;
         // The join screen keeps its selection by guidInstance, so each room
         // needs its own.
         memset(&pEntry->guidInstance, 0, sizeof(pEntry->guidInstance));
@@ -784,15 +801,19 @@ void stdComm_JKZone_Startup()
         wuRegistry_GetWString((LPCSTR)"jkzoneLobby", J.lobbyW, 256, kDefaultLobby);
         Net& net = Net::Get();
         net.SetNetcode(STDCOMM_JKZONE_NETCODE);
-        net.SetUserAgent(std::string("OpenJKDF2-MotS-Fixes/") + openjkdf2_aReleaseVersion + " (JK Zone; " + openjkdf2_aReleaseCommitShort + ")");
+        std::string ua = std::string("OpenJKDF2-MotS-Fixes/") + openjkdf2_aReleaseVersion + " (JK Zone; " + openjkdf2_aReleaseCommitShort + ")";
+        net.SetUserAgent(ua);
+        std::string caPem;
 #ifndef PLATFORM_NO_CACERT_BLOB
         char* pCa = stdEmbeddedRes_Load("ssl/cacert.pem", NULL);
         if (pCa)
         {
+            caPem = pCa;
             net.SetCaBundle(pCa);
             free(pCa);
         }
 #endif
+        content::SetHttpConfig(caPem, ua);
         net.SetVerbose(!!Main_bVerboseNetworking);
         const char* pDirect = getenv("OPENJKDF2_JKZONE_DIRECT");
         net.SetDirectLinks(!(pDirect && !strcmp(pDirect, "0")));
@@ -897,6 +918,7 @@ static void ShowList()
         J.shownTails[i] = J.listTails[i];
         J.shownHits[i] = J.listHits[i];
         J.shownPw[i] = J.listPw[i];
+        J.shownIsDemo[i] = J.listIsDemo[i];
         // Back from restarting into this game's mod: select it again.
         if (J.shownRooms[i] == J.pendingRoom)
         {
@@ -938,12 +960,14 @@ int stdComm_JKZone_EnumSessions()
         if (J.listDropped)
             PumpControl();
         J.listDropped = false;
-        if (J.listMots != !!Main_bMotsCompat)
+        bool wantDemo = !!stdComm_JKZone_IsDemoMode();
+        if (J.listMots != !!Main_bMotsCompat || J.listDemo != wantDemo)
         {
             J.numListed = 0;
             J.listUnshown = true;
         }
         J.listMots = !!Main_bMotsCompat;
+        J.listDemo = wantDemo;
 
         // Only the games this one can join: Jedi Knight can't join a game
         // Mysteries of the Sith hosts, or the other way round.
@@ -1095,6 +1119,12 @@ void stdComm_JKZone_Close()
     ResetSession();
 }
 
+void stdComm_JKZone_HostNextLevel(const char* pGob)
+{
+    if (J.hosting && stdComm_bIsServer && pGob && pGob[0])
+        content::HostNext(pGob);
+}
+
 void stdComm_JKZone_NextLevelNamed(const char* pGob)
 {
     if (J.joined && !stdComm_bIsServer)
@@ -1103,6 +1133,30 @@ void stdComm_JKZone_NextLevelNamed(const char* pGob)
 
 int stdComm_JKZone_NextLevelReady(const char* pGob, char16_t* pErr, int maxChars)
 {
+    // On host, the level is already local (except demo jk1mpdem, which we
+    // verify/fetch so cross-episode playlists into Demo never fall back).
+    if (stdComm_bIsServer)
+    {
+        if (pGob && content::IsDemoEpisode(pGob))
+        {
+            std::string err;
+            UiProgressDone();
+            bool ok = content::EnsureDemoEpisode(err);
+            UiProgressDone();
+            if (!ok)
+            {
+                if (pErr && maxChars > 0)
+                    Utf8ToUtf16(err, (uint16_t*)pErr, (size_t)maxChars);
+                return 0;
+            }
+            content::ApplyDemoSkinClamp(true, Main_path[0] != 0);
+        }
+        else
+        {
+            content::RestoreDemoSkinClamp();
+        }
+        return 1;
+    }
     std::string err;
     UiProgressDone();
     bool ok = content::NextReady(pGob, err);
@@ -1110,6 +1164,43 @@ int stdComm_JKZone_NextLevelReady(const char* pGob, char16_t* pErr, int maxChars
     if (!ok && pErr && maxChars > 0)
         Utf8ToUtf16(err, (uint16_t*)pErr, (size_t)maxChars);
     return ok ? 1 : 0;
+}
+
+int stdComm_JKZone_IsDemoMode(void)
+{
+    if (Main_bMotsCompat)
+        return 0;
+    if (J.demoModeOverride >= 0)
+        return J.demoModeOverride ? 1 : 0;
+    if (Main_bJKZoneDemo)
+        return 1;
+    const char* pEnv = getenv("OPENJKDF2_JKZONE_DEMO");
+    if (pEnv && pEnv[0] && strcmp(pEnv, "0") != 0 && __strcmpi(pEnv, "false") != 0 && __strcmpi(pEnv, "no") != 0 && __strcmpi(pEnv, "off") != 0)
+        return 1;
+    return 0;
+}
+
+void stdComm_JKZone_SetDemoMode(int bDemo)
+{
+    J.demoModeOverride = bDemo ? 1 : 0;
+}
+
+void stdComm_JKZone_SanitizeOutgoingLook(char* pModel, int modelCap, char* pSound, int soundCap)
+{
+    if (!stdComm_JKZone_bActive || Main_bMotsCompat || Main_path[0])
+        return;
+    bool bDemo = content::IsUnmoddedDemoSession() || content::IsDemoEpisode(jkRes_episodeGobName);
+    if (!bDemo)
+        return;
+    char origModel[32], origSound[32];
+    stdString_SafeStrCopy(origModel, pModel ? pModel : "", sizeof(origModel));
+    stdString_SafeStrCopy(origSound, pSound ? pSound : "", sizeof(origSound));
+    if (content::ClampDemoLook(pModel, modelCap > 0 ? (size_t)modelCap : 0,
+                               pSound, soundCap > 0 ? (size_t)soundCap : 0))
+    {
+        Logf("JKZone: Demo skin safety: clamped outgoing look %s/%s -> %s/%s for unmodded Demo room",
+             origModel, origSound, pModel ? pModel : "", pSound ? pSound : "");
+    }
 }
 
 void stdComm_JKZone_DescribeLine(char* pOut, int maxLen)
@@ -1137,9 +1228,32 @@ int stdComm_JKZone_OpenHost(jkMultiEntry* pEntry)
 
     // Without the lobby the game still runs, with nobody able to join, which
     // is what hosting does on a network with nobody on it.
-    if (!EnsureOpen(JKZONE_CONNECT_MS))
+    bool lobbyOpen = EnsureOpen(JKZONE_CONNECT_MS);
+
+    // Hosting the free Demo episode from a retail install: verify/fetch
+    // episode/jk1mpdem.gob (exact SHA-256) so we never fall back to JK1MP.gob.
+    if (content::IsDemoEpisode(J.storedEntry.episodeGobName))
+    {
+        if (Main_bMotsCompat)
+        {
+            Logf("JKZone: cannot host JK1 Demo episode in MotS mode.");
+            return 0x80004005;
+        }
+        std::string demoErr;
+        UiProgressDone();
+        bool demoOk = content::EnsureDemoEpisode(demoErr);
+        UiProgressDone();
+        if (!demoOk)
+        {
+            Logf("JKZone: cannot host demo room: %s", demoErr.c_str());
+            return 0x80004005;
+        }
+    }
+
+    if (!lobbyOpen)
     {
         Logf("JKZone: no lobby reachable, hosting offline.");
+        content::ApplyDemoSkinClamp(content::IsDemoEpisode(J.storedEntry.episodeGobName), Main_path[0] != 0);
         return 0;
     }
 
@@ -1183,12 +1297,24 @@ int stdComm_JKZone_GetSession_passwordidk(jkMultiEntry* pEntry)
 
 void stdComm_JKZone_SetSessionDesc(const char* pJklFname, DWORD maxPlayers)
 {
-    stdString_SafeStrCopy(J.storedEntry.mapJklFname, jkMain_aLevelJklFname, sizeof(J.storedEntry.mapJklFname));
+    const char* pJkl = (pJklFname && pJklFname[0]) ? pJklFname : jkMain_aLevelJklFname;
+    stdString_SafeStrCopy(J.storedEntry.mapJklFname, pJkl, sizeof(J.storedEntry.mapJklFname));
+    bool episodeChanged = false;
+    if (jkRes_episodeGobName[0])
+    {
+        episodeChanged = __strcmpi(J.storedEntry.episodeGobName, jkRes_episodeGobName) != 0;
+        stdString_SafeStrCopy(J.storedEntry.episodeGobName, jkRes_episodeGobName, sizeof(J.storedEntry.episodeGobName));
+    }
     // jkMain passes the smaller of the host's limit and the level's player
     // starts; with shared starts (sithThing_AddSharedStarts) that's the
     // host's limit unless the level has none.
     if (maxPlayers > 0 && maxPlayers <= JKPLAYER_NUM_INFOS)
         J.storedEntry.maxPlayers = maxPlayers;
+    if (J.hosting && episodeChanged)
+    {
+        content::HostMap(J.storedEntry.episodeGobName);
+        content::ApplyDemoSkinClamp(content::IsDemoEpisode(J.storedEntry.episodeGobName), Main_path[0] != 0);
+    }
     UpdateLobby();
 }
 
@@ -1402,7 +1528,16 @@ void stdComm_JKZone_DescribeEntry(int idx, char16_t* pOut, int maxChars)
     pOut[0] = 0;
     if (idx < 0 || idx >= J.numShown)
         return;
-    std::string line = content::DescribeTail(J.shownTails[idx]);
+    std::string line;
+    if (J.shownIsDemo[idx])
+        line = "[Demo]";
+    std::string tailDesc = content::DescribeTail(J.shownTails[idx]);
+    if (!tailDesc.empty())
+    {
+        if (!line.empty())
+            line += ", ";
+        line += tailDesc;
+    }
     int hits = J.shownHits[idx];
     if (hits >= 0 && (hits & 0xFF) == 1)
     {

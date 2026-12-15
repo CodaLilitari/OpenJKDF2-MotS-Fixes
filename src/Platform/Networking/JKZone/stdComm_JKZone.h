@@ -93,8 +93,19 @@ void stdComm_JKZone_DescribeLine(char* pOut, int maxLen);
 // Netcode 2: the next level the host named at a level's end (jkDSS), whose
 // GOB starts coming now if this game may not have the host's copy; and,
 // before it loads (jkMain), waiting for that: 0 with why in pErr.
+void stdComm_JKZone_HostNextLevel(const char* pGob);
 void stdComm_JKZone_NextLevelNamed(const char* pGob);
 int stdComm_JKZone_NextLevelReady(const char* pGob, char16_t* pErr, int maxChars);
+
+// Demo mode (-jkzoneDemo or OPENJKDF2_JKZONE_DEMO=1): in JK1 mode, filter
+// the lobby list to ONLY Demo rooms. When unset on retail JK1, list both
+// retail and [Demo] rooms. Always 0 in MotS mode.
+int stdComm_JKZone_IsDemoMode(void);
+void stdComm_JKZone_SetDemoMode(int bDemo);
+
+// In an unmodded JK1 Demo session, clamp outgoing player model/sound to
+// res1demo.gob's allowlist (fallback kyE6.3do / kyMP2.snd).
+void stdComm_JKZone_SanitizeOutgoingLook(char* pModel, int modelCap, char* pSound, int soundCap);
 
 // Called while menus are up, so the lobby hears from us and our presence
 // follows the player's name and game.

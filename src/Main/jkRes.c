@@ -366,6 +366,9 @@ int jkRes_LoadCD(int cdNumberNeeded)
             if ( keyval == JKRES_MAGIC_0 ) {
                 v23 = 1;
             }
+            else if ( !Main_bMotsCompat && keyval == JKRES_DF2_DEMO_MAGIC ) {
+                v23 = 1;
+            }
             else if ( !cdNumberNeeded )
             {
                 if ( keyval == JKRES_MAGIC_1 || keyval == JKRES_MAGIC_2 )

@@ -279,6 +279,7 @@
 #define JKRES_DF2_MAGIC_1 0x699232C4
 #define JKRES_DF2_MAGIC_2 0x69923384
 #define JKRES_DF2_MAGIC_3 0x69923284
+#define JKRES_DF2_DEMO_MAGIC 0x82654956 // Embedded jk_.cd inside res1demo.gob
 
 #define JKRES_MOTS_MAGIC_0 0x3B426929
 #define JKRES_MOTS_MAGIC_1 0x3B426929
@@ -291,7 +292,7 @@
 #define JKRES_MAGIC_3 (Main_bMotsCompat ? JKRES_MOTS_MAGIC_3 : JKRES_DF2_MAGIC_3)
 
 #define JKRES_IS_MOTS_MAGIC(kval) ((kval == JKRES_MOTS_MAGIC_0) || (kval == JKRES_MOTS_MAGIC_1) || (kval == JKRES_MOTS_MAGIC_2) || (kval == JKRES_MOTS_MAGIC_3))
-#define JKRES_IS_DF2_MAGIC(kval) ((kval == JKRES_DF2_MAGIC_0) || (kval == JKRES_DF2_MAGIC_1) || (kval == JKRES_DF2_MAGIC_2) || (kval == JKRES_DF2_MAGIC_3))
+#define JKRES_IS_DF2_MAGIC(kval) ((kval == JKRES_DF2_MAGIC_0) || (kval == JKRES_DF2_MAGIC_1) || (kval == JKRES_DF2_MAGIC_2) || (kval == JKRES_DF2_MAGIC_3) || (kval == JKRES_DF2_DEMO_MAGIC))
 
 #ifndef JKM_PARAMS
 #define STDCONF_LINEBUFFER_LEN (1024)
