@@ -247,7 +247,7 @@ void jkMain_GuiAdvance()
             {
                 v1 = stdPlatform_GetTimeMsec();
                 
-                if (v1 > jkMain_lastTickMs + TICKRATE_MS)
+                if ((Main_bHeadless && jkBot_IsEnabled()) || v1 > jkMain_lastTickMs + TICKRATE_MS)
                 {
                     jkMain_lastTickMs = v1;
                     if (!sithUpdate()) return;
@@ -372,7 +372,7 @@ void jkMain_EscapeMenuTick(int a2)
 
     v1 = stdPlatform_GetTimeMsec();
     
-    if (v1 > jkMain_lastTickMs + TICKRATE_MS)
+    if ((Main_bHeadless && jkBot_IsEnabled()) || v1 > jkMain_lastTickMs + TICKRATE_MS)
     {
         jkMain_lastTickMs = v1;
         if (sithUpdate()) return;
@@ -786,7 +786,7 @@ void jkMain_GameplayTick(int a2)
 
     v1 = stdPlatform_GetTimeMsec();
 
-    if (v1 > jkMain_lastTickMs + TICKRATE_MS)
+    if ((Main_bHeadless && jkBot_IsEnabled()) || v1 > jkMain_lastTickMs + TICKRATE_MS)
     {
         jkMain_lastTickMs = v1;
         if (sithUpdate()) return;

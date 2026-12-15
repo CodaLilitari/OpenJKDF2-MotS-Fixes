@@ -717,14 +717,32 @@ int my_kbhit() {
 
 static char Window_headlessBuffer[256];
 
+static void Window_HeadlessBotPace(void)
+{
+    /* Pace headless bots on a steady monotonic deadline matching jkPlayer_fpslimit
+       (default 60 Hz = 16.667 ms) so Window_Main_Loop never busy-spins between ticks
+       and Hit-What-You-See motion timestamps stay jitter-free. */
+    static uint64_t nextTickNs = 0;
+    int fps = jkPlayer_fpslimit > 0 ? jkPlayer_fpslimit : 60;
+    uint64_t periodNs = 1000000000ULL / (uint64_t)fps;
+    uint64_t nowNs = SDL_GetTicksNS();
+    if (!nextTickNs || nowNs > nextTickNs + 100000000ULL) {
+        nextTickNs = nowNs + periodNs;
+    } else {
+        if (nowNs < nextTickNs) {
+            SDL_DelayNS(nextTickNs - nowNs);
+        }
+        nextTickNs += periodNs;
+    }
+    Window_lastSampleTime = (int)SDL_GetTicks();
+    g_app_active = g_window_active = g_app_suspended = 1;
+}
+
 void Window_UpdateHeadless()
 {
     if (jkBot_IsEnabled()) {
-        /* No terminal polling/prompts and no UI work for an isolated bot. */
-        static uint64_t nextTick = 0;
-        uint64_t now = SDL_GetTicks();
-        if (now < nextTick) SDL_Delay((uint32_t)(nextTick - now));
-        nextTick = SDL_GetTicks() + 33;
+        /* No terminal polling/prompts and no UI work for an isolated bot;
+           frame pacing is owned by Window_HeadlessBotPace(). */
         Window_lastSampleTime = (int)SDL_GetTicks();
         g_app_active = g_window_active = g_app_suspended = 1;
         return;
@@ -1745,6 +1763,9 @@ void Window_Main_Loop()
     std3D_BorderTrace(255, 255, 255); // WHITE: presented, looping to next tick
 #endif
 
+    if (Main_bHeadless && jkBot_IsEnabled()) {
+        Window_HeadlessBotPace();
+    }
     //Window_SdlUpdate();
 }
 
@@ -2193,6 +2214,9 @@ int Window_MessageLoop()
     jkMain_GuiAdvance();
     Window_msg_main_handler(g_hWnd, WM_PAINT, 0, 0);
     
+    if (Main_bHeadless && jkBot_IsEnabled()) {
+        Window_HeadlessBotPace();
+    }
     //Window_SdlUpdate();
 
     Window_bInSdlUpdate = bWasInSdlUpdate;

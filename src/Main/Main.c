@@ -219,7 +219,7 @@ static int Main_StartupBot(void)
     jkPlayer_enableBloom = 0;
     jkPlayer_enableSSAO = 0;
     jkPlayer_enableVsync = 0;
-    jkPlayer_fpslimit = 30;
+    jkPlayer_fpslimit = 60;
     char bootModel[32], bootSound[32];
     stdString_SafeStrCopy(bootModel, Main_botModel, sizeof(bootModel));
     stdString_SafeStrCopy(bootSound, Main_botSound, sizeof(bootSound));

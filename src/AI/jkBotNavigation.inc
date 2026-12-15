@@ -4542,6 +4542,7 @@ static void Bot_Plan(SithThing *self)
         if (alt>=0) goal=alt;
         else return;
     }
+    if (goal<0 || goal>=bot.nNodes) return;
     if (!Bot_SetRoute(chosen->start,goal,chosen->parent)) return;
     /* Preserve the start anchor as waypoint 0 whenever corner/baffle geometry
        blocks the direct chord from self->position to route[0] (e.g. exiting an
