@@ -50,7 +50,9 @@
 // feed), and render interpolation, which this build doesn't have.
 
 #include "jkzone_netcode.h"
+#include "jkzone_feed.h"
 #include "jkzone_playout.h"
+#include "stdComm_JKZone.h"
 
 #ifdef PLATFORM_JKZONE
 
@@ -175,6 +177,14 @@ double stdComm_JKZone_MotionNow()
     return motion_bRunning ? motion_now : stdComm_JKZone_Now();
 }
 
+int stdComm_JKZone_MotionFeedTail(uint8_t* pOut)
+{
+    if (!motion_bRunning || !pOut)
+        return 0;
+    jkzone_EncodeMotionFeedTail(pOut, motion_now, motion_warp);
+    return 1;
+}
+
 // ---- The clock, and this game's own player.
 
 void stdComm_JKZone_MotionFrame(int numSteps)
@@ -279,9 +289,13 @@ int stdComm_JKZone_SendOwnPos(SithThing* pThing, int toID, int dpFlags)
         pMsg->netMsg.msg_size = size + ((i != (int)playerThingIdx && stdComm_JKZone_MotionWith(i)) ? MOTION_POS_TIMES : 0);
         sithComm_SendMsgToPlayer(pMsg, pInfo->playerNetId, 1, 0);
     }
-    // And to a recording, once, as it was. (Changed: the browser build sends
-    // it to the room's feed here too, for games watching the match.)
+    // And to a recording and the room's feed, once (spectator mode): these go
+    // to each player, not through the send to everyone that copies the rest
+    // (stdComm_SendToPlayer). The copy gets the time its own way
+    // (stdComm_JKZone_FeedCopy), as one sent to everyone does.
     pMsg->netMsg.msg_size = size;
+    pMsg->netMsg.msgId = 0;
+    stdComm_JKZone_FeedCopy(&pMsg->netMsg.cogMsgId, size + 4);
     sithComm_SendMsgToPlayer(pMsg, -1, 4, 0);
     return 1;
 }

@@ -3,6 +3,7 @@
 #ifdef PLATFORM_JKZONE
 
 #include "jkzone_net.h"
+#include "jkzone_feed.h"
 #include "jkzone_rtc.h"
 #include "jkzone_util.h"
 #include "jkzone_content.h"
@@ -17,6 +18,7 @@ extern "C" {
 }
 #include "Platform/Common/stdEmbeddedRes.h"
 extern "C" {
+#include "Devices/sithConsole.h" // no extern "C" of its own
 #include "Gui/jkGUITitle.h" // no extern "C" of their own
 #include "Gui/jkGUIRend.h"
 #include "Main/jkRes.h"
@@ -126,6 +128,10 @@ static struct
     bool recvHasSeq = false;
     uint32_t recvSeq = 0;
 
+    // Spectator feed keyframe state (host).
+    bool keyframing = false;
+    char feedKeyLevel[176] = {0};
+
     uint8_t sendBuf[JKZONE_MAX_PACKET];
 } J;
 
@@ -234,6 +240,8 @@ static void ResetSession()
     J.welcomed.clear();
     J.recvHasSeq = false;
     J.recvSeq = 0;
+    J.keyframing = false;
+    J.feedKeyLevel[0] = 0;
     s_clocks.clear();
     stdComm_JKZone_ResetHits();
     stdComm_JKZone_ResetMotion();
@@ -1490,6 +1498,15 @@ static bool IsOwnPosition(const void* pData, uint32_t size)
 
 BOOL stdComm_JKZone_Send(DPID idFrom, DPID idTo, void* lpData, DWORD dwDataSize)
 {
+    // A keyframe's messages go to the room's feed, never to the network
+    // (stdComm_JKZone_FeedFrame).
+    if (idTo == JKZONE_FEED_KEY_ID)
+    {
+        if (J.keyframing)
+            feed::KeyPacket(lpData, (size_t)dwDataSize);
+        return 1;
+    }
+
     stdComm_JKZone_ResetClients();
 
     if (!J.hosting && !J.joined)
@@ -1514,6 +1531,72 @@ BOOL stdComm_JKZone_Send(DPID idFrom, DPID idTo, void* lpData, DWORD dwDataSize)
     if (stdComm_bIsServer)
         return 1;
     return ok ? 1 : 0;
+}
+
+void stdComm_JKZone_FeedCopy(const void* pData, uint32_t size)
+{
+    if (!stdComm_JKZone_bActive || (!J.hosting && !J.joined) || !pData || !size)
+        return;
+    if (!feed::IsOpen())
+        return;
+    // Own-player position updates get an 8-byte MotionFeedTail so browser
+    // spectators smooth player motion on the sender's physics timeline.
+    if ((size == 4 + 52 || size == 4 + 64) && IsOwnPosition(pData, size))
+    {
+        uint8_t buf[4 + 64 + 8];
+        memcpy(buf, pData, size);
+        if (stdComm_JKZone_MotionFeedTail(buf + size))
+        {
+            feed::CopyPacket(buf, (size_t)size + 8);
+            return;
+        }
+    }
+    feed::CopyPacket(pData, (size_t)size);
+}
+
+void stdComm_JKZone_FeedFrame()
+{
+    if (!stdComm_JKZone_bActive || !J.hosting || !stdComm_bIsServer || !sithWorld_g_pCurrentWorld)
+        return;
+
+    // Spectators' messages ("<name> (watching): <text>") injected into match
+    // chat locally and broadcast to all players (and back to the feed).
+    std::string said;
+    while (feed::TakeSay(said))
+    {
+        if (said.empty())
+            continue;
+        if (said.size() > 126)
+            said.resize(126);
+        static char16_t saidWStr[256];
+        jk_snwprintf(saidWStr, 256, u"%S", said.c_str());
+        Logf("JKZone: feed say: %s", said.c_str());
+        sithConsole_AlertSound();
+        sithConsole_PrintWString(saidWStr);
+        sithMulti_SendChat(said.c_str(), -1, -1);
+    }
+
+    char level[176];
+    snprintf(level, sizeof(level), "%s/%s", jkRes_episodeGobName, jkMain_aLevelJklFname);
+    if (!feed::KeyWanted(strcmp(level, J.feedKeyLevel) != 0))
+        return;
+    stdString_SafeStrCopy(J.feedKeyLevel, level, sizeof(J.feedKeyLevel));
+
+    feed::KeyHeaderInfo hdr;
+    hdr.mots = !!Main_bMotsCompat;
+    hdr.episode = jkRes_episodeGobName;
+    hdr.map = jkMain_aLevelJklFname;
+    hdr.gameMs = (uint32_t)sithTime_g_msecGameTime;
+    hdr.modeFlags = (int)sithNet_MultiModeFlags;
+    hdr.checksum = (uint32_t)sithNet_checksum;
+    hdr.tail = J.hostTail;
+    hdr.sha = xfer::HostedMapSha(jkRes_episodeGobName, Main_bMotsCompat ? "goo" : "gob");
+
+    feed::KeyBegin(hdr);
+    J.keyframing = true;
+    sithMulti_FeedKeyframe(JKZONE_FEED_KEY_ID);
+    J.keyframing = false;
+    feed::KeyEnd();
 }
 
 int stdComm_JKZone_LobbyChecksPassword(int idx)

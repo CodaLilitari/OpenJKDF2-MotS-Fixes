@@ -149,6 +149,25 @@ void CancelAll();
 // For the log and the console.
 std::string Describe();
 
+// Read-only accessors for the spectator feed (jkzone_feed.cpp): the hosted
+// custom episode GOB's SHA-256 (for JKF1 keyframe headers) and hosted offer
+// metadata / stream slices (for HTTP PUT feed uploads).
+struct HostedOfferInfo
+{
+    bool ready = false;
+    std::string status;
+    std::string name;
+    std::string ext;
+    uint64_t size = 0;
+    std::string sha256;
+    uint64_t streamSize = 0;
+    uint32_t refsBytes = 0;
+    std::string streamSha256;
+};
+std::string HostedMapSha(const std::string& name, const std::string& ext);
+bool GetHostedOfferInfo(int kind, HostedOfferInfo& out);
+bool ReadHostedOfferRange(int kind, const std::string& sha256, uint64_t offset, size_t len, std::vector<uint8_t>& out);
+
 // The game is exiting: the transfer thread stops.
 void Shutdown();
 

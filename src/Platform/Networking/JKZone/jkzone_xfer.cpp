@@ -1857,5 +1857,64 @@ std::string Describe()
     return out.empty() ? "no transfers" : out;
 }
 
+std::string HostedMapSha(const std::string& name, const std::string& ext)
+{
+    std::string wantName = Lower(name);
+    size_t dot = wantName.rfind('.');
+    if (dot != std::string::npos && (wantName.substr(dot) == ".gob" || wantName.substr(dot) == ".goo"))
+        wantName = wantName.substr(0, dot);
+    std::string wantExt = Lower(ext);
+
+    std::lock_guard<std::mutex> g(S.lock);
+    auto it = S.offers.find(KIND_MAP);
+    if (it == S.offers.end())
+        return "";
+    const Offer& o = *it->second;
+    if (!o.ready || o.info.status != "ok")
+        return "";
+    if (Lower(o.name) != wantName || Lower(o.info.ext) != wantExt)
+        return "";
+    return o.info.sha256;
+}
+
+bool GetHostedOfferInfo(int kind, HostedOfferInfo& out)
+{
+    out = HostedOfferInfo();
+    std::lock_guard<std::mutex> g(S.lock);
+    auto it = S.offers.find(kind);
+    if (it == S.offers.end())
+        return false;
+    const Offer& o = *it->second;
+    out.ready = o.ready;
+    if (o.ready)
+    {
+        out.status = o.info.status;
+        out.name = o.info.name;
+        out.ext = o.info.ext;
+        out.size = o.info.size;
+        out.sha256 = o.info.sha256;
+        out.streamSize = o.info.streamSize;
+        out.refsBytes = o.info.refsBytes;
+        out.streamSha256 = o.info.streamSha256;
+    }
+    return true;
+}
+
+bool ReadHostedOfferRange(int kind, const std::string& sha256, uint64_t offset, size_t len, std::vector<uint8_t>& out)
+{
+    out.clear();
+    std::lock_guard<std::mutex> g(S.lock);
+    auto it = S.offers.find(kind);
+    if (it == S.offers.end())
+        return false;
+    const Offer& o = *it->second;
+    if (!o.ready || o.info.status != "ok" || o.info.sha256 != sha256)
+        return false;
+    if (offset > o.stream.size() || len > o.stream.size() - offset)
+        return false;
+    out.assign(o.stream.begin() + (size_t)offset, o.stream.begin() + (size_t)(offset + len));
+    return true;
+}
+
 } // namespace xfer
 } // namespace jkzone

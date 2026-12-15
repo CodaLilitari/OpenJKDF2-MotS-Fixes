@@ -62,6 +62,13 @@ void stdComm_JKZone_EnumPlayers();
 int stdComm_JKZone_IdkSessionDesc(jkMultiEntry* pEntry);
 void stdComm_JKZone_ResetClients();
 
+// Spectator feed (jkzone_feed.cpp): synthetic destination id used while
+// sithMulti_FeedKeyframe emits a world snapshot into the room's feed (never
+// sent over the network), broadcast packet copy hook, and per-frame host pump.
+#define JKZONE_FEED_KEY_ID (0x7FFF4B46)
+void stdComm_JKZone_FeedCopy(const void* pData, uint32_t size);
+void stdComm_JKZone_FeedFrame();
+
 // The lobby's address: what the address box holds while JK Zone is picked
 // (jkGuiMultiplayer_ipText), saved as "jkzoneLobby" in registry.json.
 // "jediknight.zone" by default; OPENJKDF2_JKZONE overrides it.

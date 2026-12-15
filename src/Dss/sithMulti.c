@@ -21,7 +21,12 @@
 #include "Main/Main.h"
 #include "AI/sithAI.h"
 #include "Devices/sithComm.h"
-#include "stdPlatform.h"
+#include "Devices/sithSoundMixer.h"
+#include "Dss/jkDSS.h"
+#include "Gameplay/jkRoleplayPure.h"
+#ifdef PLATFORM_JKZONE
+#include "Platform/Networking/JKZone/stdComm_JKZone.h"
+#endif
 
 #define sithMulti_infoPrintf(fmt, ...) stdPlatform_Printf(fmt, ##__VA_ARGS__)
 #define sithMulti_verbosePrintf(fmt, ...) if (Main_bVerboseNetworking) \
@@ -1303,6 +1308,12 @@ void sithMulti_Update(int msecDeltaTime)
     }
     else if ( sithNet_isServer )
     {
+#ifdef PLATFORM_JKZONE
+        // Added: spectator chat and periodic/on-demand JKF1 keyframes for
+        // the room's feed (stdComm_JKZone_FeedFrame calls sithMulti_FeedKeyframe).
+        if ( stdComm_JKZone_bActive )
+            stdComm_JKZone_FeedFrame();
+#endif
         if ( sithNet_bSyncScores )
         {
             sithNet_bSyncScores = 0;
@@ -1465,6 +1476,127 @@ void sithMulti_Update(int msecDeltaTime)
         }
     }
 }
+
+#ifdef PLATFORM_JKZONE
+static int sithMulti_FeedPersistentKeyFlags(const char* keyFilename)
+{
+    if (!keyFilename || !keyFilename[0])
+        return -1;
+    if (!__strcmpi(keyFilename, JKRP_KEY_SIT_ARMED))
+        return JKRP_SIT_ARMED_FLAGS;
+    for (int i = 1; i <= JKRP_EMOTE_MAX; ++i) {
+        const jkRpEmoteSpec* spec = jkRoleplay_GetEmoteSpec(i);
+        if (spec && spec->isLockedPose && spec->keyFilename && !__strcmpi(keyFilename, spec->keyFilename))
+            return spec->playFlags;
+    }
+    return -1;
+}
+
+// Snapshot the actual player puppet so this also covers poses started by a guest.
+static void sithMulti_FeedPlayerPose(SithThing* player, int idTo)
+{
+#ifdef SITH_DEBUG_STRUCT_NAMES
+    rdPuppet* puppet = player->renderData.puppet;
+    if (player->type != SITH_THING_PLAYER ||
+        (player->flags & (SITH_TF_DEAD | SITH_TF_DISABLED)) || !puppet)
+        return;
+    for (int i = 0; i < RDPUPPET_MAX_TRACKS; ++i) {
+        rdPuppetTrack* track = &puppet->aTracks[i];
+        if (!track->status || (track->status & 8) || !track->keyframe ||
+            track->keyframe->id == (uint32_t)-1)
+            continue;
+        int flags = sithMulti_FeedPersistentKeyFlags(track->keyframe->name);
+        if (flags >= 0) {
+            sithDSSThing_PlayKey(player, track->keyframe, flags | RDKEYFRAME_RESTART_ACTIVE,
+                                 track->lowPri, track->field_130, idTo, 1);
+        }
+    }
+#else
+    (void)player;
+    (void)idTo;
+#endif
+}
+
+// Added: a keyframe for the room's feed (spectator mode): the world as the big
+// sync above sends it to a player joining now, all at once, to idTo (an id no
+// player has, which stdComm_JKZone_Send hands to the feed instead of the network).
+void sithMulti_FeedKeyframe(int idTo)
+{
+    SithWorld* pWorld = sithWorld_g_pCurrentWorld;
+    if (!pWorld)
+        return;
+
+    for (int i = 0; i < pWorld->numSurfaces; i++)
+    {
+        SithSurface* pSurf = &pWorld->surfaces[i];
+        if (pSurf->flags & SITH_SURFACE_CHANGED)
+            sithDSS_SurfaceStatus(pSurf, idTo, 1);
+    }
+
+    for (int i = 0; i < pWorld->numSectors; i++)
+    {
+        SithSector* pSector = &pWorld->aSectors[i];
+        if (pSector->flags & SITH_SECTOR_SYNC)
+            sithDSS_SectorStatus(pSector, idTo, 1);
+        else if (pSector->flags & SITH_SECTOR_ADJOINSOFF)
+            sithDSS_SectorFlags(pSector, idTo, 1);
+    }
+
+    // numThings is the highest thing index in use, as in stage 3.
+    for (int i = 0; i <= pWorld->numThings; i++)
+    {
+        SithThing* pThing = &pWorld->aThings[i];
+        if (!sithThing_CanSync(pThing) || pThing->type == SITH_THING_WEAPON || pThing->type == SITH_THING_EXPLOSION)
+            continue;
+        if ((pThing->guid & 0xFFFF0000) != 0)
+            sithDSSThing_FullDescription(pThing, idTo, 1);
+        else
+            sithDSSThing_UpdateState(pThing, idTo, 1);
+        sithDSSThing_Pos(pThing, idTo, 0);
+        if ((pThing->type == SITH_THING_CORPSE || ((pThing->type == SITH_THING_ACTOR || pThing->type == SITH_THING_PLAYER) && (pThing->flags & SITH_TF_DEAD)))
+            && pThing->renderData.puppet)
+            sithDSS_PuppetStatus(pThing, idTo, 255);
+    }
+
+    for (uint32_t i = 0; i < sithMulti_numRemovedStaticThings; i++)
+        sithDSSThing_DestroyThing(sithMulti_aRemovedStaticThings[i], idTo);
+
+    sithMulti_SyncPlayers(idTo, 1);
+
+    // And how each player looks, plus persistent roleplay poses.
+    for (uint32_t i = 0; i < jkPlayer_maxPlayers && i < JKPLAYER_NUM_INFOS; i++)
+    {
+        SithThing* player = jkPlayer_playerInfos[i].pLocalPlayer;
+        if ((jkPlayer_playerInfos[i].flags & 1) && player) {
+            jkDSS_SendPlayerLooksTo(player, idTo);
+            sithMulti_FeedPlayerPose(player, idTo);
+        }
+    }
+
+    // And the looping sounds playing on a thing (e.g. saber hum) or at a world
+    // spot (e.g. ambient wind started by a server COG timer).
+    for (int i = 0; i < SITH_MIXER_NUMPLAYINGSOUNDS; i++)
+    {
+        sithPlayingSound* pPlaying = &sithSoundMixer_aPlayingSounds[i];
+        if (pPlaying == sithSoundMixer_hCurAmbientChannel || !pPlaying->sound
+            || (pPlaying->flags & (SITHSOUNDFLAG_LOOP | SITHSOUNDFLAG_FADING)) != SITHSOUNDFLAG_LOOP)
+            continue;
+        int flags = pPlaying->flags & ~(SITHSOUNDFLAG_PLAYING | SITHSOUNDFLAG_PAUSED | SITHSOUNDFLAG_NO_3D
+                                        | SITHSOUNDFLAG_FADE_IN | SITHSOUNDFLAG_FADE_OUT);
+        if (flags & SITHSOUNDFLAG_FOLLOWSTHING)
+        {
+            if (!pPlaying->thing)
+                continue;
+            flags &= ~SITHSOUNDFLAG_ABSOLUTE;
+        }
+        else if (!(flags & SITHSOUNDFLAG_ABSOLUTE))
+            continue;
+        sithDSSThing_PlaySound((flags & SITHSOUNDFLAG_FOLLOWSTHING) ? pPlaying->thing : NULL, &pPlaying->pos,
+                               pPlaying->sound, pPlaying->anonymous_5, pPlaying->maxPosition, flags,
+                               pPlaying->refid, idTo, 1);
+    }
+}
+#endif
 
 uint32_t sithMulti_GetPlayerIndexByID(int playerID)
 {
