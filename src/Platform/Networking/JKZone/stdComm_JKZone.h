@@ -118,6 +118,12 @@ void stdComm_JKZone_SanitizeOutgoingLook(char* pModel, int modelCap, char* pSoun
 // follows the player's name and game.
 void stdComm_JKZone_Idle();
 
+// Programmatic host/join helpers for headless bots.
+int stdComm_JKZone_BotRoomId(int idx);
+int stdComm_JKZone_GetRoomId(void);
+int stdComm_JKZone_IsHosting(void);
+void stdComm_JKZone_SetHostHitRules(int bClassic, int reachMs);
+
 #endif // PLATFORM_JKZONE
 
 #ifdef __cplusplus

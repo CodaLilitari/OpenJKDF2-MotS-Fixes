@@ -1,4 +1,5 @@
 #include "sithSoundClass.h"
+#include "AI/jkBot.h"
 
 #include "stdPlatform.h"
 #include "General/stdHashtbl.h"
@@ -363,6 +364,8 @@ int sithSoundClass_LoadEntry(sithSoundClass *pClass, char *pPath)
     return 1;
 }
 
+static sithPlayingSound* sithSoundClass_PlaySelected(SithThing *pThing, sithSoundClassEntry *pEntry, flex_t volume, int mode);
+
 void sithSoundClass_PlayModeFirst(SithThing *pThing, unsigned int mode)
 {
     sithSoundClass *pSoundClass; // eax
@@ -385,7 +388,7 @@ void sithSoundClass_PlayModeFirst(SithThing *pThing, unsigned int mode)
 
         v3 = pSoundClass->entries[mode];
         if ( v3 )
-            sithSoundClass_PlayModeEntry(pThing, v3, 1.0);
+            sithSoundClass_PlaySelected(pThing, v3, 1.0, mode);
     }
 }
 
@@ -433,7 +436,7 @@ sithPlayingSound* sithSoundClass_PlayMode(SithThing *pThing, int mode, flex_t se
                     while ( v7 );
                 }
             }
-            return sithSoundClass_PlayModeEntry(pThing, v4, 1.0);
+            return sithSoundClass_PlaySelected(pThing, v4, 1.0, mode);
         }
     }
     return NULL;
@@ -460,7 +463,7 @@ void sithSoundClass_PlayModeFirstEx(SithThing *pThing, int mode, flex_t volume)
 
         entry = pThing->pSoundClass->entries[mode];
         if ( entry )
-            sithSoundClass_PlayModeEntry(pThing, entry, volume);
+            sithSoundClass_PlaySelected(pThing, entry, volume, mode);
     }
 }
 
@@ -553,13 +556,18 @@ sithPlayingSound* sithSoundClass_PlayModeRandom(SithThing *pThing, uint32_t mode
                     v3 = v3->pNextMode;
             }
 
-            return sithSoundClass_PlayModeEntry(pThing, v3, 1.0);
+            return sithSoundClass_PlaySelected(pThing, v3, 1.0, mode);
         }
     }
     return NULL;
 }
 
 sithPlayingSound* sithSoundClass_PlayModeEntry(SithThing *pThing, sithSoundClassEntry *pEntry, flex_t volume)
+{
+    return sithSoundClass_PlaySelected(pThing, pEntry, volume, JKBOT_SOUND_RAW);
+}
+
+static sithPlayingSound* sithSoundClass_PlaySelected(SithThing *pThing, sithSoundClassEntry *pEntry, flex_t volume, int mode)
 {
     sithSound* pSithSound = pEntry->sound;
     if ( !pEntry->sound )
@@ -586,16 +594,17 @@ sithPlayingSound* sithSoundClass_PlayModeEntry(SithThing *pThing, sithSoundClass
     
     if (pEntry->playflags & SITHSOUNDFLAG_ABSOLUTE) {
         //printf("absolute\n");
-        return sithSoundMixer_PlaySoundPos(pSithSound, &pThing->position, pThing->sector, pEntry->maxVolume * volume, pEntry->minRadius, pEntry->maxRadius, pEntry->playflags);
+        return sithSoundMixer_PlaySpatial(pSithSound, pThing, &pThing->position, pThing->sector, pEntry->maxVolume * volume, pEntry->minRadius, pEntry->maxRadius, pEntry->playflags & ~SITHSOUNDFLAG_FOLLOWSTHING, mode);
     }
     else {
         //printf("thing\n");
-        return sithSoundMixer_PlaySoundThing(pSithSound, pThing, pEntry->maxVolume * volume, pEntry->minRadius, pEntry->maxRadius, pEntry->playflags);
+        return sithSoundMixer_PlaySpatial(pSithSound, pThing, &pThing->position, pThing->sector, pEntry->maxVolume * volume, pEntry->minRadius, pEntry->maxRadius, pEntry->playflags | SITHSOUNDFLAG_FOLLOWSTHING, mode);
     }
 }
 
 void sithSoundClass_StopSound(SithThing *thing, sithSound *sound)
 {
+    jkBot_StopSound(thing, sound);
     sithPlayingSound* v3; // esi
     sithPlayingSound *v5; // edi
 

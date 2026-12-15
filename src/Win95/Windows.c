@@ -1,4 +1,5 @@
 #include "Windows.h"
+#include "AI/jkBot.h"
 
 #include "Win95/WinIdk.h"
 #include "Platform/wuRegistry.h"
@@ -271,8 +272,12 @@ int Windows_ErrorMsgboxWide(const char *a1, ...)
     stdString_WcharToChar(tmp, Text, 1024);
 
     jk_printf("ERROR: %s\n", tmp);
+    if (jkBot_IsEnabled()) {
+        fprintf(stderr, "BOT_JOIN_REJECTED game error: %s\n", tmp);
+        exit(6);
+    }
     if (Window_bRenderProbe) fprintf(stderr,"RENDERPROBE_FAILED %s\n",tmp);
-    else SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Error", tmp, NULL);
+    else if (!Main_bHeadless) SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Error", tmp, NULL);
     return 0;
 #endif
 }
@@ -303,8 +308,12 @@ int Windows_ErrorMsgbox(const char *a1, ...)
     stdString_WcharToChar(tmp, Text, 512);
 
     jk_printf("ERROR: %s\n", tmp);
+    if (jkBot_IsEnabled()) {
+        fprintf(stderr, "BOT_JOIN_REJECTED game error: %s\n", tmp);
+        exit(6);
+    }
     if (Window_bRenderProbe) fprintf(stderr,"RENDERPROBE_FAILED %s\n",tmp);
-    else SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Error", tmp, NULL);
+    else if (!Main_bHeadless) SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Error", tmp, NULL);
     return 0;
 #endif
 }
@@ -330,12 +339,17 @@ void Windows_GameErrorMsgbox(const char *a1, ...)
 #elif defined(SDL2_RENDER)
     vsnprintf(tmp, 0x200u, a1, va);
     jk_printf("FATAL ERROR: %s\n", tmp);
+    if (jkBot_IsEnabled()) {
+        fprintf(stderr, "BOT_JOIN_REJECTED fatal game error: %s\n", tmp);
+        exit(6);
+    }
     if (Window_bRenderProbe) {
         va_end(va);
         fprintf(stderr,"RENDERPROBE_FAILED fatal game error: %s\n",tmp);
         exit(5);
     }
-    SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Error", tmp, NULL);
+    if (!Main_bHeadless)
+        SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Error", tmp, NULL);
 
 #if !defined(ARCH_WASM)
     InstallHelper_CheckRequiredAssets(1);

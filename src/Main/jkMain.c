@@ -1,4 +1,5 @@
 #include "jkMain.h"
+#include "AI/jkBot.h"
 
 #include "../jk.h"
 #include "Engine/rdroid.h"
@@ -458,7 +459,7 @@ void jkMain_EscapeMenuLeave(int a2, int a3)
             if ( sithNet_isServer )
                 DirectPlay_SetSessionFlagidk(0);
             jkMain_bInModalGui = 1;
-            v3 = jkGuiMultiTally_Show(sithNet_isMulti);
+            v3 = (Main_bHeadless || jkBot_IsEnabled()) ? 1 : jkGuiMultiTally_Show(sithNet_isMulti);
             jkMain_bInModalGui = 0;
             if ( v3 == -1 )
             {
@@ -478,6 +479,11 @@ void jkMain_EndLevelScreenShow(int a1, int a2)
 {
     stdControl_SetActivation(0); // Added
 
+    if (Main_bHeadless || jkBot_IsEnabled()) {
+        jkMain_StartNextLevelInEpisode(0, 1);
+        return;
+    }
+
     if (!Main_bMotsCompat) {
         if ( jkEpisode_mLoad.type != JK_EPISODE_SINGLEPLAYER && jkSmack_gameMode == 2
           || jkGuiSingleTally_Show() != -1
@@ -491,7 +497,7 @@ void jkMain_EndLevelScreenShow(int a1, int a2)
     else 
     { 
         // MOTS added
-        if (jkGuiSingleTally_Show() != -1) {
+        if ((jkEpisode_mLoad.type != JK_EPISODE_SINGLEPLAYER && jkSmack_gameMode == 2) || jkGuiSingleTally_Show() != -1) {
             if (sithPlayer_GetInvItemAmount(SITHBIN_NEW_STARS) <= 0.0 && sithPlayer_GetInvItemAmount(SITHBIN_SPEND_STARS) <= 0.0) {
                 jkMain_StartNextLevelInEpisode(0, 1);
                 return;
@@ -683,6 +689,10 @@ LABEL_28:
                 }
                 if ( sithNet_isMulti )
                     jkDSS_wrap_SendSaberInfo_alt();
+#if !defined(TARGET_NO_MULTIPLAYER_MENUS)
+                if ( sithNet_isServer )
+                    jkGuiMultiplayer_BotHostLevelReady();
+#endif
             }
         }
         else {
@@ -861,7 +871,7 @@ void jkMain_GameplayLeave(int a2, int a3)
         if ( sithNet_isServer )
             DirectPlay_SetSessionFlagidk(0);
         jkMain_bInModalGui = 1;
-        v3 = jkGuiMultiTally_Show(sithNet_isMulti);
+        v3 = (Main_bHeadless || jkBot_IsEnabled()) ? 1 : jkGuiMultiTally_Show(sithNet_isMulti);
         jkMain_bInModalGui = 0;
         if ( v3 == -1 )
         {

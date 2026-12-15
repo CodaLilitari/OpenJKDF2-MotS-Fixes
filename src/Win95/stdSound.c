@@ -126,6 +126,14 @@ int stdSound_GetNativeOutputRate()
 #define AL_FORMAT_MONO24 (0xFFFF0000)
 #define AL_FORMAT_STEREO24 (0xFFFF0001)
 
+#include "AI/jkBot.h"
+/* Keep WAV metadata available to a bot if the actual playback device fails. */
+static int stdSound_botWithoutDevice;
+static int stdSound_SkipOutput(void)
+{
+    return stdSound_botWithoutDevice || Main_bHeadless || stdCapture_IsActive();
+}
+
 ALCdevice *device;
 ALCcontext *context;
 static ALfloat stdSound_listenerPos[3] = {0.0f, 0.0f , 0.0f};
@@ -148,8 +156,9 @@ void stdSound_ALToDS3D(rdVector3* pOut, ALfloat* pIn)
 int stdSound_Startup()
 {
     jkGuiSound_b3DSound_3 = 1;
+    stdSound_botWithoutDevice = 0;
 
-    if ((Main_bHeadless || stdCapture_IsActive())) return 1;
+    if (stdSound_SkipOutput()) return 1;
 
 	ALboolean enumeration;
 	const ALCchar *defaultDeviceName = NULL;
@@ -182,7 +191,8 @@ int stdSound_Startup()
 	device = alcOpenDevice(defaultDeviceName);
 	if (!device) {
 		fprintf(stderr, "unable to open default device\n");
-		return 0;
+        stdSound_botWithoutDevice = jkBot_IsEnabled();
+        return stdSound_botWithoutDevice;
 	}
 
 	alGetError();
@@ -194,9 +204,14 @@ int stdSound_Startup()
 #else
 	context = alcCreateContext(device, NULL);
 #endif
-	if (!alcMakeContextCurrent(context)) {
+	if (!context || !alcMakeContextCurrent(context)) {
 		fprintf(stderr, "failed to make default context\n");
-		return 0;
+        if (context) alcDestroyContext(context);
+        alcCloseDevice(device);
+        context = NULL;
+        device = NULL;
+        stdSound_botWithoutDevice = jkBot_IsEnabled();
+        return stdSound_botWithoutDevice;
 	}
 
 	/* set orientation */
@@ -220,7 +235,7 @@ int stdSound_Startup()
 
 void stdSound_Shutdown()
 {
-    if ((Main_bHeadless || stdCapture_IsActive())) return;
+    if (stdSound_SkipOutput()) return;
 
 	device = alcGetContextsDevice(context);
 	alcMakeContextCurrent(NULL);
@@ -256,7 +271,7 @@ stdSound_buffer_t* stdSound_BufferCreate(int bStereo, uint32_t nSamplesPerSec, u
     out->vel[1] = 0.0;
     out->vel[2] = 0.0;
     
-    if (!(Main_bHeadless || stdCapture_IsActive()))
+    if (!stdSound_SkipOutput())
         alGenBuffers(1, &out->buffer);
     
     int format = 0;
@@ -313,7 +328,7 @@ void* stdSound_BufferSetData(stdSound_buffer_t* sound, int bufferBytes, int32_t*
     
     _memset(sound->data, 0, sound->bufferBytes);
     
-    if (!(Main_bHeadless || stdCapture_IsActive()))
+    if (!stdSound_SkipOutput())
         alBufferData(sound->buffer, sound->format, sound->data, sound->bufferBytes, sound->nSamplesPerSec);
     
     
@@ -322,7 +337,7 @@ void* stdSound_BufferSetData(stdSound_buffer_t* sound, int bufferBytes, int32_t*
 
 int stdSound_BufferUnlock(stdSound_buffer_t* sound, void* buffer, int bufferRead)
 {
-    if ((Main_bHeadless || stdCapture_IsActive())) return 1;
+    if (stdSound_SkipOutput()) return 1;
     
     if (sound->format == AL_FORMAT_STEREO24 || sound->format == AL_FORMAT_MONO24)
     {
@@ -388,7 +403,7 @@ int stdSound_BufferPlay(stdSound_buffer_t* buf, int loop)
 {
     ALint source_type;
 
-    if ((Main_bHeadless || stdCapture_IsActive())) return 1;
+    if (stdSound_SkipOutput()) return 1;
 
     //alSourceStop(buf->source);
     
@@ -432,7 +447,7 @@ int stdSound_BufferQueueAfterAnother(stdSound_buffer_t* bufPrev, stdSound_buffer
     ALint source_state = 0;
     ALint processed = 0;
     ALint source_type = AL_UNDETERMINED;
-    if ((Main_bHeadless || stdCapture_IsActive())) return 1;
+    if (stdSound_SkipOutput()) return 1;
 
     if (!bufPrev->source)
     {
@@ -485,7 +500,7 @@ int stdSound_BufferQueueAfterAnother(stdSound_buffer_t* bufPrev, stdSound_buffer
 void stdSound_BufferUnqueueProcessed(stdSound_buffer_t* buf)
 {
     ALint processed = 0;
-    if (Main_bHeadless) return;
+    if (stdSound_SkipOutput()) return;
     if (!buf || !buf->source) return;
 
     alGetSourcei(buf->source, AL_BUFFERS_PROCESSED, &processed);
@@ -500,7 +515,7 @@ void stdSound_BufferRelease(stdSound_buffer_t* sound)
 {
     ALint source_state;
     
-    if ((Main_bHeadless || stdCapture_IsActive()))
+    if (stdSound_SkipOutput())
         goto end;
 
     //sound->refcnt--;
@@ -539,7 +554,7 @@ end:
 
 int stdSound_BufferReset(stdSound_buffer_t* sound)
 {
-    if ((Main_bHeadless || stdCapture_IsActive())) return 1;
+    if (stdSound_SkipOutput()) return 1;
 
     //alSourcef(sound->source, AL_PITCH, 1.0);
 	//alSourcef(sound->source, AL_GAIN, 1.0);
@@ -570,7 +585,7 @@ void stdSound_BufferSetPan(stdSound_buffer_t* a1, flex_t a2)
 
 void stdSound_BufferSetFrequency(stdSound_buffer_t* sound, int freq)
 {
-    if ((Main_bHeadless || stdCapture_IsActive())) return;
+    if (stdSound_SkipOutput()) return;
 
     flex_t pitch = (flex_d_t)freq / (flex_d_t)sound->nSamplesPerSec;
     
@@ -625,7 +640,7 @@ void stdSound_IA3D_idk(flex_t a)
 
 int stdSound_BufferStop(stdSound_buffer_t* buf)
 {
-    if ((Main_bHeadless || stdCapture_IsActive())) return 1;
+    if (stdSound_SkipOutput()) return 1;
 
     if (buf->source)
     {
@@ -637,7 +652,7 @@ int stdSound_BufferStop(stdSound_buffer_t* buf)
 
 void stdSound_BufferSetVolume(stdSound_buffer_t* sound, flex_t vol)
 {
-    if ((Main_bHeadless || stdCapture_IsActive())) return;
+    if (stdSound_SkipOutput()) return;
     if (!sound) return;
     
     sound->vol = vol * stdSound_fMenuVolume;
@@ -676,7 +691,7 @@ void stdSound_SetPositionOrientation(rdVector3 *pos, rdVector3 *lvec, rdVector3 
     stdSound_DS3DToAL(&stdSound_listenerOri[0], lvec);
     stdSound_DS3DToAL(&stdSound_listenerOri[3], uvec);
 
-    if ((Main_bHeadless || stdCapture_IsActive())) return;
+    if (stdSound_SkipOutput()) return;
 
     alListenerfv(AL_POSITION, stdSound_listenerPos);
     alListenerfv(AL_ORIENTATION, stdSound_listenerOri);
@@ -691,7 +706,7 @@ void stdSound_SetPosition(stdSound_buffer_t* pSoundBuf, rdVector3 *pos)
     if (!pSoundBuf->source)
         return;
 
-    if ((Main_bHeadless || stdCapture_IsActive())) return;
+    if (stdSound_SkipOutput()) return;
 
     alSourcei(pSoundBuf->source, AL_SOURCE_RELATIVE, AL_FALSE);
     alSourcefv(pSoundBuf->source, AL_POSITION, pSoundBuf->pos);
@@ -707,7 +722,7 @@ void stdSound_SetVelocity(stdSound_buffer_t* pSoundBuf, rdVector3 *vel)
     if (!pSoundBuf->source)
         return;
 
-    if ((Main_bHeadless || stdCapture_IsActive())) return;
+    if (stdSound_SkipOutput()) return;
 
     alSourcei(pSoundBuf->source, AL_SOURCE_RELATIVE, AL_FALSE);
     alSourcefv(pSoundBuf->source, AL_VELOCITY, pSoundBuf->vel); // FLEXTODO
@@ -729,7 +744,7 @@ int stdSound_IsPlaying(stdSound_buffer_t* pSoundBuf, rdVector3 *pos)
     if (pSoundBuf->vol == 0.0)
         return 0;
 
-    if ((Main_bHeadless || stdCapture_IsActive())) return 0;
+    if (stdSound_SkipOutput()) return 0;
 
     ALint source_state;
     alGetSourcei(pSoundBuf->source, AL_SOURCE_STATE, &source_state);

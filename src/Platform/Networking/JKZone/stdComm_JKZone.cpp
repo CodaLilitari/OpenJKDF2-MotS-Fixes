@@ -627,6 +627,8 @@ static bool s_loadingShown = false;
 
 static void UiProgress(const char* pWhat, uint64_t done, uint64_t total)
 {
+    if (Main_bHeadless)
+        return;
     if (!s_loadingShown)
     {
         static char16_t title[160];
@@ -656,6 +658,8 @@ static void UiProgressDone()
 
 static bool UiPump()
 {
+    if (Main_bHeadless)
+        return !g_should_exit;
     Window_MessageLoop();
     return !g_should_exit;
 }
@@ -1737,6 +1741,30 @@ void stdComm_JKZone_SendReceipt(int otherId, int kind, int outcome, float damage
     memcpy(body + 16, &attack, 4);
     memcpy(body + 20, &distance, 4);
     SendNs(otherId, JKZONE_NS_RECEIPT, body, sizeof(body));
+}
+
+// ---------------------------------------------------------------------------
+// Programmatic host/join helpers for headless bots.
+
+int stdComm_JKZone_BotRoomId(int idx)
+{
+    return (idx >= 0 && idx < J.numShown) ? J.shownRooms[idx] : 0;
+}
+
+int stdComm_JKZone_GetRoomId(void)
+{
+    return ((J.hosting || J.joined) && J.room > 0) ? J.room : 0;
+}
+
+int stdComm_JKZone_IsHosting(void)
+{
+    return J.hosting ? 1 : 0;
+}
+
+void stdComm_JKZone_SetHostHitRules(int bClassic, int reachMs)
+{
+    stdComm_JKZone_bClassicHits = bClassic ? 1 : 0;
+    stdComm_JKZone_hitReachMs = stdComm_JKZone_ClampReach(reachMs);
 }
 
 } // extern "C"

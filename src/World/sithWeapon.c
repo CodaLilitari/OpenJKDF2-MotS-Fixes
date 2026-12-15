@@ -1,3 +1,4 @@
+#include "AI/jkBot.h"
 #include "sithWeapon.h"
 
 #include "World/sithThing.h"
@@ -542,6 +543,7 @@ SithThing* sithWeapon_WeaponFireProjectile(SithThing *pShooter, SithThing *pProj
 
     if ( pProjectileTemplate )
     {
+        jkBot_ObserveProjectile(pShooter,pProjectileTemplate,pFireDir);
         rdMatrix_BuildFromLook34(&a3a, pFireDir);
 
         flex_t fVar3, fVar2;
@@ -637,7 +639,7 @@ SithThing* sithWeapon_WeaponFireProjectile(SithThing *pShooter, SithThing *pProj
 
 LABEL_31:
     if ( hFireSnd ) {
-        sithSoundMixer_PlaySoundThing(hFireSnd, pShooter, 1.0, 1.0, 4.0, SITHSOUNDFLAG_FOLLOWSTHING|SITHSOUNDFLAG_HIGHPRIO);
+        sithSoundMixer_PlaySpatial(hFireSnd, pShooter, &pShooter->position, pShooter->sector, 1.0, 1.0, 4.0, SITHSOUNDFLAG_FOLLOWSTHING|SITHSOUNDFLAG_HIGHPRIO, JKBOT_SOUND_MUZZLE);
     }
     if ( submode >= 0 )
     {

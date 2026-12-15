@@ -1,4 +1,5 @@
 #include "sithItem.h"
+#include "AI/jkBot.h"
 
 #include "General/stdConffile.h"
 #include "Gameplay/sithTime.h"
@@ -20,6 +21,7 @@ int sithItem_PlayerCollisionHandler(SithThing *pItem, SithThing *pPlayer, SithCo
 
         if ( sithCollision_HasLOS(pPlayer, pItem, 0) && pItem->itemParams.msecLastTouchTime < sithTime_g_msecGameTime )
         {
+            jkBot_ObserveItemTouch(pPlayer, pItem);
             sithCog_ThingSendMessage(pItem, pPlayer, SITH_MESSAGE_TOUCHED);
             pItem->itemParams.msecLastTouchTime = sithTime_g_msecGameTime + 500;
         }
