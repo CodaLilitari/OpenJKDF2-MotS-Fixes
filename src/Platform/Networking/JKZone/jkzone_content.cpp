@@ -47,34 +47,6 @@ PumpUiFn s_pump = nullptr;
 std::string s_caBundle;
 std::string s_userAgent;
 
-// Session-scoped demo skin safety state (restored on ResetSession/Shutdown).
-bool s_unmoddedDemoSession = false;
-bool s_skinClamped = false;
-char s_savedModel[32] = {0};
-char s_savedSound[32] = {0};
-
-// Exact player 3DOs and SNDs present in res1demo.gob.
-const char* const kDemoModels[] = {
-    "ky.3do", "kyE6.3do", "kyH4.3do", "kyA9.3do", "kyA15.3do",
-    "kyA17.3do", "kyT0.3do", "kyU0.3do", "kyV0.3do", "kyX0.3do",
-};
-const char* const kDemoSounds[] = {
-    "ky.snd", "kyMP2.snd", "kyBobaFett.snd", "kyFemale.snd", "kyTusken.snd", "kyGreedo.snd",
-};
-const char* const kDemoFallbackModel = "kyE6.3do";
-const char* const kDemoFallbackSound = "kyMP2.snd";
-
-const char* BaseName(const char* pPath)
-{
-    if (!pPath)
-        return "";
-    const char* pBase = pPath;
-    for (const char* p = pPath; *p; p++)
-        if (*p == '/' || *p == '\\')
-            pBase = p + 1;
-    return pBase;
-}
-
 std::string StripGobExt(const char* pGob)
 {
     std::string gob = pGob ? pGob : "";
@@ -299,80 +271,6 @@ std::string LobbyHttpOrigin(const std::string& lobbyUrl)
     return origin;
 }
 
-bool IsDemoModel(const char* pModel)
-{
-    const char* pBase = BaseName(pModel);
-    if (!pBase[0])
-        return false;
-    for (const char* allowed : kDemoModels)
-        if (!__strcmpi(pBase, allowed))
-            return true;
-    return false;
-}
-
-bool IsDemoSound(const char* pSound)
-{
-    const char* pBase = BaseName(pSound);
-    if (!pBase[0])
-        return false;
-    for (const char* allowed : kDemoSounds)
-        if (!__strcmpi(pBase, allowed))
-            return true;
-    return false;
-}
-
-bool ClampDemoLook(char* pModel, size_t modelCap, char* pSound, size_t soundCap)
-{
-    bool changed = false;
-    if (pModel && modelCap > 0 && !IsDemoModel(pModel))
-    {
-        stdString_SafeStrCopy(pModel, kDemoFallbackModel, (int)modelCap);
-        changed = true;
-    }
-    if (pSound && soundCap > 0 && !IsDemoSound(pSound))
-    {
-        stdString_SafeStrCopy(pSound, kDemoFallbackSound, (int)soundCap);
-        changed = true;
-    }
-    return changed;
-}
-
-void RestoreDemoSkinClamp()
-{
-    if (s_skinClamped)
-    {
-        stdString_SafeStrCopy(jkGuiMultiplayer_mpcInfo.model, s_savedModel, sizeof(jkGuiMultiplayer_mpcInfo.model));
-        stdString_SafeStrCopy(jkGuiMultiplayer_mpcInfo.soundClass, s_savedSound, sizeof(jkGuiMultiplayer_mpcInfo.soundClass));
-        s_skinClamped = false;
-    }
-    s_unmoddedDemoSession = false;
-}
-
-void ApplyDemoSkinClamp(bool bDemoRoom, bool bModded)
-{
-    RestoreDemoSkinClamp();
-    s_unmoddedDemoSession = bDemoRoom && !bModded && !Main_bMotsCompat;
-    if (!s_unmoddedDemoSession)
-        return;
-
-    stdString_SafeStrCopy(s_savedModel, jkGuiMultiplayer_mpcInfo.model, sizeof(s_savedModel));
-    stdString_SafeStrCopy(s_savedSound, jkGuiMultiplayer_mpcInfo.soundClass, sizeof(s_savedSound));
-    if (ClampDemoLook(jkGuiMultiplayer_mpcInfo.model, sizeof(jkGuiMultiplayer_mpcInfo.model),
-                      jkGuiMultiplayer_mpcInfo.soundClass, sizeof(jkGuiMultiplayer_mpcInfo.soundClass)))
-    {
-        s_skinClamped = true;
-        Log(std::string("JKZone: Demo skin safety: clamped player look ") +
-            s_savedModel + "/" + s_savedSound + " -> " +
-            jkGuiMultiplayer_mpcInfo.model + "/" + jkGuiMultiplayer_mpcInfo.soundClass +
-            " for this unmodded Demo session");
-    }
-}
-
-bool IsUnmoddedDemoSession()
-{
-    return s_unmoddedDemoSession;
-}
-
 bool EnsureDemoEpisode(std::string& errText, const std::string& lobbyUrlOverride, bool bRefreshEpisodes)
 {
     std::string existing = xfer::FindPath("episode/jk1mpdem.gob");
@@ -539,14 +437,12 @@ bool EnsureDemoEpisode(std::string& errText, const std::string& lobbyUrlOverride
 
 void Shutdown()
 {
-    RestoreDemoSkinClamp();
     xfer::CancelAll();
     xfer::Unhost();
 }
 
 void ResetSession()
 {
-    RestoreDemoSkinClamp();
     xfer::CancelAll();
 }
 
@@ -653,11 +549,9 @@ int JoinReady(const jkMultiEntry& entry, const std::string& tailHex, int room, s
         }
         if (!EnsureDemoEpisode(errText))
             return CONTENT_FAILED;
-        ApplyDemoSkinClamp(true, !tailHex.empty());
         return CONTENT_READY;
     }
 
-    ApplyDemoSkinClamp(false, !tailHex.empty());
     std::string gob = StripGobExt(entry.episodeGobName);
     int st = xfer::FetchMap(gob, GameExt(), errText, ProgressFor(gob + "." + GameExt()), PumpFn());
     return st == xfer::STATE_READY ? CONTENT_READY : CONTENT_FAILED;
@@ -668,7 +562,6 @@ void BeginHosting(const char* pEpisodeGob)
     HostMap(pEpisodeGob);
     if (!CurrentModPath().empty() && !ModFingerprint().empty())
         xfer::HostMod(CurrentModPath());
-    ApplyDemoSkinClamp(IsDemoEpisode(pEpisodeGob), !CurrentModPath().empty());
 }
 
 void HostMap(const char* pEpisodeGob)
@@ -687,7 +580,6 @@ void HostNext(const char* pEpisodeGob)
 
 void EndHosting()
 {
-    RestoreDemoSkinClamp();
     xfer::Unhost();
 }
 
@@ -723,10 +615,8 @@ bool NextReady(const char* pGob, std::string& errText)
         }
         if (!EnsureDemoEpisode(errText))
             return false;
-        ApplyDemoSkinClamp(true, !CurrentModPath().empty());
         return true;
     }
-    RestoreDemoSkinClamp();
     std::string gob = StripGobExt(pGob);
     std::string what = gob + "." + GameExt();
     for (;;)
