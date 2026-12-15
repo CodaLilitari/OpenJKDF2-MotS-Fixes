@@ -47,6 +47,7 @@ int stdComm_JKZone_bActive = 0;
 void jkzone_LogLine(const char* pLine)
 {
     stdPlatform_Printf("OpenJKDF2: %s\n", pLine);
+    fflush(stdout);
 }
 }
 
