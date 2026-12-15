@@ -1394,6 +1394,33 @@ int sithWeapon_ProcessWeaponControls(SithThing *pThing, flex_t secDeltaTime)
     return 0;
 }
 
+#ifdef PLATFORM_JKZONE
+// Added: whether a shot is a level's own in a match: one its cogs fire from a
+// ghost or other thing that's no player, as Canyon Oasis's lightning trap
+// (00_lightning.cog) and Nar Shaddaa Loading Terminal's turrets
+// (m2_turrettrap.cog) do. Their cogs ask for auto aim in a match
+// (FireProjectile flags 0x20 and 0x40), and only the host runs them, so in
+// the original the host's own Auto aim box (Setup > Gameplay), difficulty and
+// camera decided whether, and how widely, a trap aimed at everyone in the
+// host's game: with the box off, Canyon Oasis's lightning went straight out
+// of the wall past the players and hurt nobody, host or joiner. The box is a
+// player's help with their own shots, so a level's shot aims as its cog asks,
+// over the angle it asks for, the same whoever hosts.
+static int sithWeapon_LevelAims(SithThing *pShooter)
+{
+    return sithNet_isMulti && pShooter && pShooter->type != SITH_THING_PLAYER;
+}
+
+// Added: the player a level's own shot aims at here, while sithDSSThing_Fire
+// tells the other games: that player's game aims its copy at its player where
+// it is there (sithDSSThing_ProcessFire), as this one aims at its own, so a
+// joiner is hit as often as the host. NULL: none, or not a level's shot.
+SithThing* sithWeapon_pLevelShotTarget = NULL;
+
+// What sithWeapon_GetAimOrient last aimed at.
+static SithThing* sithWeapon_pAimedAt = NULL;
+#endif
+
 // MOTS altered ??
 void sithWeapon_GetAimOrient(rdMatrix34 *pOutOrient, SithThing *pShooter, rdMatrix34 *pStartOrient, rdVector3 *pFireOffset, flex_t autoAimFovX, flex_t autoAimFovZ)
 {
@@ -1412,6 +1439,13 @@ void sithWeapon_GetAimOrient(rdMatrix34 *pOutOrient, SithThing *pShooter, rdMatr
     SITH_ASSERTREL(pShooter); // Added: from OpenJones3D
     if ( autoAimFovX == 0.0 && autoAimFovZ == 0.0 )
         return;
+#ifdef PLATFORM_JKZONE
+    // Added: a level's own shot in a match aims over the angle its cog asks
+    // for (sithWeapon_LevelAims), not one the host's difficulty and camera
+    // widen or narrow.
+    if ( !sithWeapon_LevelAims(pShooter) )
+#endif
+    {
     if ( jkPlayer_setDiff == 2 )
     {
         autoAimFovX = autoAimFovX * g_flt_8BD054;
@@ -1427,6 +1461,7 @@ void sithWeapon_GetAimOrient(rdMatrix34 *pOutOrient, SithThing *pShooter, rdMatr
     {
         autoAimFovX = autoAimFovX * g_flt_8BD058;
         autoAimFovZ = autoAimFovZ * g_flt_8BD058;
+    }
     }
     _memcpy(pOutOrient, pStartOrient, sizeof(rdMatrix34));
     rdVector_Copy3(&pOutOrient->scale, pFireOffset);
@@ -1468,6 +1503,9 @@ void sithWeapon_GetAimOrient(rdMatrix34 *pOutOrient, SithThing *pShooter, rdMatr
         while ( v10 < v9 );
         if ( a4a >= 0 ) {
             rdMatrix_LookAt(pOutOrient, pFireOffset, &thingList[a4a]->position, 0.0);
+#ifdef PLATFORM_JKZONE
+            sithWeapon_pAimedAt = thingList[a4a]; // Added
+#endif
             //jkHud_SetTarget(thingList[a4a]);
         }
     }
@@ -1503,10 +1541,29 @@ SithThing* sithWeapon_FireProjectile(SithThing *pShooter, SithThing *pProjectile
         rdVector_Add3Acc(pFireOffset, &pShooter->position);
     }
 
-    if ( (sithWeapon_bAutoAim & 1) != 0 && (flags & 0x20) != 0 && (!sithNet_isMulti || (flags & 0x40) != 0) )
+    int bAutoAim = (sithWeapon_bAutoAim & 1) != 0;
+#ifdef PLATFORM_JKZONE
+    // Added: a level's own shot in a match aims whatever the host's Auto aim
+    // box says (sithWeapon_LevelAims).
+    if ( sithWeapon_LevelAims(pShooter) )
+        bAutoAim = 1;
+    sithWeapon_pAimedAt = NULL;
+#endif
+    if ( bAutoAim && (flags & 0x20) != 0 && (!sithNet_isMulti || (flags & 0x40) != 0) )
         sithWeapon_GetAimOrient(&fireOrient, pShooter, &senderOrient, pFireOffset, autoAimFovX, autoAimFovZ);
     else
         _memcpy(&fireOrient, &senderOrient, sizeof(fireOrient));
+#ifdef PLATFORM_JKZONE
+    // Added: the player a level's own shot aimed at, straight (no aim error
+    // from its cog), for the fire messages below (sithWeapon_pLevelShotTarget).
+    // Each is set just around its message: what a shot does as it's made can
+    // run cogs that fire again.
+    SithThing* pLevelTarget = NULL;
+    if ( sithWeapon_LevelAims(pShooter) && sithWeapon_pAimedAt && sithWeapon_pAimedAt->type == SITH_THING_PLAYER
+         && pAimError->x == 0.0 && pAimError->y == 0.0 && pAimError->z == 0.0 )
+        pLevelTarget = sithWeapon_pAimedAt;
+    sithWeapon_pAimedAt = NULL;
+#endif
     if ( pAimError->x != 0.0 || pAimError->y != 0.0 || pAimError->z != 0.0 )
         rdMatrix_PreRotate34(&fireOrient, pAimError);
     fireDir = fireOrient.lvec;
@@ -1530,7 +1587,15 @@ SithThing* sithWeapon_FireProjectile(SithThing *pShooter, SithThing *pProjectile
                 finalTimeOffset = catchupTimeOffset;
                 SithThing *pFired = sithWeapon_WeaponFireProjectile(pShooter, pProjectile, &fireDir, pFireOffset, 0, submode, scale, flags, catchupTimeOffset, extra);
                 if ( pFired && sithMessage_g_outputstream )
+                {
+#ifdef PLATFORM_JKZONE
+                    sithWeapon_pLevelShotTarget = pLevelTarget; // Added
+#endif
                     sithDSSThing_Fire(pShooter, pProjectile, &fireDir, pFireOffset, 0, submode, scale, flags, catchupTimeOffset, pFired->guid, -1, 255, extra);
+#ifdef PLATFORM_JKZONE
+                    sithWeapon_pLevelShotTarget = NULL;
+#endif
+                }
             }
             while ( catchupFactor > 1.0 );
         }
@@ -1544,6 +1609,9 @@ SithThing* sithWeapon_FireProjectile(SithThing *pShooter, SithThing *pProjectile
     pResult = sithWeapon_WeaponFireProjectile(pShooter, pProjectile, &fireDir, pFireOffset, hFireSnd, submode, scale, flags, finalTimeOffset, extra);
     if ( pResult && sithMessage_g_outputstream )
     {
+#ifdef PLATFORM_JKZONE
+        sithWeapon_pLevelShotTarget = pLevelTarget; // Added
+#endif
         sithDSSThing_Fire(
             pShooter,
             pProjectile,
@@ -1558,6 +1626,9 @@ SithThing* sithWeapon_FireProjectile(SithThing *pShooter, SithThing *pProjectile
             -1,
             255,
             extra);
+#ifdef PLATFORM_JKZONE
+        sithWeapon_pLevelShotTarget = NULL;
+#endif
     }
     return pResult;
 }
