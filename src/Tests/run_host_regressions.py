@@ -47,6 +47,7 @@ GROUPS = (
     ("gui-focus", "Menu focus when a focused element hides", ["address", "undefined"]),
     ("jkzone-text", "JK Zone console lines and lobby list fitting", ["address", "undefined"]),
     ("console-wrap", "In-game console wrapping long lines", ["address", "undefined"]),
+    ("jkzone-mesh", "JK Zone held models follow remote animation", ["address", "undefined"]),
     ("jkzone-host-tick", "JK Zone host tick rate kept apart", ["address", "undefined"]),
     ("jkzone-lobby-title", "JK Zone lobby title kept on hover", ["address", "undefined"]),
     ("release-check", "The fork's release check reading GitHub's answers", ["address", "undefined"]),
@@ -145,6 +146,7 @@ def command_plan(work, cc, cxx):
         ("dual-saber", "dual_saber", ["--sanitize"]),
         ("gui-focus", "gui_focus", ["--sanitize"]),
         ("console-wrap", "console_wrap", ["--sanitize"]),
+        ("jkzone-mesh", "jkzone_mesh", ["--sanitize"]),
         ("jkzone-host-tick", "jkzone_host_tick", ["--sanitize"]),
         ("jkzone-lobby-title", "jkzone_lobby_title", ["--sanitize"]),
     ):

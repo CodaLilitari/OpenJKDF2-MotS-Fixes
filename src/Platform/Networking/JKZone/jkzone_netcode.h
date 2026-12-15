@@ -281,13 +281,16 @@ int stdComm_JKZone_MotionMoment(SithThing* pThing, double* pR, double* pBefore, 
 
 // Swing, animation, sound and saber-on messages about this game's own
 // player (PLAYKEY, PLAYKEYMODE, STOPKEY, PLAYSOUND following them,
-// PLAYSOUNDMODE, JKENABLESABER) carry the motion clock's time (u32 ms, after
+// PLAYSOUNDMODE, JKENABLESABER, JKSETWEAPONMESH) carry the time (u32 ms after
 // the original's fields) while other games draw it from its timed updates,
 // and those play them when the moment they draw it at gets there (at most
 // JKZONEPLAYOUT_HOLD_MS later); a shot's fire message carries it too
 // (stdComm_JKZone_ShotCatchUp). TimelineTime: whether to add the time for
 // pThing, and the time.
 int stdComm_JKZone_TimelineTime(SithThing* pThing, uint32_t* pTime);
+
+// A new appearance snapshot supersedes pending mesh changes from that owner.
+void stdComm_JKZone_ReplacePendingMesh(SithThing* pThing, int from);
 
 // A message just in (sithMessage_ProcessMessages): 1 if it waits to play on
 // the timeline the player it's about is drawn on, and isn't to be handled

@@ -730,6 +730,10 @@ int jkDSS_ProcessSetSaberInfo2(SithMessage *msg)
     thing->playerInfo = playerInfo;
     playerInfo->actorThing = thing;
     rdModel3* model = sithModel_GetModelByIndex(modelIdx);
+#ifdef PLATFORM_JKZONE
+    if (stdComm_JKZone_bActive)
+        stdComm_JKZone_ReplacePendingMesh(thing, msg->netMsg.idx);
+#endif
     int weaponChanged = jkSaber_SetWeaponModel(playerInfo, model, NULL);
 
     playerInfo->maxTwinkles = NETMSG_POPS16();
@@ -777,6 +781,13 @@ void jkDSS_SendJKSetWeaponMesh(SithThing *pPlayerThing)
     NETMSG_PUSHS16(pPlayerInfo->maxTwinkles);
     NETMSG_PUSHS16(pPlayerInfo->twinkleSpawnRate);
 
+#ifdef PLATFORM_JKZONE
+    // Draw the new model with the owner's animation and attached sound.
+    // Keep the original 12-byte payload intact for older receivers.
+    uint32_t t32;
+    if (stdComm_JKZone_bActive && stdComm_JKZone_TimelineTime(pPlayerThing, &t32))
+        NETMSG_PUSHU32(t32);
+#endif
     NETMSG_END(DSS_JKSETWEAPONMESH);
 
     sithComm_SendMsgToPlayer(&sithComm_netMsgTmp, -1, 255, 1);
@@ -808,6 +819,10 @@ int jkDSS_ProcessJKSetWeaponMesh(SithMessage *msg)
     }
 
     rdModel3* pModel = sithModel_GetModelByIndex(arg1);
+#ifdef PLATFORM_JKZONE
+    if (stdComm_JKZone_bActive && msg->netMsg.msg_size == 12)
+        stdComm_JKZone_ReplacePendingMesh(pThing, msg->netMsg.idx);
+#endif
     if (jkSaber_SetWeaponModel(pPlayerInfo, pModel, NULL))
         jkSaber_RefreshGlowForWeapon(pPlayerInfo);
     pPlayerInfo->maxTwinkles = arg2;
