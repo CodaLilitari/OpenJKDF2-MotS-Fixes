@@ -299,7 +299,9 @@ class WorkspaceTests(unittest.TestCase):
         code = ("import os,signal,time,pathlib\n"
                 "if os.fork()==0:\n"
                 " signal.signal(signal.SIGTERM,signal.SIG_IGN)\n"
-                f" pathlib.Path({str(pidfile)!r}).write_text(str(os.getpid()))\n"
+                f" tmp = pathlib.Path({str(pidfile.with_suffix('.tmp'))!r})\n"
+                " tmp.write_text(str(os.getpid()))\n"
+                f" tmp.replace({str(pidfile)!r})\n"
                 " time.sleep(30)\n"
                 "else:\n time.sleep(30)\n")
         child = subprocess.Popen([sys.executable, "-c", code], start_new_session=True)
@@ -359,7 +361,9 @@ class WorkspaceTests(unittest.TestCase):
         pidfile = self.root / "xvfb.pid"
         fake = fakebin / "Xvfb"
         fake.write_text(f"#!{sys.executable}\nimport os,time,pathlib\n"
-                        f"pathlib.Path({str(pidfile)!r}).write_text(str(os.getpid()))\n"
+                        f"tmp = pathlib.Path({str(pidfile.with_suffix('.tmp'))!r})\n"
+                        "tmp.write_text(str(os.getpid()))\n"
+                        f"tmp.replace({str(pidfile)!r})\n"
                         "time.sleep(30)\n")
         fake.chmod(0o700)
         env = dict(os.environ, PATH=str(fakebin) + os.pathsep + os.environ["PATH"])
