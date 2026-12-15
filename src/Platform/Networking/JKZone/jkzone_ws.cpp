@@ -152,6 +152,7 @@ bool WsClient::Open(const std::string& url, int timeoutMs, const char* caBundleP
     snprintf(portStr, sizeof(portStr), "%d", u.port);
     std::string curlUrl = std::string(u.tls ? "https://" : "http://") + u.host + ":" + portStr + "/";
     curl_easy_setopt(curl, CURLOPT_URL, curlUrl.c_str());
+    curl_easy_setopt(curl, CURLOPT_HTTP_VERSION, (long)CURL_HTTP_VERSION_1_1);
     curl_easy_setopt(curl, CURLOPT_CONNECT_ONLY, 1L);
     curl_easy_setopt(curl, CURLOPT_NOSIGNAL, 1L);
     curl_easy_setopt(curl, CURLOPT_TCP_NODELAY, 1L);
