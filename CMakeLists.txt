@@ -389,6 +389,7 @@ if(TARGET_USE_JKZONE AND (TARGET_LINUX OR TARGET_MACOS OR TARGET_WIN32))
         ${JKZONE_DIR}/jkzone_json.cpp
         ${JKZONE_DIR}/jkzone_lobby.cpp
         ${JKZONE_DIR}/jkzone_xfer.cpp
+        ${JKZONE_DIR}/jkzone_feed.cpp
     )
     if(NOT TARGET_LINUX)
         list(APPEND JKZONE_PROBE_SRCS ${CURL_SRCS} ${MBEDTLS_SRCS})
@@ -437,6 +438,16 @@ if(TARGET_USE_JKZONE AND (TARGET_LINUX OR TARGET_MACOS OR TARGET_WIN32))
             add_test(NAME jkzone_${jkzone_test} COMMAND jkzone_${jkzone_test}_test)
         endif()
     endforeach()
+
+    add_executable(jkzone_feed_test
+        ${JKZONE_DIR}/test/jkzone_feed_test.cpp
+        ${JKZONE_DIR}/jkzone_feed.cpp
+        ${JKZONE_DIR}/jkzone_json.cpp
+        ${JKZONE_DIR}/jkzone_util.cpp)
+    target_compile_definitions(jkzone_feed_test PRIVATE JKZONE_FEED_CORE_ONLY)
+    if(TARGET_BUILD_TESTS)
+        add_test(NAME jkzone_feed COMMAND jkzone_feed_test)
+    endif()
 endif()
 
 # JK Zone's WebRTC library is built with the game (and the probe), and goes
