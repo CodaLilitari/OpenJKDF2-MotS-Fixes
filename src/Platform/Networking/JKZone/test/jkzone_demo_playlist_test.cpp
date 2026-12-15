@@ -9,6 +9,7 @@
 // otherwise.
 
 #include "Platform/Networking/JKZone/jkzone_content.h"
+#include "Platform/Networking/JKZone/jkzone_feed.h"
 #include "Platform/Networking/JKZone/jkzone_level.h"
 #include "Platform/Networking/JKZone/jkzone_net.h"
 #include "Platform/Networking/JKZone/jkzone_netcode.h"
@@ -51,6 +52,7 @@ extern "C" {
 int32_t Main_bMotsCompat = 0;
 int32_t Main_bVerboseNetworking = 0;
 int32_t Main_bJKZoneDemo = 0;
+int32_t Main_bHeadless = 0;
 char Main_path[128] = {0};
 
 char jkRes_episodeGobName[32] = {0};
@@ -75,6 +77,8 @@ int stdComm_dword_8321E0 = 0;
 int stdComm_dword_8321E8 = 0;
 int sithMulti_multiModeFlags = 0;
 int32_t sithNet_MultiModeFlags = 0;
+int32_t sithNet_checksum = 0;
+uint32_t sithTime_g_msecGameTime = 0;
 SithThing* sithPlayer_g_pLocalPlayerThing = nullptr;
 SithWorld* sithWorld_g_pCurrentWorld = nullptr;
 
@@ -223,6 +227,11 @@ void stdComm_JKZone_DescribeHits(char* pOut, int maxLen) { snprintf(pOut, maxLen
 void stdComm_JKZone_ResetHits(void) {}
 void stdComm_JKZone_ResetMotion(void) {}
 void stdComm_JKZone_ResetSwings(void) {}
+int stdComm_JKZone_MotionFeedTail(uint8_t*) { return 0; }
+void sithConsole_AlertSound(void) {}
+void sithConsole_PrintWString(const char16_t*) {}
+void sithMulti_SendChat(const char*, int, int) {}
+void sithMulti_FeedKeyframe(int) {}
 
 } // extern "C"
 
@@ -315,6 +324,16 @@ bool SendMap(uint32_t, const void*, size_t) { return false; }
 size_t MapBacklog(uint32_t) { return 0; }
 std::string Describe() { return "off"; }
 } // namespace rtc
+
+namespace feed {
+bool IsOpen() { return false; }
+void CopyPacket(const void*, size_t) {}
+bool TakeSay(std::string&) { return false; }
+bool KeyWanted(bool) { return false; }
+void KeyBegin(const KeyHeaderInfo&) {}
+void KeyPacket(const void*, size_t) {}
+void KeyEnd() {}
+} // namespace feed
 
 } // namespace jkzone
 
