@@ -1913,7 +1913,7 @@ static void Bot_InitSpawnPoints(void)
     nav.overwatchUntil=0;
     SithThing *base1=(nav.ctf && nav.base[0]>=0) ? Bot_NavThing(nav.base[0]) : NULL;
     SithThing *base2=(nav.ctf && nav.base[1]>=0) ? Bot_NavThing(nav.base[1]) : NULL;
-    for (unsigned i=0;i<jkPlayer_maxPlayers && i<JKPLAYER_NUM_INFOS && nav.spawnCount<32;i++) {
+    for (unsigned i=0;i<JKPLAYER_NUM_INFOS && nav.spawnCount<32;i++) {
         SithSector *sec=jkPlayer_playerInfos[i].pInSector;
         if (!sec || !Bot_SectorSafe(sec)) continue;
         rdVector3 sp=jkPlayer_playerInfos[i].orient.scale;

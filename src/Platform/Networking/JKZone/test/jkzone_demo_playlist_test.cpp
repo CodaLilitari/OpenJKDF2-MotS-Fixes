@@ -844,6 +844,122 @@ static void TestPlaylistAndHostSessionDesc()
     fs::remove_all(tmpRoot, ec);
 }
 
+static bool DecodeLastWelcome(int expectedPeerId, jkMultiEntry& outEntry)
+{
+    using namespace jkzone;
+    std::string prefix = "welcome " + std::to_string(expectedPeerId) + " ";
+    for (auto it = g_netImpl->sentText.rbegin(); it != g_netImpl->sentText.rend(); ++it)
+    {
+        if (it->compare(0, prefix.size(), prefix) == 0)
+        {
+            std::string hex = it->substr(prefix.size());
+            return FromHex(hex.c_str(), &outEntry, sizeof(outEntry));
+        }
+    }
+    return false;
+}
+
+static void PumpPeerLine(const std::string& line)
+{
+    using namespace jkzone;
+    InItem item;
+    item.isText = true;
+    item.text = line;
+    g_netImpl->inbound.push_back(item);
+    int from = 0;
+    int msgBuf[16] = {0};
+    int sz = (int)sizeof(msgBuf);
+    stdComm_JKZone_Receive(&from, msgBuf, &sz);
+}
+
+static void TestCtfWelcomePreservesMaxSpawnsAndEnforcesCap()
+{
+    using namespace jkzone;
+
+    jkMultiEntry hostEntry;
+    memset(&hostEntry, 0, sizeof(hostEntry));
+    stdString_SafeWStrCopy(hostEntry.serverName, u"Dralloc_CTF_NF_Guns", 32);
+    stdString_SafeStrCopy(hostEntry.episodeGobName, "DralCTF", 32);
+    stdString_SafeStrCopy(hostEntry.mapJklFname, "DralCTF.jkl", 128);
+    hostEntry.maxPlayers = 10;
+
+    sithNet_isMulti = 1;
+    sithNet_isServer = 1;
+    stdComm_JKZone_bActive = 1;
+    jkGuiNetHost_bIsDedicated = 0;
+    g_netImpl->sentText.clear();
+    g_netImpl->inbound.clear();
+    CHECK(stdComm_JKZone_OpenHost(&hostEntry) == 0, "CTF OpenHost succeeds");
+
+    // Simulate sithPlayer_PlacePlayers loading 32 CTF walkplayers (0..7 Red,
+    // 8..15 Gold, 16..31 Start Room), with host seated in slot 0.
+    memset(jkPlayer_playerInfos, 0, sizeof(jkPlayer_playerInfos));
+    jkPlayer_maxPlayers = JKPLAYER_NUM_INFOS;
+    for (uint32_t i = 0; i < JKPLAYER_NUM_INFOS; i++)
+        jkPlayer_playerInfos[i].flags = 2;
+    jkPlayer_playerInfos[0].flags = 7;
+    jkPlayer_playerInfos[0].playerNetId = 1;
+
+    strcpy(jkRes_episodeGobName, "DralCTF");
+    strcpy(jkMain_aLevelJklFname, "DralCTF.jkl");
+    stdComm_JKZone_SetSessionDesc("DralCTF.jkl", 10);
+    CHECK(jkPlayer_maxPlayers == JKPLAYER_NUM_INFOS, "SetSessionDesc preserves 32 map spawns (got %u)", jkPlayer_maxPlayers);
+
+    // 1. Joiner connects: WelcomePeer must NOT truncate jkPlayer_maxPlayers to 10.
+    g_netImpl->sentText.clear();
+    PumpPeerLine("peer-joined 2");
+    CHECK(jkPlayer_maxPlayers == JKPLAYER_NUM_INFOS, "WelcomePeer preserves jkPlayer_maxPlayers==32 (got %u)", jkPlayer_maxPlayers);
+    jkMultiEntry welcome;
+    memset(&welcome, 0, sizeof(welcome));
+    CHECK(DecodeLastWelcome(2, welcome), "decoded welcome for peer 2");
+    CHECK(welcome.maxPlayers == 10, "welcome reports session cap 10 (got %d)", welcome.maxPlayers);
+    CHECK(welcome.numPlayers == 1, "welcome reports 1 connected player (got %d)", welcome.numPlayers);
+
+    // 2. Fill slots 0..9 (room cap = 10) while slots 10..31 remain empty spawn records.
+    for (uint32_t i = 0; i < 10; i++)
+    {
+        jkPlayer_playerInfos[i].flags = 7;
+        jkPlayer_playerInfos[i].playerNetId = i + 1;
+    }
+    g_netImpl->sentText.clear();
+    PumpPeerLine("peer-joined 11");
+    CHECK(jkPlayer_maxPlayers == JKPLAYER_NUM_INFOS, "full-room WelcomePeer still preserves 32 spawns (got %u)", jkPlayer_maxPlayers);
+    memset(&welcome, 0, sizeof(welcome));
+    CHECK(DecodeLastWelcome(11, welcome), "decoded welcome for 11th peer");
+    CHECK(welcome.maxPlayers == 10 && welcome.numPlayers == 10,
+          "11th peer told room is full (num=%d max=%d)", welcome.numPlayers, welcome.maxPlayers);
+
+    // 3. Vacate slot 9 (9/10 occupied): first pending joiner admitted, second rejected
+    //    while first hasn't seated yet; once first leaves, next joiner admitted again.
+    jkPlayer_playerInfos[9].flags = 2;
+    jkPlayer_playerInfos[9].playerNetId = 0;
+
+    g_netImpl->sentText.clear();
+    PumpPeerLine("peer-joined 12");
+    memset(&welcome, 0, sizeof(welcome));
+    CHECK(DecodeLastWelcome(12, welcome), "decoded welcome for peer 12");
+    CHECK(welcome.numPlayers == 9 && welcome.maxPlayers == 10,
+          "peer 12 admitted into 10th slot (num=%d max=%d)", welcome.numPlayers, welcome.maxPlayers);
+
+    g_netImpl->sentText.clear();
+    PumpPeerLine("peer-joined 13");
+    memset(&welcome, 0, sizeof(welcome));
+    CHECK(DecodeLastWelcome(13, welcome), "decoded welcome for peer 13");
+    CHECK(welcome.numPlayers == 10 && welcome.maxPlayers == 10,
+          "peer 13 rejected while peer 12 holds pending slot (num=%d max=%d)", welcome.numPlayers, welcome.maxPlayers);
+
+    PumpPeerLine("peer-left 12");
+    g_netImpl->sentText.clear();
+    PumpPeerLine("peer-joined 14");
+    memset(&welcome, 0, sizeof(welcome));
+    CHECK(DecodeLastWelcome(14, welcome), "decoded welcome for peer 14");
+    CHECK(welcome.numPlayers == 9 && welcome.maxPlayers == 10,
+          "peer 14 admitted after peer 12 left (num=%d max=%d)", welcome.numPlayers, welcome.maxPlayers);
+    CHECK(jkPlayer_maxPlayers == JKPLAYER_NUM_INFOS, "jkPlayer_maxPlayers remained 32 throughout");
+
+    stdComm_JKZone_Close();
+}
+
 int main(int argc, char** argv)
 {
     const char* pGoodUrl = argc > 1 ? argv[1] : "";
@@ -859,6 +975,7 @@ int main(int argc, char** argv)
     TestModNameOverride();
     TestHostModInfoExtAndWireJson();
     TestPlaylistAndHostSessionDesc();
+    TestCtfWelcomePreservesMaxSpawnsAndEnforcesCap();
 
     stdComm_JKZone_Shutdown();
     jkzone::xfer::Shutdown();
