@@ -660,10 +660,11 @@ static BotRunJump *Bot_RunJumpPlan(SithThing *self,int from,int to)
 static int Bot_RunJumpUsable(SithThing *self,int from,int to)
 {
     BotRunJump *plan=Bot_RunJumpPlan(self,from,to);
+    if (!plan || !BT_ON(RUN_JUMP) || plan->failedUntil>bot.now) return 0;
     flex_t dropDz=(from>=0 && from<bot.nNodes && to>=0 && to<bot.nNodes)
         ? (bot.nodes[from].pos.z-bot.nodes[to].pos.z) : 0.0f;
     flex_t minHp=(!plan->force && !plan->sped && dropDz<=1.25f) ? 20.0f : (dropDz>1.60f ? 55.0f : 40.0f);
-    if (!plan || !BT_ON(RUN_JUMP) || self->actorParams.health<minHp || plan->failedUntil>bot.now) return 0;
+    if (self->actorParams.health<minHp) return 0;
     if (plan->sped && Bot_RunJumpRank(self,SITHBIN_F_SPEED)!=plan->speedRank) return 0;
     if (plan->force && Bot_RunJumpRank(self,SITHBIN_F_JUMP)<plan->jumpRank) return 0;
     flex_t need=(plan->force ? Bot_ForceCost(self,SITHBIN_F_JUMP) : 0)+
