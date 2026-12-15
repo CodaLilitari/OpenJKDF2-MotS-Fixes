@@ -924,7 +924,7 @@ static int Bot_HighGroundAnchorActive(SithThing *self, SithThing *target, int we
 {
     if (!bot.elite || bot.sabersOnly || !self || !target || !self->sector || !shot) return 0;
     if (!(self->attach_flags&(SITH_ATTACH_SURFACE|SITH_ATTACH_THINGFACE)) ||
-        (self->sector->flags&(SITH_SECTOR_UNDERWATER|SITH_SECTOR_USETHRUST|SITH_SECTOR_NOGRAVITY))) return 0;
+        Bot_SectorNonDryGround(self->sector)) return 0;
     if (nav.ctf && nav.objective!=BOT_OBJECTIVE_NONE) return 0;
     flex_t dz=self->position.z-target->position.z;
     if (dz<=0.15f) return 0;
@@ -1120,7 +1120,7 @@ static int Bot_CombatCrouchPeek(SithThing *self, SithThing *target, int weapon,
     if (!bot.elite || bot.sabersOnly || !self || !target || !self->sector || !self->actorParams.pPlayer) return 0;
     if (evadeKind==2 || distance<1.5f || distance>10.0f) return 0;
     if (!(self->attach_flags&(SITH_ATTACH_SURFACE|SITH_ATTACH_THINGFACE)) ||
-        (self->sector->flags&(SITH_SECTOR_UNDERWATER|SITH_SECTOR_USETHRUST|SITH_SECTOR_NOGRAVITY))) return 0;
+        Bot_SectorNonDryGround(self->sector)) return 0;
     if (nav.liftStep || nav.liftWaitAt>0 || bot.routeMode==BOT_ROUTE_LIFT ||
         (self->attach_flags&SITH_ATTACH_THINGFACE) ||
         Bot_NearLethalDrop(self,self->position,self->sector,0.35f)) return 0;
@@ -1164,7 +1164,7 @@ static int Bot_CombatDuckDodge(SithThing *self, int evadeKind)
 {
     if (!bot.elite || !self || !self->sector || !bot.world || !bot.world->aThings) return 0;
     if (evadeKind==2 || !(self->attach_flags&(SITH_ATTACH_SURFACE|SITH_ATTACH_THINGFACE)) ||
-        (self->sector->flags&(SITH_SECTOR_UNDERWATER|SITH_SECTOR_USETHRUST|SITH_SECTOR_NOGRAVITY)) ||
+        Bot_SectorNonDryGround(self->sector) ||
         bot.keys[INPUT_FUNC_JUMP] || nav.combatJumpUntil>bot.now || bot.forceBin==SITHBIN_F_JUMP) {
         bot.duckDodgeUntil=0.0f;
         return 0;

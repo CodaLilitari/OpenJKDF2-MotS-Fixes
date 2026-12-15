@@ -1274,14 +1274,23 @@ static int Bot_LiftMove(SithThing *self, int from, int to)
                 if (Bot_Clear(self,self->sector,self->position,beyond,self->collideSize*0.8f,0))
                     target=beyond;
             }
-            if (!Bot_AxisMove(self,from>=0 ? bot.nodes[from].pos : thing->position,target))
+            if (!Bot_AxisMove(self,from>=0 ? bot.nodes[from].pos : thing->position,target)) {
+                bot.moveRun=BT_ON(ALWAYS_RUN); bot.moveBoost=0;
                 Bot_Move(self,Bot_Sub(target,self->position),0);
+            } else {
+                rdVector3 remExit=Bot_Sub(target,self->position);
+                if (BT_ON(ALWAYS_RUN) && Bot_Horizontal(remExit)>0.16f && Bot_RunSafe(self,remExit,0)) {
+                    bot.keys[INPUT_FUNC_FAST]=1; bot.tele.asked=1;
+                }
+            }
             if (Bot_Horizontal(Bot_Sub(target,self->position))>0.02f)
                 Bot_ThrustAxes(self,Bot_Sub(target,self->position),0);
             return 1;
         }
-        if (!Bot_AxisMove(self,from>=0 ? bot.nodes[from].pos : self->position,bot.nodes[to].pos))
+        if (!Bot_AxisMove(self,from>=0 ? bot.nodes[from].pos : self->position,bot.nodes[to].pos)) {
+            bot.moveRun=BT_ON(ALWAYS_RUN); bot.moveBoost=0;
             Bot_Move(self,Bot_Sub(bot.nodes[to].pos,self->position),0);
+        }
         return 1;
     }
     if (!atStop || (BT_ON(LIFT_CALL) && still<0.3f)) {
@@ -1349,8 +1358,10 @@ static int Bot_LiftMove(SithThing *self, int from, int to)
         }
         return 1;
     }
-    if (!Bot_AxisMove(self,from>=0 ? bot.nodes[from].pos : self->position,bot.nodes[to].pos))
+    if (!Bot_AxisMove(self,from>=0 ? bot.nodes[from].pos : self->position,bot.nodes[to].pos)) {
+        bot.moveRun=BT_ON(ALWAYS_RUN); bot.moveBoost=0;
         Bot_Move(self,Bot_Sub(bot.nodes[to].pos,self->position),0);
+    }
     return 1;
 }
 
@@ -1638,7 +1649,11 @@ static int Bot_BrakeAhead(SithThing *self,flex_t within)
                       !Bot_NearLethalDrop(self,bot.nodes[b].pos,bot.nodes[b].sector,dropProbe)
 #endif
                      );
-        if ((mode!=BOT_ROUTE_WALK && mode!=BOT_ROUTE_GATE && mode!=BOT_ROUTE_WATER_ENTRY && !safeDrop) ||
+        int safeJump=(mode==BOT_ROUTE_JUMP &&
+                      bot.nodes[b].pos.z>=bot.nodes[a].pos.z-0.18f &&
+                      !Bot_NearLethalDrop(self,bot.nodes[b].pos,bot.nodes[b].sector,dropProbe));
+        if ((mode!=BOT_ROUTE_WALK && mode!=BOT_ROUTE_GATE && mode!=BOT_ROUTE_WATER_ENTRY &&
+             mode!=BOT_ROUTE_RUNJUMP && !safeDrop && !safeJump) ||
             nav.liftForNode[b]) return 1;
         if (Main_bMotsCompat && self->actorParams.extraSpeed>0.01f &&
             Bot_NearLethalDrop(self,bot.nodes[b].pos,bot.nodes[b].sector,0.55f)) return 1;
@@ -1667,7 +1682,9 @@ static int Transfer_Explore(SithThing *self)
         rdVector3 dir={desired.x*cosf(a)-desired.y*sinf(a),desired.x*sinf(a)+desired.y*cosf(a),0};
         if (!Bot_SafeDirection(self,dir,0,0.30f,&blocked)) continue;
         rdVector3 aim={self->position.x+dir.x,self->position.y+dir.y,self->position.z};
-        Bot_Aim(self,aim,0); Bot_Move(self,dir,0);
+        Bot_Aim(self,aim,0);
+        bot.moveRun=BT_ON(ALWAYS_RUN); bot.moveBoost=0;
+        Bot_Move(self,dir,0);
         if (transfer.trace && bot.now>=transfer.nextExploreLog) {
             transfer.nextExploreLog=bot.now+1;
             fprintf(stderr,"BOT_NAV_FALLBACK name=%s t=%.3f objective=%d sector=%u fwd=%.5f slide=%.5f\n",
@@ -1739,11 +1756,7 @@ static void Bot_GuardGround(SithThing *self)
         !(self->sector->flags&SITH_SECTOR_FALLDEATH);
     if ((!(self->attach_flags&SITH_ATTACH_SURFACE) && !onCatwalk) || !self->sector ||
         (self->sector->flags&(SITH_SECTOR_UNDERWATER|SITH_SECTOR_NOGRAVITY)) ||
-        ((self->sector->flags&SITH_SECTOR_USETHRUST)
-#ifdef JKBOT_SBX_ACTIVE
-         && (!Bot_SbxActive() || Bot_SbxSectorHasActiveThrust(self->sector))
-#endif
-        )) return;
+        Bot_SectorHasActiveThrust(self->sector)) return;
     flex_t radius=Bot_Max(self->moveSize,0.025f);
     flex_t f=bot.axes[INPUT_FUNC_FORWARD], s=bot.axes[INPUT_FUNC_SLIDE]*BOT_STRAFE_GAIN;
     if (f<0) f*=0.5f;
@@ -1977,23 +1990,30 @@ static void Bot_GuardGround(SithThing *self)
             flex_t runDist=Bot_Max(Bot_Runway(self,1,0),0.55f);
             bridgeRunOk=Bot_BridgeRunAligned(self,self->position,self->sector,moveRef,runDist,0);
         }
-        int shoulderDrops=0;
+        int shoulderDrops=0, shoulderLethal=0;
         for (int side=-1;side<=1;side+=2) {
             rdVector3 shoulder={pos.x+perp.x*side*0.26f,pos.y+perp.y*side*0.26f,pos.z};
             if (Bot_Clear(self,self->sector,pos,shoulder,radius*0.65f,0)) {
                 if (!Bot_Floor(shoulder,self->sector,BOT_FOOT_HEIGHT+0.40f,&floor,&sector) ||
                     (!allowWater && sector && (sector->flags&SITH_SECTOR_UNDERWATER))) {
                     shoulderDrops++;
-                    /* True lethal drop (SITH_SECTOR_FALLDEATH or >2.50u dry void) ->
-                       engage lethal-edge guard immediately (excludes water & lifts). */
+                    /* True lethal drop (SITH_SECTOR_FALLDEATH or >2.15u dry void) ->
+                       track lethal shoulder; engage beam throttle immediately when
+                       BOTH sides drop (narrow unrailed catwalk), while one-sided
+                       wide balconies defer to the tighter +/-0.14u dropEdge check
+                       when lethalAhead==0 && velLethal==0! */
                     if (Bot_DropIsLethal(shoulder,self->sector))
-                        nearLethal=1;
+                        shoulderLethal=1;
                 }
             }
         }
-        if (shoulderDrops>=2 || nearLethal) {
+        if (shoulderDrops>=2) {
             narrowBeam=1;
+            if (shoulderLethal) nearLethal=1;
             if (nearLethal && !bridgeRunOk) bot.keys[INPUT_FUNC_FAST]=0;
+        } else if (nearLethal) {
+            narrowBeam=1;
+            if (!bridgeRunOk) bot.keys[INPUT_FUNC_FAST]=0;
         }
         int dropEdge[2]={0,0}, safeEdge[2]={0,0};
         flex_t sideDropAllow=(allowDrop || nextIsDrop) ? (Bot_MaxDropLimit()+0.35f) :
@@ -2934,41 +2954,60 @@ static void Bot_Navigate(SithThing *self)
             int squaring=BT_ON(LEG_SQUARE) && nav.squareNode==nodeIndex+1 && bot.now<nav.squareUntil;
             if (fabsf(off)>0.015f && fabsf(off)<0.3f && along>-0.3f && along<length &&
                 (!Bot_SafeDirection(self,direct,0,wanted,&blocked) || (BT_ON(LEG_SQUARE) && !Bot_BodyClear(self,direct)))) {
-                flex_t ahead=Bot_Clamp(along,0,length)+0.04f;
-                rdVector3 onto={a.x+ux*ahead-self->position.x,a.y+uy*ahead-self->position.y,0};
+                /* Smooth forward merge onto the checked leg axis first (keeps
+                   full Always-Run speed through doorways instead of downshifting
+                   to walk whenever |off| <= 0.091u); fall back to tight +0.04u
+                   merge or perpendicular jamb clear only if needed. */
+                flex_t mergeAhead=Bot_Min(length,Bot_Max(along,0.0f)+Bot_Max(0.18f,fabsf(off)*1.5f));
+                flex_t tightAhead=Bot_Clamp(along,0,length)+0.04f;
+                rdVector3 onto={a.x+ux*mergeAhead-self->position.x,a.y+uy*mergeAhead-self->position.y,0};
                 flex_t step=Bot_Horizontal(onto);
-                rdVector3 toward={onto.x/step,onto.y/step,0};
+                rdVector3 toward=step>0.001f ? (rdVector3){onto.x/step,onto.y/step,0} : (rdVector3){0,0,0};
+                int ontoOk=(step>0.001f && Bot_SafeDirection(self,toward,0,step,&blocked) &&
+                            (!(squaring || BT_ON(LEG_SQUARE)) || Bot_BodyClear(self,toward)));
+                if (!ontoOk && fabsf(mergeAhead-tightAhead)>0.01f) {
+                    onto=(rdVector3){a.x+ux*tightAhead-self->position.x,a.y+uy*tightAhead-self->position.y,0};
+                    step=Bot_Horizontal(onto);
+                    toward=step>0.001f ? (rdVector3){onto.x/step,onto.y/step,0} : (rdVector3){0,0,0};
+                    ontoOk=(step>0.001f && Bot_SafeDirection(self,toward,0,step,&blocked) &&
+                            (!(squaring || BT_ON(LEG_SQUARE)) || Bot_BodyClear(self,toward)));
+                }
                 /* leg_square: against the wall beside the opening that slant
                    meets the jamb too; step square onto the line, and keep
                    at it until the body is clear of the jamb. */
                 rdVector3 square={off*uy,-off*ux,0}, across={square.x/fabsf(off),square.y/fabsf(off),0};
-                if (step>0.001f && Bot_SafeDirection(self,toward,0,step,&blocked) &&
-                    (!(squaring || BT_ON(LEG_SQUARE)) || Bot_BodyClear(self,toward))) {
+                if (ontoOk) {
                     d=onto;
-                    if (squaring || step<=0.10f) bot.moveRun=bot.moveBoost=0;
+                    if (!BT_ON(ALWAYS_RUN) && (squaring || step<=0.10f)) bot.moveRun=bot.moveBoost=0;
                     else bot.moveBoost=0;
                     bot.tele.legAxis+=bot.frameDt;
                 } else if (BT_ON(LEG_SQUARE) && Bot_SafeDirection(self,across,0,fabsf(off),&blocked)) {
-                    d=square; bot.moveRun=bot.moveBoost=0; bot.tele.legAxis+=bot.frameDt; bot.tele.legSquare+=bot.frameDt;
-                    nav.squareNode=nodeIndex+1; nav.squareUntil=bot.now+1.0f;
+                    d=square;
+                    if (!BT_ON(ALWAYS_RUN) || fabsf(off)<=0.025f) bot.moveRun=bot.moveBoost=0;
+                    else bot.moveBoost=0;
+                    bot.tele.legAxis+=bot.frameDt; bot.tele.legSquare+=bot.frameDt;
+                    nav.squareNode=nodeIndex+1; nav.squareUntil=bot.now+0.25f;
                 }
             }
         }
     }
-    /* Step-up climb assist (e.g. Bespin central pit ring sec 15 -> sec 6/3,
-       dz=0.195..0.213): Bot_NavDirectMove gets blocked by the vertical riser
-       face, so thrust directly toward the upper node while jumping and hold
-       horizontal thrust in mid-air until landing on the upper step. */
-    flex_t maxStepClimb=Main_bMotsCompat ? 0.32f : BOT_STEP_UP;
+    /* Step-up climb assist (e.g. Bespin central pit ring sec 15 -> sec 4..7/3,
+       dz=0.195..0.34): Bot_NavDirectMove / Bot_SafeDirection gets blocked by the
+       vertical riser face, so jump directly onto the upper step even while running
+       instead of pacing sideways in lip_escape! */
+    flex_t maxStepClimb=0.34f;
     if (mode==BOT_ROUTE_WALK && d.z>0.065f && d.z<=maxStepClimb && Bot_Horizontal(d)<0.75f &&
         !Bot_LowCeilingAt(self,self->position,self->sector)) {
         rdVector3 blocked;
         flex_t dh=Bot_Horizontal(d);
         int riserBlocked=!Bot_SafeDirection(self,d,0,dh,&blocked) && !botGroundFailDrop;
         if (self->attach_flags && bot.now>=bot.nextJump &&
-            ((d.z<=BOT_STEP_UP && dh<0.48f) || riserBlocked) && Bot_Horizontal(self->physicsParams.vel)<0.55f) {
+            ((d.z<=BOT_STEP_UP && dh<0.48f && Bot_Horizontal(self->physicsParams.vel)<0.55f) ||
+             (riserBlocked && dh<0.55f))) {
             bot.keys[INPUT_FUNC_JUMP]=1; bot.nextJump=bot.now+0.65f;
             nav.stepJumpUntil=bot.now+0.45f;
+            bot.tele.moved=1;
+            if (BT_ON(ALWAYS_RUN)) { bot.keys[INPUT_FUNC_FAST]=1; bot.tele.asked=1; }
             Bot_ThrustAxes(self,d,0); return;
         }
     }
@@ -2977,6 +3016,8 @@ static void Bot_Navigate(SithThing *self)
         rdVector3 hiFrom={self->position.x,self->position.y,Bot_Max(self->position.z,node->pos.z)+0.02f};
         rdVector3 hiTo={node->pos.x,node->pos.y,hiFrom.z};
         if (Bot_Clear(self,self->sector,hiFrom,hiTo,self->collideSize*0.8f,0)) {
+            bot.tele.moved=1;
+            if (BT_ON(ALWAYS_RUN)) { bot.keys[INPUT_FUNC_FAST]=1; bot.tele.asked=1; }
             Bot_ThrustAxes(self,d,0); return;
         }
     }
@@ -3192,7 +3233,7 @@ static void Bot_ThrustColumnMove(SithThing *self, int inCombat)
                 rdVector3 outDir={-f->normal.x/nh,-f->normal.y/nh,0};
                 flex_t pz=Bot_Clamp(self->position.z,pMinZ+0.08f,pMaxZ-0.06f);
                 rdVector3 probe={pc.x+outDir.x*0.24f,pc.y+outDir.y*0.24f,pz};
-                if (!(nb->flags&SITH_SECTOR_USETHRUST)) {
+                if (!Bot_SectorHasActiveThrust(nb)) {
                     rdVector3 flr; SithSector *fsec=NULL;
                     if (!Bot_Floor(probe,nb,1.65f,&flr,&fsec) || Bot_DropIsLethal(probe,nb))
                         continue;
@@ -3229,7 +3270,7 @@ static void Bot_ThrustColumnMove(SithThing *self, int inCombat)
         for (int i=0;i<bot.nNodes;i++) {
             BotNode *n=&bot.nodes[i];
             if (nav.liftForNode[i] || !n->sector ||
-                (n->sector->flags&(SITH_SECTOR_USETHRUST|SITH_SECTOR_UNDERWATER)) ||
+                (n->sector->flags&SITH_SECTOR_UNDERWATER) || Bot_SectorHasActiveThrust(n->sector) ||
                 Bot_SectorIsSealedThrustCap(n->sector,NULL))
                 continue;
             flex_t hd=Bot_Horizontal(Bot_Sub(n->pos,self->position));

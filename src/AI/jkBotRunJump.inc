@@ -186,7 +186,6 @@ static int RunJump_Sweep(SithThing *self,const BotNode *a,BotNode *b,flex_t v,fl
     rdVector3 delta=Bot_Sub(b->pos,a->pos);
     flex_t length=Bot_Horizontal(delta),radius=self->moveSize;
     rdVector3 direction={delta.x/length,delta.y/length,0};
-    const int unsafe=SITH_SECTOR_UNDERWATER|SITH_SECTOR_USETHRUST|SITH_SECTOR_NOGRAVITY;
     const flex_t dt=0.02f;
     const flex_t control=Bot_Max(dt,bot.frameDt>0 && bot.frameDt<=0.10f ? bot.frameDt : 1.0f/30.0f);
     const flex_t decay=1.0f-dt*self->physicsParams.airDrag;
@@ -207,7 +206,7 @@ static int RunJump_Sweep(SithThing *self,const BotNode *a,BotNode *b,flex_t v,fl
             if (vz<0 && along>=0.5f*length && along<=length+0.4f) {
                 SithSector *here=Bot_SectorAt(&pos,sector);
                 rdVector3 standing; SithSector *floor=NULL;
-                if (Bot_SectorSafe(here) && !(here->flags&unsafe) &&
+                if (Bot_SectorSafe(here) && !Bot_SectorNonDryGround(here) &&
                     Bot_Floor(pos,here,BOT_FOOT_HEIGHT+0.35f,&standing,&floor) &&
                     standing.z<=pos.z+0.10f && standing.z>=b->pos.z-0.9f) {
                     BotNode foothold={.pos=standing,.sector=floor}; int drop=0;
@@ -224,7 +223,7 @@ static int RunJump_Sweep(SithThing *self,const BotNode *a,BotNode *b,flex_t v,fl
                             if (!Bot_Clear(NULL,under,at,ahead,radius,1)) break;
                             rdVector3 rest; SithSector *support=NULL;
                             under=Bot_SectorAt(&ahead,under);
-                            if (!Bot_SectorSafe(under) || (under->flags&unsafe) ||
+                            if (!Bot_SectorSafe(under) || Bot_SectorNonDryGround(under) ||
                                 !Bot_Floor(ahead,under,BOT_FOOT_HEIGHT+0.06f,&rest,&support)) { safeCoast=0; break; }
 #ifdef JKBOT_MOTS_ACTIVE
                             if (Main_bMotsCompat && Bot_NearLethalDrop(self,rest,support,JKBM_ABYSS_RUNJUMP_MARGIN)) {
@@ -244,9 +243,9 @@ static int RunJump_Sweep(SithThing *self,const BotNode *a,BotNode *b,flex_t v,fl
                 pos.z>=b->pos.z-0.03f && pos.z<=b->pos.z+0.55f && vz<=1.2f) {
                 SithSector *wallSec=Bot_SectorAt(&swept,sector);
                 rdVector3 standing; SithSector *floor=NULL;
-                if (Bot_SectorSafe(wallSec) && !(wallSec->flags&unsafe) &&
+                if (Bot_SectorSafe(wallSec) && !Bot_SectorNonDryGround(wallSec) &&
                     Bot_Floor(swept,wallSec,BOT_FOOT_HEIGHT+0.72f,&standing,&floor) &&
-                    Bot_SectorSafe(floor) && !(floor->flags&unsafe) &&
+                    Bot_SectorSafe(floor) && !Bot_SectorNonDryGround(floor) &&
                     fabsf(standing.z-b->pos.z)<=0.10f) {
 #ifdef JKBOT_MOTS_ACTIVE
                     if (Main_bMotsCompat && Bot_NearLethalDrop(self,standing,floor,JKBM_ABYSS_RUNJUMP_MARGIN))
@@ -264,7 +263,7 @@ static int RunJump_Sweep(SithThing *self,const BotNode *a,BotNode *b,flex_t v,fl
         }
         swept=pos; sector=Bot_SectorAt(&pos,sector);
         int leaving=runJumpSurf && vz>0 && sector==a->sector && pos.z<=a->pos.z+radius+0.05f;
-        if (!Bot_SectorSafe(sector) || ((sector->flags&unsafe) && !leaving)) return 0;
+        if (!Bot_SectorSafe(sector) || (Bot_SectorNonDryGround(sector) && !leaving)) return 0;
 #ifdef JKBOT_MOTS_ACTIVE
         if (Main_bMotsCompat && !leaving && Bot_DropIsLethal(pos,sector)) return 0;
 #endif
@@ -289,12 +288,12 @@ static int RunJump_Sweep(SithThing *self,const BotNode *a,BotNode *b,flex_t v,fl
             if (!Bot_Clear(NULL,under,at,ahead,radius,1)) break;
             rdVector3 rest; SithSector *support=NULL;
             under=Bot_SectorAt(&ahead,under);
-            if (!Bot_SectorSafe(under) || (under->flags&unsafe) || Bot_DropIsLethal(ahead,under)) return 0;
+            if (!Bot_SectorSafe(under) || Bot_SectorNonDryGround(under) || Bot_DropIsLethal(ahead,under)) return 0;
             flex_t stepTol=Main_bMotsCompat ? (BOT_FOOT_HEIGHT+0.06f) : (BOT_FOOT_HEIGHT+0.14f);
             if (!Bot_Floor(ahead,under,stepTol,&rest,&support)) {
                 if (!Main_bMotsCompat && done>=0.24f &&
                     Bot_Floor(ahead,under,BOT_FOOT_HEIGHT+1.45f,&rest,&support) &&
-                    Bot_SectorSafe(support) && !(support->flags&unsafe) &&
+                    Bot_SectorSafe(support) && !Bot_SectorNonDryGround(support) &&
                     !Bot_SectorLethalTrap(self,rest,support))
                     break;
                 return 0;
@@ -322,7 +321,7 @@ static int RunJump_Runway(const BotNode *a,rdVector3 direction,flex_t length)
         sector=Bot_SectorAt(&start,a->sector);
     }
     flex_t probe=BOT_FOOT_HEIGHT+(start.z-a->pos.z)+0.35f+0.62f*length;
-    if (!Bot_SectorSafe(sector) || (sector->flags&(SITH_SECTOR_UNDERWATER|SITH_SECTOR_USETHRUST)) ||
+    if (!Bot_SectorSafe(sector) || (sector->flags&SITH_SECTOR_UNDERWATER) || Bot_SectorHasActiveThrust(sector) ||
         !Bot_Floor(start,sector,probe,&floor,&support) || fabsf(floor.z-a->pos.z)>0.05f+0.62f*length) return 0;
     SithThing *self=sithPlayer_g_pLocalPlayerThing;
     flex_t r=(self && isfinite(self->moveSize) && self->moveSize>=0.02f && self->moveSize<=0.25f) ? self->moveSize : 0.065f;
@@ -370,20 +369,16 @@ static int Bot_RunJumpSolveEx(SithThing *self,const BotNode *a,BotNode *b,
 {
     if (!self || !(self->moveSize>=0.02f && self->moveSize<=0.25f) || !(bot.world->gravity>0) ||
         !(self->physicsParams.airDrag>=0 && self->physicsParams.airDrag<10) || !(self->actorParams.maxThrust>0)) return 0;
-    const int unsafe=SITH_SECTOR_UNDERWATER|SITH_SECTOR_USETHRUST|SITH_SECTOR_NOGRAVITY;
     if (!Bot_SectorSafe(a->sector) || !Bot_SectorSafe(b->sector)) return 0;
+    if (Bot_SectorNonDryGround(a->sector) || Bot_SectorNonDryGround(b->sector)) return 0;
     flex_t maxDzUp=1.2f, maxDzDown=1.85f;
 #ifdef JKBOT_SBX_ACTIVE
     if (Bot_SbxActive()) {
-        if (((a->sector->flags|b->sector->flags)&(SITH_SECTOR_UNDERWATER|SITH_SECTOR_NOGRAVITY)) ||
-            Bot_SbxSectorHasActiveThrust(a->sector) || Bot_SbxSectorHasActiveThrust(b->sector))
-            return 0;
         BotNavPhysicsProfile navProf=Bot_ActiveNavPhysicsProfile();
         maxDzUp=Bot_Min(navProf.maxJumpRise,1.60f);
         maxDzDown=Bot_Min(navProf.maxSafeFall,3.50f);
-    } else
+    }
 #endif
-    if ((a->sector->flags|b->sector->flags)&unsafe) return 0;
 #ifdef JKBOT_MOTS_ACTIVE
     if (Main_bMotsCompat &&
         (Bot_NearLethalDrop(self,a->pos,a->sector,JKBM_ABYSS_RUNJUMP_MARGIN) ||
@@ -408,9 +403,9 @@ static int Bot_RunJumpSolveEx(SithThing *self,const BotNode *a,BotNode *b,
             if (!Bot_Clear(NULL,lastSec,lastOk,p,self->moveSize*0.85f,1)) break;
             SithSector *pSec=Bot_SectorAt(&p,lastSec);
             rdVector3 fl; SithSector *fSec=NULL;
-            if (!Bot_SectorSafe(pSec) || (pSec->flags&unsafe) ||
+            if (!Bot_SectorSafe(pSec) || Bot_SectorNonDryGround(pSec) ||
                 !Bot_Floor(p,pSec,BOT_FOOT_HEIGHT+0.14f,&fl,&fSec) ||
-                !Bot_SectorSafe(fSec) || (fSec->flags&unsafe) ||
+                !Bot_SectorSafe(fSec) || Bot_SectorNonDryGround(fSec) ||
                 fabsf(fl.z-lastOk.z)>0.08f) break;
             lastOk=fl; lastSec=fSec; adv=step;
         }
@@ -420,7 +415,7 @@ static int Bot_RunJumpSolveEx(SithThing *self,const BotNode *a,BotNode *b,
             SithSector *pSec=Bot_SectorAt(&p,a->sector);
             rdVector3 fl; SithSector *fSec=NULL;
             if (Bot_SectorSafe(pSec) && Bot_Floor(p,pSec,BOT_FOOT_HEIGHT+0.40f,&fl,&fSec) &&
-                Bot_SectorSafe(fSec) && !(fSec->flags&unsafe)) {
+                Bot_SectorSafe(fSec) && !Bot_SectorNonDryGround(fSec)) {
                 lipNode.pos=fl; lipNode.sector=fSec; shiftedLip=1;
                 a=&lipNode;
                 delta=Bot_Sub(b->pos,a->pos);
@@ -462,7 +457,7 @@ static int Bot_RunJumpSolveEx(SithThing *self,const BotNode *a,BotNode *b,
         rdVector3 b1={a->pos.x-0.18f*bestRunDir.x,a->pos.y-0.18f*bestRunDir.y,a->pos.z+0.12f};
         SithSector *s1=Bot_SectorAt(&b1,a->sector);
         rdVector3 f1; SithSector *sup1=NULL;
-        if (Bot_SectorSafe(s1) && !(s1->flags&unsafe) &&
+        if (Bot_SectorSafe(s1) && !Bot_SectorNonDryGround(s1) &&
             Bot_Floor(b1,s1,BOT_FOOT_HEIGHT+0.40f,&f1,&sup1) &&
             a->pos.z>f1.z+0.015f) {
             flex_t slope1=(a->pos.z-f1.z)/0.18f, slope=slope1;
@@ -470,7 +465,7 @@ static int Bot_RunJumpSolveEx(SithThing *self,const BotNode *a,BotNode *b,
                 rdVector3 b2={a->pos.x-probeLen*bestRunDir.x,a->pos.y-probeLen*bestRunDir.y,a->pos.z+0.12f};
                 SithSector *s2=Bot_SectorAt(&b2,a->sector);
                 rdVector3 f2; SithSector *sup2=NULL;
-                if (Bot_SectorSafe(s2) && !(s2->flags&unsafe) &&
+                if (Bot_SectorSafe(s2) && !Bot_SectorNonDryGround(s2) &&
                     Bot_Floor(b2,s2,BOT_FOOT_HEIGHT+0.55f,&f2,&sup2)) {
                     flex_t slope2=Bot_Max(0.0f,(a->pos.z-f2.z)/probeLen);
                     slope=Bot_Min(slope1,slope2);
@@ -559,7 +554,6 @@ static int RunJump_Dive(SithThing *self,const BotNode *a,const BotNode *b,flex_t
     rdVector3 delta=Bot_Sub(b->pos,a->pos);
     flex_t length=Bot_Horizontal(delta),radius=self->moveSize;
     rdVector3 direction={delta.x/length,delta.y/length,0};
-    const int unsafe=SITH_SECTOR_USETHRUST|SITH_SECTOR_NOGRAVITY;
     const flex_t dt=0.02f;
     const flex_t control=Bot_Max(dt,bot.frameDt>0 && bot.frameDt<=0.10f ? bot.frameDt : 1.0f/30.0f);
     const flex_t decay=1.0f-dt*self->physicsParams.airDrag;
@@ -576,7 +570,7 @@ static int RunJump_Dive(SithThing *self,const BotNode *a,const BotNode *b,flex_t
         if (i%2!=1) continue;
         if (!Bot_WaterClear(sector,swept,pos,radius)) return 0;
         swept=pos; sector=Bot_SectorAt(&pos,sector);
-        if (!Bot_SectorSafe(sector) || (sector->flags&unsafe)) return 0;
+        if (!Bot_SectorSafe(sector) || Bot_SectorUnstable(sector)) return 0;
         if (!(sector->flags&SITH_SECTOR_UNDERWATER)) continue;
         rdVector3 deeper=pos; deeper.z-=0.2f;
         return top-pos.z>=0.8f && Bot_WaterClear(sector,pos,deeper,radius) &&
@@ -590,7 +584,7 @@ static int Bot_RunDiveSolve(SithThing *self,const BotNode *a,BotNode *b,int spee
     if (!self || !(self->moveSize>=0.02f && self->moveSize<=0.25f) || !(bot.world->gravity>0) ||
         !(self->physicsParams.airDrag>=0 && self->physicsParams.airDrag<10) || !(self->actorParams.maxThrust>0) ||
         !Bot_SectorSafe(a->sector) || !Bot_SectorSafe(b->sector) ||
-        (a->sector->flags&(SITH_SECTOR_UNDERWATER|SITH_SECTOR_USETHRUST|SITH_SECTOR_NOGRAVITY))) return 0;
+        Bot_SectorNonDryGround(a->sector)) return 0;
     rdVector3 delta=Bot_Sub(b->pos,a->pos);
     flex_t distance=Bot_Horizontal(delta);
     if (!(distance>=0.3f && distance<=3.6f) || delta.z>-0.9f || delta.z<-9.0f) return 0;
@@ -601,7 +595,7 @@ static int Bot_RunDiveSolve(SithThing *self,const BotNode *a,BotNode *b,int spee
         rdVector3 ahead=pos; ahead.x+=0.04f*direction.x; ahead.y+=0.04f*direction.y;
         if (!Bot_Clear(NULL,sector,pos,ahead,self->moveSize,1)) { runJumpDropped[2]++; return 0; }
         pos=ahead; lip+=0.04f; sector=Bot_SectorAt(&pos,sector);
-        if (!Bot_SectorSafe(sector) || (sector->flags&(SITH_SECTOR_UNDERWATER|SITH_SECTOR_USETHRUST|SITH_SECTOR_NOGRAVITY))) return 0;
+        if (!Bot_SectorSafe(sector) || Bot_SectorNonDryGround(sector)) return 0;
         if (!Bot_Floor(pos,sector,BOT_FOOT_HEIGHT+0.05f,&floor,&support)) break;
         if (fabsf(floor.z-a->pos.z)>0.05f || lip>0.9f || lip>=distance) { runJumpDropped[2]++; return 0; }
     }
@@ -699,7 +693,7 @@ static int Bot_RunSurfSolve(SithThing *self,const BotNode *a,BotNode *b,rdVector
 {
     if (!self || !(self->moveSize>=0.02f && self->moveSize<=0.25f) || !(bot.world->gravity>0) ||
         !(self->physicsParams.airDrag>=0 && self->physicsParams.airDrag<10) || !(self->actorParams.maxThrust>0) ||
-        !Bot_SectorSafe(b->sector) || (b->sector->flags&(SITH_SECTOR_UNDERWATER|SITH_SECTOR_USETHRUST|SITH_SECTOR_NOGRAVITY))) return 0;
+        !Bot_SectorSafe(b->sector) || Bot_SectorNonDryGround(b->sector)) return 0;
     rdVector3 delta=Bot_Sub(b->pos,surface);
     flex_t distance=Bot_Horizontal(delta),radius=self->moveSize,thrust=self->actorParams.maxThrust;
     if (distance<0.10f) return 0;
@@ -1210,7 +1204,7 @@ static int Bot_RunJumpMove(SithThing *self,int from,int nodeIndex)
                     if (!Bot_Clear(self,bsec,base,to,r,1)) break;
                     SithSector *tsec=Bot_SectorAt(&to,bsec);
                     rdVector3 flr; SithSector *fsec=NULL;
-                    if (!Bot_SectorSafe(tsec) || (tsec->flags&(SITH_SECTOR_UNDERWATER|SITH_SECTOR_USETHRUST)) ||
+                    if (!Bot_SectorSafe(tsec) || (tsec->flags&SITH_SECTOR_UNDERWATER) || Bot_SectorHasActiveThrust(tsec) ||
                         !Bot_Floor((rdVector3){to.x,to.y,to.z+0.04f},tsec,BOT_FOOT_HEIGHT+0.26f,&flr,&fsec) ||
                         fabsf(flr.z-a->pos.z)>0.20f) break;
                     sideScore[si]+=probeD[pi];

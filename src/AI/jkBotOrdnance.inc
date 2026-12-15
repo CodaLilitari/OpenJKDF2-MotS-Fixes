@@ -113,7 +113,7 @@ static int Bot_MineEscapeDir(SithThing *self, rdVector3 minePos, rdVector3 *dirO
                 break;
             }
             SithSector *nsec=Bot_SectorAt(&nxt,sec);
-            if (!Bot_SectorSafe(nsec) || (nsec->flags&(SITH_SECTOR_UNDERWATER|SITH_SECTOR_USETHRUST|SITH_SECTOR_NOGRAVITY))) {
+            if (!Bot_SectorSafe(nsec) || Bot_SectorNonDryGround(nsec)) {
                 if (d<=0.86f) ok=0;
                 break;
             }
@@ -330,7 +330,7 @@ static int Bot_ChokeMineSpot(SithThing *self)
 {
     if (bot.sabersOnly) return 0;
     if (!self || !self->sector || !(self->attach_flags&(SITH_ATTACH_SURFACE|SITH_ATTACH_THINGFACE)) ||
-        (self->sector->flags&(SITH_SECTOR_UNDERWATER|SITH_SECTOR_USETHRUST|SITH_SECTOR_NOGRAVITY)) ||
+        Bot_SectorNonDryGround(self->sector) ||
         bot.routeMode==BOT_ROUTE_LIFT || nav.liftWaitAt>0 || nav.liftStep ||
         bot.now<nav.mineClearUntil || nav.jumpUntil>bot.now || nav.forceJumpPending) return 0;
     /* Do not place a mine on top of a moving lift deck itself. */

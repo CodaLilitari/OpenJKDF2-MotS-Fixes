@@ -1369,13 +1369,31 @@ static int Bot_TrapLethalEdgeBlocked(int from, int edgeIndex)
            edgeIndex>=0 && edgeIndex<32 && (traps.fanEdge[from]&(1u<<edgeIndex))!=0;
 }
 
+/* True while a reactor trap (m4_reactorthrust.cog) is genuinely live: either
+   any reactor sector currently carries active thrust, OR switch cel==1 within
+   one reactor cycle (12s; a full open+close cycle finishes in <8s, expiring
+   stale joiner cel==1 if SetWallCel(0) arrived before bind or did not sync). */
+static int Bot_ReactorTrapLive(const BotTrap *t)
+{
+    if (!t || t->kind!=BOT_TRAP_REACTOR) return 0;
+    if (bot.world && bot.world->aSectors) {
+        for (int k=0;k<16 && t->sector[k]>=0;k++) {
+            if (t->sector[k]<(int)bot.world->numSectors &&
+                Bot_SectorHasActiveThrust(&bot.world->aSectors[t->sector[k]]))
+                return 1;
+        }
+    }
+    if (Bot_TrapCel(t)!=1) return 0;
+    return (bot.now - t->celSince) < 12.0f;
+}
+
 static int Bot_SectorLethalTrap(SithThing *self, rdVector3 pos, SithSector *sector)
 {
     if (!BT_ON(TRAP_AVOID) || !traps.count || !sector) return 0;
     for (int i=0;i<traps.count;i++) {
         const BotTrap *t=&traps.list[i];
         if (t->kind!=BOT_TRAP_FAN && t->kind!=BOT_TRAP_REACTOR) continue;
-        int live=t->live || (t->kind==BOT_TRAP_REACTOR && Bot_TrapCel(t)==1);
+        int live=(t->kind==BOT_TRAP_REACTOR) ? Bot_ReactorTrapLive(t) : t->live;
         if (!live) continue;
         if (self && self->sector && Bot_TrapHolds(self,t,self->position,self->sector)) continue;
         if (Bot_TrapHolds(self,t,pos,sector)) return 1;
@@ -1389,7 +1407,7 @@ static int Bot_AnyLethalTrapDrop(SithThing *self, rdVector3 probe, SithSector *h
     for (int i=0;i<traps.count;i++) {
         const BotTrap *t=&traps.list[i];
         if (t->kind!=BOT_TRAP_FAN && t->kind!=BOT_TRAP_REACTOR) continue;
-        int live=t->live || (t->kind==BOT_TRAP_REACTOR && Bot_TrapCel(t)==1);
+        int live=(t->kind==BOT_TRAP_REACTOR) ? Bot_ReactorTrapLive(t) : t->live;
         if (!live) continue;
         if (self && self->sector && Bot_TrapHolds(self,t,self->position,self->sector)) continue;
         if (Bot_PosDropsIntoTrap(self,t,probe,hint)) return 1;
@@ -1420,7 +1438,8 @@ static void Bot_TrapScan(SithThing *self)
            A field is live (dangerous to touch) while it is on. */
         t->live=(t->kind==BOT_TRAP_MANUAL_TURRET || t->kind==BOT_TRAP_CONSOLE) ? 0 :
             t->kind==BOT_TRAP_FAN ? !(cel==1 && t->changed && bot.now-t->celSince<t->offTime-2.5f) :
-            t->kind==BOT_TRAP_FIELD ? !cel : cel==1;
+            t->kind==BOT_TRAP_FIELD ? !cel :
+            t->kind==BOT_TRAP_REACTOR ? Bot_ReactorTrapLive(t) : cel==1;
         if (t->kind==BOT_TRAP_FAN && t->live) traps.fanLive=1;
         if (!t->live || !BT_ON(TRAP_AVOID)) continue;
         for (int n=0;n<bot.nNodes;n++)
@@ -1813,7 +1832,7 @@ static int Bot_TrapEscape(SithThing *self)
     int imminentReactor=0;
     for (int i=0;i<traps.count && !caught;i++) {
         BotTrap *t=&traps.list[i];
-        int live=t->live || (t->kind==BOT_TRAP_REACTOR && Bot_TrapCel(t)==1);
+        int live=(t->kind==BOT_TRAP_REACTOR) ? Bot_ReactorTrapLive(t) : t->live;
         if (live && Bot_TrapHolds(self,t,self->position,self->sector)) { caught=t; break; }
         /* Proactive reactor dodge: if standing inside the reactor chamber while
            a living opponent is right beside the switch alcove (<0.85u), bolt out
@@ -1910,11 +1929,15 @@ static void Bot_ReactorHoldSafe(SithThing *self)
     for (int i=0;i<traps.count;i++) {
         BotTrap *t=&traps.list[i];
         if (t->kind!=BOT_TRAP_REACTOR && t->kind!=BOT_TRAP_FAN) continue;
-        int live=t->live || (t->kind==BOT_TRAP_REACTOR && Bot_TrapCel(t)==1);
+        int live=(t->kind==BOT_TRAP_REACTOR) ? Bot_ReactorTrapLive(t) : t->live;
         if (!live) continue;
         if (Bot_TrapHolds(self,t,self->position,self->sector)) continue;
+        /* Never grab bots on the opposite side of a solid wall (e.g. Bespin
+           sec 151/152 behind the 1cm wall from sec 109 switch stand)! */
         if (t->kind==BOT_TRAP_REACTOR &&
-            (self->sector==t->stand.sector || Bot_Distance(self->position,t->stand.pos)<0.45f)) {
+            (self->sector==t->stand.sector ||
+             (Bot_Distance(self->position,t->stand.pos)<0.45f &&
+              Bot_Clear(self,self->sector,self->position,t->stand.pos,0.02f,1)))) {
             rdVector3 back=Bot_Sub(t->stand.pos,self->position);
             if (Bot_Horizontal(back)>0.025f) {
                 Bot_ThrustAxes(self,back,0);

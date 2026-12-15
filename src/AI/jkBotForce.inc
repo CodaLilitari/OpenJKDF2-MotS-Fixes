@@ -647,7 +647,7 @@ static void Bot_TryMovementSpeed(SithThing *self)
     if (Bot_NavigationWaiting(self) ||
         nav.waterExitUntil>0 || nav.seekingSurface || nav.crossingEntry ||
         bot.keys[INPUT_FUNC_ACTIVATE] || !Bot_SectorSafe(self->sector) ||
-        (self->sector->flags&(SITH_SECTOR_USETHRUST|SITH_SECTOR_NOGRAVITY)) ||
+        Bot_SectorUnstable(self->sector) ||
         (self->physicsParams.flags&SITH_PF_CROUCHING) ||
         Bot_ActuallyOnWaterSurface(self) ||
         (self->actorParams.flags&SITH_AF_IMMOBILE) ||
@@ -668,7 +668,7 @@ static void Bot_TryMovementSpeed(SithThing *self)
             self->physicsParams.vel.z<=0.35f && self->physicsParams.vel.z>=-2.20f &&
             Bot_Floor(p,self->sector,BOT_FOOT_HEIGHT+0.42f,&flr,&fsec) &&
             !Bot_SectorLethalTrap(self,flr,fsec) &&
-            !(fsec->flags&(SITH_SECTOR_UNDERWATER|SITH_SECTOR_USETHRUST|SITH_SECTOR_NOGRAVITY));
+            !Bot_SectorNonDryGround(fsec);
         if (!skimOk) BOT_SPEED_NO(2);
     }
     if (!swim && Main_bMotsCompat && Bot_NearLethalDrop(self,self->position,self->sector,1.25f))
@@ -841,7 +841,7 @@ static int Bot_TryDodgeJump(SithThing *self)
         nav.forceJumpPending || nav.waterExitUntil>0 || Bot_ObjectiveUrgent(self) ||
         !(self->attach_flags&SITH_ATTACH_SURFACE) || !self->attachedSurface ||
         self->attachedSurface->surfaceInfo.face.normal.z<0.95f || !Bot_SectorSafe(self->sector) ||
-        (self->sector->flags&(SITH_SECTOR_UNDERWATER|SITH_SECTOR_USETHRUST|SITH_SECTOR_NOGRAVITY)) ||
+        Bot_SectorNonDryGround(self->sector) ||
         (self->physicsParams.flags&SITH_PF_CROUCHING) ||
         Bot_ActuallyOnWaterSurface(self) ||
         (Main_bMotsCompat && Bot_NearLethalDrop(self,self->position,self->sector,1.35f)) ||
@@ -884,7 +884,7 @@ static void Bot_TryCombatJump(SithThing *self,SithThing *target)
         !(self->attach_flags&SITH_ATTACH_SURFACE) || !self->attachedSurface ||
         self->attachedSurface->surfaceInfo.face.normal.z<0.9999f ||
         self->attachedSurface->flags&(SITH_SURFACE_WATER|SITH_SURFACE_VERYDEEPWATER|SITH_SURFACE_ICY|SITH_SURFACE_VERYICY) ||
-        !Bot_SectorSafe(self->sector) || self->sector->flags&(SITH_SECTOR_UNDERWATER|SITH_SECTOR_USETHRUST|SITH_SECTOR_NOGRAVITY) ||
+        !Bot_SectorSafe(self->sector) || Bot_SectorNonDryGround(self->sector) ||
         (self->physicsParams.flags&(SITH_PF_CROUCHING|SITH_PF_FLY|SITH_PF_PARTIALGRAVITY)) ||
         Bot_ActuallyOnWaterSurface(self) ||
         !(self->physicsParams.flags&SITH_PF_USEGRAVITY) || self->actorParams.flags&(SITH_AF_IMMOBILE|SITH_AF_CONTROLSDISABLED) ||
@@ -1705,7 +1705,7 @@ static void Bot_ForceTick(SithThing *self, SithThing *target, flex_t aimError)
     int speedDownDry=BT_ON(SPEED_UPKEEP) && !darkSurgeNow &&
         sithInventory_GetInventory(self,SITHBIN_F_SPEED)>0 &&
         !sithInventory_IsInventoryActivated(self,SITHBIN_F_SPEED) &&
-        self->sector && !(self->sector->flags&(SITH_SECTOR_UNDERWATER|SITH_SECTOR_USETHRUST|SITH_SECTOR_NOGRAVITY)) &&
+        self->sector && !Bot_SectorNonDryGround(self->sector) &&
         !Bot_ActuallyOnWaterSurface(self) &&
         !(self->physicsParams.flags&SITH_PF_CROUCHING) &&
         !(self->actorParams.flags&SITH_AF_IMMOBILE);
