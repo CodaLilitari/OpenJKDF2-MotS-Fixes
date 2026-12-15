@@ -116,8 +116,8 @@ void OnFrame(uint32_t from, const void* pData, size_t len, bool direct);
 void HostMap(const std::string& name, const std::string& ext);
 // The same for the next level of our playlist (none in this build).
 void HostNext(const std::string& name, const std::string& ext);
-// Offers our mod: the folder's pack.
-void HostMod(const std::string& dir);
+// Offers our mod: the folder's pack (ext is "gob" for JK1 or "goo" for MotS).
+void HostMod(const std::string& dir, const std::string& ext = "gob", const std::string& name = "");
 // Not hosting any more.
 void Unhost();
 // A joiner left: what was on its way to it goes.

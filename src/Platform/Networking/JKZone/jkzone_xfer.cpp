@@ -820,6 +820,11 @@ bool TakeInfoLocked(Job& j)
         FailLocked(j, "other-game");
         return false;
     }
+    if (j.kind == KIND_MOD && !i.ext.empty() && !j.ext.empty() && i.ext != j.ext)
+    {
+        FailLocked(j, "other-game");
+        return false;
+    }
     uint64_t maxBytes = j.kind == KIND_MOD ? kMaxModBytes + 16 + 50000ull * kGobEntry : kMaxMapBytes;
     if (!(i.size > 0 && i.size <= maxBytes))
     {
@@ -1673,11 +1678,14 @@ void HostNext(const std::string& name, const std::string& ext)
     PrepareMapOffer(KIND_NEXT, name, ext);
 }
 
-void HostMod(const std::string& dir)
+void HostMod(const std::string& dir, const std::string& ext, const std::string& name)
 {
-    PrepareOffer(KIND_MOD, "", [dir](Offer& o) {
+    std::string normExt = Lower(ext) == "goo" ? "goo" : "gob";
+    PrepareOffer(KIND_MOD, name, [dir, normExt, name](Offer& o) {
         Info& info = o.info;
         info.status = "none";
+        info.name = name;
+        info.ext = normExt;
         std::vector<ModFile> files;
         std::string err;
         if (!ListModFiles(dir, files, err))
@@ -1707,8 +1715,7 @@ void HostMod(const std::string& dir)
                 ranges.push_back(r);
             }
         }
-        std::string ext = "gob";
-        RetailIndex index(ext);
+        RetailIndex index(normExt);
         Plan plan = PlanShare(pack, ranges, index);
         if (!plan.ok)
         {
@@ -1720,8 +1727,12 @@ void HostMod(const std::string& dir)
         info.sha256 = ShaOf(pack.data(), pack.size());
         info.streamSize = plan.stream.size();
         info.refsBytes = plan.refsBytes;
+        if (plan.numRefs)
+            info.streamSha256 = ShaOf(plan.stream.data(), plan.stream.size());
         o.stream.swap(plan.stream);
-        Log("JKZone: ready to send the mod to joiners (%llu of %llu bytes to send)", (unsigned long long)info.streamSize, (unsigned long long)info.size);
+        Log("JKZone: ready to send the mod (%s, %s) to joiners (%llu of %llu bytes to send)",
+            name.empty() ? "unnamed" : name.c_str(), normExt.c_str(),
+            (unsigned long long)info.streamSize, (unsigned long long)info.size);
     });
 }
 

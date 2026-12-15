@@ -33,6 +33,7 @@ extern "C" {
 #include <chrono>
 #include <deque>
 #include <filesystem>
+#include <mutex>
 #include <string>
 #include <thread>
 #include <vector>
@@ -245,6 +246,8 @@ struct Net::Impl
     bool listPw = false;
     std::deque<InItem> inbound;
     std::vector<std::string> sentText;
+    std::mutex rawLock;
+    std::vector<std::string> sentRaw;
     std::string hostEntry;
     bool session = false;
     bool isHost = false;
@@ -300,7 +303,12 @@ bool Net::LobbyCan(const std::string&) { return false; }
 bool Net::ListCheckedPasswords() { return m->listPw; }
 bool Net::SendPacket(const void*, size_t, uint32_t, bool, bool, uint32_t) { return true; }
 double Net::SeqSentAt(uint32_t, uint32_t) { return -1.0; }
-bool Net::SendRelayRaw(const void*, size_t) { return true; }
+bool Net::SendRelayRaw(const void* pData, size_t len)
+{
+    std::lock_guard<std::mutex> g(m->rawLock);
+    m->sentRaw.emplace_back((const char*)pData, len);
+    return true;
+}
 bool Net::PopInbound(InItem& out)
 {
     if (m->inbound.empty())
@@ -585,6 +593,92 @@ static void TestModNameOverride()
     fs::remove_all(tmpMod, ec);
 }
 
+static std::vector<uint8_t> MakeTinyGob(const std::string& entryName, const std::string& body);
+
+static void TestHostModInfoExtAndWireJson()
+{
+    using namespace jkzone;
+    std::error_code ec;
+    fs::path tmpRoot = fs::temp_directory_path() / ("jkzone_mod_ext_test_" + std::to_string(NowMs()));
+    fs::remove_all(tmpRoot, ec);
+    fs::path modDir = tmpRoot / "jkmods" / "set";
+    WriteFileBytes(modDir / "lilitari.gob", MakeTinyGob("3do\\dlil.3do", "LILITARI_SKIN_DATA"));
+    xfer::SetGameRoot(tmpRoot.string());
+    stdString_SafeStrCopy(Main_path, modDir.string().c_str(), sizeof(Main_path));
+    setenv("OPENJKDF2_JKZONE_MOD_NAME", "Darth Lilitari + T-800 Skins", 1);
+
+    auto runCase = [&](int motsFlag, const char* wantExt) {
+        Main_bMotsCompat = motsFlag;
+        {
+            std::lock_guard<std::mutex> g(g_netImpl->rawLock);
+            g_netImpl->sentRaw.clear();
+        }
+        content::BeginHosting(motsFlag ? "jkm_mp" : "jk1mpdem");
+
+        // Wait up to 2 s for async HostMod offer preparation
+        xfer::HostedOfferInfo info;
+        bool ready = false;
+        for (int i = 0; i < 100; i++)
+        {
+            if (xfer::GetHostedOfferInfo(xfer::KIND_MOD, info) && info.ready)
+            {
+                ready = true;
+                break;
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        }
+        CHECK(ready, "HostMod offer became ready (%s)", wantExt);
+        CHECK(info.status == "ok", "HostMod status == ok (%s): got '%s'", wantExt, info.status.c_str());
+        CHECK(info.ext == wantExt, "HostMod info.ext == '%s' (got '%s')", wantExt, info.ext.c_str());
+        CHECK(info.name == "Darth Lilitari + T-800 Skins", "HostMod info.name preserved (got '%s')", info.name.c_str());
+
+        // Send a wire JKMT T_INFO_REQ (KIND_MOD=1) from browser peer id 5
+        uint8_t req[16] = {0};
+        req[0] = 5;            // from = 5
+        req[4] = 1;            // to = 1 (host)
+        memcpy(req + 8, "JKMT", 4);
+        req[12] = 1;           // T_INFO_REQ
+        req[13] = 1;           // version 1
+        req[14] = (uint8_t)xfer::KIND_MOD;
+        xfer::OnFrame(5, req, sizeof(req), false);
+
+        std::string replyJson;
+        for (int i = 0; i < 100 && replyJson.empty(); i++)
+        {
+            {
+                std::lock_guard<std::mutex> g(g_netImpl->rawLock);
+                for (const auto& pkt : g_netImpl->sentRaw)
+                {
+                    if (pkt.size() > 16 && !memcmp(pkt.data() + 8, "JKMT", 4) &&
+                        (uint8_t)pkt[12] == 2 && (uint8_t)pkt[14] == (uint8_t)xfer::KIND_MOD)
+                    {
+                        replyJson = pkt.substr(16);
+                        break;
+                    }
+                }
+            }
+            if (replyJson.empty())
+                std::this_thread::sleep_for(std::chrono::milliseconds(20));
+        }
+        CHECK(!replyJson.empty(), "wire T_INFO reply emitted for KIND_MOD (%s)", wantExt);
+        std::string wantExtField = std::string("\"ext\":\"") + wantExt + "\"";
+        CHECK(replyJson.find(wantExtField) != std::string::npos,
+              "wire T_INFO JSON includes %s (got: %s)", wantExtField.c_str(), replyJson.c_str());
+        CHECK(replyJson.find("\"name\":\"Darth Lilitari + T-800 Skins\"") != std::string::npos,
+              "wire T_INFO JSON includes mod name (got: %s)", replyJson.c_str());
+        content::EndHosting();
+    };
+
+    runCase(0, "gob");
+    runCase(1, "goo");
+
+    Main_bMotsCompat = 0;
+    unsetenv("OPENJKDF2_JKZONE_MOD_NAME");
+    Main_path[0] = 0;
+    xfer::SetGameRoot("");
+    fs::remove_all(tmpRoot, ec);
+}
+
 static std::vector<uint8_t> MakeTinyGob(const std::string& entryName, const std::string& body)
 {
     uint32_t tableOffs = (uint32_t)(12 + body.size());
@@ -763,6 +857,7 @@ int main(int argc, char** argv)
     TestDemoRoomListFilteringAndTagging();
     TestDemoDownloadAndVerify(pGoodUrl, pBadShaUrl, pBadSizeUrl, p404Url);
     TestModNameOverride();
+    TestHostModInfoExtAndWireJson();
     TestPlaylistAndHostSessionDesc();
 
     stdComm_JKZone_Shutdown();
