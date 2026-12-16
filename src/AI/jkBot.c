@@ -211,6 +211,7 @@ static flex_t Bot_Horizontal(rdVector3 a) { return sqrtf(a.x*a.x+a.y*a.y); }
 static rdVector3 Bot_Mix(rdVector3 a, rdVector3 b, flex_t t)
 { rdVector3 v={a.x+(b.x-a.x)*t,a.y+(b.y-a.y)*t,a.z+(b.z-a.z)*t}; return v; }
 static int Bot_CtfOpponent(SithThing *self,int slot);
+static int Bot_HasHeavierGun(SithThing *self);
 static void Bot_NoteEnemySeen(int slot, rdVector3 pos, int visual);
 static int botMidairFireCommit=1;
 static int botTrapBaitBias=1;
@@ -886,8 +887,16 @@ static SithThing *Bot_UpdateTarget(SithThing *self)
             SithThing *t=jkPlayer_playerInfos[i].pLocalPlayer;
             if (!Bot_CanAcquire(self,t)) continue;
             flex_t d=Bot_Distance(t->position,self->position);
-            flex_t carrierWeight=(Main_bMotsCompat && nav.ktfy) ? 0.22f : 0.40f;
-            flex_t score=d*(t==target ? 0.65f : 1.0f)*(Bot_ObjectiveCarrier(t) ? carrierWeight : 1.0f)*(Bot_Disarmed(t) ? 0.55f : 1.0f);
+            int isCarrier=Bot_ObjectiveCarrier(t);
+            flex_t carrierWeight=(Main_bMotsCompat && nav.ktfy) ? 0.22f : (nav.ctf ? 0.10f : 0.40f);
+            flex_t score=d*(t==target ? 0.65f : 1.0f)*(isCarrier ? carrierWeight : 1.0f)*(Bot_Disarmed(t) ? 0.55f : 1.0f);
+            if (nav.ctf && !isCarrier && self->actorParams.pPlayer &&
+                self->actorParams.pPlayer->teamNum>=1 && self->actorParams.pPlayer->teamNum<=2) {
+                SithThing *ownBase=Bot_NavThing(nav.base[self->actorParams.pPlayer->teamNum-1]);
+                if (ownBase && Bot_Horizontal(Bot_Sub(t->position,ownBase->position))<8.5f &&
+                    fabsf(t->position.z-ownBase->position.z)<6.5f)
+                    score*=0.45f;
+            }
             if (Main_bMotsCompat && Bot_MotsTargetFrozen(t)) score*=0.18f;
             if (companion.policy.mode && companion.policy.net==jkPlayer_playerInfos[i].playerNetId &&
                 companion.policy.guid==t->guid && companion.policy.signature==t->signature) score*=0.45f;
@@ -3511,6 +3520,14 @@ static void Bot_Combat(SithThing *self, SithThing *target)
         }
         if (!sameLvlTop) teacherPickup=0;
     }
+    /* When intercepting our stolen flag and already point-blank on the actual
+       carrier with LOS, let close-quarters combat finish them cleanly instead of
+       running past them; against non-carriers stay locked on the intercept route! */
+    if (nav.ctf && nav.objective==BOT_OBJECTIVE_INTERCEPT && Bot_ObjectiveCarrier(target) &&
+        distance<2.2f && bot.nextRecovery<=0 && !Bot_NavigationWaiting(self) &&
+        nav.combatJumpUntil<=bot.now && !nav.seekingSurface) {
+        urgent=0;
+    }
     /* Head 3 (carrier_evade_sprint): when loaded and carrying the CTF flag,
        allow the policy to turn and duel a close pursuer (act==0) instead of
        blindly sprinting past them when distance < 1.25. */
@@ -3522,7 +3539,17 @@ static void Bot_Combat(SithThing *self, SithThing *target)
     if (urgent) Bot_Navigate(self);
     int routed=urgent;
     int needGunRoute=0;
-    if (!urgent) {
+    /* CTF run-and-gun: once armed with a real weapon and healthy, keep moving
+       along CAPTURE/DEFEND routes while trading mid/long-range shots against
+       non-carriers instead of stalling out in midfield skirmishes. */
+    if (!routed && nav.ctf && !carrying && !Bot_ObjectiveCarrier(target) &&
+        (nav.objective==BOT_OBJECTIVE_CAPTURE || nav.objective==BOT_OBJECTIVE_DEFEND) &&
+        (Bot_HasHeavierGun(self) || bot.sabersOnly) && self->actorParams.health>=45.0f &&
+        distance>3.2f && bot.nNodes>0) {
+        Bot_Navigate(self);
+        routed=(bot.goal>=0 || bot.routeAim);
+    }
+    if (!urgent && !routed) {
         int flatGunBreak=Bot_MotsNeedFlatGunBreakout(self,target);
         needGunRoute=Main_bMotsCompat && !bot.sabersOnly && !carrying && !Bot_HasHeavierGun(self) &&
             ((fabsf(d.z)>0.35f && (melee || !Bot_HasWeapon(self,weapon) || weapon==JKBM_BRYAR)) ||
@@ -4907,6 +4934,16 @@ void jkBot_Tick(flex_t dt)
         if (Bot_SbxActive()) { Bot_SbxMaintainLoadout(self); Bot_SbxTrackSafePos(self); }
 #endif
         Bot_UpdatePerception(self);
+        /* Refresh CTF flag/carrier/base state every tick so bots react with zero
+           latency when a flag is taken, dropped, or raided even mid-skirmish. */
+        if (nav.ctf && bot.graphDone) {
+            int prevObj=nav.objective;
+            Bot_UpdateObjective(self);
+            if (nav.objective!=prevObj &&
+                (nav.objective==BOT_OBJECTIVE_INTERCEPT || nav.objective==BOT_OBJECTIVE_RECOVER ||
+                 nav.objective==BOT_OBJECTIVE_RETURN || nav.objective==BOT_OBJECTIVE_DEFEND))
+                bot.nextPlan=0;
+        }
         SithThing *target=Bot_UpdateTarget(self);
 #ifdef JKBOT_SBX_ACTIVE
         if (Bot_SbxActive()) Bot_SbxNoteCombat(self,target);
@@ -4939,10 +4976,20 @@ void jkBot_Tick(flex_t dt)
             int inc=0; rdVector3 tpos={0,0,0};
             Bot_EvalTacticsPolicy(self,NULL,20.0f,sithInventory_GetCurrentWeapon(self),&inc,&tpos);
             Bot_SelectWeapon(self,2.0f);
+            int ctfArmedPush=nav.ctf &&
+                (nav.objective==BOT_OBJECTIVE_CAPTURE || nav.objective==BOT_OBJECTIVE_DEFEND ||
+                 nav.objective==BOT_OBJECTIVE_ESCORT) &&
+                (Bot_HasHeavierGun(self) || bot.sabersOnly) && self->actorParams.health>=55.0f;
             int navUrgent=bot.nextRecovery>0 || nav.combatJumpUntil>bot.now || Bot_ObjectiveUrgent(self) ||
                 Bot_SupplyOrder() || Bot_NavigationWaiting(self) || nav.seekingSurface;
-            if (navUrgent || (!Bot_ArmingMove(self,1e20f) && !Bot_InvestigateSound(self)))
+            if (navUrgent || ctfArmedPush || (!Bot_ArmingMove(self,1e20f) && !Bot_InvestigateSound(self)))
                 Bot_Navigate(self);
+            /* Defenders already stationed on the flag still pivot toward nearby
+               raider footsteps without leaving the tower. */
+            if (ctfArmedPush && !navUrgent && nav.objective==BOT_OBJECTIVE_DEFEND && !bot.routeAim &&
+                nav.objectiveValid && Bot_Horizontal(Bot_Sub(self->position,nav.objectivePos))<3.5f) {
+                Bot_InvestigateSound(self);
+            }
             if (!navUrgent && !bot.routeAim) {
                 if (!Bot_TryCornerSplash(self) && !Bot_TryRailSticky(self))
                     Bot_TrySoundPrefire(self);

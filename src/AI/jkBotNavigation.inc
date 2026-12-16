@@ -504,6 +504,25 @@ static int Bot_NeedsAir(SithThing *self)
          (nav.waterSince>0 && bot.now-nav.waterSince>Bot_Breath()));
 }
 
+static int Bot_CtfEnemyNearBase(SithThing *self, const SithThing *base, flex_t horizRadius)
+{
+    if (!nav.ctf || !self || !base) return 0;
+    int sightOn=sithInventory_IsInventoryActivated(self,SITHBIN_F_SEEING);
+    for (unsigned int i=0;i<jkPlayer_maxPlayers && i<JKPLAYER_NUM_INFOS;i++) {
+        if (!Bot_EnemyBase(self,(int)i) || Bot_IsPeaceful(self,(int)i)) continue;
+        SithThing *et=jkPlayer_playerInfos[i].pLocalPlayer;
+        if (!et || et->actorParams.health<=0) continue;
+        rdVector3 epos;
+        if (!bot.fairPerception || sightOn) epos=et->position;
+        else if (bot.seenSlotAt[i]>0.0f && bot.now-bot.seenSlotAt[i]<=6.0f) epos=bot.seenSlotPos[i];
+        else continue;
+        if (Bot_Horizontal(Bot_Sub(epos,base->position))<horizRadius &&
+            fabsf(epos.z-base->position.z)<6.5f)
+            return 1;
+    }
+    return 0;
+}
+
 static int Bot_ObjectiveUrgent(SithThing *self)
 {
     if (nav.diveEscape || Bot_NeedsAir(self)) return 1;
@@ -516,8 +535,23 @@ static int Bot_ObjectiveUrgent(SithThing *self)
     if (!nav.ctf || !self->actorParams.pPlayer) return 0;
     int team=self->actorParams.pPlayer->teamNum;
     if (team==0 || (team>=1 && team<=2 && Bot_FlagCarrier(3-team)==self)) return 1;
-    if ((nav.objective==BOT_OBJECTIVE_CAPTURE || nav.objective==BOT_OBJECTIVE_RECOVER) &&
-        nav.objectiveValid && Bot_Distance(self->position,nav.objectivePos)<2.2f) return 1;
+    /* Enemy carries our flag: never wander off for pickups/sounds or stop to
+       duel non-carriers; relentlessly intercept until the flag is dropped. */
+    if (nav.objective==BOT_OBJECTIVE_INTERCEPT && nav.objectiveValid) return 1;
+    /* Our flag is dropped on the ground: rush to touch-return it immediately. */
+    if (nav.objective==BOT_OBJECTIVE_RECOVER && nav.objectiveValid &&
+        (self->actorParams.health>=35.0f || Bot_Distance(self->position,nav.objectivePos)<6.0f)) return 1;
+    /* Close to grabbing the enemy flag, or armed and closing in: commit. */
+    if (nav.objective==BOT_OBJECTIVE_CAPTURE && nav.objectiveValid &&
+        (Bot_Distance(self->position,nav.objectivePos)<2.6f ||
+         ((Bot_HasHeavierGun(self) || bot.sabersOnly) && self->actorParams.health>=45.0f &&
+          Bot_Distance(self->position,nav.objectivePos)<7.5f))) return 1;
+    /* Defender hurrying back to stop an active base raid: commit until on site. */
+    if (nav.objective==BOT_OBJECTIVE_DEFEND && nav.objectiveValid && team>=1 && team<=2) {
+        SithThing *base=Bot_NavThing(nav.base[team-1]);
+        if (base && Bot_CtfEnemyNearBase(self,base,11.0f) &&
+            Bot_Horizontal(Bot_Sub(self->position,base->position))>3.2f) return 1;
+    }
     return 0;
 }
 
@@ -3898,12 +3932,13 @@ static void Bot_UpdateObjective(SithThing *self)
     int team=self->actorParams.pPlayer->teamNum;
     nav.objectiveTeam=team;
     if (team<1 || team>2) {
+        if (nav.objective==BOT_OBJECTIVE_JOIN && nav.selectedEntry>=0 && nav.objectiveValid) return;
         SithSector *sector=&bot.world->aSectors[nav.mark[nav.requestedTeam-1]];
         Bot_ObjectiveSet(BOT_OBJECTIVE_JOIN,NULL,sector->center,sector);
         return;
     }
     SithThing *own=Bot_NavThing(nav.flag[team-1]), *enemy=Bot_NavThing(nav.flag[2-team]);
-    SithThing *base=Bot_NavThing(nav.base[team-1]);
+    SithThing *base=Bot_NavThing(nav.base[team-1]), *enemyBase=Bot_NavThing(nav.base[2-team]);
     if (!own || !enemy || !base || !own->sector || !enemy->sector) return;
     SithThing *ownCarrier=Bot_FlagCarrier(team), *enemyCarrier=Bot_FlagCarrier(3-team);
     int ownHome=!ownCarrier && Bot_Distance(own->position,base->position)<0.16f;
@@ -3940,6 +3975,28 @@ static void Bot_UpdateObjective(SithThing *self)
     }
     nav.standoffSince=0; nav.standoffBreakUntil=0;
     if (ownCarrier) {
+        /* Cut off a fleeing carrier ahead toward their scoring base whenever we
+           can beat them there; otherwise pursue the carrier directly. */
+        flex_t dToCarrier=Bot_Distance(self->position,ownCarrier->position);
+        if (enemyBase && enemyBase->sector && dToCarrier>6.5f &&
+            !sithCollision_HasLOS(self,ownCarrier,0)) {
+            flex_t dCarrierToGoal=Bot_Distance(ownCarrier->position,enemyBase->position);
+            flex_t dSelfToGoal=Bot_Distance(self->position,enemyBase->position);
+            if (dSelfToGoal<dCarrierToGoal+2.5f) {
+                if (dCarrierToGoal<9.5f) {
+                    Bot_ObjectiveSet(BOT_OBJECTIVE_INTERCEPT,ownCarrier,enemyBase->position,enemyBase->sector);
+                    return;
+                }
+                rdVector3 cutoff=Bot_Mix(ownCarrier->position,enemyBase->position,0.45f);
+                SithSector *cutSec=Bot_SectorAt(&cutoff,ownCarrier->sector);
+                if (Bot_SectorSafe(cutSec)) {
+                    Bot_ObjectiveSet(BOT_OBJECTIVE_INTERCEPT,ownCarrier,cutoff,cutSec);
+                    return;
+                }
+                Bot_ObjectiveSet(BOT_OBJECTIVE_INTERCEPT,ownCarrier,enemyBase->position,enemyBase->sector);
+                return;
+            }
+        }
         Bot_ObjectiveSet(BOT_OBJECTIVE_INTERCEPT,ownCarrier,ownCarrier->position,ownCarrier->sector);
         return;
     }
@@ -3947,35 +4004,45 @@ static void Bot_UpdateObjective(SithThing *self)
         Bot_ObjectiveSet(BOT_OBJECTIVE_RECOVER,own,own->position,own->sector);
         return;
     }
-    if (enemyCarrier) {
-        Bot_ObjectiveSet(BOT_OBJECTIVE_ESCORT,enemyCarrier,enemyCarrier->position,enemyCarrier->sector);
-        return;
-    }
-    /* One of multiple teammates guards home when an opponent threatens base or
-       on periodic base sweeps; otherwise coordinate two-bot flag pressure while
-       ownCarrier/enemyCarrier immediately switch roles to INTERCEPT/ESCORT. */
-    unsigned int teammates=0; uint32_t first=UINT32_MAX;
+    /* Compute deterministic teammate rank in playerNetId order (rank 1 = dedicated
+       base defender when teammates >= 2, resilient even when a human joins as
+       highest netId and pushes offense). */
+    unsigned int teammates=0, myRank=0;
+    uint32_t selfNet=(uint32_t)self->actorParams.pPlayer->playerNetId;
+    uint32_t secondNet=UINT32_MAX, firstNet=UINT32_MAX;
+    int defenderAlive=0;
     for (unsigned int i=0;i<jkPlayer_maxPlayers && i<JKPLAYER_NUM_INFOS;i++) {
         SithPlayer *p=&jkPlayer_playerInfos[i];
         if (!(p->flags&1) || !p->playerNetId || p->teamNum!=(uint32_t)team || !p->pLocalPlayer) continue;
-        teammates++; if ((uint32_t)p->playerNetId<first) first=(uint32_t)p->playerNetId;
+        teammates++;
+        uint32_t net=(uint32_t)p->playerNetId;
+        if (net<selfNet) myRank++;
+        if (net<firstNet) { secondNet=firstNet; firstNet=net; }
+        else if (net<secondNet) secondNet=net;
     }
-    int enemyNearBase=0;
-    for (unsigned int i=0;i<jkPlayer_maxPlayers && i<JKPLAYER_NUM_INFOS && !enemyNearBase;i++) {
-        if (!Bot_EnemyBase(self,(int)i) || Bot_IsPeaceful(self,(int)i)) continue;
-        SithThing *et=jkPlayer_playerInfos[i].pLocalPlayer;
-        if (!et || et->actorParams.health<=0) continue;
-        if (!bot.fairPerception || sithInventory_IsInventoryActivated(self,SITHBIN_F_SEEING)) {
-            if (Bot_Distance(et->position,base->position)<6.5f) enemyNearBase=1;
-        } else if (bot.seenSlotAt[i]>0.0f && bot.now-bot.seenSlotAt[i]<=6.0f &&
-                   Bot_Distance(bot.seenSlotPos[i],base->position)<6.5f) {
-            enemyNearBase=1;
+    if (secondNet!=UINT32_MAX) {
+        for (unsigned int i=0;i<jkPlayer_maxPlayers && i<JKPLAYER_NUM_INFOS;i++) {
+            SithPlayer *p=&jkPlayer_playerInfos[i];
+            if ((p->flags&1) && (uint32_t)p->playerNetId==secondNet && p->pLocalPlayer &&
+                !(p->pLocalPlayer->flags&SITH_TF_DEAD) && p->pLocalPlayer->actorParams.health>0)
+                defenderAlive=1;
         }
     }
-    int homeSweep=(Bot_Distance(self->position,enemy->position)>=9.5f &&
-                   fmodf(bot.now+(flex_t)(self->actorParams.pPlayer->playerNetId*7u),36.0f)<9.0f);
-    if (teammates>1 && (uint32_t)self->actorParams.pPlayer->playerNetId!=first &&
-        (enemyNearBase || homeSweep)) {
+    int enemyNearBase=Bot_CtfEnemyNearBase(self,base,11.0f);
+    if (enemyCarrier) {
+        /* Keep our home flag secure while our carrier brings the enemy flag home
+           instead of abandoning base to chase behind them from across the map. */
+        if (teammates>=2 && (myRank==1 || enemyNearBase) &&
+            Bot_Distance(self->position,base->position)<Bot_Distance(self->position,enemyCarrier->position)+3.0f &&
+            Bot_Distance(self->position,enemyCarrier->position)>7.0f) {
+            Bot_ObjectiveSet(BOT_OBJECTIVE_DEFEND,own,base->position,base->sector);
+            return;
+        }
+        Bot_ObjectiveSet(BOT_OBJECTIVE_ESCORT,enemyCarrier,enemyCarrier->position,enemyCarrier->sector);
+        return;
+    }
+    if (teammates>=2 && (myRank==1 ||
+        (enemyNearBase && (!defenderAlive || Bot_Horizontal(Bot_Sub(self->position,base->position))<9.5f)))) {
         Bot_ObjectiveSet(BOT_OBJECTIVE_DEFEND,own,base->position,base->sector);
     } else Bot_ObjectiveSet(BOT_OBJECTIVE_CAPTURE,enemy,enemy->position,enemy->sector);
 }
@@ -4232,6 +4299,24 @@ static int Bot_ObjectiveNode(SithThing *self, const flex_t *distance)
             !Bot_Clear(self,n->sector,n->pos,nav.objectivePos,0.025f,1)) continue;
         bestDistance=remaining; best=i;
     }
+    /* Airborne carrier / bounce-pad / elevated cutoff fallback: project onto
+       floor beneath objectivePos and pick nearest reachable node so CTF
+       interception and escort never collapse to goal=-1 random wandering. */
+    if (best<0 && nav.ctf && nav.objectiveValid &&
+        nav.objective!=BOT_OBJECTIVE_JOIN && nav.objective!=BOT_OBJECTIVE_AIR) {
+        rdVector3 refPos=nav.objectivePos, flr;
+        SithSector *fsec=NULL;
+        if (nav.objectiveSector && Bot_Floor(nav.objectivePos,nav.objectiveSector,6.0f,&flr,&fsec))
+            refPos=flr;
+        flex_t bestFallback=1e20f;
+        for (int i=0;i<bot.nNodes;i++) {
+            BotNode *n=&bot.nodes[i];
+            if (distance[i]>=1e19f || n->avoidUntil>bot.now || nav.liftForNode[i]) continue;
+            rdVector3 delta=Bot_Sub(n->pos,refPos);
+            flex_t metric=Bot_Horizontal(delta)+0.65f*fabsf(delta.z);
+            if (metric<bestFallback) { bestFallback=metric; best=i; }
+        }
+    }
 #ifdef JKBOT_SBX_ACTIVE
     if (best<0 && Bot_SbxActive()) best=Bot_SbxObjectiveFallbackNode(self,distance);
 #endif
@@ -4444,6 +4529,8 @@ static void Bot_Plan(SithThing *self)
     bot.nextPlan=bot.now+1.0f;
     if (Bot_Distance(bot.nodes[start].pos,self->position)<0.22f) bot.nodes[start].visited=bot.now;
     Bot_UpdateObjective(self);
+    if (nav.ctf && (nav.objective==BOT_OBJECTIVE_INTERCEPT || nav.objective==BOT_OBJECTIVE_ESCORT))
+        bot.nextPlan=bot.now+0.45f;
 #ifdef JKBOT_MOTS_ACTIVE
     if (Main_bMotsCompat && nav.ktfy && nav.objective!=BOT_OBJECTIVE_AIR)
         Bot_MotsKtfyUpdateObjective(self,distance);

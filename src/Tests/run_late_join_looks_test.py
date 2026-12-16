@@ -62,7 +62,24 @@ def verify_source_invariants() -> None:
             "Bot_AvoidOverheadLiftCrush must refresh Bot_LiftStill while riding "
             "so nav.liftRate never stays stale after arrival"
         )
-    print(f"source invariants: {len(required_resets) + 2} checks passed")
+
+    urgent = extract_function("AI/jkBotNavigation.inc", "Bot_ObjectiveUrgent")
+    if "BOT_OBJECTIVE_INTERCEPT" not in urgent:
+        raise AssertionError("Bot_ObjectiveUrgent must treat BOT_OBJECTIVE_INTERCEPT as urgent")
+
+    upd = extract_function("AI/jkBotNavigation.inc", "Bot_UpdateObjective")
+    if "myRank==1" not in upd or "dSelfToGoal<dCarrierToGoal+2.5f" not in upd:
+        raise AssertionError("Bot_UpdateObjective must preserve dedicated base defense and cutoff intercept")
+
+    node_fn = extract_function("AI/jkBotNavigation.inc", "Bot_ObjectiveNode")
+    if "best<0 && nav.ctf" not in node_fn:
+        raise AssertionError("Bot_ObjectiveNode must include airborne CTF fallback")
+
+    tick_fn = extract_function("AI/jkBot.c", "jkBot_Tick")
+    if "if (nav.ctf && bot.graphDone)" not in tick_fn:
+        raise AssertionError("jkBot_Tick must refresh CTF objective state per tick")
+
+    print(f"source invariants: {len(required_resets) + 6} checks passed")
 
 
 def main():

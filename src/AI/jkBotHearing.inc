@@ -389,7 +389,11 @@ static int Bot_InvestigateSound(SithThing *self)
     }
     rdVector3 d=Bot_Sub(r->cue.position,self->position);
     flex_t error=Bot_Aim(self,r->cue.position,1);
-    if (error<45 && Bot_Horizontal(d)>0.28f && r->cue.kind!=BOT_HEARD_PROJECTILE) {
+    /* A CTF defender stationed near home base turns to pre-aim nearby raiders
+       without walking off the flag tower to chase distant footsteps. */
+    int holdBase=nav.ctf && nav.objective==BOT_OBJECTIVE_DEFEND && nav.objectiveValid &&
+        Bot_Horizontal(Bot_Sub(self->position,nav.objectivePos))<3.5f;
+    if (!holdBase && error<45 && Bot_Horizontal(d)>0.28f && r->cue.kind!=BOT_HEARD_PROJECTILE) {
         bot.moveRun=bot.moveBoost=BT_ON(ALWAYS_RUN);
         Bot_Move(self,d,0);
     }
