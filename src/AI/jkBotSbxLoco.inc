@@ -731,7 +731,14 @@ static int Bot_SbxGroundCorridor(SithThing *self, rdVector3 direction, int allow
         SithSector *sector;
         p.z = previous.z + 0.04f;
         int haveFloor = Bot_Floor(p, hint, floorProbe, &floor, &sector);
-        if (!haveFloor) haveFloor = Bot_StandingLiftFloor(self, p, &floor, &sector);
+        rdVector3 liftFloor;
+        SithSector *liftSec = NULL;
+        if (Bot_StandingLiftFloor(self, p, &liftFloor, &liftSec) &&
+            (!haveFloor || liftFloor.z > floor.z)) {
+            floor = liftFloor;
+            sector = liftSec;
+            haveFloor = 1;
+        }
         if (!haveFloor || p.z - floor.z > 0.035f) {
             rdVector3 brFloor;
             SithSector *brSec = NULL;

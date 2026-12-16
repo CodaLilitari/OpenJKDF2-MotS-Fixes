@@ -1329,7 +1329,11 @@ static int Bot_GroundCorridor(SithThing *self, rdVector3 direction, int allowDro
         SithSector *sector;
         p.z=previous.z+0.04f;
         int haveFloor=Bot_Floor(p,hint,floorProbe,&floor,&sector);
-        if (!haveFloor) haveFloor=Bot_StandingLiftFloor(self,p,&floor,&sector);
+        rdVector3 liftFloor; SithSector *liftSec=NULL;
+        if (Bot_StandingLiftFloor(self,p,&liftFloor,&liftSec) &&
+            (!haveFloor || liftFloor.z>floor.z)) {
+            floor=liftFloor; sector=liftSec; haveFloor=1;
+        }
         if (!haveFloor || p.z-floor.z>(Main_bMotsCompat ? 0.36f : 0.035f)) {
             rdVector3 brFloor; SithSector *brSec=NULL;
             if (Bot_DoorPocketBridge(p,hint,&brFloor,&brSec)) {
@@ -4649,38 +4653,57 @@ void jkBot_OnJoined(void)
     Bot_SbxResetState();
 #endif
     companion.identified=0;
+    companion.heardAt=0; companion.heardKind=0;
+    companion.hasPursuit=0; companion.pursuitTime=0;
     Companion_ResetPlan();
-    Red_Marker("BOT_RED_JOIN"); red.live=0;
+    Red_Marker("BOT_RED_JOIN"); red.live=0; redV2.nextLogAt=0;
     bot.joined=1; bot.world=NULL; bot.now=bot.nextForceTrace=bot.nextSpeedProbe=0;
+    bot.frameSmooth=0;
     bot.tracedFireMode=-1; bot.nextFireTrace=0; bot.nextLog=10.0f;
     bot.nextBehavior=tactics.nextFile=tactics.lockedUntil=0;
     bot.boostedAt=0; memset(&bot.confine,0,sizeof(bot.confine));
     bot.targetSlot=-1; bot.goal=-1; bot.routeCount=bot.routePos=0;
     bot.wasDead=0; bot.nextScan=bot.nextPlan=bot.nextSelect=0;
-    bot.forceBin=bot.forceTarget=bot.forceEffectBin=bot.forceEffectTarget=-1; bot.nextForce=bot.forceStart=bot.forceUntil=0; bot.forceJumpTap=bot.forceJumpTrade=0;
+    bot.nextJump=bot.nextUse=0;
+    bot.reactionUntil=bot.seenAt=bot.deadAt=bot.stuckAt=bot.nextRecovery=0;
+    bot.hurtUntil=0;
+    bot.hintWalkActive=0; bot.hintWalkAt=0;
+    bot.stalledNode=bot.stalledGoal=0; bot.routeStallTime=0;
+    bot.armItem=bot.armNode=bot.armDirect=0; bot.armAt=bot.armNext=0;
+    bot.goalSetAt=bot.strafeUntil=0;
+    memset(bot.crossings,0,sizeof(bot.crossings));
+    bot.entryFrom=bot.entryTo=bot.airReturn=0; bot.crossing=0; bot.crossingAt=0;
+    bot.dodgeBy=0; bot.dodges=0; bot.slipNode=0; bot.wasDrySupported=0;
+    bot.pullItem=bot.pullPhase=bot.pullItemLast=0; bot.pullItemGuid=0;
+    bot.pullPhaseUntil=bot.nextItemPull=bot.pullItemLastUntil=0;
+    bot.pullCheckSlot=bot.pullCheckWeapon=0; bot.pullCheckAt=0;
+    memset(&bot.tele,0,sizeof(bot.tele));
+    bot.forceBin=bot.forceTarget=bot.forceEffectBin=bot.forceEffectTarget=-1;
+    bot.forceThreatUntil=bot.nextForce=bot.forceStart=bot.forceUntil=0;
+    bot.grippedUntil=bot.nextGripLog=0;
+    bot.forceJumpTap=bot.forceJumpTrade=0;
     memset(bot.peers,0,sizeof(bot.peers));
     memset(bot.seenSlotAt,0,sizeof(bot.seenSlotAt));
     memset(bot.seenSlotPos,0,sizeof(bot.seenSlotPos));
     memset(bot.seenSlotVel,0,sizeof(bot.seenSlotVel));
     bot.lastSawAnyEnemyAt=0; bot.saberGuardUntil=0; bot.saberGuardActive=0;
+    bot.saberGuardWaitSince=bot.saberReleaseUntil=0; bot.saberTapTicks=0;
     bot.gripHoldStart=bot.gripSuperNext=0; bot.gripSuperHold=0;
-    bot.blindCheckAt=0; bot.forceDmgCheckAt=0; bot.disarmStealUntil=0;
-    bot.throwPlannedCrates=0; bot.throwPlannedMass=0; bot.throwCheckAt=0;
+    bot.blindCheckAt=0; bot.forceDmgCheckAt=0; bot.disarmStealUntil=0; bot.disarmedUntil=0; bot.prevHeavyMask=0;
+    bot.throwPlannedCrates=0; bot.throwPlannedMass=0; bot.throwCheckAt=0; bot.nextThrowAt=0;
     memset(bot.enemyWasAlive,0,sizeof(bot.enemyWasAlive));
     memset(bot.enemyDeadAt,0,sizeof(bot.enemyDeadAt));
     memset(bot.enemySpawnedAt,0,sizeof(bot.enemySpawnedAt));
     bot.fragOverwatchUntil=0; bot.lastKillCount=0;
     bot.cbtDuckActive=0; bot.edgeBrakeTicks=0;
     bot.cbtDuckHoldUntil=bot.peekDuckUntil=bot.duckDodgeUntil=bot.nextDuckDodge=bot.nextEdgeBrake=0;
-    bot.saberSwingAt=0; bot.saberSwingHeavy=bot.saberSwingDir=bot.saberSwingSnapped=bot.saberWantThrust=0;
+    bot.saberSwingAt=bot.saberSnapNext=0; bot.saberSwingHeavy=bot.saberSwingDir=bot.saberSwingSnapped=bot.saberWantThrust=0;
     bot.muzzleBlockSince=bot.muzzleBlockAt=0; bot.muzzleBlockWeapon=0;
     bot.kiteAirUntil=bot.nextKiteJump=bot.nextSplashHop=bot.splashHopUntil=0;
     bot.nextCornerSplash=bot.nextRailSticky=bot.nextPrefire=bot.nextSaberHop=0;
-    nav.liftBoardedId=0; nav.liftBoardedAt=0;
-    nav.crouchEscapeUntil=0; nav.dropEscapeUntil=0; nav.dropEscapeNode=0;
-    nav.jumpWasForce=0; nav.runUpgradedForce=0;
-    memset(nav.regJumpFails,0,sizeof(nav.regJumpFails));
-    nav.mineClearUntil=0; nav.mineClearDir=(rdVector3){0,0,0};
+    memset(&nav,0,sizeof(nav)); nav.lastGoal=-1; nav.objectiveRouteNode=-1; nav.selectedEntry=-1;
+    memset(&traps,0,sizeof(traps));
+    transfer.nextState=transfer.nextExploreLog=0;
     memset(bot.axes,0,sizeof(bot.axes)); memset(bot.keys,0,sizeof(bot.keys));
     memset(bot.previous,0,sizeof(bot.previous)); memset(bot.presses,0,sizeof(bot.presses));
 }

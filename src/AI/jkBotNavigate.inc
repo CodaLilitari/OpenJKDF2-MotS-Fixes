@@ -409,13 +409,13 @@ static int Bot_LiftHop(SithThing *self,const BotLift *lift,int id,SithThing *thi
 /* Verify a point lies solidly on a moving lift's standable top deck.
    Bot_FloorProbe excludes moving lifts (loadedFrames >= 2), so deck checks
    must test both deck AABB and a direct downward ray against liftThing. */
-static int Bot_LiftOnDeck(SithThing *self,const BotLift *lift,SithThing *liftThing,rdVector3 pos)
+static int Bot_LiftOnDeckMargin(SithThing *self,const BotLift *lift,SithThing *liftThing,rdVector3 pos,flex_t margin)
 {
     if (!self || !lift || !liftThing || !self->sector) return 0;
     if (lift->maxX>lift->minX && lift->maxY>lift->minY) {
         flex_t rx=pos.x-liftThing->position.x, ry=pos.y-liftThing->position.y;
-        if (rx<lift->minX+0.02f || rx>lift->maxX-0.02f ||
-            ry<lift->minY+0.02f || ry>lift->maxY-0.02f) return 0;
+        if (rx<lift->minX+margin || rx>lift->maxX-margin ||
+            ry<lift->minY+margin || ry>lift->maxY-margin) return 0;
     }
     rdVector3 origin={pos.x,pos.y,pos.z+0.03f}, down={0,0,-1};
     SithSector *sec=Bot_SectorAt(&origin,self->sector);
@@ -432,8 +432,13 @@ static int Bot_LiftOnDeck(SithThing *self,const BotLift *lift,SithThing *liftThi
         if ((hit->type&SITHCOLLISION_WORLD) ||
             ((hit->type&SITHCOLLISION_THING) && hit->pThingCollided!=self)) break;
     }
-        sithCollision_DecreaseStackLevel();
+    sithCollision_DecreaseStackLevel();
     return found;
+}
+
+static int Bot_LiftOnDeck(SithThing *self,const BotLift *lift,SithThing *liftThing,rdVector3 pos)
+{
+    return Bot_LiftOnDeckMargin(self,lift,liftThing,pos,0.02f);
 }
 
 static int Bot_StandingLiftFloor(SithThing *self, rdVector3 pos, rdVector3 *floorOut, SithSector **secOut)
@@ -445,7 +450,7 @@ static int Bot_StandingLiftFloor(SithThing *self, rdVector3 pos, rdVector3 *floo
         SithThing *lt=Bot_NavThing(lift->thing);
         if (lt!=self->attachedThing) continue;
         rdVector3 check={pos.x,pos.y,self->position.z};
-        if (!Bot_LiftOnDeck(self,lift,lt,check)) return 0;
+        if (!Bot_LiftOnDeckMargin(self,lift,lt,check,-0.005f)) return 0;
         if (floorOut) *floorOut=(rdVector3){pos.x,pos.y,lt->position.z+lift->top+BOT_FOOT_HEIGHT};
         if (secOut) {
             SithSector *s=Bot_SectorAt(&check,self->sector);
@@ -470,19 +475,45 @@ static int Bot_LiftPress(SithThing *self,const BotLift *lift,int id,int riding)
                                              liftThing->trackParams.aFrames[1].pos))<0.05f);
     rdVector3 eye=self->position, at={0,0,0}, spot={0,0,0};
     eye.x+=self->actorParams.eyeOffset.x; eye.y+=self->actorParams.eyeOffset.y; eye.z+=self->actorParams.eyeOffset.z;
-    int best=-1;
+    int best=-1, bestFloor=0;
     for (int i=0;i<lift->buttons;i++) {
         SithSurface *s=&bot.world->surfaces[lift->button[i]];
         rdVector3 c, n=s->surfaceInfo.face.normal;
         flex_t nh=Bot_Horizontal(n);
-        if (!Bot_FaceCenter(s,&c) || nh<0.7f || fabsf(c.z-eye.z)>(riding ? 0.35f : 0.25f)) continue;
-        n.x/=nh; n.y/=nh;
-        /* Behind the button's own wall the ray meets the wall first. */
-        if ((eye.x-c.x)*n.x+(eye.y-c.y)*n.y<0.02f) continue;
+        int isFloorBtn=(n.z>0.7f && nh<0.5f);
+        if (!Bot_FaceCenter(s,&c)) continue;
+        if (isFloorBtn) {
+            if (fabsf(c.z+BOT_FOOT_HEIGHT-self->position.z)>(riding ? 0.35f : 0.45f)) continue;
+        } else {
+            if (nh<0.7f || fabsf(c.z-eye.z)>(riding ? 0.35f : 0.25f)) continue;
+            n.x/=nh; n.y/=nh;
+            /* Behind the button's own wall the ray meets the wall first. */
+            if ((eye.x-c.x)*n.x+(eye.y-c.y)*n.y<0.02f) continue;
+        }
         flex_t d=Bot_Distance(eye,c);
         if (d>reach+room) continue;
-        flex_t back=self->collideSize+0.03f;
-        rdVector3 rawCand={c.x+n.x*back,c.y+n.y*back,self->position.z};
+        rdVector3 rawCand;
+        if (isFloorBtn) {
+            /* Stand slightly offset from a floor-mounted switch toward our
+               walkable approach side so Bot_Aim pitches cleanly down within
+               minHeadPitch (-80 deg) and Bot_UseTarget's 0.025u sphere ray
+               strikes the switch face inside moveSize+0.10 reach. */
+            rdVector3 away={self->position.x-c.x,self->position.y-c.y,0};
+            flex_t ah=Bot_Horizontal(away);
+            if (ah<0.02f && liftThing) {
+                away.x=c.x-liftThing->position.x;
+                away.y=c.y-liftThing->position.y;
+                ah=Bot_Horizontal(away);
+            }
+            flex_t ox=(ah>=0.01f) ? (away.x/ah)*0.042f : 0.042f;
+            flex_t oy=(ah>=0.01f) ? (away.y/ah)*0.042f : 0.0f;
+            rawCand=(rdVector3){c.x+ox,c.y+oy,self->position.z};
+            if (!Bot_Clear(self,self->sector,(rdVector3){c.x,c.y,self->position.z},rawCand,self->collideSize*0.5f,0))
+                rawCand=(rdVector3){c.x+ox*0.4f,c.y+oy*0.4f,self->position.z};
+        } else {
+            flex_t back=self->collideSize+0.03f;
+            rawCand=(rdVector3){c.x+n.x*back,c.y+n.y*back,self->position.z};
+        }
         rdVector3 cand=rawCand;
         flex_t score=d;
         if (!riding && verticalLift && hasFootprint) {
@@ -527,7 +558,7 @@ static int Bot_LiftPress(SithThing *self,const BotLift *lift,int id,int riding)
             if (clampDist>0.02f) score+=1.5f+clampDist*2.0f;
         }
         if (score>=bestScore) continue;
-        bestScore=score; nearest=d; best=i; at=c; spot=cand;
+        bestScore=score; nearest=d; best=i; bestFloor=isFloorBtn; at=c; spot=cand;
     }
     if (best<0) return 0;
     SithSurface *button=&bot.world->surfaces[lift->button[best]];
@@ -535,7 +566,9 @@ static int Bot_LiftPress(SithThing *self,const BotLift *lift,int id,int riding)
     Bot_Aim(self,Bot_Sub(at,self->actorParams.eyeOffset),0);
     int hitBtn=Bot_UseTarget(self) && botUseSurface==button;
     flex_t spotDist=Bot_Horizontal(Bot_Sub(spot,self->position));
-    if (!hitBtn && (nearest>reach-0.025f || (riding && spotDist>0.03f))) {
+    flex_t btnHoriz=Bot_Horizontal(Bot_Sub(at,self->position));
+    int needStep=!hitBtn && (bestFloor ? (btnHoriz>0.060f || btnHoriz<0.015f) : (nearest>reach-0.025f || (riding && spotDist>0.03f)));
+    if (needStep) {
         rdVector3 moveTo=spot;
         if (!riding && verticalLift && hasFootprint) {
             /* If the direct segment to an exterior call button clips the empty
@@ -584,7 +617,7 @@ static int Bot_LiftPress(SithThing *self,const BotLift *lift,int id,int riding)
                 Bot_Move(self,Bot_Sub(moveTo,self->position),0);
             }
         }
-    } else if (riding) {
+    } else if (riding || bestFloor) {
         bot.axes[INPUT_FUNC_FORWARD]=bot.axes[INPUT_FUNC_SLIDE]=0;
     }
     if (bot.now>=bot.nextUse && !bot.previous[INPUT_FUNC_ACTIVATE] && hitBtn) {
@@ -783,11 +816,16 @@ static void Bot_AvoidOverheadLiftCrush(SithThing *self)
         if ((self->attach_flags&(SITH_ATTACH_THING|SITH_ATTACH_THINGFACE)) && self->attachedThing==deck) {
             /* Keep rider safely centered inside lift->minX..maxX (margin >= moveSize+0.03f)
                on a moving vertical lift even during combat so strafing never clips a doorway
-               ceiling lintel or high-speed 10.0 JKU/s shaft rim (m4, mdm02, mdm17)! */
+               ceiling lintel or high-speed 10.0 JKU/s shaft rim (m4, mdm02, mdm17)!
+               Sample Bot_LiftStill directly while riding so arrival clears nav.liftRate
+               immediately instead of freezing on a stale rate after Bot_LiftMove ends. */
+            Bot_LiftStill(deck,i+1);
+            flex_t d0=Bot_Distance(deck->position,frames[0].pos);
+            flex_t d1=Bot_Distance(deck->position,frames[1].pos);
             int movingVert=Bot_Horizontal(Bot_Sub(frames[0].pos,frames[1].pos))<0.025f &&
-                ((Bot_Distance(deck->position,frames[0].pos)>=0.05f &&
-                  Bot_Distance(deck->position,frames[1].pos)>=0.05f) ||
-                 fabsf(nav.liftRate)>0.05f);
+                ((d0>=0.05f && d1>=0.05f) ||
+                 (nav.liftTrack==i+1 && bot.now-nav.liftLastAt<0.25f &&
+                  fabsf(nav.liftRate)>0.05f && d0>=0.02f && d1>=0.02f));
             if (movingVert) {
                 rdVector3 center=(lift->maxX>lift->minX && lift->maxY>lift->minY)
                     ? (rdVector3){deck->position.x+0.5f*(lift->minX+lift->maxX),
@@ -1341,6 +1379,24 @@ static int Bot_LiftMove(SithThing *self, int from, int to)
                     return 1;
                 }
 #endif
+            }
+            return 1;
+        }
+        /* While waiting for a called/approaching lift, stage cleanly at the
+           landing waiting node facing the shaft so boarding finishes well
+           inside short sleeptime stops (e.g. 2.0s in 00_elev_switch.cog). */
+        if (from>=0 && !nav.liftForNode[from] && !lift->plates &&
+            fabsf(bot.nodes[from].pos.z-self->position.z)<0.35f) {
+            rdVector3 waitPos=bot.nodes[from].pos;
+            flex_t waitDist=Bot_Horizontal(Bot_Sub(waitPos,self->position));
+            if (waitDist>0.12f) {
+                Bot_Aim(self,waitPos,0);
+                if (!Bot_NavDirectMove(self,waitPos,0))
+                    Bot_Move(self,Bot_Sub(waitPos,self->position),0);
+            } else {
+                rdVector3 lookShaft=bot.nodes[to].pos;
+                lookShaft.z=self->position.z;
+                Bot_Aim(self,lookShaft,0);
             }
         }
         return 1;
@@ -2377,6 +2433,48 @@ static void Bot_Navigate(SithThing *self)
                 liftHoldArrival=1;
             else
                 arriveHoriz=0.18f;
+        }
+    }
+    /* Elevated touchable objective item (e.g. CTF flag suspended above standing
+       height): center smoothly beneath the item on the final leg and jump only
+       within its actual touch cylinder instead of jumping short or oscillating. */
+    if (!waitingForBank && !liftHoldArrival && !inSlideChute &&
+        bot.routePos+1>=bot.routeCount && bot.goal==nav.objectiveRouteNode && nav.objectiveValid &&
+        (nav.objective==BOT_OBJECTIVE_CAPTURE || nav.objective==BOT_OBJECTIVE_RECOVER ||
+         nav.objective==BOT_OBJECTIVE_RETURN)) {
+        SithThing *objThing=(nav.objectiveThing>=0) ? Bot_NavThing(nav.objectiveThing) : NULL;
+        rdVector3 objectiveDelta=Bot_Sub(nav.objectivePos,self->position);
+        flex_t horizontal=Bot_Horizontal(objectiveDelta);
+        if (objThing && objThing->type==SITH_THING_ITEM &&
+            !(objThing->attach_flags&(SITH_ATTACH_THING|SITH_ATTACH_THINGFACE)) &&
+            horizontal<0.65f && objectiveDelta.z>0.07f && objectiveDelta.z<0.38f &&
+            Bot_Clear(self,self->sector,self->position,nav.objectivePos,0.025f,1) &&
+            (horizontal<0.14f || !Bot_UnplannedCliffOrWaterDropEx(self,self->position,self->sector,objectiveDelta,Bot_Min(horizontal,0.35f),0,0.38f))) {
+            flex_t objCol=(objThing->collideSize>0.01f) ? objThing->collideSize : 0.05f;
+            flex_t touchR=Bot_Max(self->moveSize+objCol,0.11f);
+            flex_t vToward=(horizontal>0.001f)
+                ? (self->physicsParams.vel.x*objectiveDelta.x+self->physicsParams.vel.y*objectiveDelta.y)/horizontal : 0.0f;
+            Bot_Aim(self,nav.objectivePos,0);
+            if (horizontal>0.03f) {
+                Bot_ThrustAxes(self,objectiveDelta,0);
+                if (horizontal<0.22f) {
+                    flex_t scale=Bot_Clamp(horizontal/0.22f,0.22f,1.0f);
+                    bot.axes[INPUT_FUNC_FORWARD]*=scale;
+                    bot.axes[INPUT_FUNC_SLIDE]*=scale;
+                    bot.keys[INPUT_FUNC_FAST]=0;
+                } else {
+                    bot.keys[INPUT_FUNC_FAST]=(horizontal>0.35f);
+                }
+            } else {
+                bot.axes[INPUT_FUNC_FORWARD]=bot.axes[INPUT_FUNC_SLIDE]=0;
+                bot.keys[INPUT_FUNC_FAST]=0;
+            }
+            int inTouch=(horizontal<=touchR+0.01f) ||
+                (horizontal<=touchR+0.09f && vToward>0.15f && horizontal-vToward*0.20f<=touchR*0.75f);
+            if (inTouch && self->attach_flags && bot.now>=bot.nextJump) {
+                bot.keys[INPUT_FUNC_JUMP]=1; bot.nextJump=bot.now+0.50f;
+            }
+            return;
         }
     }
     if ((!waitingForBank && !liftHoldArrival && Bot_Horizontal(d)<arriveHoriz && fabsf(d.z)<0.18f &&

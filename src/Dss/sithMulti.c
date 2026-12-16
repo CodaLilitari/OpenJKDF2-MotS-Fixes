@@ -1484,6 +1484,17 @@ void sithMulti_Update(int msecDeltaTime)
                             sithMulti_verbosePrintf("Last sync %x %x\n", sithMulti_newPlayerId, sithMulti_curWelcomePlayerNum);
                             jkPlayer_playerInfos[sithMulti_curWelcomePlayerNum].playerNetId = sithMulti_newPlayerId;
                             sithMulti_SyncPlayers(sithMulti_newPlayerId, 1);
+                            // Authoritatively send existing active players' current models/looks
+                            // directly over the reliable host channel before Welcome so late-joiners
+                            // never stay on default ky.3do (especially host + CTF team models).
+                            for (uint32_t i = 0; i < jkPlayer_maxPlayers && i < JKPLAYER_NUM_INFOS; i++)
+                            {
+                                if ((int)i == sithMulti_curWelcomePlayerNum)
+                                    continue;
+                                SithThing* pActive = jkPlayer_playerInfos[i].pLocalPlayer;
+                                if ((jkPlayer_playerInfos[i].flags & 1) && pActive)
+                                    jkDSS_SendPlayerLooksTo(pActive, sithMulti_newPlayerId);
+                            }
                             sithMulti_SendWelcome(sithMulti_newPlayerId, sithMulti_curWelcomePlayerNum, sithMulti_newPlayerId);
 
                             sithNet_bNeedsFullThingSyncForLeaveJoin = 0;
