@@ -18,6 +18,9 @@
 #include "General/stdString.h"
 #include "Engine/rdMaterial.h"
 #include "Win95/stdDisplay.h"
+#include "Platform/std3D_modern.h"
+#include "Platform/std3D_scene.h"
+#include <string.h>
 
 #include "jk.h"
 #ifdef PLATFORM_JKZONE
@@ -453,6 +456,116 @@ void jkSaber_PolylineRand(rdThing *thing)
     }
 }
 
+void jkSaber_CaptureCapsuleLight(SithThing *thing, const rdMatrix34 *bladeMat, int bPovModel)
+{
+    if (!std3D_modernNeedsSceneCapture(std3D_modernGetActiveConfig()))
+        return;
+    if (!thing || !bladeMat || !thing->playerInfo)
+        return;
+    if (!(thing->jkFlags & JKFLAG_SABERON))
+        return;
+
+    jkPlayerInfo* playerInfo = thing->playerInfo;
+    float bladeLen = (float)playerInfo->polyline.length;
+    if (bladeLen <= 0.005f)
+        return;
+
+    float hiltPos[3] = {
+        (float)bladeMat->scale.x,
+        (float)bladeMat->scale.y,
+        (float)bladeMat->scale.z
+    };
+    float dir[3] = {
+        (float)bladeMat->lvec.x,
+        (float)bladeMat->lvec.y,
+        (float)bladeMat->lvec.z
+    };
+    float tipPos[3] = {
+        hiltPos[0] + dir[0] * bladeLen,
+        hiltPos[1] + dir[1] * bladeLen,
+        hiltPos[2] + dir[2] * bladeLen
+    };
+
+    float col[3] = { 0.25f, 0.95f, 0.35f };
+    if (jkSaber_rgbEnabled && thing == sithPlayer_g_pLocalPlayerThing) {
+        col[0] = jkSaber_rgbRed;
+        col[1] = jkSaber_rgbGreen;
+        col[2] = jkSaber_rgbBlue;
+    } else if (playerInfo->saberGlowColor.x > 0.0 ||
+               playerInfo->saberGlowColor.y > 0.0 ||
+               playerInfo->saberGlowColor.z > 0.0) {
+        col[0] = (float)playerInfo->saberGlowColor.x;
+        col[1] = (float)playerInfo->saberGlowColor.y;
+        col[2] = (float)playerInfo->saberGlowColor.z;
+    }
+
+    float rad = (playerInfo->polyline.baseRadius > 0.001) ? (float)playerInfo->polyline.baseRadius : 0.004f;
+    float capsuleRad = (rad > 0.008f) ? rad : 0.015f;
+    int32_t sectorId = thing->sector ? (int32_t)thing->sector->id : -1;
+    int32_t ownerId  = (int32_t)thing->idx;
+
+    std3D_sceneFrame_t* scene = std3D_sceneGetCurrentFrame();
+    std3D_sceneAddCapsuleSaberLight(scene, hiltPos, tipPos, col,
+                                    1.85f, 1.6f, capsuleRad, 1,
+                                    ownerId, sectorId);
+
+    /* Emit crossed emissive blade quads so RT reflections & path-traced GI see the glowing blade */
+    std3D_sceneMaterial_t sm;
+    memset(&sm, 0, sizeof(sm));
+    sm.albedoFactor[0] = col[0];
+    sm.albedoFactor[1] = col[1];
+    sm.albedoFactor[2] = col[2];
+    sm.albedoFactor[3] = 0.95f;
+    sm.emissiveFactor[0] = col[0] * 4.5f;
+    sm.emissiveFactor[1] = col[1] * 4.5f;
+    sm.emissiveFactor[2] = col[2] * 4.5f;
+    sm.roughnessFactor = 0.15f;
+    sm.metallicFactor  = 0.0f;
+    sm.flags = STD3D_MAT_FLAG_HAS_EMISSIVE | STD3D_MAT_FLAG_FULLBRIGHT | STD3D_MAT_FLAG_TRANSLUCENT;
+    strncpy(sm.matName, "saber_blade_emissive", sizeof(sm.matName) - 1);
+    uint32_t matId = std3D_sceneRegisterMaterial(scene, &sm);
+
+    uint32_t surfFlags = STD3D_SURF_FLAG_SABER_BLADE | STD3D_SURF_FLAG_FULLBRIGHT |
+                         STD3D_SURF_FLAG_TRANSLUCENT | STD3D_SURF_FLAG_DYNAMIC_3DO |
+                         STD3D_SURF_FLAG_TWO_SIDED;
+    if (bPovModel) surfFlags |= STD3D_SURF_FLAG_POV_MODEL;
+
+    float axes[2][3] = {
+        { (float)bladeMat->rvec.x * rad, (float)bladeMat->rvec.y * rad, (float)bladeMat->rvec.z * rad },
+        { (float)bladeMat->uvec.x * rad, (float)bladeMat->uvec.y * rad, (float)bladeMat->uvec.z * rad }
+    };
+    for (int a = 0; a < 2; ++a) {
+        std3D_sceneVertex_t q[4];
+        memset(q, 0, sizeof(q));
+        float p0[3] = { hiltPos[0] - axes[a][0], hiltPos[1] - axes[a][1], hiltPos[2] - axes[a][2] };
+        float p1[3] = { hiltPos[0] + axes[a][0], hiltPos[1] + axes[a][1], hiltPos[2] + axes[a][2] };
+        float p2[3] = { tipPos[0]  + axes[a][0], tipPos[1]  + axes[a][1], tipPos[2]  + axes[a][2] };
+        float p3[3] = { tipPos[0]  - axes[a][0], tipPos[1]  - axes[a][1], tipPos[2]  - axes[a][2] };
+        const float* pts[4] = { p0, p1, p2, p3 };
+        const float uvs[4][2] = { {0.0f, 0.0f}, {1.0f, 0.0f}, {1.0f, 1.0f}, {0.0f, 1.0f} };
+        for (int i = 0; i < 4; ++i) {
+            memcpy(q[i].pos, pts[i], sizeof(float) * 3);
+            memcpy(q[i].prevPos, pts[i], sizeof(float) * 3);
+            q[i].uv[0] = uvs[i][0];
+            q[i].uv[1] = uvs[i][1];
+            q[i].colorRGBA[0] = 1.0f;
+            q[i].colorRGBA[1] = 1.0f;
+            q[i].colorRGBA[2] = 1.0f;
+            q[i].colorRGBA[3] = 0.95f;
+            q[i].emissiveRGB[0] = col[0] * 4.5f;
+            q[i].emissiveRGB[1] = col[1] * 4.5f;
+            q[i].emissiveRGB[2] = col[2] * 4.5f;
+        }
+        std3D_sceneTri_t t1, t2;
+        t1.v[0] = q[0]; t1.v[1] = q[1]; t1.v[2] = q[2];
+        t1.matId = matId; t1.surfaceFlags = surfFlags; t1.sectorId = sectorId; t1.objectId = ownerId;
+        t2.v[0] = q[0]; t2.v[1] = q[2]; t2.v[2] = q[3];
+        t2.matId = matId; t2.surfaceFlags = surfFlags; t2.sectorId = sectorId; t2.objectId = ownerId;
+        std3D_sceneAddTriangle(scene, &t1);
+        std3D_sceneAddTriangle(scene, &t2);
+    }
+}
+
 void jkSaber_Draw(rdMatrix34* posRotMat)
 {
     if (playerThings[playerThingIdx].actorThing->jkFlags & JKFLAG_SABERON
@@ -474,6 +587,11 @@ void jkSaber_Draw(rdMatrix34* posRotMat)
             &playerThings[playerThingIdx].polylineThing,
             &playerThings[playerThingIdx].povModel.paJointMatrices[5]
         );
+        jkSaber_CaptureCapsuleLight(
+            playerThings[playerThingIdx].actorThing,
+            &playerThings[playerThingIdx].povModel.paJointMatrices[5],
+            1
+        );
 
         // Added: Dual sabers
         if (playerThings[playerThingIdx].actorThing->jkFlags & JKFLAG_DUALSABERS)
@@ -482,6 +600,11 @@ void jkSaber_Draw(rdMatrix34* posRotMat)
             rdThing_Draw(
                 &playerThings[playerThingIdx].polylineThing,
                 &playerThings[playerThingIdx].povModel.paJointMatrices[2]
+            );
+            jkSaber_CaptureCapsuleLight(
+                playerThings[playerThingIdx].actorThing,
+                &playerThings[playerThingIdx].povModel.paJointMatrices[2],
+                1
             );
         }
 

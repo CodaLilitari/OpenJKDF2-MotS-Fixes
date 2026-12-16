@@ -40,6 +40,8 @@
 #include "Win95/stdConsole.h"
 #include "Platform/wuRegistry.h"
 #include "Platform/std3D.h"
+#include "Platform/std3D_modern.h"
+#include "Platform/std3D_scene.h"
 #include "Win95/Video.h"
 #include "Win95/Window.h"
 #include "Win95/Windows.h"
@@ -548,6 +550,7 @@ void Main_Shutdown()
 
     dwMain_Shutdown(); // Added: DroidWorks app layer (no-op if not started)
     std3D_Shutdown(); // Added
+    std3D_sceneShutdown(std3D_sceneGetCurrentFrame()); // Added
 #ifdef QUAKE_CONSOLE
     jkQuakeConsole_Shutdown();
 #endif
@@ -663,6 +666,27 @@ void Main_ShowHelp()
 
 void Main_ParseCmdLine(char *cmdline)
 {
+#ifdef QOL_IMPROVEMENTS
+    /* Capture modern graphics CLI flags & OPENJKDF2_* env overrides before _strtok mutates cmdline */
+    {
+        char cmdCopy[1024];
+        char* argToks[64];
+        int argCount = 0;
+        argToks[argCount++] = "openjkdf2";
+        if (cmdline && cmdline[0]) {
+            stdString_SafeStrCopy(cmdCopy, cmdline, sizeof(cmdCopy));
+            char* p = cmdCopy;
+            while (*p && argCount < 64) {
+                while (*p == ' ' || *p == '\t') ++p;
+                if (!*p) break;
+                argToks[argCount++] = p;
+                while (*p && *p != ' ' && *p != '\t') ++p;
+                if (*p) *p++ = '\0';
+            }
+        }
+        std3D_modernCaptureProcessOverrides(argCount, argToks);
+    }
+#endif
     for (char* pArgTok = _strtok(cmdline, " \t"); pArgTok; pArgTok = _strtok(0, " \t"))
     {
         if ( !__strcmpi(pArgTok, "-path") || !__strcmpi(pArgTok, "/path") )
@@ -836,6 +860,26 @@ void Main_ParseCmdLine(char *cmdline)
         {
             // DW COG verb import into JK/MOTS games (analog of -enhancedCogVerbs).
             Main_bDwCogVerbs = 1;
+        }
+        else if (pArgTok[0] == '-')
+        {
+            std3D_modernConfig_t probeCfg;
+            int consumedNext = 0;
+            std3D_modernInitDefaults(&probeCfg);
+            if (std3D_modernParseCliArg(&probeCfg, pArgTok, NULL, &consumedNext))
+            {
+                /* Single-token modern graphics flag (--flag=value), already captured above */
+            }
+            else if (std3D_modernParseCliArg(&probeCfg, pArgTok, "0", &consumedNext) && consumedNext)
+            {
+                /* Two-token modern graphics flag (--flag value), consume value token */
+                (void)_strtok(0, " \t");
+            }
+            else
+            {
+                pHS->errorPrint("Error in arguments.\n", 0, 0, 0, 0);
+                Main_ShowHelp();
+            }
         }
 #endif
         else

@@ -40,6 +40,7 @@ MATH_FUNC void jkSaber_UpdateCollision(SithThing *player, int joint, int bSecond
 MATH_FUNC void jkSaber_SpawnSparks(jkPlayerInfo *pPlayerInfo, rdVector3 *pPos, SithSector *psector, int sparkType);
 void jkSaber_Enable(SithThing *pThing, flex_t damage, flex_t bladeLength, flex_t stunDelay);
 void jkSaber_Disable(SithThing *player);
+void jkSaber_CaptureCapsuleLight(SithThing *thing, const rdMatrix34 *bladeMat, int bPovModel);
 
 //static void (*jkSaber_UpdateCollision)(SithThing *player, int joint) = (void*)jkSaber_UpdateCollision_ADDR;
 

@@ -4,6 +4,8 @@
 #include "Engine/rdActive.h"
 #include "Raster/rdZRaster.h"
 #include "Platform/std3D.h"
+#include "Platform/std3D_modern.h"
+#include "Platform/std3D_scene.h"
 #include "Engine/rdColormap.h"
 #include "General/stdMath.h"
 #include "General/sithFog.h"
@@ -55,10 +57,22 @@ void rdCache_AdvanceFrame()
     if ( rdroid_curAcceleration > 0 )
 #endif
         std3D_StartScene();
+
+    if (std3D_modernNeedsSceneCapture(std3D_modernGetActiveConfig())) {
+        std3D_sceneGetCurrentFrame()->frameValid = 0;
+    }
 }
 
 void rdCache_FinishFrame()
 {
+    if (std3D_modernNeedsSceneCapture(std3D_modernGetActiveConfig())) {
+        std3D_sceneFrame_t* scene = std3D_sceneGetCurrentFrame();
+        if (!scene->frameValid &&
+            scene->camera.frameIndex == (uint32_t)rdroid_frameTrue &&
+            (scene->triCount > 0 || scene->lightCount > 0)) {
+            std3D_sceneEndFrame(scene);
+        }
+    }
 #if !defined(SDL2_RENDER) && !defined(TARGET_RETRO_HOMEBREW)
     if ( rdroid_curAcceleration > 0 )
 #endif

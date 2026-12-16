@@ -281,6 +281,24 @@ include_directories(${PROJECT_SOURCE_DIR}/src/external/fcaseopen)
 # The rest of the conditional/TARGET_* dependencies
 include(cmake_modules/config_platform_deps.cmake)
 
+# Modern Graphics Phases 1-3 shared config & world-space scene snapshot
+list(APPEND ENGINE_SOURCE_FILES
+    ${PROJECT_SOURCE_DIR}/src/Platform/std3D_modern.c
+    ${PROJECT_SOURCE_DIR}/src/Platform/std3D_scene.c
+)
+
+# Phase 3 optional Vulkan 1.3/1.4 + hardware RT/PT backend (0BSD runtime loader)
+if(EXISTS "${PROJECT_SOURCE_DIR}/cmake_modules/plat_vulkan.cmake"
+   AND EXISTS "${PROJECT_SOURCE_DIR}/src/Platform/Vulkan/vk_dispatch.c"
+   AND EXISTS "${PROJECT_SOURCE_DIR}/src/Platform/Vulkan/vk_pathtrace.c")
+    include(cmake_modules/plat_vulkan.cmake)
+else()
+    set(OPENJKDF2_HAS_VULKAN FALSE)
+    add_compile_definitions(OPENJKDF2_VULKAN_BACKEND=0)
+endif()
+
+list(REMOVE_DUPLICATES ENGINE_SOURCE_FILES)
+
 # globals.c/globals.c/precompiled resources preprocessing.
 # This includes selection for most of the files in src/platform/*
 include(cmake_modules/precompile_globals.cmake)
@@ -307,6 +325,9 @@ add_library(sith_engine OBJECT ${ENGINE_SOURCE_FILES})
 # source -- many include it transitively, and a parallel build otherwise races the
 # generation and reads a half-written header. See precompile_globals.cmake.
 add_dependencies(sith_engine generate_globals)
+if(COMMAND plat_vulkan_attach_deps)
+    plat_vulkan_attach_deps(sith_engine)
+endif()
 plat_specific_deps()
 
 if(TARGET_ANDROID)
@@ -372,6 +393,46 @@ else()
                 WORKING_DIRECTORY ${CMAKE_CURRENT_BINARY_DIR}/tests/${test_name}
                 TIMEOUT 30)
         endforeach()
+
+        if(EXISTS "${PROJECT_SOURCE_DIR}/tests/gfx_modern_tests.c")
+            set(GFX_MODERN_TEST_SRCS
+                ${PROJECT_SOURCE_DIR}/tests/gfx_modern_tests.c
+                ${PROJECT_SOURCE_DIR}/src/Platform/std3D_modern.c
+                ${PROJECT_SOURCE_DIR}/src/Platform/std3D_scene.c
+            )
+            if(OPENJKDF2_HAS_VULKAN)
+                list(APPEND GFX_MODERN_TEST_SRCS
+                    ${PROJECT_SOURCE_DIR}/src/Platform/Vulkan/vk_backend.c
+                    ${PROJECT_SOURCE_DIR}/src/Platform/Vulkan/vk_upscalers.c
+                    ${PROJECT_SOURCE_DIR}/src/Platform/Vulkan/vk_rt.c
+                    ${PROJECT_SOURCE_DIR}/src/Platform/Vulkan/vk_pathtrace.c
+                    ${PROJECT_SOURCE_DIR}/src/Platform/Vulkan/vk_dispatch.c
+                )
+            endif()
+            add_executable(gfx_modern_tests ${GFX_MODERN_TEST_SRCS})
+            if(OPENJKDF2_HAS_VULKAN)
+                target_compile_definitions(gfx_modern_tests PRIVATE GFX_TEST_ENABLE_VULKAN=1)
+                if(COMMAND plat_vulkan_attach_deps)
+                    plat_vulkan_attach_deps(gfx_modern_tests)
+                endif()
+            endif()
+            if(TARGET_LINUX)
+                find_library(GFX_TEST_EGL_LIB EGL)
+                find_library(GFX_TEST_GL_LIB GL)
+                if(GFX_TEST_EGL_LIB AND GFX_TEST_GL_LIB)
+                    target_compile_definitions(gfx_modern_tests PRIVATE GFX_TEST_ENABLE_EGL=1)
+                    target_link_libraries(gfx_modern_tests PRIVATE ${GFX_TEST_EGL_LIB} ${GFX_TEST_GL_LIB})
+                endif()
+                target_link_libraries(gfx_modern_tests PRIVATE ${CMAKE_DL_LIBS} pthread)
+            endif()
+            if(NOT TARGET_WIN32)
+                target_link_libraries(gfx_modern_tests PRIVATE m)
+            endif()
+            add_test(NAME gfx_modern_tests COMMAND gfx_modern_tests)
+            set_tests_properties(gfx_modern_tests PROPERTIES
+                WORKING_DIRECTORY ${PROJECT_SOURCE_DIR}
+                TIMEOUT 60)
+        endif()
     endif()
 endif()
 

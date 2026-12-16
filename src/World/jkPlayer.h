@@ -182,6 +182,14 @@ extern int jkPlayer_bHasLoadedSettingsOnce;
 extern int jkPlayer_bEnableEmissiveTextures;
 extern int jkPlayer_bEnableClassicLighting;
 
+/* Modern graphics (Phases 1, 2, 3) float cvars & synchronization helpers */
+extern flex_t jkPlayer_r_casSharpness;
+extern flex_t jkPlayer_r_hdrPaperWhiteNits;
+extern flex_t jkPlayer_r_hdrPeakNits;
+void jkPlayer_SyncModernGraphicsConfig(void);
+void jkPlayer_PullModernGraphicsConfig(void);
+void jkPlayer_ApplyModernGraphicsPreset(int preset);
+
 #define FOV_MIN (40)
 #define FOV_MAX (170)
 

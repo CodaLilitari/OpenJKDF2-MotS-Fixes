@@ -38,6 +38,9 @@
 #include "Win95/Window.h"
 #include "General/stdJSON.h"
 #include "Platform/std3D.h"
+#include "Platform/std3D_modern.h"
+#include "Platform/std3D_scene.h"
+#include "Engine/sithRender.h"
 #include "Main/sithCvar.h"
 // Added: Custom RGB lightsaber rendering state.
 extern int jkSaber_rgbEnabled;
@@ -90,6 +93,40 @@ int jkPlayer_bDisableWeaponWaggle = 0;
 int jkPlayer_bHasLoadedSettingsOnce = 0;
 int jkPlayer_bEnableEmissiveTextures = 1;
 int jkPlayer_bEnableClassicLighting = 0;
+
+/* Modern graphics (Phases 1, 2, 3) flex cvar backing storage */
+flex_t jkPlayer_r_casSharpness = 0.0;
+flex_t jkPlayer_r_hdrPaperWhiteNits = 200.0;
+flex_t jkPlayer_r_hdrPeakNits = 1000.0;
+
+void jkPlayer_SyncModernGraphicsConfig(void)
+{
+    std3D_modernConfig_t* cfg = std3D_modernGetConfig();
+    cfg->casSharpness = (float)jkPlayer_r_casSharpness;
+    cfg->hdrPaperWhiteNits = (float)jkPlayer_r_hdrPaperWhiteNits;
+    cfg->hdrPeakNits = (float)jkPlayer_r_hdrPeakNits;
+    std3D_modernReapplyProcessOverrides(cfg);
+    std3D_modernSanitize(cfg);
+    jkPlayer_r_casSharpness = cfg->casSharpness;
+    jkPlayer_r_hdrPaperWhiteNits = cfg->hdrPaperWhiteNits;
+    jkPlayer_r_hdrPeakNits = cfg->hdrPeakNits;
+}
+
+void jkPlayer_PullModernGraphicsConfig(void)
+{
+    std3D_modernConfig_t* cfg = std3D_modernGetConfig();
+    std3D_modernSanitize(cfg);
+    jkPlayer_r_casSharpness = cfg->casSharpness;
+    jkPlayer_r_hdrPaperWhiteNits = cfg->hdrPaperWhiteNits;
+    jkPlayer_r_hdrPeakNits = cfg->hdrPeakNits;
+}
+
+void jkPlayer_ApplyModernGraphicsPreset(int preset)
+{
+    std3D_modernConfig_t* cfg = std3D_modernGetConfig();
+    std3D_modernApplyPreset(cfg, (std3D_modernPreset_t)preset);
+    jkPlayer_PullModernGraphicsConfig();
+}
 #endif
 
 #ifdef FIXED_TIMESTEP_PHYS
@@ -233,6 +270,48 @@ void jkPlayer_StartupVars()
 #ifdef FIXED_TIMESTEP_PHYS
     sithCvar_RegisterBool("g_bJankyPhysics",             0,                         &jkPlayer_bJankyPhysics,            CVARFLAG_LOCAL);
 #endif
+
+#ifdef QOL_IMPROVEMENTS
+    {
+        std3D_modernConfig_t* mcfg = std3D_modernGetConfig();
+        /* Modern graphics Phases 1, 2, 3 cvars (all default to classic-compatible OFF) */
+        sithCvar_RegisterInt("r_gfxPreset",              STD3D_PRESET_CLASSIC,      &mcfg->preset,                      CVARFLAG_LOCAL);
+        /* Phase 1 */
+        sithCvar_RegisterInt("r_anisotropy",             0,                         &mcfg->anisotropy,                  CVARFLAG_LOCAL);
+        sithCvar_RegisterBool("r_modernFiltering8bit",   0,                         &mcfg->modernFiltering8bit,         CVARFLAG_LOCAL);
+        sithCvar_RegisterBool("r_hdrPipeline",           0,                         &mcfg->hdrPipeline,                 CVARFLAG_LOCAL);
+        sithCvar_RegisterInt("r_tonemapMode",            STD3D_TONEMAP_OFF,         &mcfg->tonemapMode,                 CVARFLAG_LOCAL);
+        sithCvar_RegisterBool("r_ditherOutput",          0,                         &mcfg->ditherOutput,                CVARFLAG_LOCAL);
+        sithCvar_RegisterInt("r_bloomQuality",           STD3D_BLOOM_LEGACY,        &mcfg->bloomQuality,                CVARFLAG_LOCAL);
+        sithCvar_RegisterInt("r_aoMode",                 STD3D_AO_OFF,              &mcfg->aoMode,                      CVARFLAG_LOCAL);
+        sithCvar_RegisterInt("r_aaMode",                 STD3D_AA_OFF,              &mcfg->aaMode,                      CVARFLAG_LOCAL);
+        sithCvar_RegisterFlex("r_casSharpness",          0.0,                       &jkPlayer_r_casSharpness,           CVARFLAG_LOCAL);
+        /* Phase 2 */
+        sithCvar_RegisterBool("r_gpuLighting",           0,                         &mcfg->gpuLighting,                 CVARFLAG_LOCAL);
+        sithCvar_RegisterInt("r_shadows",                STD3D_SHADOWS_OFF,         &mcfg->shadows,                     CVARFLAG_LOCAL);
+        sithCvar_RegisterBool("r_pbrMaterials",          0,                         &mcfg->pbrMaterials,                CVARFLAG_LOCAL);
+        sithCvar_RegisterBool("r_ssrMode",               0,                         &mcfg->ssrMode,                     CVARFLAG_LOCAL);
+        sithCvar_RegisterBool("r_ssgiMode",              0,                         &mcfg->ssgiMode,                    CVARFLAG_LOCAL);
+        sithCvar_RegisterBool("r_motionVectors",         0,                         &mcfg->motionVectors,               CVARFLAG_LOCAL);
+        /* Phase 3 */
+        sithCvar_RegisterInt("r_rendererBackend",        STD3D_BACKEND_OPENGL,      &mcfg->rendererBackend,             CVARFLAG_LOCAL);
+        sithCvar_RegisterInt("r_rtMode",                 STD3D_RT_OFF,              &mcfg->rtMode,                      CVARFLAG_LOCAL);
+        sithCvar_RegisterInt("r_rtBounces",              2,                         &mcfg->rtBounces,                   CVARFLAG_LOCAL);
+        sithCvar_RegisterInt("r_rtSpp",                  1,                         &mcfg->rtSpp,                       CVARFLAG_LOCAL);
+        sithCvar_RegisterBool("r_rtOpacityMicromaps",    0,                         &mcfg->rtOpacityMicromaps,          CVARFLAG_LOCAL);
+        sithCvar_RegisterBool("r_rtSER",                 0,                         &mcfg->rtSER,                       CVARFLAG_LOCAL);
+        sithCvar_RegisterInt("r_hdrDisplay",             STD3D_HDR_SDR,             &mcfg->hdrDisplay,                  CVARFLAG_LOCAL);
+        sithCvar_RegisterFlex("r_hdrPaperWhiteNits",     200.0,                     &jkPlayer_r_hdrPaperWhiteNits,      CVARFLAG_LOCAL);
+        sithCvar_RegisterFlex("r_hdrPeakNits",           1000.0,                    &jkPlayer_r_hdrPeakNits,            CVARFLAG_LOCAL);
+        sithCvar_RegisterInt("r_upscaler",               STD3D_UPSCALER_OFF,        &mcfg->upscaler,                    CVARFLAG_LOCAL);
+        sithCvar_RegisterBool("r_rayReconstruction",     0,                         &mcfg->rayReconstruction,           CVARFLAG_LOCAL);
+        sithCvar_RegisterInt("r_frameGen",               STD3D_FRAMEGEN_OFF,        &mcfg->frameGen,                    CVARFLAG_LOCAL);
+        sithCvar_RegisterInt("r_lowLatency",             STD3D_LATENCY_OFF,         &mcfg->lowLatency,                  CVARFLAG_LOCAL);
+
+        /* Re-apply explicit CLI flags & OPENJKDF2_* env overrides after cvar registration */
+        jkPlayer_SyncModernGraphicsConfig();
+    }
+#endif
 }
 
 // Added: Clean reset
@@ -274,6 +353,12 @@ void jkPlayer_ResetVars()
     jkPlayer_bDisableWeaponWaggle = 0;
 
     jkPlayer_bHasLoadedSettingsOnce = 0;
+
+    std3D_modernInitDefaults(std3D_modernGetConfig());
+    jkPlayer_r_casSharpness = 0.0;
+    jkPlayer_r_hdrPaperWhiteNits = 200.0;
+    jkPlayer_r_hdrPeakNits = 1000.0;
+    jkPlayer_SyncModernGraphicsConfig();
 #endif
 
 #ifdef FIXED_TIMESTEP_PHYS
@@ -520,6 +605,10 @@ void jkPlayer_CreateConf(char16_t *name)
     if ( v11 )
         sithControl_Close();
     jkPlayer_ReadConf(jkPlayer_playerShortName);
+#ifdef QOL_IMPROVEMENTS
+    jkPlayer_SyncModernGraphicsConfig();
+    std3D_UpdateSettings();
+#endif
 
     if ( jkPlayer_setNumCutscenes <= 0 )
     {
@@ -637,6 +726,7 @@ void jkPlayer_WriteConf(char16_t *name)
 #endif
 
 #ifdef QOL_IMPROVEMENTS
+        jkPlayer_PullModernGraphicsConfig();
         Window_isHiDpi_tmp = Window_isHiDpi;
         Window_isFullscreen_tmp = Window_isFullscreen;
         sithCvar_SaveLocals(ext_fpath_cvars);
@@ -854,6 +944,7 @@ int jkPlayer_ReadConf(char16_t *name)
 
 #ifdef QOL_IMPROVEMENTS
         sithCvar_LoadLocals(ext_fpath_cvars);
+        jkPlayer_SyncModernGraphicsConfig();
 
         if (jkPlayer_fov < FOV_MIN)
             jkPlayer_fov = FOV_MIN;
@@ -1096,6 +1187,16 @@ void jkPlayer_DrawPov()
         //printf("pov in\n");
         //jkPlayer_checkPov = 1;
         rdThing_Draw(&playerThings[playerThingIdx].povModel, &orient);
+#ifdef OPENJKDF2_STD3D_SCENE_H
+        sithRender_CaptureModel3ToScene(
+            &playerThings[playerThingIdx].povModel,
+            &orient,
+            player ? ((int32_t)player->idx + 100000) : -1,
+            (sithCamera_g_pCurCamera && sithCamera_g_pCurCamera->sector) ? (int32_t)sithCamera_g_pCurCamera->sector->id : -1,
+            (float)ambLight,
+            STD3D_SURF_FLAG_POV_MODEL
+        );
+#endif
         //jkPlayer_checkPov = 0;
         //printf("pov done\n");
 
@@ -1392,10 +1493,12 @@ void jkPlayer_renderSaberWeaponMesh(SithThing *thing)
                     (thing == sithPlayer_g_pLocalPlayerThing);
 
                 rdThing_Draw(&playerInfo->polylineThing, primaryMat);
+                jkSaber_CaptureCapsuleLight(thing, primaryMat, 0);
 
                 if ((thing->jkFlags & JKFLAG_DUALSABERS) && secondaryMat) // Added: secondaryMat
                 {
                     rdThing_Draw(&playerInfo->polylineThing, secondaryMat);
+                    jkSaber_CaptureCapsuleLight(thing, secondaryMat, 0);
                 }
 
                 // Restore normal rendering for other objects.
@@ -1426,10 +1529,12 @@ void jkPlayer_renderSaberWeaponMesh(SithThing *thing)
                 (thing == sithPlayer_g_pLocalPlayerThing);
 
             rdThing_Draw(&playerInfo->polylineThing, primaryMat);
+            jkSaber_CaptureCapsuleLight(thing, primaryMat, 0);
 
             if ((thing->jkFlags & JKFLAG_DUALSABERS) && secondaryMat) // Added: secondaryMat
             {
                 rdThing_Draw(&playerInfo->polylineThing, secondaryMat);
+                jkSaber_CaptureCapsuleLight(thing, secondaryMat, 0);
             }
 
             // Restore normal rendering for other objects.
@@ -2077,6 +2182,10 @@ int jkPlayer_WriteConfSwap(jkPlayerInfo* unk, int a2, char *a3)
     if ( wasOpen )
         sithControl_Close();
     jkPlayer_ReadConf(jkPlayer_playerShortName);
+#ifdef QOL_IMPROVEMENTS
+    jkPlayer_SyncModernGraphicsConfig();
+    std3D_UpdateSettings();
+#endif
     v4 = 0;
     if ( jkPlayer_setNumCutscenes <= 0 )
     {
