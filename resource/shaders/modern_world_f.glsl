@@ -196,14 +196,14 @@ vec3 pbr_evalDirectBRDF(vec3 N, vec3 V, vec3 L, vec3 albedoLin, float roughness,
     return (diffuse + specular) * NdotL;
 }
 
-// Smooth windowed inverse-square attenuation (Karis 2013)
+// Smooth windowed inverse-square attenuation without near-field d->0 blowup
 float pbr_attenuate(float dist, float radius)
 {
     float r = max(radius, 0.01);
     float ratio = dist / r;
     float ratio2 = ratio * ratio;
     float window = clamp(1.0 - ratio2 * ratio2, 0.0, 1.0);
-    return (window * window) / (dist * dist + 0.15);
+    return (window * window) / (1.0 + dist * dist);
 }
 
 // Analytical Capsule / Line-Segment Area Light (Single & Dual Lightsabers)
@@ -371,9 +371,12 @@ void main(void)
         if (idx == 0.0 && (u_blendMode == 5 || u_blendMode == 6))
             discard;
         sampledAlbedo = texture(u_worldPalette, vec2(idx, 0.5));
-        float lightIdx = clamp(v_light, 0.0, 1.0) / 6.0;
-        float glowPalIdx = texture(u_worldPaletteLights, vec2(idx, lightIdx)).r;
-        paletteEmissive = texture(u_worldPalette, vec2(glowPalIdx, 0.5)).rgb * 0.65;
+        float row0PalIdx = texture(u_worldPaletteLights, vec2(idx, 0.0)).r;
+        vec3 row0Rgb = texture(u_worldPalette, vec2(row0PalIdx, 0.5)).rgb;
+        float baseLuma = dot(sampledAlbedo.rgb, vec3(0.2126, 0.7152, 0.0722));
+        float row0Luma = dot(row0Rgb, vec3(0.2126, 0.7152, 0.0722));
+        if (row0Luma > 0.16 && row0Luma >= baseLuma * 0.75)
+            paletteEmissive = row0Rgb;
     }
     else if (u_texMode == 2)
     {
@@ -432,10 +435,13 @@ void main(void)
     float ambientScale = (u_ambientSkyColor.w > 0.0) ? u_ambientSkyColor.w : 1.0;
     vec3 Lo = albedoLin * bakedLightLin * ambientScale;
 
-    // Subtle hemisphere sky/ground IBL for metallic & glossy surfaces so metals catch reflections
+    // Local-light-proportional specular IBL (zero hardcoded floor so dark rooms stay truly dark!)
+    float maxVCol = max(v_color.r, max(v_color.g, v_color.b));
+    float skyGate = smoothstep(0.25, 0.80, maxVCol);
     vec3 Rworld = reflect(-V, N);
     float hemi = clamp(Rworld.z * 0.5 + 0.5, 0.0, 1.0);
-    vec3 iblSpec = mix(vec3(0.04, 0.045, 0.055), max(u_ambientSkyColor.rgb, vec3(0.12, 0.14, 0.18)), hemi);
+    vec3 localEnv = bakedLightLin * 0.35 + u_ambientSkyColor.rgb * skyGate * 0.35;
+    vec3 iblSpec = mix(localEnv * 0.45, localEnv, hemi);
     float NdotV = max(dot(N, V), 1e-4);
     vec3 F_ibl = pbr_F_Schlick(NdotV, F0);
     Lo += F_ibl * iblSpec * (1.0 - roughness) * (1.0 - roughness) * 0.35 * pbrBlend;
@@ -443,7 +449,7 @@ void main(void)
     int shadowMode = int(u_ambientSkyDir.w + 0.5);
     int numShadows = int(u_shadowParams.w + 0.5);
 
-    // Directional sky / sun key light (if configured for outdoor/sky sectors)
+    // Directional sky / sun key light (only active when camera is in an outdoor sky sector, gated by skyGate)
     if (dot(u_ambientSkyColor.rgb, u_ambientSkyColor.rgb) > 1e-6 && u_surfaceClass != 1)
     {
         vec3 sunDir = normalize(u_ambientSkyDir.xyz);
@@ -451,7 +457,7 @@ void main(void)
             ? pbr_sampleShadow(u_shadowMap1, u_shadowViewProj[1], v_worldPos, N, sunDir, shadowMode)
             : 1.0;
         Lo += pbr_evalDirectBRDF(N, V, sunDir, albedoLin, roughness, metallic, F0, 1.0)
-            * u_ambientSkyColor.rgb * skyShadow * pbrBlend;
+            * u_ambientSkyColor.rgb * skyShadow * skyGate * pbrBlend;
     }
 
     // Dynamic RGB point lights (blasters, explosions, sector lights, force powers)
@@ -501,21 +507,38 @@ void main(void)
     }
     emissiveLin += max(v_emissive, vec3(0.0)) * albedoLin;
 
-    // Custom RGB lightsaber blade surface boost
+    // Analytic tapered white-hot plasma core + saturated colored corona for all lightsabers
     if (u_saberRgbEnabled != 0)
     {
-        float br = max(sampledAlbedo.r, max(sampledAlbedo.g, sampledAlbedo.b));
-        float lo = min(sampledAlbedo.r, min(sampledAlbedo.g, sampledAlbedo.b));
-        float sat = (br > 0.001) ? (br - lo) / br : 0.0;
-        float recolor = smoothstep(0.08, 0.40, sat);
-        vec3 customLin = pow(max(u_saberRgbColor, vec3(0.0)), vec3(2.2)) * pow(br, 2.2);
-        vec3 bladeLin = mix(albedoLin, customLin, recolor);
-        float hdrGain = 1.5 + 2.5 * smoothstep(0.45, 1.0, br);
-        Lo = bladeLin * hdrGain;
-        emissiveLin = max(emissiveLin, bladeLin * hdrGain * 0.85);
+        float taper = mix(1.0, 0.62, clamp(v_uv.y, 0.0, 1.0));
+        float rx = abs(v_uv.x * 2.0 - 1.0) / taper;
+        float ry = 0.0;
+        if (v_uv.y > 0.94)
+            ry = (v_uv.y - 0.94) / 0.06;
+        else if (v_uv.y < 0.02)
+            ry = (0.02 - v_uv.y) / 0.02;
+        float d = sqrt(rx * rx + ry * ry);
+        if (d >= 1.0)
+            discard;
+
+        float core = smoothstep(0.42, 0.10, d);
+        float corona = pow(clamp(1.0 - d, 0.0, 1.0), 1.85);
+        vec3 hueSrgb = u_saberRgbColor;
+        if (max(hueSrgb.r, max(hueSrgb.g, hueSrgb.b)) < 0.05)
+            hueSrgb = vec3(0.25, 0.95, 0.35);
+        vec3 hueLin = pow(max(hueSrgb, vec3(0.0)), vec3(2.2));
+
+        Lo = hueLin * (2.15 * corona) + (vec3(1.0, 0.99, 0.94) * 4.5 + hueLin * 1.6) * (core * core);
+        alpha = clamp(core, 0.0, 1.0);
+        emissiveLin = hueLin * (1.35 * corona);
+    }
+    else
+    {
+        // Self-illuminate genuine row-0 fullbright console/neon texels & JKGM emissives in direct color too
+        Lo += emissiveLin * 0.85;
     }
 
-    float eBoost = (u_colorAdd.w > 0.0) ? u_colorAdd.w : 1.35;
+    float eBoost = (u_colorAdd.w > 0.0) ? u_colorAdd.w : 1.15;
     emissiveLin *= eBoost;
 
     // Color effects (damage tint, force filter, fade, flash add)
@@ -550,21 +573,25 @@ void main(void)
         emissiveLin *= (1.0 - fogFactor);
     }
 
-    // Premultiply translucent faces to match JK blend contract
-    if (u_blendMode == 6)
+    // Premultiply translucent faces to match JK GL_ONE / GL_ONE_MINUS_SRC_ALPHA contract
+    // (analytic saber output is already premultiplied: opaque white core + additive colored corona)
+    if (u_blendMode == 6 && u_saberRgbEnabled == 0)
         colorOut *= alpha;
 
     fragColor = vec4(max(colorOut, vec3(0.0)), alpha);
     fragColorEmiss = vec4(max(emissiveLin, vec3(0.0)), alpha);
 
     // Linear positive view-space depth for GTAO/SSR/SSGI/TAA
+    // Premultiply position/normal by alpha on GL_ONE/GL_ONE_MINUS_SRC_ALPHA translucent draws
+    // so transparent coronas never additively corrupt background G-buffer depth.
+    float gbufWeight = (u_blendMode == 6 || u_saberRgbEnabled != 0) ? alpha : 1.0;
     float linearViewZ = max(abs(v_viewPos.z), 1e-4);
     float posX = jkCompactPositionZ ? linearViewZ : v_viewPos.x;
-    fragColorPos = vec4(posX, v_viewPos.y, linearViewZ, alpha);
+    fragColorPos = vec4(vec3(posX, v_viewPos.y, linearViewZ) * gbufWeight, alpha);
 
     // View-space unit normal in +Z-into-screen convention (.rgb), roughness in .a
     vec3 viewN = normalize(mat3(u_view) * N);
-    fragColorNormal = vec4(viewN.x, viewN.y, -viewN.z, roughness);
+    fragColorNormal = vec4(vec3(viewN.x, viewN.y, -viewN.z) * gbufWeight, roughness * gbufWeight);
 
     // Per-pixel unjittered screen UV motion vector: curUv - prevUv
     vec2 curNdc = v_curClipNoJitter.xy / max(abs(v_curClipNoJitter.w), 1e-5);

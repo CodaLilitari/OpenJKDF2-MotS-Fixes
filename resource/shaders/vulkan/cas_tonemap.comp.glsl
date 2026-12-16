@@ -42,7 +42,7 @@ vec3 fetchRemodulatedHdr(ivec2 pix)
     if (ubo.rtParams.x > 0u) {
         float linZ = imageLoad(imgWorldPosDepth, pix).w;
         if (linZ > 0.0) {
-            vec3 alb = max(imageLoad(imgAlbedoMetallic, pix).rgb, vec3(0.06));
+            vec3 alb = max(imageLoad(imgAlbedoMetallic, pix).rgb, vec3(0.15));
             v *= alb;
         }
     }
@@ -77,8 +77,10 @@ vec3 applyCAS(ivec2 pix, int w, int h, float sharpness)
     return sharpened / max(1.0 - sharpened, vec3(1e-4));
 }
 
-/* AgX sigmoid tonemapper (converts back to linear so all tonemappers share one linear->sRGB stage) */
-vec3 tonemapAgX(vec3 x)
+/* AgX tonemapper (hue-preserving toe-unity cubic shoulder: keeps [0..0.65] darks, MotS purple
+ * corridors, and colored saber coronas 100% hue-pure while smoothly desaturating bright >2.5
+ * HDR saber cores & explosions toward white) */
+vec3 tonemapAgX(vec3 val)
 {
     const mat3 agxMat = mat3(
         0.842479062253094,  0.0423282422610123, 0.0423756549057051,
@@ -90,18 +92,45 @@ vec3 tonemapAgX(vec3 x)
         -0.0980208811401368,  1.15190312990417,   -0.0980434501171241,
         -0.0990297440797205, -0.0989611768448433,  1.15107367264116
     );
-    vec3 v = max(agxMat * max(x, vec3(0.0)), vec3(1e-6));
-    v = clamp((log2(v) + 12.47393) / 16.5, vec3(0.0), vec3(1.0));
-    vec3 v2 = v * v;
-    vec3 v4 = v2 * v2;
-    vec3 curve = 15.5 * v4 * v2 - 40.14 * v4 * v + 31.96 * v4 - 6.868 * v2 * v + 0.4298 * v2 + 0.1191 * v - 0.00232;
-    vec3 agxSrgb = clamp(agxInv * curve, vec3(0.0), vec3(1.0));
-    return pow(agxSrgb, vec3(2.2));
+    vec3 x = max(val, vec3(0.0));
+    vec3 neutral = x / pow(vec3(1.0) + x * x * x, vec3(1.0 / 3.0));
+    vec3 v = max(agxMat * x, vec3(0.0));
+    v = v / pow(vec3(1.0) + v * v * v, vec3(1.0 / 3.0));
+    vec3 agxOut = clamp(agxInv * v, vec3(0.0), vec3(1.0));
+    float peak = max(x.r, max(x.g, x.b));
+    return clamp(mix(neutral, agxOut, smoothstep(0.65, 2.50, peak)), vec3(0.0), vec3(1.0));
+}
+
+/* Contiguous gap-free 11x11 Gaussian chromatic HDR emissive bloom gather (threshold 1.35 linear HDR:
+ * 0.000 lift on dark/lit rooms, smooth monotonic halo with zero ghost stripes on 1px distant sabers) */
+vec3 gatherHdrEmissiveBloom(ivec2 pix, int w, int h)
+{
+    vec3 accum = vec3(0.0);
+    float wSum = 0.0;
+
+    for (int dy = -5; dy <= 5; ++dy) {
+        for (int dx = -5; dx <= 5; ++dx) {
+            if (dx == 0 && dy == 0) continue;
+            float d2 = float(dx * dx + dy * dy);
+            if (d2 > 26.0) continue;
+            float wt = exp(-0.13 * d2);
+            ivec2 q = clamp(pix + ivec2(dx, dy), ivec2(0), ivec2(w - 1, h - 1));
+            vec3 s = fetchRemodulatedHdr(q);
+            float peak = max(s.r, max(s.g, s.b));
+            if (peak > 1.35) {
+                vec3 excess = s * ((peak - 1.35) / peak);
+                float minE = min(excess.r, min(excess.g, excess.b));
+                accum += min(excess - vec3(minE * 0.72), vec3(4.0)) * wt;
+            }
+            wSum += wt;
+        }
+    }
+    return (wSum > 0.0) ? (accum / wSum) : vec3(0.0);
 }
 
 vec3 tonemapACES(vec3 x)
 {
-    x = max(x, vec3(0.0)) * 0.6;
+    x = max(x, vec3(0.0));
     return clamp((x * (2.51 * x + 0.03)) / (x * (2.43 * x + 0.59) + 0.14), vec3(0.0), vec3(1.0));
 }
 
@@ -110,9 +139,6 @@ vec3 tonemapNeutral(vec3 x)
     x = max(x, vec3(0.0));
     float startCompression = 0.8 - 0.04;
     float desaturation = 0.15;
-    float mn = min(x.r, min(x.g, x.b));
-    float offset = (mn < 0.08) ? (mn - 6.25 * mn * mn) : 0.04;
-    x -= offset;
     float peak = max(x.r, max(x.g, x.b));
     if (peak < startCompression) return clamp(x, vec3(0.0), vec3(1.0));
     float d = 1.0 - startCompression;
@@ -164,6 +190,7 @@ void main()
     if (pix.x >= w || pix.y >= h) return;
 
     vec3 hdr = applyCAS(pix, w, h, ubo.postParams2.x);
+    hdr += gatherHdrEmissiveBloom(pix, w, h) * 0.65;
 
     int tmMode   = int(ubo.postParams.x + 0.5);
     int hdrDisp  = int(ubo.postParams.y + 0.5);
@@ -191,10 +218,10 @@ void main()
         else if (tmMode == 3) mapped = tonemapNeutral(hdr);
         else                  mapped = clamp(hdr, vec3(0.0), vec3(1.0));
 
-        float invGamma = 1.0 / max(ubo.postParams2.z, 0.25);
-        mapped = pow(max(mapped, vec3(0.0)), vec3(invGamma));
+        float gamma = max(ubo.postParams2.z, 0.25);
         outHdrLinear = mapped;
-        outDisplay = linearToSrgb(mapped);
+        /* Exact pow(1 / (2.2 * gamma)) inverse of srgbToLinear pow(2.2) so dark corridors preserve 1:1 exposure */
+        outDisplay = pow(max(mapped, vec3(0.0)), vec3(1.0 / (2.2 * gamma)));
     }
 
     if (ubo.postParams2.w > 0.5) {

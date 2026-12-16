@@ -363,24 +363,37 @@ static float clamp01(float x) { return x < 0.0f ? 0.0f : (x > 1.0f ? 1.0f : x); 
 
 static void tonemap_agx_cpu(const float in[3], float out[3])
 {
-    /* AgX inset matrix (Troy Sobotka) */
-    float r = 0.842479062253094f * in[0] + 0.0784335999999992f * in[1] + 0.0792237451477643f * in[2];
-    float g = 0.0423282422610123f * in[0] + 0.878468636469772f * in[1] + 0.0791661274605434f * in[2];
-    float b = 0.0423756549057051f * in[0] + 0.0784336f * in[1] + 0.879142973793104f * in[2];
-    float v[3] = {r, g, b};
+    /* Hue-preserving AgX: toe-unity per-channel cubic shoulder for [0..0.65] darks/midtones
+     * (100% pure RGB hue on MotS purple corridors & colored saber coronas), smoothly blending
+     * into AgX inset/outset highlight desaturation above 2.5 linear HDR */
+    float x[3] = {
+        in[0] < 0.0f ? 0.0f : in[0],
+        in[1] < 0.0f ? 0.0f : in[1],
+        in[2] < 0.0f ? 0.0f : in[2]
+    };
+    float neutral[3];
     for (int i = 0; i < 3; ++i) {
-        float x = v[i] < 1e-10f ? 1e-10f : v[i];
-        x = (log2f(x) - (-12.47393f)) / (4.026069f - (-12.47393f));
-        x = clamp01(x);
-        float x2 = x * x;
-        float x4 = x2 * x2;
-        v[i] = 15.5f * x4 * x2 - 40.14f * x4 * x + 31.96f * x4 - 6.868f * x2 * x +
-               0.4298f * x2 + 0.1191f * x - 0.00232f;
+        neutral[i] = x[i] / cbrtf(1.0f + x[i] * x[i] * x[i]);
     }
-    /* AgX outset matrix */
-    out[0] = clamp01( 1.19687900512017f * v[0] - 0.0980208811401368f * v[1] - 0.0990297440797205f * v[2]);
-    out[1] = clamp01(-0.0528968517574562f * v[0] + 1.15190312990417f * v[1] - 0.0989611768448433f * v[2]);
-    out[2] = clamp01(-0.0529716355144438f * v[0] - 0.0980434501171241f * v[1] + 1.15107367264116f * v[2]);
+    float r = 0.842479062253094f * x[0] + 0.0784335999999992f * x[1] + 0.0792237451477643f * x[2];
+    float g = 0.0423282422610123f * x[0] + 0.878468636469772f * x[1] + 0.0791661274605434f * x[2];
+    float b = 0.0423756549057051f * x[0] + 0.0784336f * x[1] + 0.879142973793104f * x[2];
+    float v[3] = {r < 0.0f ? 0.0f : r, g < 0.0f ? 0.0f : g, b < 0.0f ? 0.0f : b};
+    for (int i = 0; i < 3; ++i) {
+        float vi = v[i];
+        v[i] = vi / cbrtf(1.0f + vi * vi * vi);
+    }
+    float agxOut[3];
+    agxOut[0] = clamp01( 1.19687900512017f * v[0] - 0.0980208811401368f * v[1] - 0.0990297440797205f * v[2]);
+    agxOut[1] = clamp01(-0.0528968517574562f * v[0] + 1.15190312990417f * v[1] - 0.0989611768448433f * v[2]);
+    agxOut[2] = clamp01(-0.0529716355144438f * v[0] - 0.0980434501171241f * v[1] + 1.15107367264116f * v[2]);
+
+    float peak = x[0] > x[1] ? (x[0] > x[2] ? x[0] : x[2]) : (x[1] > x[2] ? x[1] : x[2]);
+    float t = clamp01((peak - 0.65f) / (2.50f - 0.65f));
+    t = t * t * (3.0f - 2.0f * t);
+    for (int i = 0; i < 3; ++i) {
+        out[i] = clamp01(neutral[i] + (agxOut[i] - neutral[i]) * t);
+    }
 }
 
 static void tonemap_aces_cpu(const float in[3], float out[3])
@@ -395,10 +408,7 @@ static void tonemap_neutral_cpu(const float in[3], float out[3])
 {
     const float startCompression = 0.8f - 0.04f;
     const float desaturation = 0.15f;
-    float x = in[0] < in[1] ? in[0] : in[1];
-    x = x < in[2] ? x : in[2];
-    float offset = x < 0.08f ? x - 6.25f * x * x : 0.04f;
-    float c[3] = {in[0] - offset, in[1] - offset, in[2] - offset};
+    float c[3] = {in[0] < 0.0f ? 0.0f : in[0], in[1] < 0.0f ? 0.0f : in[1], in[2] < 0.0f ? 0.0f : in[2]};
     float peak = c[0] > c[1] ? c[0] : c[1];
     peak = peak > c[2] ? peak : c[2];
     if (peak < startCompression) {
@@ -442,6 +452,28 @@ static void test_phase1_hdr_dither_and_8bit_expansion_math(void)
         prevAgx = a[0];
         prevAces = c[0];
         prevNeu = n[0];
+    }
+
+    /* Toe-unity dark & midtone preservation check (zero dark-corridor shadow crush!) */
+    {
+        float darkCorridor[3] = {0.0132f, 0.0078f, 0.0177f}; /* MotS purple archlighting linear */
+        float darkAgx[3], darkNeu[3];
+        tonemap_agx_cpu(darkCorridor, darkAgx);
+        tonemap_neutral_cpu(darkCorridor, darkNeu);
+        CHECK_NEAR(darkAgx[0], darkCorridor[0], 5e-4f, "AgX preserves dark MotS purple R 1:1 without crush");
+        CHECK_NEAR(darkAgx[1], darkCorridor[1], 5e-4f, "AgX preserves dark MotS purple G 1:1 without crush");
+        CHECK_NEAR(darkAgx[2], darkCorridor[2], 5e-4f, "AgX preserves dark MotS purple B 1:1 without crush");
+        CHECK_NEAR(darkNeu[0], darkCorridor[0], 1e-5f, "Neutral preserves dark MotS purple 1:1 without offset crush");
+
+        float midGrey[3] = {0.18f, 0.18f, 0.18f}, midOut[3];
+        tonemap_agx_cpu(midGrey, midOut);
+        CHECK_NEAR(midOut[0], 0.18f, 0.005f, "AgX preserves 18% mid-grey within 0.005 linear");
+
+        /* Midtone pure-hue preservation: pure yellow saber corona (0.55, 0.55, 0.0) stays 0.0 blue */
+        float yellowCorona[3] = {0.55f, 0.55f, 0.0f}, yellowOut[3];
+        tonemap_agx_cpu(yellowCorona, yellowOut);
+        CHECK_NEAR(yellowOut[2], 0.0f, 1e-6f, "AgX keeps midtone yellow saber corona 100% saturated (zero white bleed)");
+        CHECK(yellowOut[0] > 0.50f && yellowOut[1] > 0.50f, "AgX preserves vivid yellow saber corona brightness");
     }
 
     /* AgX highlight desaturation for bright HDR blue saber core (0.4, 1.2, 25.0) */
@@ -684,13 +716,24 @@ static void test_phase2_pbr_heuristics_and_jkgm_materials_json(void)
     CHECK(r <= 0.25f && m >= 0.85f, "Chrome/hilt heuristic: smooth metallic");
 
     std3D_sceneInferPbrDefaults("imp_hull04.mat", STD3D_SURF_FLAG_METAL, &r, &m, &d);
-    CHECK(r >= 0.25f && r <= 0.5f && m >= 0.7f, "Imperial metal heuristic: brushed metallic");
+    CHECK(r >= 0.49f && r <= 0.60f && m >= 0.32f && m <= 0.50f,
+          "Explicit METAL flag heuristic: satin metallic above SSR 0.48 cutoff (zero ceiling-reflection dots)");
+
+    std3D_sceneInferPbrDefaults("imp_panel02.mat", 0u, &r, &m, &d);
+    CHECK(r >= 0.52f && r <= 0.65f && m >= 0.20f && m <= 0.38f,
+          "Generic industrial substring heuristic: brushed/painted satin above SSR mirror cutoff");
 
     std3D_sceneInferPbrDefaults("06_stnwall.mat", 0u, &r, &m, &d);
     CHECK(r >= 0.75f && m <= 0.05f && d > 0.0f, "Stone wall heuristic: rough dielectric with displacement");
 
     std3D_sceneInferPbrDefaults("01_win_glass.mat", STD3D_SURF_FLAG_TRANSLUCENT, &r, &m, &d);
     CHECK(r <= 0.2f && m <= 0.1f, "Glass heuristic: glossy dielectric");
+
+    std3D_sceneInferPbrDefaults("01_scrn02.mat", 0u, &r, &m, &d);
+    CHECK(r <= 0.2f && m <= 0.1f, "Monitor/screen heuristic: glossy display dielectric");
+
+    std3D_sceneInferPbrDefaults("00_litceil.mat", 0u, &r, &m, &d);
+    CHECK(r >= 0.50f, "Light-fixture *lit*/*lgt* architectural trim stays above SSR 0.48 mirror cutoff");
 
     std3D_sceneInferPbrDefaults("sky_narshadda.mat", STD3D_SURF_FLAG_SKY, &r, &m, &d);
     CHECK_NEAR(r, 1.0f, 1e-4f, "Sky heuristic: roughness 1.0, metallic 0.0");
@@ -709,7 +752,8 @@ static void test_phase2_pbr_heuristics_and_jkgm_materials_json(void)
     CHECK(id1 == id2 && frame.materialCount == 1u, "Identical material deduplicates to same matId");
     CHECK((frame.materials[id1].flags & STD3D_MAT_FLAG_PBR_INFERRED) != 0u,
           "Unspecified roughness triggers PBR heuristic flag");
-    CHECK(frame.materials[id1].metallicFactor >= 0.7f, "imp_door02 inferred as metallic");
+    CHECK(frame.materials[id1].metallicFactor >= 0.20f && frame.materials[id1].roughnessFactor >= 0.50f,
+          "imp_door02 inferred as brushed/painted satin metal");
 
     /* JKGM PBR materials.json v2 schema contract test */
     const char* sampleJkgmJson =
@@ -1191,6 +1235,8 @@ static void test_phase3_vulkan_headless_and_upscalers(void)
 
     vk_rt_scene_t rt;
     memset(&rt, 0, sizeof(rt));
+    CHECK(VK_RT_ATLAS_SIZE == 4096u && VK_RT_ATLAS_TILE == 128u && VK_RT_ATLAS_GRID == 32u,
+          "Vulkan RT texture atlas upgraded to 4096x4096 with 128x128 crisp tiles");
     CHECK(vk_rt_init(&rt, &vk) != 0, "vk_rt_init succeeded");
     CHECK(vk_rt_update_scene(&rt, &vk, &scene, &ptCfg) != 0,
           "vk_rt_update_scene built static+dynamic BLAS and TLAS");

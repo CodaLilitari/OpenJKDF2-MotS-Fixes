@@ -540,7 +540,7 @@ int glModern_Expand8BitMatToRGBA(const uint8_t* pixels8,
                 uint8_t db = colors[(size_t)darkIdx * 3 + 2];
                 float baseLuma = 0.2126f * (float)r + 0.7152f * (float)g + 0.0722f * (float)b;
                 float darkLuma = 0.2126f * (float)dr + 0.7152f * (float)dg + 0.0722f * (float)db;
-                if (darkLuma > 24.0f && darkLuma >= baseLuma * 0.35f)
+                if (darkLuma > 40.0f && darkLuma >= baseLuma * 0.75f)
                 {
                     emRow[x * 4 + 0] = dr;
                     emRow[x * 4 + 1] = dg;
@@ -1070,7 +1070,7 @@ int glModern_ExecutePostPipeline(const glModern_PostPassInput_t* in,
                                    in->vboQuad, in->iboQuad,
                                    curColorTex, in->texPosDepth, in->texNormal, in->texEmissive,
                                    in->texBlank,
-                                   0.65f, 3.0f, (float)(in->frameIndex & 255u),
+                                   0.45f, 3.0f, (float)(in->frameIndex & 255u),
                                    in->compactPositionZ, proj);
             curColorTex = dst->tex;
             curHdrPing ^= 1;
@@ -1088,7 +1088,7 @@ int glModern_ExecutePostPipeline(const glModern_PostPassInput_t* in,
                                    in->vboQuad, in->iboQuad,
                                    curColorTex, in->texPosDepth, in->texNormal, 0,
                                    in->texBlank,
-                                   0.65f, 0.65f, (float)(in->frameIndex & 255u),
+                                   0.40f, 0.48f, (float)(in->frameIndex & 255u),
                                    in->compactPositionZ, proj);
             curColorTex = dst->tex;
             curHdrPing ^= 1;
@@ -1147,7 +1147,7 @@ int glModern_ExecutePostPipeline(const glModern_PostPassInput_t* in,
                                in->vboQuad, in->iboQuad,
                                in->texPosDepth, in->texNormal, in->texTiledRand, 0,
                                in->texBlank,
-                               (float)(in->frameIndex & 255u), 1.35f, 1.15f,
+                               (float)(in->frameIndex & 255u), 1.35f, 0.90f,
                                in->compactPositionZ, gtaoProj);
 
         /* Separable horizontal + vertical depth/normal-aware bilateral blur */
@@ -1235,14 +1235,14 @@ int glModern_ExecutePostPipeline(const glModern_PostPassInput_t* in,
 
     if (wantDualKawase && glModern_EnsureBloomPyramid(in->sceneW, in->sceneH))
     {
-        float hdrThreshold = (cfg->hdrPipeline || in->inputIsLinear) ? 1.05f : 0.0f;
+        float hdrThreshold = (cfg->hdrPipeline || in->inputIsLinear) ? 1.35f : 0.0f;
 
-        /* Mip 0 downsample with Karis average + HDR scene bleed */
+        /* Mip 0 downsample with Karis average + strict >1.15 HDR scene bleed */
         glModern_DrawStageQuad(&s_stageBloomDown, s_bloomDown[0].fbo, s_bloomDown[0].w, s_bloomDown[0].h,
                                in->vboQuad, in->iboQuad,
                                in->texEmissive, curColorTex, 0, 0,
                                in->texBlank,
-                               0.0f, hdrThreshold, 0.45f,
+                               0.0f, hdrThreshold, 0.20f,
                                0, NULL);
 
         /* Mips 1..4 downsample */
@@ -1256,7 +1256,7 @@ int glModern_ExecutePostPipeline(const glModern_PostPassInput_t* in,
                                    0, NULL);
         }
 
-        /* Upsample 4 -> 3 -> 2 -> 1 -> 0 with 3x3 tent filter */
+        /* Upsample 4 -> 3 -> 2 -> 1 -> 0 with energy-conserving 3x3 tent filter */
         for (int i = GLMOD_BLOOM_MIPS - 2; i >= 0; --i)
         {
             GLuint lowerTex = (i == GLMOD_BLOOM_MIPS - 2) ? s_bloomDown[i + 1].tex : s_bloomUp[i + 1].tex;
@@ -1264,12 +1264,12 @@ int glModern_ExecutePostPipeline(const glModern_PostPassInput_t* in,
                                    in->vboQuad, in->iboQuad,
                                    lowerTex, s_bloomDown[i].tex, 0, 0,
                                    in->texBlank,
-                                   1.25f, 1.0f, 0.85f,
+                                   1.25f, 0.60f, 0.65f,
                                    0, NULL);
         }
 
         bloomTex = s_bloomUp[0].tex;
-        bloomStrength = 0.72f;
+        bloomStrength = 0.35f;
     }
     else if (in->texEmissive)
     {

@@ -437,6 +437,14 @@ static int pbr_compareTriIndex(const void* a, const void* b)
     if (ba == 1)
         return (ia < ib) ? -1 : (ia > ib ? 1 : 0);
 
+    /* Inside bucket 2 (POV weapon + first-person saber), draw opaque hilt before translucent blade */
+    if (ba == 2)
+    {
+        int transA = (ta->surfaceFlags & (STD3D_SURF_FLAG_TRANSLUCENT | STD3D_SURF_FLAG_SABER_BLADE)) ? 1 : 0;
+        int transB = (tb->surfaceFlags & (STD3D_SURF_FLAG_TRANSLUCENT | STD3D_SURF_FLAG_SABER_BLADE)) ? 1 : 0;
+        if (transA != transB) return (transA < transB) ? -1 : 1;
+    }
+
     if (ta->matId != tb->matId)
         return (ta->matId < tb->matId) ? -1 : 1;
 
@@ -778,7 +786,7 @@ int glModernPbr_RenderScene(const std3D_sceneFrame_t* scene,
     camUbo.colorAdd[0]    = ctx->colorAdd[0];
     camUbo.colorAdd[1]    = ctx->colorAdd[1];
     camUbo.colorAdd[2]    = ctx->colorAdd[2];
-    camUbo.colorAdd[3]    = cfg->hdrPipeline ? 1.45f : 1.0f;
+    camUbo.colorAdd[3]    = cfg->hdrPipeline ? 1.15f : 1.0f;
 
     camUbo.fogColor[0]    = scene->fogColorRGB[0];
     camUbo.fogColor[1]    = scene->fogColorRGB[1];
@@ -877,6 +885,22 @@ int glModernPbr_RenderScene(const std3D_sceneFrame_t* scene,
                 glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
             }
             prevBucket = b->bucket;
+        }
+
+        if (b->bucket == 2)
+        {
+            if (b->surfaceFlags & (STD3D_SURF_FLAG_TRANSLUCENT | STD3D_SURF_FLAG_SABER_BLADE))
+            {
+                glEnable(GL_BLEND);
+                glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+                glDepthMask(GL_FALSE);
+            }
+            else
+            {
+                glEnable(GL_BLEND);
+                glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+                glDepthMask(GL_TRUE);
+            }
         }
 
         const std3D_sceneMaterial_t* mat = (b->matId < scene->materialCount) ? &scene->materials[b->matId] : NULL;
@@ -991,7 +1015,14 @@ int glModernPbr_RenderScene(const std3D_sceneFrame_t* scene,
             blendMode = 5;
 
         int surfaceClass = (b->surfaceFlags & STD3D_SURF_FLAG_SKY) ? 1 : 0;
-        int isSaber = (ctx->saberRgbOverride && (b->surfaceFlags & STD3D_SURF_FLAG_SABER_BLADE)) ? 1 : 0;
+        int isSaber = (b->surfaceFlags & STD3D_SURF_FLAG_SABER_BLADE) ? 1 : 0;
+        float saberCol[3] = { albedoFac[0], albedoFac[1], albedoFac[2] };
+        if (isSaber && ctx->saberRgbOverride && (b->surfaceFlags & STD3D_SURF_FLAG_POV_MODEL))
+        {
+            saberCol[0] = ctx->saberRgb[0];
+            saberCol[1] = ctx->saberRgb[1];
+            saberCol[2] = ctx->saberRgb[2];
+        }
 
         glActiveTexture(GL_TEXTURE0 + 0); glBindTexture(GL_TEXTURE_2D, albedoTex);
         glActiveTexture(GL_TEXTURE0 + 3); glBindTexture(GL_TEXTURE_2D, emissTex);
@@ -1004,7 +1035,7 @@ int glModernPbr_RenderScene(const std3D_sceneFrame_t* scene,
         if (u_blendMode >= 0)       glUniform1i(u_blendMode, blendMode);
         if (u_surfaceClass >= 0)    glUniform1i(u_surfaceClass, surfaceClass);
         if (u_saberRgbEnabled >= 0) glUniform1i(u_saberRgbEnabled, isSaber);
-        if (u_saberRgbColor >= 0)   glUniform3f(u_saberRgbColor, ctx->saberRgb[0], ctx->saberRgb[1], ctx->saberRgb[2]);
+        if (u_saberRgbColor >= 0)   glUniform3f(u_saberRgbColor, saberCol[0], saberCol[1], saberCol[2]);
         if (u_albedoFactor >= 0)    glUniform4f(u_albedoFactor, albedoFac[0], albedoFac[1], albedoFac[2], albedoFac[3]);
         if (u_emissiveFactor >= 0)  glUniform3f(u_emissiveFactor, emissFac[0], emissFac[1], emissFac[2]);
         if (u_dispFactor >= 0)      glUniform1f(u_dispFactor, dispFactor);

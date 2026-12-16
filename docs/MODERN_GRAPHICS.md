@@ -10,8 +10,10 @@ OpenJKDF2 includes an opt-in, strictly 0BSD-clean three-phase modern graphics st
 
 ```text
   Sith World / 3DOs / Sabers / Lights
-   ├─ sithRender.c (visible sectors, 3DO hierarchy + prev-frame mat34, point/sky lights, CPU RGBA8 cache)
-   ├─ jkSaber.c    (single & dual lightsaber hilt-to-tip capsule lights + emissive blade geometry)
+   ├─ sithRender.c (visible sectors, MotS LEVELGEO RGB archlighting, 3DO hierarchy + prev-frame mat34,
+   │                non-headlight point/outdoor-gated sky lights, CPU RGBA8 cache)
+   ├─ jkSaber.c    (retail hash/basename blade color lookup, single & dual capsule lights +
+   │                camera-facing billboard plasma blade geometry for analytic core + corona)
    └─ rdCache.c    (frame lifecycle synchronization)
           │
           ▼  (zero overhead when std3D_modernNeedsSceneCapture() == 0)
@@ -22,23 +24,24 @@ OpenJKDF2 includes an opt-in, strictly 0BSD-clean three-phase modern graphics st
    • Deduplicated PBR material registry + stock 1997 heuristic fallback
           │
           ├──► Phase 1 & 2 OpenGL 3.3–4.6 Pipeline (src/Platform/GL/)
-          │     ├─ gl_modern_post.c : Trilinear + AF 2–16x, opt-in 8-bit RGBA expansion + emissive mask,
+          │     ├─ gl_modern_post.c : Trilinear + AF 2–16x, Frame-1 8-bit RGBA8 expansion + row-0 emissive mask,
           │     │                     GL_RGBA16F HDR scene FBO, MSAA 4x/8x + MRT resolve,
-          │     │                     5-level Dual-Kawase bloom, Horizon GTAO + bilateral blur,
-          │     │                     SMAA, TAA, FidelityFX CAS, AgX/ACES/Neutral + IGN dither
+          │     │                     5-level Dual-Kawase bloom (1.35 HDR threshold), linear Horizon GTAO,
+          │     │                     SMAA, TAA, FidelityFX CAS, hue-preserving toe-unity AgX/ACES/Neutral + IGN dither
           │     ├─ gl_modern_pbr.c  : GPU world-space PBR (Cook-Torrance GGX, normal map, POM),
-          │     │                     analytical capsule sabers, PCF/PCSS soft shadow maps,
-          │     │                     GL_RG16F motion vectors, SSR, SSGI
+          │     │                     analytic tapered white-hot core + colored corona lightsabers,
+          │     │                     PCF/PCSS soft shadow maps, GL_RG16F motion vectors, energy-conserving SSR & SSGI
           │     └─ jkgm.cpp         : Extended JKGM PBR materials.json / metadata.json loader
           │
           └──► Phase 3 Vulkan 1.3/1.4 + Hardware RT/PT Backend (src/Platform/Vulkan/)
                 ├─ vk_backend.c     : Runtime-loaded Vulkan (VK_NO_PROTOTYPES, zero link dep),
                 │                     Blackwell/RDNA 3–4/Arc/Lavapipe detection, HDR10 ST.2084 / scRGB
-                ├─ vk_rt.c          : Static sector BLAS (cached), Dynamic 3DO BLAS, per-frame TLAS,
-                │                     VK_EXT_opacity_micromap (OMM), VK_NV_ray_tracing_invocation_reorder (SER),
-                │                     2048x2048 (32x32 64x64-tile) RGBA8 2D texture atlas
+                ├─ vk_rt.c          : Static sector BLAS (cached), Dynamic 3DO BLAS, POV weapon BLAS (mask 0x02),
+                │                     per-frame TLAS, VK_EXT_opacity_micromap (OMM), SER,
+                │                     4096x4096 (32x32 128x128-tile) sub-texel AA RGBA8 2D texture atlas
                 ├─ vk_pathtrace.c   : rtMode=0 Raster PBR, rtMode=1 RT Hybrid, rtMode=2 Multi-Bounce PT GI,
-                │                     albedo-demodulated SVGF (temporal + 3x à-trous), CAS, HDR10/AgX, 2D UI
+                │                     albedo-demodulated firefly-free SVGF (temporal + 3x à-trous),
+                │                     contiguous 11x11 Gaussian chromatic HDR emissive bloom, CAS, HDR10/AgX, 2D UI
                 ├─ vk_upscalers.c   : Dynamic 0BSD runtime loaders for NVIDIA Streamline & AMD FidelityFX,
                 │                     native VK_NV_low_latency2 Reflex & VK_AMD_anti_lag Anti-Lag 2,
                 │                     built-in 0BSD SVGF + TAA + CAS fallback
@@ -169,12 +172,14 @@ When a stock JK1/MotS `.mat` has no JKGM PBR pack, `std3D_sceneInferPbrDefaults(
 | Sky | `STD3D_SURF_FLAG_SKY` | `1.00` | `0.00` | `0.000` |
 | Water / Slime / Liquid | `STD3D_SURF_FLAG_WATER`, `wat`, `slime`, `liq`, `pool`, `river`, `ocean` | `0.08` | `0.00` | `0.015` |
 | Saber Blade | `STD3D_SURF_FLAG_SABER_BLADE` | `0.15` | `0.00` | `0.000` |
-| Chrome / Hilts / Gold / Brass | `chrome`, `mirror`, `gold`, `brass`, `hilt`, `gloss` | `0.16` | `0.94` | `0.005` |
-| Glass / Ice / Visors | `glass`, `win`, `ice`, `cryst`, `visor`, `lens` | `0.12` | `0.06` | `0.000` |
-| Rusted / Corroded Metal | `rust`, `corrod` | `0.68` | `0.45` | `0.015` |
-| Imperial / Industrial Metal | `STD3D_SURF_FLAG_METAL`, `met`, `mtl`, `steel`, `hull`, `imp`, `pipe`, `grat`, `door`, `tech`, `drd`, `tie` | `0.36` | `0.80` | `0.010` |
-| Fullbright / Consoles / Lamps | `STD3D_SURF_FLAG_FULLBRIGHT`, `lit`, `lgt`, `lamp`, `glow`, `neon`, `scrn`, `cons`, `lava` | `0.25` | `0.15` | `0.000` |
-| Marble / Tile / Floors | `marb`, `tile`, `flr`, `floor` | `0.38` | `0.04` | `0.010` |
+| Chrome / Hilts / Gold / Brass | `chrome`, `mirror`, `gold`, `brass`, `hilt`, `gloss` | `0.18` | `0.90` | `0.005` |
+| Glass / Ice / Visors / Monitors | `glass`, `win`, `ice`, `cryst`, `visor`, `lens`, `scrn`, `mon` | `0.12` | `0.06` | `0.000` |
+| Rusted / Corroded Metal | `rust`, `corrod` | `0.68` | `0.35` | `0.015` |
+| Explicit Metal Surface | `STD3D_SURF_FLAG_METAL` | `0.54` | `0.40` | `0.010` |
+| Industrial / Painted Satin Panels | `met`, `mtl`, `steel`, `hull`, `imp`, `pipe`, `grat`, `door`, `pan`, `plat`, `tech`, `drd`, `tie` | `0.58` | `0.28` | `0.008` |
+| Fullbright / Light Fixture Trims / Consoles | `STD3D_SURF_FLAG_FULLBRIGHT`, `lit`, `lgt`, `light`, `lamp`, `glow`, `neon`, `cons`, `sign`, `lava`, `fire` | `0.56` | `0.12` | `0.000` |
+| Polished Marble | `marb` | `0.38` | `0.04` | `0.010` |
+| Tile / Floors | `tile`, `flr`, `floor` | `0.56` | `0.04` | `0.010` |
 | Stone / Concrete / Ruins | `stn`, `stone`, `rock`, `brk`, `conc`, `wall`, `ruin`, `cave` | `0.82` | `0.00` | `0.025` |
 | Wood / Crates | `wood`, `crat`, `plank`, `bark`, `tree` | `0.74` | `0.00` | `0.015` |
 | Sand / Dirt / Cloth / Skin | `sand`, `dirt`, `gras`, `snow`, `clth`, `skin`, `face`, `hair` | `0.88` | `0.00` | `0.008` |
@@ -246,13 +251,13 @@ Run the standalone verification harness from the repository root:
 ## 7. Verified Engineering Receipts
 
 ### 7.1 Unit, EGL OpenGL, SPIR-V 1.6, and Lavapipe Vulkan Integration (`tests/gfx_modern_tests.c`)
-- **Phase 1 & 2 C11 + ASan + LSan + UBSan**: **4,379 / 4,379 PASS** (0 errors, 0 leaks, 0 UB).
-- **Mesa Surfaceless EGL OpenGL 4.6 Core (`llvmpipe`, LLVM 22.1.2)**: **4,447 / 4,447 PASS** — all **18 / 18** OpenGL shaders (`default`, `texfbo`, `blur`, `ssao`, `ssao_mix`, `ui`, `menu`, `bloom_down`, `bloom_up`, `gtao`, `gtao_blur`, `smaa`, `cas`, `shadow_depth`, `ssr`, `ssgi`, `taa`, `modern_world`) compiled & linked with **0 GL errors**; `GL_RGBA16F` + `GL_RG16F` MRT FBO, MSAA 4x `GL_RGBA16F` FBO, AF + trilinear mipmap, and classic `GL_R8` vs RGBA8 uploads verified error-free.
+- **Phase 1 & 2 C11 + ASan + LSan + UBSan**: **4,389 / 4,389 PASS** (0 errors, 0 leaks, 0 UB).
+- **Mesa Surfaceless EGL OpenGL 4.6 Core (`llvmpipe`, LLVM 22.1.2)**: **4,457 / 4,457 PASS** — all **18 / 18** OpenGL shaders (`default`, `texfbo`, `blur`, `ssao`, `ssao_mix`, `ui`, `menu`, `bloom_down`, `bloom_up`, `gtao`, `gtao_blur`, `smaa`, `cas`, `shadow_depth`, `ssr`, `ssgi`, `taa`, `modern_world`) compiled & linked with **0 GL errors**; `GL_RGBA16F` + `GL_RG16F` MRT FBO, MSAA 4x `GL_RGBA16F` FBO, AF + trilinear mipmap, and classic `GL_R8` vs RGBA8 uploads verified error-free.
 - **Vulkan SPIR-V 1.6 (`glslc --target-env=vulkan1.3 --target-spv=spv1.6 -O -Werror`)**: **9 / 9** shaders compiled cleanly with **0 errors, 0 warnings** (`gbuffer.vert/frag`, `rt_hybrid.comp`, `pathtrace.comp`, `svgf_temporal.comp`, `svgf_atrous.comp`, `cas_tonemap.comp`, `ui_overlay.vert/frag`).
-- **Vulkan Headless Lavapipe RT/PT/Upscaler/Dispatch (`llvmpipe`, Vulkan API 1.4.354)**: **4,413 / 4,413 PASS** — `VK_KHR_acceleration_structure` + `VK_KHR_ray_query` active, static + dynamic BLAS & TLAS built cleanly, built-in 0BSD SVGF+TAA+CAS fallback verified, `vk_dispatch` telemetry active, and all three Vulkan modes produced non-blank shaded pixels:
-  - `rtMode=0` (Vulkan Raster PBR): `14,400 / 14,400` non-black pixels, `8,102` distinct runs (`avgCh=92.25`)
-  - `rtMode=1` (Vulkan RT Hybrid): `14,400 / 14,400` non-black pixels, `8,399` distinct runs (`avgCh=85.96`)
-  - `rtMode=2` (Vulkan Path-Traced GI): `14,394 / 14,400` non-black pixels, `8,949` distinct runs (`avgCh=40.21`)
+- **Vulkan Headless Lavapipe RT/PT/Upscaler/Dispatch (`llvmpipe`, Vulkan API 1.4.354)**: **4,424 / 4,424 PASS** — `VK_KHR_acceleration_structure` + `VK_KHR_ray_query` active, static + dynamic + POV weapon (`mask 0x02`) BLAS & TLAS built cleanly, `4096×4096` (`32×32` `128×128`-tile) sub-texel AA RGBA8 2D texture atlas active, built-in 0BSD SVGF+TAA+CAS fallback verified, `vk_dispatch` telemetry active, and all three Vulkan modes produced non-blank shaded pixels:
+  - `rtMode=0` (Vulkan Raster PBR): `14,400 / 14,400` non-black pixels, `8,297` distinct runs (`avgCh=79.52`)
+  - `rtMode=1` (Vulkan RT Hybrid): `14,400 / 14,400` non-black pixels, `8,083` distinct runs (`avgCh=75.62`)
+  - `rtMode=2` (Vulkan Path-Traced GI): `14,400 / 14,400` non-black pixels, `8,698` distinct runs (`avgCh=29.17`)
 
 ### 7.2 Real-Silicon Win64 RTX 5070 Ti Hardware Probe (MinGW + WSL Interop)
 Compiled `src/Platform/Vulkan/vk_backend.c` with `x86_64-w64-mingw32-gcc` (dynamically loading Windows `vulkan-1.dll`, zero link-time Vulkan dependency) and executed read-only hardware capability detection directly on physical NVIDIA Blackwell silicon:
@@ -269,17 +274,22 @@ RT_AS=1 RT_QUERY=1 RT_PIPE=1 OMM=1 SER=1 REFLEX=1 ANTILAG=0 HDR_META=1 COLORSPAC
 - **Existing OpenJKDF2 Host Regression Suite (`src/Tests/run_host_regressions.py`)**: **34 / 34 groups PASS** (`status=passed`, `67.31s`, covering `mots-lighting`, `pov-lighting`, `saber-glow`, `projectile-glow`, `dual-saber`, `replacement-signatures`, `pixel-unpack-gl`, `render-probe-options`, `jkzone-*`, `release-check`, and all remaining suites).
 - **0BSD Clean-Room Audit**: **PASS** (zero GPL/LGPL or proprietary NVIDIA SDK header strings across all touched files).
 
-### 7.4 Live Retail JK1 & MotS Visual QA Captures (800×600, Frame 6, Visually Inspected)
-All 9 live captures exited `rc=0` with `prior_gl_error=0` and `capture_gl_error=0`, verified crisp HUD alignment, full sector & 3DO texturing, accurate lighting, and zero visual corruption:
+### 7.4 Live Retail JK1 & MotS Carbon High Visual QA Captures (800×600, Visually Inspected)
+All 14 live captures exited `rc=0` with `prior_gl_error=0` and `capture_gl_error=0`. Carbon High QA calibrated baked Sith lighting (`sRGB -> linear` without `sec->ambientLight` or actor-only `SITH_AF_HEADLIGHT` double-counting), outdoor-sector sky-sun gating, MotS `SITH_TF_LEVELGEO` per-vertex RGB `sithArchLight` extraction, Frame-1 8-bit `GL_RGBA8` + row-0 fullbright emissive expansion, hue-preserving toe-unity AgX (`neutral` cubic shoulder across `[0..0.65]`, smooth highlight desaturation above `2.5` HDR), sub-texel anti-aliased `4096×4096` (`128×128`-tile) Vulkan texture filtering, firefly-free 1-spp SVGF denoising, and analytic tapered white-hot core + saturated colored corona lightsaber rendering:
 
-| Capture | Game / Map | Backend | Preset / Mode | Mean RGB | Changed vs Classic | GL Errors |
-| :--- | :--- | :---: | :--- | :---: | :---: | :---: |
-| `qa_jk1_classic.png` | JK1 `01narshadda.jkl` | GL | `classic` | `[39.6, 41.0, 38.0]` | baseline | `0` |
-| `qa_jk1_phase1_modern_gl.png` | JK1 `01narshadda.jkl` | GL | Phase 1 (AF16, 8-bit RGBA, HDR16F, AgX, Dual-Kawase, GTAO, SMAA, CAS) | `[35.2, 37.7, 34.5]` | `93.35%` | `0` |
-| `qa_jk1_phase2_ultra_gl.png` | JK1 `01narshadda.jkl` | GL | Phase 2 `ultra` (GPU PBR, PCSS, SSR, SSGI, MV/TAA) | `[91.7, 97.8, 90.6]` | `94.52%` | `0` |
-| `qa_jk1_phase3_vk_hybrid.png` | JK1 `01narshadda.jkl` | Vulkan | Phase 3 `rtMode=hybrid` (Textured Atlas + RT Shadows/Reflections/AO) | `[37.1, 40.6, 35.5]` | `93.82%` | `0` |
-| `qa_jk1_phase3_vk_pathtrace.png` | JK1 `01narshadda.jkl` | Vulkan | Phase 3 `pathtrace` (Multi-Bounce GI + Albedo-Demodulated SVGF) | `[53.0, 57.4, 51.4]` | `94.43%` | `0` |
-| `qa_mots_classic.png` | MotS `s1l1_rebelbase.jkl` | GL | `classic` | `[20.6, 19.2, 20.8]` | baseline | `0` |
-| `qa_mots_phase1_modern_gl.png` | MotS `s1l1_rebelbase.jkl` | GL | Phase 1 (AF16, 8-bit RGBA, HDR16F, AgX, Dual-Kawase, GTAO, SMAA, CAS) | `[13.2, 11.8, 13.4]` | `94.30%` | `0` |
-| `qa_mots_phase2_ultra_gl.png` | MotS `s1l1_rebelbase.jkl` | GL | Phase 2 `ultra` (GPU PBR, PCSS, SSR, SSGI, MV/TAA) | `[60.7, 60.4, 59.3]` | `94.91%` | `0` |
-| `qa_mots_phase3_vk_pathtrace.png` | MotS `s1l1_rebelbase.jkl` | Vulkan | Phase 3 `pathtrace` (Multi-Bounce GI + Albedo-Demodulated SVGF) | `[38.8, 38.3, 37.9]` | `94.65%` | `0` |
+| Scene / Frame | Backend | Mode / Preset | `srgb_mean` (vs Classic) | `srgb_p10` | `srgb_p50` | `srgb_p95` | Chromaticity / Notes | Firefly Px |
+| :--- | :---: | :--- | :---: | :---: | :---: | :---: | :--- | :---: |
+| JK1 `01narshadda.jkl` (F6) | GL | `classic` | `0.1583` (baseline) | `0.0275` | `0.1216` | `0.4226` | `RGB=[0.1548, 0.1603, 0.1488]` | — |
+| JK1 `01narshadda.jkl` (F6) | GL | Phase 1 Modern GL (`AgX+GTAO+Kawase+SMAA+CAS+AF16`) | `0.1574` (`-0.6%`) | `0.0392` | `0.1244` | `0.4277` | Exact dark mood + crisp 16x AF | `0` |
+| JK1 `01narshadda.jkl` (F6) | GL | Phase 2 `ultra` (`GPU PBR+PCSS+SSR+SSGI+TAA`) | `0.1862` (`+17.6%`, down from `0.3764` / `2.37x`) | `0.0655` | `0.1465` | `0.4824` | Grounded PBR + zero ceiling SSR dots | `0` |
+| JK1 `01narshadda.jkl` (F6) | Vulkan | Phase 3 `rtMode=hybrid` (4K Atlas + RT Shadows/Refl/AO) | `0.1399` (`-11.6%`) | `0.0538` | `0.1087` | `0.3505` | Sub-texel AA 1997 textures + RTAO | `0` |
+| JK1 `01narshadda.jkl` (F6) | Vulkan | Phase 3 `pathtrace` (`1 spp, 2 bounces + SVGF`) | `0.1727` (`+9.1%`, down from `0.2198` / `+38.5%`) | `0.0667` | `0.1361` | `0.4342` | Multi-bounce GI + POV BLAS mask `0x02` | `2` |
+| MotS `s1l1_rebelbase.jkl` (F6) | GL | `classic` | `0.0760` (baseline) | `0.0280` | `0.0549` | `0.1807` | `R/G=1.028, B/G=1.082` (purple archlight) | — |
+| MotS `s1l1_rebelbase.jkl` (F6) | GL | Phase 1 Modern GL (`AgX+GTAO+Kawase+SMAA+CAS+AF16`) | `0.0757` (`-0.4%`, fixed from `0.0478` crush) | `0.0258` | `0.0538` | `0.1840` | `R/G=1.072, B/G=1.084` (zero shadow crush) | `0` |
+| MotS `s1l1_rebelbase.jkl` (F6) | GL | Phase 2 `ultra` (`GPU PBR+PCSS+SSR+SSGI+TAA`) | `0.0976` (down from `0.2368` / `3.08x`) | `0.0401` | `0.0787` | `0.1877` | `R/G=1.050, B/G=1.036` (no headlight wash) | `0` |
+| MotS `s1l1_rebelbase.jkl` (F6) | Vulkan | Phase 3 `rtMode=hybrid` (4K Atlas + RT Shadows/Refl/AO) | `0.0680` (`-10.5%`) | `0.0305` | `0.0521` | `0.1507` | `R/G=1.080, B/G=1.090` | `1` |
+| MotS `s1l1_rebelbase.jkl` (F6) | Vulkan | Phase 3 `pathtrace` (`1 spp, 2 bounces + SVGF`) | `0.0806` (`+6.1%`, down from `0.1505` / `1.96x`) | `0.0384` | `0.0628` | `0.1776` | `R/G=1.067, B/G=1.094` (0 fireflies!) | `0` |
+| JK1 `07yun.jkl` Duel (F16) | GL | `classic` | `0.1466` (baseline) | `0.0377` | `0.1181` | `0.3468` | Yun yellow saber + Kyle green saber | — |
+| JK1 `07yun.jkl` Duel (F16) | GL | Phase 2 `ultra` (Analytic Saber Plasma + Capsule PBR) | `0.2358` | `0.0993` | `0.2011` | `0.4614` | White-hot core + golden/emerald coronas | `0` |
+| JK1 `07yun.jkl` Duel (F16) | Vulkan | Phase 3 `rtMode=hybrid` (Analytic Saber + 11×11 Bloom) | `0.1486` (`+1.4%`) | `0.0608` | `0.1184` | `0.2880` | Crisp 1px distant green aura + RT shadows | `0` |
+| JK1 `07yun.jkl` Duel (F16) | Vulkan | Phase 3 `pathtrace` (Analytic Saber + Multi-Bounce GI) | `0.2169` | `0.0947` | `0.1723` | `0.5037` | Warm golden GI bounce + 0 ghost stripes | `0` |

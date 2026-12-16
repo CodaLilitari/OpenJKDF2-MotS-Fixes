@@ -39,7 +39,7 @@ vec3 ssgi_reconstructViewPos(vec2 uv, float z, vec2 tanHalfFov)
 void main(void)
 {
     vec4 baseColor = texture(tex, f_uv);
-    float intensity = (param1 > 0.0) ? param1 : 0.65;
+    float intensity = (param1 > 0.0) ? param1 : 0.45;
     float centerZ = ssgi_readDepth(f_uv);
 
     if (centerZ <= 1e-4 || centerZ > 2.0e4 || intensity <= 1e-4)
@@ -121,14 +121,14 @@ void main(void)
                 emitterFacing = max(dot(Ns, -L), 0.15);
             }
 
-            vec3 sampleRad = max(texture(tex, sampleUv).rgb, vec3(0.0));
+            // Bounce only dynamic HDR excess + genuine emissives (never re-bounce static baked ambient!).
+            vec3 sampleRad = max(texture(tex, sampleUv).rgb - vec3(0.25), vec3(0.0)) * 0.45;
             if (ssgiProjParams.z > 0.5)
             {
-                // Emphasize bright colored saber/emissive radiance for vivid indirect bounce.
-                sampleRad += max(texture(tex4, sampleUv).rgb, vec3(0.0)) * 2.25;
+                sampleRad += max(texture(tex4, sampleUv).rgb, vec3(0.0)) * 1.35;
             }
             // Clamp fireflies so single bright pixels do not cause blotches.
-            sampleRad = min(sampleRad, vec3(8.0));
+            sampleRad = min(sampleRad, vec3(4.0));
 
             float atten = 1.0 / (1.0 + dist2 * (2.0 / max(radius * radius, 0.25)));
             float w = ndotl * emitterFacing * atten;

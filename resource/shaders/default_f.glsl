@@ -562,7 +562,7 @@ if (saberRgbEnabled != 0)
 
 if (hdrEnabled != 0)
 {
-    float eBoost = (hdrEmissiveBoost > 0.0) ? hdrEmissiveBoost : 1.35;
+    float eBoost = (hdrEmissiveBoost > 0.0) ? hdrEmissiveBoost : 1.15;
     if (saberRgbEnabled != 0)
         eBoost *= 1.35;
     finalEmiss.rgb *= eBoost;

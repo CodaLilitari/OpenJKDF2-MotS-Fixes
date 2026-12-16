@@ -18,9 +18,9 @@ const uint SURF_METAL       = (1u << 4);
 const uint SURF_FULLBRIGHT  = (1u << 5);
 const uint SURF_SABER_BLADE = (1u << 9);
 const uint ATLAS_INVALID    = 0xFFFFFFFFu;
-const float ATLAS_SIZE      = 2048.0;
-const uint  ATLAS_GRID      = 32u;
-const float ATLAS_TILE      = 64.0;
+const uint ATLAS_GRID       = 32u;
+const int  ATLAS_TILE_I     = 128;
+const float ATLAS_TILE      = 128.0;
 
 layout(std140, set = 0, binding = 0) uniform SceneUBO {
     mat4 view;
@@ -94,12 +94,20 @@ layout(set = 0, binding = 10) uniform sampler2D uAlbedoAtlas;
 
 vec4 sampleAtlas(uint tileIdx, vec2 uv)
 {
-    uint tx = tileIdx % ATLAS_GRID;
-    uint ty = tileIdx / ATLAS_GRID;
-    vec2 tileUv = fract(uv);
-    vec2 innerPx = vec2(0.5) + tileUv * (ATLAS_TILE - 1.0);
-    vec2 atlasUv = (vec2(float(tx) * ATLAS_TILE, float(ty) * ATLAS_TILE) + innerPx) / ATLAS_SIZE;
-    return textureLod(uAlbedoAtlas, atlasUv, 0.0);
+    ivec2 base = ivec2(int(tileIdx % ATLAS_GRID) * ATLAS_TILE_I,
+                       int(tileIdx / ATLAS_GRID) * ATLAS_TILE_I);
+    vec2 p = fract(uv) * ATLAS_TILE - vec2(0.5);
+    vec2 f = fract(p);
+    ivec2 i0 = ivec2(floor(p));
+    ivec2 p00 = ivec2(i0.x & 127,       i0.y & 127);
+    ivec2 p10 = ivec2((i0.x + 1) & 127, i0.y & 127);
+    ivec2 p01 = ivec2(i0.x & 127,       (i0.y + 1) & 127);
+    ivec2 p11 = ivec2((i0.x + 1) & 127, (i0.y + 1) & 127);
+    vec4 c00 = texelFetch(uAlbedoAtlas, base + p00, 0);
+    vec4 c10 = texelFetch(uAlbedoAtlas, base + p10, 0);
+    vec4 c01 = texelFetch(uAlbedoAtlas, base + p01, 0);
+    vec4 c11 = texelFetch(uAlbedoAtlas, base + p11, 0);
+    return mix(mix(c00, c10, f.x), mix(c01, c11, f.x), f.y);
 }
 
 vec3 srgbToLinear(vec3 c)
@@ -155,9 +163,10 @@ vec3 fresnelSchlick(float cosTheta, vec3 F0)
 float traceVisibility(vec3 origin, vec3 dir, float tMin, float tMax)
 {
     rayQueryEXT rq;
+    /* Mask 0x01 excludes 1st-person POV weapon (0x02) from casting floating shadows or RTAO */
     rayQueryInitializeEXT(rq, topLevelAS,
                           gl_RayFlagsTerminateOnFirstHitEXT | gl_RayFlagsOpaqueEXT,
-                          0xFF, origin, tMin, dir, tMax);
+                          0x01, origin, tMin, dir, tMax);
     while (rayQueryProceedEXT(rq)) {}
     return (rayQueryGetIntersectionTypeEXT(rq, true) == gl_RayQueryCommittedIntersectionNoneEXT) ? 1.0 : 0.0;
 }
@@ -165,16 +174,73 @@ float traceVisibility(vec3 origin, vec3 dir, float tMin, float tMax)
 vec3 evalSky(vec3 dir)
 {
     float h = clamp(dir.z * 0.5 + 0.5, 0.0, 1.0);
-    vec3 ambLin = max(ubo.ambientFog0.rgb, vec3(0.0));
-    vec3 skyLin = max(ubo.skyFog1.rgb, vec3(0.0));
+    vec3 ambLin = srgbToLinear(max(ubo.ambientFog0.rgb, vec3(0.0)));
+    vec3 skyLin = srgbToLinear(max(ubo.skyFog1.rgb, vec3(0.0)));
     return mix(ambLin * 0.20, skyLin * 0.45, h);
+}
+
+float evalSaberProfileDist(vec2 uv)
+{
+    float taper = mix(1.0, 0.62, clamp(uv.y, 0.0, 1.0));
+    float rx = abs(uv.x * 2.0 - 1.0) / taper;
+    float ry = 0.0;
+    if (uv.y > 0.94)
+        ry = (uv.y - 0.94) / 0.06;
+    else if (uv.y < 0.02)
+        ry = (0.02 - uv.y) / 0.02;
+    return sqrt(rx * rx + ry * ry);
+}
+
+vec3 evalSaberBladeHdr(vec3 hueSrgb, float d)
+{
+    if (max(hueSrgb.r, max(hueSrgb.g, hueSrgb.b)) < 0.05)
+        hueSrgb = vec3(0.25, 0.95, 0.35);
+    vec3 hueLin = srgbToLinear(hueSrgb);
+    float coreT = smoothstep(0.28, 0.08, d);
+    float rimT  = clamp((d - 0.20) / 0.34, 0.0, 1.0);
+    return mix(hueLin * mix(2.75, 1.50, rimT), vec3(1.0, 0.99, 0.94) * 4.8 + hueLin * 1.8, coreT);
 }
 
 vec3 traceReflection(vec3 origin, vec3 dir)
 {
     rayQueryEXT rq;
-    rayQueryInitializeEXT(rq, topLevelAS, gl_RayFlagsOpaqueEXT, 0xFF, origin, 0.01, dir, 250.0);
-    while (rayQueryProceedEXT(rq)) {}
+    rayQueryInitializeEXT(rq, topLevelAS, gl_RayFlagsNoneEXT, 0x01, origin, 0.01, dir, 250.0);
+    while (rayQueryProceedEXT(rq)) {
+        if (rayQueryGetIntersectionTypeEXT(rq, false) == gl_RayQueryCandidateIntersectionTriangleEXT) {
+            uint ci = uint(rayQueryGetIntersectionInstanceCustomIndexEXT(rq, false));
+            uint pi = uint(rayQueryGetIntersectionPrimitiveIndexEXT(rq, false));
+            uint ti = ci + pi;
+            if (ti < ubo.counts.x) {
+                GpuTri ctri = tris[ti];
+                uint sf = floatBitsToUint(ctri.n1.w);
+                if ((sf & SURF_SABER_BLADE) != 0u) {
+                    vec2 b = rayQueryGetIntersectionBarycentricsEXT(rq, false);
+                    float b0 = 1.0 - b.x - b.y;
+                    vec2 uv = vec2(ctri.v0.w, ctri.pv0.w) * b0 + vec2(ctri.v1.w, ctri.pv1.w) * b.x + vec2(ctri.v2.w, ctri.pv2.w) * b.y;
+                    if (evalSaberProfileDist(uv) <= 0.54) {
+                        rayQueryConfirmIntersectionEXT(rq);
+                    }
+                } else if ((sf & SURF_ALPHA_TEST) != 0u) {
+                    vec2 b = rayQueryGetIntersectionBarycentricsEXT(rq, false);
+                    float b0 = 1.0 - b.x - b.y;
+                    float a = ctri.c0.a * b0 + ctri.c1.a * b.x + ctri.c2.a * b.y;
+                    uint mid = floatBitsToUint(ctri.n0.w);
+                    if (mid < ubo.counts.w) {
+                        uint tile = floatBitsToUint(materials[mid].metalFlags.w);
+                        if (tile != ATLAS_INVALID) {
+                            vec2 uv = vec2(ctri.v0.w, ctri.pv0.w) * b0 + vec2(ctri.v1.w, ctri.pv1.w) * b.x + vec2(ctri.v2.w, ctri.pv2.w) * b.y;
+                            a *= sampleAtlas(tile, uv).a;
+                        }
+                    }
+                    if (a >= 0.5) {
+                        rayQueryConfirmIntersectionEXT(rq);
+                    }
+                } else {
+                    rayQueryConfirmIntersectionEXT(rq);
+                }
+            }
+        }
+    }
 
     if (rayQueryGetIntersectionTypeEXT(rq, true) == gl_RayQueryCommittedIntersectionNoneEXT) {
         return evalSky(dir);
@@ -215,11 +281,11 @@ vec3 traceReflection(vec3 origin, vec3 dir)
     vec3 emissive = tri.emissive.rgb * (hasTex ? albedo : vec3(1.0)) + matEmi;
 
     if ((sFlags & SURF_SKY) != 0u) return hasTex ? albedo : evalSky(dir);
-    if ((sFlags & SURF_SABER_BLADE) != 0u) return max(emissive, max(albedo, vec3(0.25)) * 4.0);
+    if ((sFlags & SURF_SABER_BLADE) != 0u) return evalSaberBladeHdr(matAlb, evalSaberProfileDist(hitUv));
     if ((sFlags & SURF_FULLBRIGHT) != 0u) return max(emissive, albedo * 0.90);
 
-    vec3 ambLin = max(ubo.ambientFog0.rgb, vec3(0.0));
-    vec3 rad = hasTex ? (albedo * (bakedL * 0.80 + ambLin * 0.20) + emissive)
+    vec3 ambLin = srgbToLinear(max(ubo.ambientFog0.rgb, vec3(0.0)));
+    vec3 rad = hasTex ? (albedo * bakedL * 0.90 + emissive)
                       : (albedo * ambLin * 0.55 + emissive);
 
     uint lc = min(ubo.counts.z, 16u);
@@ -275,7 +341,7 @@ void main()
         vec3 aoDir = sampleCosineHemisphere(N, rand01(rng), rand01(rng));
         aoSum += traceVisibility(origin, aoDir, 0.012, 2.2);
     }
-    float rtao = mix(0.38, 1.0, aoSum / float(AO_RAYS));
+    float rtao = mix(0.55, 1.0, aoSum / float(AO_RAYS));
 
     /* 2. Hardware RT Soft Area Shadows modulation */
     float shadowNum = 0.0;
@@ -317,7 +383,8 @@ void main()
 
         float ndl = max(dot(N, L), 0.0);
         if (ndl > 0.0 && atten > 1e-4 && l.extra.y > 0.5) {
-            float vis = traceVisibility(origin, L, 0.015, max(dist - 0.03, 0.02));
+            float shadowCutoff = (ltype == 1) ? 0.045 : 0.03;
+            float vis = traceVisibility(origin, L, 0.015, max(dist - shadowCutoff, 0.02));
             float w = ndl * atten * l.colorIntensity.w;
             shadowNum += vis * w;
             shadowDen += w;
@@ -344,6 +411,6 @@ void main()
 
     vec3 outHdr = clamp(baseColor + reflContrib, vec3(0.0), vec3(16.0));
     /* Albedo demodulation so SVGF denoises smooth lighting without blurring textures */
-    vec3 demod = max(albedo, vec3(0.06));
+    vec3 demod = max(albedo, vec3(0.15));
     imageStore(imgRtOut, pix, vec4(outHdr / demod, 1.0));
 }

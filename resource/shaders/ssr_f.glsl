@@ -43,8 +43,8 @@ vec2 ssr_projectToUv(vec3 p, vec2 tanHalfFov)
 void main(void)
 {
     vec4 baseColor = texture(tex, f_uv);
-    float strength = (param1 > 0.0) ? param1 : 0.65;
-    float maxRoughness = (param2 > 0.0) ? param2 : 0.65;
+    float strength = (param1 > 0.0) ? param1 : 0.40;
+    float maxRoughness = (param2 > 0.0) ? param2 : 0.48;
 
     float centerZ = ssr_readDepth(f_uv);
     if (centerZ <= 1e-4 || centerZ > 2.0e4 || strength <= 1e-4)
@@ -170,7 +170,7 @@ void main(void)
 
     float ndotv = clamp(dot(N, V), 0.0, 1.0);
     vec3 F0 = mix(vec3(0.04), max(baseColor.rgb, vec3(0.04)), metallic);
-    vec3 fresnel = F0 + (1.0 - F0) * pow(1.0 - ndotv, 5.0);
+    vec3 fresnel = F0 + (max(vec3(1.0 - roughness), F0) - F0) * pow(1.0 - ndotv, 5.0);
 
     // Roughness-scaled glossy lobe filter: razor-sharp on water/chrome, soft sheen on brushed metal.
     vec2 texel = 1.0 / res;
@@ -188,7 +188,7 @@ void main(void)
     reflColor = min(reflColor, vec3(6.0));
 
     float weight = clamp(edgeFade * distFade * roughFade * strength, 0.0, 1.0);
-    vec3 outRgb = mix(baseColor.rgb, reflColor, clamp(fresnel * weight, vec3(0.0), vec3(0.75)));
+    vec3 outRgb = mix(baseColor.rgb, reflColor, clamp(fresnel * weight, vec3(0.0), vec3(0.45)));
 
     fragColor = vec4(outRgb, baseColor.a);
 }

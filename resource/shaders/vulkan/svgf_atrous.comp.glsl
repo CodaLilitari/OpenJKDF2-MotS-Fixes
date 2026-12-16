@@ -64,11 +64,12 @@ void main()
             }
         }
     }
-    if (pc.iterIndex == 0 && nbrCnt >= 3.0) {
+    /* Dark-corridor-aware firefly suppression BEFORE centerL drives wL (prevents self-locking 1-spp speckles) */
+    if (pc.iterIndex <= 1 && nbrCnt >= 3.0) {
         vec3 nbrMean = nbrSum / nbrCnt;
         float nbrL = luminance(nbrMean);
-        if (centerL > max(nbrL * 2.2 + 0.25, 0.8)) {
-            centerCV.rgb = mix(centerCV.rgb, nbrMean * 1.25, 0.90);
+        if (centerL > nbrL * 1.8 + 0.04) {
+            centerCV.rgb = min(centerCV.rgb, nbrMean * 1.35 + vec3(0.02));
             centerL = luminance(centerCV.rgb);
         }
     }

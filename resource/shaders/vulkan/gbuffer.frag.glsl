@@ -13,9 +13,9 @@ const uint SURF_FULLBRIGHT  = (1u << 5);
 const uint SURF_SABER_BLADE = (1u << 9);
 const uint SURF_UNLIT       = (1u << 10);
 const uint ATLAS_INVALID    = 0xFFFFFFFFu;
-const float ATLAS_SIZE      = 2048.0;
-const uint  ATLAS_GRID      = 32u;
-const float ATLAS_TILE      = 64.0;
+const uint ATLAS_GRID       = 32u;
+const int  ATLAS_TILE_I     = 128;
+const float ATLAS_TILE      = 128.0;
 
 layout(std140, set = 0, binding = 0) uniform SceneUBO {
     mat4 view;
@@ -77,12 +77,23 @@ layout(location = 4) out vec2 outMotionVectors;
 
 vec4 sampleAtlas(uint tileIdx, vec2 uv)
 {
-    uint tx = tileIdx % ATLAS_GRID;
-    uint ty = tileIdx / ATLAS_GRID;
-    vec2 tileUv = fract(uv);
-    vec2 innerPx = vec2(0.5) + tileUv * (ATLAS_TILE - 1.0);
-    vec2 atlasUv = (vec2(float(tx) * ATLAS_TILE, float(ty) * ATLAS_TILE) + innerPx) / ATLAS_SIZE;
-    return textureLod(uAlbedoAtlas, atlasUv, 0.0);
+    ivec2 base = ivec2(int(tileIdx % ATLAS_GRID) * ATLAS_TILE_I,
+                       int(tileIdx / ATLAS_GRID) * ATLAS_TILE_I);
+    vec2 p = fract(uv) * ATLAS_TILE - vec2(0.5);
+    /* Sub-texel anti-aliased 1997 pixel-art filtering: 1-screen-pixel crisp edges when
+     * magnified up close, smooth 4-tap wrapped bilinear when minified in the distance. */
+    vec2 fw = max(fwidth(uv) * ATLAS_TILE, vec2(1e-4));
+    vec2 f = clamp((fract(p) - 0.5) / min(fw, vec2(1.0)) + 0.5, 0.0, 1.0);
+    ivec2 i0 = ivec2(floor(p));
+    ivec2 p00 = ivec2(i0.x & 127,       i0.y & 127);
+    ivec2 p10 = ivec2((i0.x + 1) & 127, i0.y & 127);
+    ivec2 p01 = ivec2(i0.x & 127,       (i0.y + 1) & 127);
+    ivec2 p11 = ivec2((i0.x + 1) & 127, (i0.y + 1) & 127);
+    vec4 c00 = texelFetch(uAlbedoAtlas, base + p00, 0);
+    vec4 c10 = texelFetch(uAlbedoAtlas, base + p10, 0);
+    vec4 c01 = texelFetch(uAlbedoAtlas, base + p01, 0);
+    vec4 c11 = texelFetch(uAlbedoAtlas, base + p11, 0);
+    return mix(mix(c00, c10, f.x), mix(c01, c11, f.x), f.y);
 }
 
 vec3 srgbToLinear(vec3 c)
@@ -166,8 +177,8 @@ void main()
     }
 
     if ((sFlags & SURF_METAL) != 0u) {
-        metallic = max(metallic, 0.65);
-        roughness = min(roughness, 0.35);
+        metallic = max(metallic, 0.40);
+        roughness = min(roughness, 0.54);
     }
     if ((sFlags & SURF_WATER) != 0u) {
         roughness = min(roughness, 0.08);
@@ -199,20 +210,44 @@ void main()
     }
 
     vec3 emissive = inEmissive * (hasTex ? albedo : vec3(1.0)) + matEmissive;
-    if ((sFlags & SURF_SABER_BLADE) != 0u) {
-        emissive = max(emissive, max(albedo, vec3(0.25)) * 4.5);
-    } else if ((sFlags & SURF_FULLBRIGHT) != 0u) {
+    if ((sFlags & SURF_FULLBRIGHT) != 0u && (sFlags & SURF_SABER_BLADE) == 0u) {
         emissive = max(emissive, albedo * 0.90);
     }
 
     vec3 directHdr = vec3(0.0);
-    if ((sFlags & SURF_SKY) != 0u) {
+    if ((sFlags & SURF_SABER_BLADE) != 0u) {
+        float taper = mix(1.0, 0.62, clamp(inUv.y, 0.0, 1.0));
+        float rx = abs(inUv.x * 2.0 - 1.0) / taper;
+        float ry = 0.0;
+        if (inUv.y > 0.94)
+            ry = (inUv.y - 0.94) / 0.06;
+        else if (inUv.y < 0.02)
+            ry = (0.02 - inUv.y) / 0.02;
+        float d = sqrt(rx * rx + ry * ry);
+        if (d > 0.54) {
+            discard;
+        }
+        vec3 hueSrgb = matAlbedo.rgb;
+        if (max(hueSrgb.r, max(hueSrgb.g, hueSrgb.b)) < 0.05)
+            hueSrgb = vec3(0.25, 0.95, 0.35);
+        vec3 hueLin = srgbToLinear(hueSrgb);
+        float coreT = smoothstep(0.28, 0.08, d);
+        float rimT  = clamp((d - 0.20) / 0.34, 0.0, 1.0);
+        vec3 rimHdr  = hueLin * mix(2.75, 1.50, rimT);
+        vec3 coreHdr = vec3(1.0, 0.99, 0.94) * 4.8 + hueLin * 1.8;
+        directHdr = mix(rimHdr, coreHdr, coreT);
+        albedo = vec3(1.0);
+        metallic = 0.0;
+        roughness = 1.0;
+        /* Depth w = 0.0 bypasses RTAO/shadow darkening, SVGF cross-blurring, and albedo demodulation */
+        outWorldPosDepth = vec4(inWorldPos, 0.0);
+    } else if ((sFlags & SURF_SKY) != 0u) {
         if (hasTex) {
             directHdr = albedo * 1.15 + emissive;
         } else {
             vec3 skyDir = normalize(inWorldPos - ubo.camPos.xyz);
             float h = clamp(skyDir.z * 0.5 + 0.5, 0.0, 1.0);
-            vec3 skyLin = max(ubo.skyFog1.rgb, vec3(0.0));
+            vec3 skyLin = srgbToLinear(max(ubo.skyFog1.rgb, vec3(0.0)));
             directHdr = mix(skyLin * 0.35, skyLin * 0.95, h) + emissive;
         }
         outWorldPosDepth = vec4(inWorldPos, 0.0);
@@ -220,11 +255,13 @@ void main()
         directHdr = albedo + emissive;
         outWorldPosDepth = vec4(inWorldPos, inLinearDepth);
     } else {
-        /* Baked JK1/MotS sector lighting + subtle ambient fill */
-        vec3 ambLin = max(ubo.ambientFog0.rgb, vec3(0.0));
-        directHdr = hasTex ? (albedo * (bakedLight * 0.85 + ambLin * 0.25) + emissive)
+        /* Pure baked JK1/MotS sector lighting (zero additive ambient double-counting!) */
+        vec3 ambLin = srgbToLinear(max(ubo.ambientFog0.rgb, vec3(0.0)));
+        float metalAtten = (ubo.rtParams.x == 0u) ? (1.0 - metallic * 0.25) : 1.0;
+        directHdr = hasTex ? (albedo * metalAtten * bakedLight + emissive)
                            : (albedo * ambLin * 0.65 + emissive);
 
+        float skyGate = hasTex ? smoothstep(0.25, 0.80, max(inColor.r, max(inColor.g, inColor.b))) : 1.0;
         uint lightCount = min(ubo.counts.z, 64u);
         for (uint i = 0u; i < lightCount; ++i) {
             GpuLight l = lights[i];
@@ -234,7 +271,7 @@ void main()
 
             if (ltype == 2) {
                 vec3 L = normalize(l.posAType.xyz);
-                directHdr += evalPbrBrdf(N, V, L, albedo, roughness, metallic) * lCol * (hasTex ? 0.55 : 1.0);
+                directHdr += evalPbrBrdf(N, V, L, albedo, roughness, metallic) * lCol * skyGate * (hasTex ? 0.55 : 1.0);
             } else if (ltype == 1) {
                 vec3 segP = closestPointOnSegment(inWorldPos, l.posAType.xyz, l.posBRadius.xyz);
                 vec3 toL = segP - inWorldPos;

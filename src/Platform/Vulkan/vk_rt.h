@@ -17,8 +17,8 @@
 extern "C" {
 #endif
 
-#define VK_RT_ATLAS_SIZE      2048u
-#define VK_RT_ATLAS_TILE      64u
+#define VK_RT_ATLAS_SIZE      4096u
+#define VK_RT_ATLAS_TILE      128u
 #define VK_RT_ATLAS_GRID      32u
 #define VK_RT_ATLAS_MAX_TILES 1024u
 #define VK_RT_ATLAS_INVALID   0xFFFFFFFFu
@@ -118,12 +118,14 @@ typedef struct vk_rt_scene_s {
     /* BLAS vertex position buffers + scratch + TLAS instances */
     vk_buffer_t       staticPosBuf;
     vk_buffer_t       dynamicPosBuf;
+    vk_buffer_t       povPosBuf;
     vk_buffer_t       instanceBuf;
     vk_buffer_t       scratchBuf;
 
-    /* Acceleration structures */
+    /* Acceleration structures (static world=0x01, dynamic world/sabers=0x01, POV weapon=0x02) */
     vk_accel_struct_t staticBlas;
     vk_accel_struct_t dynamicBlas;
+    vk_accel_struct_t povBlas;
     vk_accel_struct_t tlas;
 
     /* Optional VK_EXT_opacity_micromap for static alpha-cutout geometry */

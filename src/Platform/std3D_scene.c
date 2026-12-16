@@ -449,8 +449,8 @@ void std3D_sceneInferPbrDefaults(const char* matName,
                std3D_strContainsCI(matName, "brass") ||
                std3D_strContainsCI(matName, "hilt") ||
                std3D_strContainsCI(matName, "gloss")) {
-        roughness = 0.16f;
-        metallic = 0.94f;
+        roughness = 0.18f;
+        metallic = 0.90f;
         displacement = 0.005f;
     } else if (std3D_strContainsCI(matName, "saber") ||
                std3D_strContainsCI(matName, "sab")) {
@@ -462,17 +462,25 @@ void std3D_sceneInferPbrDefaults(const char* matName,
                std3D_strContainsCI(matName, "ice") ||
                std3D_strContainsCI(matName, "cryst") ||
                std3D_strContainsCI(matName, "visor") ||
-               std3D_strContainsCI(matName, "lens")) {
+               std3D_strContainsCI(matName, "lens") ||
+               std3D_strContainsCI(matName, "scrn") ||
+               std3D_strContainsCI(matName, "mon")) {
         roughness = 0.12f;
         metallic = 0.06f;
         displacement = 0.0f;
     } else if (std3D_strContainsCI(matName, "rust") ||
                std3D_strContainsCI(matName, "corrod")) {
         roughness = 0.68f;
-        metallic = 0.45f;
+        metallic = 0.35f;
         displacement = 0.015f;
-    } else if ((surfaceFlags & STD3D_SURF_FLAG_METAL) ||
-               std3D_strContainsCI(matName, "met") ||
+    } else if (surfaceFlags & STD3D_SURF_FLAG_METAL) {
+        /* SITH_SURFACE_METAL is authored primarily for metallic footstep audio (often on
+         * dark painted ceilings & walls); keep roughness above SSR mirror cutoff (0.48)
+         * so painted ceilings never project bright floor-reflection dots. */
+        roughness = 0.54f;
+        metallic = 0.40f;
+        displacement = 0.01f;
+    } else if (std3D_strContainsCI(matName, "met") ||
                std3D_strContainsCI(matName, "mtl") ||
                std3D_strContainsCI(matName, "steel") ||
                std3D_strContainsCI(matName, "iron") ||
@@ -494,9 +502,9 @@ void std3D_sceneInferPbrDefaults(const char* matName,
                std3D_strContainsCI(matName, "ship") ||
                std3D_strContainsCI(matName, "tie") ||
                std3D_strContainsCI(matName, "atst")) {
-        roughness = 0.36f;
-        metallic = 0.80f;
-        displacement = 0.01f;
+        roughness = 0.58f;
+        metallic = 0.28f;
+        displacement = 0.008f;
     } else if ((surfaceFlags & STD3D_SURF_FLAG_FULLBRIGHT) ||
                std3D_strContainsCI(matName, "lit") ||
                std3D_strContainsCI(matName, "lgt") ||
@@ -504,20 +512,23 @@ void std3D_sceneInferPbrDefaults(const char* matName,
                std3D_strContainsCI(matName, "lamp") ||
                std3D_strContainsCI(matName, "glow") ||
                std3D_strContainsCI(matName, "neon") ||
-               std3D_strContainsCI(matName, "scrn") ||
-               std3D_strContainsCI(matName, "mon") ||
                std3D_strContainsCI(matName, "cons") ||
                std3D_strContainsCI(matName, "sign") ||
                std3D_strContainsCI(matName, "lava") ||
                std3D_strContainsCI(matName, "fire")) {
-        roughness = 0.25f;
-        metallic = 0.15f;
+        /* Keep light-fixture ("lit" / "lgt") architectural trims above SSR 0.48 cutoff
+         * so painted ceilings containing light strips never mirror floor lights. */
+        roughness = 0.56f;
+        metallic = 0.12f;
         displacement = 0.0f;
-    } else if (std3D_strContainsCI(matName, "marb") ||
-               std3D_strContainsCI(matName, "tile") ||
+    } else if (std3D_strContainsCI(matName, "marb")) {
+        roughness = 0.38f;
+        metallic = 0.04f;
+        displacement = 0.01f;
+    } else if (std3D_strContainsCI(matName, "tile") ||
                std3D_strContainsCI(matName, "flr") ||
                std3D_strContainsCI(matName, "floor")) {
-        roughness = 0.38f;
+        roughness = 0.56f;
         metallic = 0.04f;
         displacement = 0.01f;
     } else if (std3D_strContainsCI(matName, "stn") ||

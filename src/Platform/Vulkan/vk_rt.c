@@ -348,11 +348,12 @@ static int vk_build_blas(vk_rt_scene_t* rt, vk_context_t* ctx,
     return 1;
 }
 
-static int vk_build_tlas(vk_rt_scene_t* rt, vk_context_t* ctx, uint32_t staticTriCount)
+static int vk_build_tlas(vk_rt_scene_t* rt, vk_context_t* ctx,
+                         uint32_t staticTriCount, uint32_t dynamicWorldTriCount)
 {
     vk_destroy_as(ctx, &rt->tlas);
 
-    VkAccelerationStructureInstanceKHR instances[2];
+    VkAccelerationStructureInstanceKHR instances[3];
     uint32_t instCount = 0;
     memset(instances, 0, sizeof(instances));
 
@@ -362,7 +363,7 @@ static int vk_build_tlas(vk_rt_scene_t* rt, vk_context_t* ctx, uint32_t staticTr
         inst->transform.matrix[1][1] = 1.0f;
         inst->transform.matrix[2][2] = 1.0f;
         inst->instanceCustomIndex = 0;
-        inst->mask = 0xFF;
+        inst->mask = 0x01;
         inst->instanceShaderBindingTableRecordOffset = 0;
         inst->flags = VK_GEOMETRY_INSTANCE_TRIANGLE_FACING_CULL_DISABLE_BIT_KHR;
         inst->accelerationStructureReference = rt->staticBlas.deviceAddress;
@@ -373,10 +374,22 @@ static int vk_build_tlas(vk_rt_scene_t* rt, vk_context_t* ctx, uint32_t staticTr
         inst->transform.matrix[1][1] = 1.0f;
         inst->transform.matrix[2][2] = 1.0f;
         inst->instanceCustomIndex = staticTriCount & 0x00FFFFFFu;
-        inst->mask = 0xFF;
+        inst->mask = 0x01;
         inst->instanceShaderBindingTableRecordOffset = 0;
         inst->flags = VK_GEOMETRY_INSTANCE_TRIANGLE_FACING_CULL_DISABLE_BIT_KHR;
         inst->accelerationStructureReference = rt->dynamicBlas.deviceAddress;
+    }
+    if (rt->povBlas.handle != VK_NULL_HANDLE && rt->povBlas.primitiveCount > 0) {
+        VkAccelerationStructureInstanceKHR* inst = &instances[instCount++];
+        inst->transform.matrix[0][0] = 1.0f;
+        inst->transform.matrix[1][1] = 1.0f;
+        inst->transform.matrix[2][2] = 1.0f;
+        inst->instanceCustomIndex = (staticTriCount + dynamicWorldTriCount) & 0x00FFFFFFu;
+        /* Mask 0x02: visible to primary camera rays (0x03), invisible to shadow/AO/reflection/GI rays (0x01) */
+        inst->mask = 0x02;
+        inst->instanceShaderBindingTableRecordOffset = 0;
+        inst->flags = VK_GEOMETRY_INSTANCE_TRIANGLE_FACING_CULL_DISABLE_BIT_KHR;
+        inst->accelerationStructureReference = rt->povBlas.deviceAddress;
     }
 
     if (instCount == 0) {
@@ -524,34 +537,64 @@ static void vk_pack_raster_verts(const std3D_sceneTri_t* src, vk_raster_vertex_t
     }
 }
 
-static void vk_atlas_resample_tile(const uint8_t* src, uint32_t sw, uint32_t sh, uint8_t* dst64)
+static void vk_atlas_resample_tile(const uint8_t* src, uint32_t sw, uint32_t sh, uint8_t* dstTile)
 {
     if (sw == VK_RT_ATLAS_TILE && sh == VK_RT_ATLAS_TILE) {
-        memcpy(dst64, src, (size_t)VK_RT_ATLAS_TILE * VK_RT_ATLAS_TILE * 4u);
+        memcpy(dstTile, src, (size_t)VK_RT_ATLAS_TILE * VK_RT_ATLAS_TILE * 4u);
         return;
     }
+    /* Preserve crisp 1997 texel edges by nearest-neighbor upscaling when source axis <= 128,
+     * and wrapped bilinear downsampling only when source axis > 128 (e.g. 256 -> 128). */
     for (uint32_t y = 0; y < VK_RT_ATLAS_TILE; ++y) {
-        float fy = ((float)y + 0.5f) * (float)sh / (float)VK_RT_ATLAS_TILE - 0.5f;
-        if (fy < 0.0f) fy = 0.0f;
-        uint32_t y0 = (uint32_t)fy;
-        uint32_t y1 = (y0 + 1u < sh) ? (y0 + 1u) : (sh - 1u);
-        float ty = fy - (float)y0;
-        if (y0 >= sh) { y0 = sh - 1u; y1 = sh - 1u; ty = 0.0f; }
+        uint32_t y0, y1;
+        float ty;
+        if (sh <= VK_RT_ATLAS_TILE) {
+            y0 = (y * sh) / VK_RT_ATLAS_TILE;
+            if (y0 >= sh) y0 = sh - 1u;
+            y1 = y0;
+            ty = 0.0f;
+        } else {
+            float fy = ((float)y + 0.5f) * (float)sh / (float)VK_RT_ATLAS_TILE - 0.5f;
+            if (fy < 0.0f) {
+                y0 = sh - 1u;
+                y1 = 0u;
+                ty = fy + 1.0f;
+            } else {
+                y0 = (uint32_t)fy;
+                if (y0 >= sh) y0 = sh - 1u;
+                y1 = (y0 + 1u) % sh;
+                ty = fy - (float)y0;
+            }
+        }
 
         for (uint32_t x = 0; x < VK_RT_ATLAS_TILE; ++x) {
-            float fx = ((float)x + 0.5f) * (float)sw / (float)VK_RT_ATLAS_TILE - 0.5f;
-            if (fx < 0.0f) fx = 0.0f;
-            uint32_t x0 = (uint32_t)fx;
-            uint32_t x1 = (x0 + 1u < sw) ? (x0 + 1u) : (sw - 1u);
-            float tx = fx - (float)x0;
-            if (x0 >= sw) { x0 = sw - 1u; x1 = sw - 1u; tx = 0.0f; }
+            uint32_t x0, x1;
+            float tx;
+            if (sw <= VK_RT_ATLAS_TILE) {
+                x0 = (x * sw) / VK_RT_ATLAS_TILE;
+                if (x0 >= sw) x0 = sw - 1u;
+                x1 = x0;
+                tx = 0.0f;
+            } else {
+                float fx = ((float)x + 0.5f) * (float)sw / (float)VK_RT_ATLAS_TILE - 0.5f;
+                if (fx < 0.0f) {
+                    x0 = sw - 1u;
+                    x1 = 0u;
+                    tx = fx + 1.0f;
+                } else {
+                    x0 = (uint32_t)fx;
+                    if (x0 >= sw) x0 = sw - 1u;
+                    x1 = (x0 + 1u) % sw;
+                    tx = fx - (float)x0;
+                }
+            }
 
             const uint8_t* p00 = src + ((size_t)y0 * sw + x0) * 4u;
             const uint8_t* p10 = src + ((size_t)y0 * sw + x1) * 4u;
             const uint8_t* p01 = src + ((size_t)y1 * sw + x0) * 4u;
             const uint8_t* p11 = src + ((size_t)y1 * sw + x1) * 4u;
 
-            uint8_t* out = dst64 + ((size_t)y * VK_RT_ATLAS_TILE + x) * 4u;
+            uint8_t* out = dstTile + ((size_t)y * VK_RT_ATLAS_TILE + x) * 4u;
             for (int c = 0; c < 4; ++c) {
                 float top = (float)p00[c] * (1.0f - tx) + (float)p10[c] * tx;
                 float bot = (float)p01[c] * (1.0f - tx) + (float)p11[c] * tx;
@@ -652,6 +695,7 @@ void vk_rt_shutdown(vk_rt_scene_t* rt, vk_context_t* ctx)
     if (!rt) return;
     if (ctx && ctx->device != VK_NULL_HANDLE) {
         vk_destroy_as(ctx, &rt->tlas);
+        vk_destroy_as(ctx, &rt->povBlas);
         vk_destroy_as(ctx, &rt->dynamicBlas);
         vk_destroy_as(ctx, &rt->staticBlas);
         vk_destroy_omm(ctx, &rt->staticOmm);
@@ -664,6 +708,7 @@ void vk_rt_shutdown(vk_rt_scene_t* rt, vk_context_t* ctx)
 
         vk_backend_destroy_buffer(ctx, &rt->scratchBuf);
         vk_backend_destroy_buffer(ctx, &rt->instanceBuf);
+        vk_backend_destroy_buffer(ctx, &rt->povPosBuf);
         vk_backend_destroy_buffer(ctx, &rt->dynamicPosBuf);
         vk_backend_destroy_buffer(ctx, &rt->staticPosBuf);
         vk_backend_destroy_buffer(ctx, &rt->rasterVertBuf);
@@ -809,20 +854,29 @@ int vk_rt_update_scene(vk_rt_scene_t* rt, vk_context_t* ctx,
         }
     }
 
-    /* 3. Partition Triangles: Static Sector [0..staticCount-1] + Dynamic 3DO [staticCount..triCount-1] */
+    /* 3. Partition Triangles:
+     *    - Static Sector [0 .. staticCount-1] (RT mask 0x01)
+     *    - Dynamic World 3DO + Saber Blades [staticCount .. staticCount+dynWorldCount-1] (RT mask 0x01)
+     *    - Non-saber 1st-person POV Weapon [staticCount+dynWorldCount .. triCount-1] (RT mask 0x02) */
     uint32_t staticCount = 0;
-    uint32_t dynamicCount = 0;
+    uint32_t dynWorldCount = 0;
+    uint32_t povCount = 0;
     uint32_t staticAlphaCount = 0;
     for (uint32_t i = 0; i < triCount; ++i) {
-        if ((scene->tris[i].surfaceFlags & STD3D_SURF_FLAG_DYNAMIC_3DO) != 0u) {
-            dynamicCount++;
+        uint32_t sf = scene->tris[i].surfaceFlags;
+        int isNonSaberPov = ((sf & STD3D_SURF_FLAG_POV_MODEL) != 0u) && ((sf & STD3D_SURF_FLAG_SABER_BLADE) == 0u);
+        if (isNonSaberPov) {
+            povCount++;
+        } else if ((sf & STD3D_SURF_FLAG_DYNAMIC_3DO) != 0u) {
+            dynWorldCount++;
         } else {
             staticCount++;
-            if ((scene->tris[i].surfaceFlags & STD3D_SURF_FLAG_ALPHA_TEST) != 0u) {
+            if ((sf & STD3D_SURF_FLAG_ALPHA_TEST) != 0u) {
                 staticAlphaCount++;
             }
         }
     }
+    uint32_t dynamicCount = dynWorldCount + povCount;
 
     uint32_t effTriCount = triCount ? triCount : 1u;
     if (!vk_ensure_host_buffer(ctx, &rt->triBuf, (VkDeviceSize)effTriCount * sizeof(vk_gpu_tri_t),
@@ -842,9 +896,12 @@ int vk_rt_update_scene(vk_rt_scene_t* rt, vk_context_t* ctx,
     } else {
         uint32_t sIdx = 0;
         uint32_t dIdx = staticCount;
+        uint32_t pIdx = staticCount + dynWorldCount;
         for (uint32_t i = 0; i < triCount; ++i) {
             const std3D_sceneTri_t* t = &scene->tris[i];
-            uint32_t dstIdx = ((t->surfaceFlags & STD3D_SURF_FLAG_DYNAMIC_3DO) != 0u) ? (dIdx++) : (sIdx++);
+            uint32_t sf = t->surfaceFlags;
+            int isNonSaberPov = ((sf & STD3D_SURF_FLAG_POV_MODEL) != 0u) && ((sf & STD3D_SURF_FLAG_SABER_BLADE) == 0u);
+            uint32_t dstIdx = isNonSaberPov ? (pIdx++) : (((sf & STD3D_SURF_FLAG_DYNAMIC_3DO) != 0u) ? (dIdx++) : (sIdx++));
             vk_pack_gpu_tri(t, &gpuTris[dstIdx]);
             vk_pack_raster_verts(t, &rasterVerts[dstIdx * 3u]);
         }
@@ -915,29 +972,52 @@ int vk_rt_update_scene(vk_rt_scene_t* rt, vk_context_t* ctx,
         rt->stats.staticBlasBuilds++;
     }
 
-    if (dynamicCount == 0) {
+    if (dynWorldCount == 0) {
         vk_destroy_as(ctx, &rt->dynamicBlas);
     } else {
-        VkDeviceSize posBytes = (VkDeviceSize)dynamicCount * 9u * sizeof(float);
+        VkDeviceSize posBytes = (VkDeviceSize)dynWorldCount * 9u * sizeof(float);
         if (!vk_ensure_host_buffer(ctx, &rt->dynamicPosBuf, posBytes, posUsage, 1)) {
             return 0;
         }
         float* posPtr = (float*)rt->dynamicPosBuf.mapped;
-        for (uint32_t i = 0; i < dynamicCount; ++i) {
+        for (uint32_t i = 0; i < dynWorldCount; ++i) {
             const vk_gpu_tri_t* t = &gpuTris[staticCount + i];
             memcpy(posPtr + (size_t)i * 9u + 0u, t->v0, sizeof(float) * 3u);
             memcpy(posPtr + (size_t)i * 9u + 3u, t->v1, sizeof(float) * 3u);
             memcpy(posPtr + (size_t)i * 9u + 6u, t->v2, sizeof(float) * 3u);
         }
 
-        if (!vk_build_blas(rt, ctx, &rt->dynamicPosBuf, dynamicCount, 0, NULL, &rt->dynamicBlas)) {
+        if (!vk_build_blas(rt, ctx, &rt->dynamicPosBuf, dynWorldCount, 0, NULL, &rt->dynamicBlas)) {
             rt->stats.tlasReady = 0;
             return 0;
         }
         rt->stats.dynamicBlasBuilds++;
     }
 
-    if (vk_build_tlas(rt, ctx, staticCount)) {
+    if (povCount == 0) {
+        vk_destroy_as(ctx, &rt->povBlas);
+    } else {
+        VkDeviceSize posBytes = (VkDeviceSize)povCount * 9u * sizeof(float);
+        if (!vk_ensure_host_buffer(ctx, &rt->povPosBuf, posBytes, posUsage, 1)) {
+            return 0;
+        }
+        float* posPtr = (float*)rt->povPosBuf.mapped;
+        uint32_t povBase = staticCount + dynWorldCount;
+        for (uint32_t i = 0; i < povCount; ++i) {
+            const vk_gpu_tri_t* t = &gpuTris[povBase + i];
+            memcpy(posPtr + (size_t)i * 9u + 0u, t->v0, sizeof(float) * 3u);
+            memcpy(posPtr + (size_t)i * 9u + 3u, t->v1, sizeof(float) * 3u);
+            memcpy(posPtr + (size_t)i * 9u + 6u, t->v2, sizeof(float) * 3u);
+        }
+
+        if (!vk_build_blas(rt, ctx, &rt->povPosBuf, povCount, 0, NULL, &rt->povBlas)) {
+            rt->stats.tlasReady = 0;
+            return 0;
+        }
+        rt->stats.dynamicBlasBuilds++;
+    }
+
+    if (vk_build_tlas(rt, ctx, staticCount, dynWorldCount)) {
         rt->stats.tlasReady = 1;
         rt->stats.tlasBuilds++;
     } else {

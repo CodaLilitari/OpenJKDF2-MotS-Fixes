@@ -883,6 +883,10 @@ static const uint8_t* sithRender_GetCpuAlbedoRgba(tVBuffer* vbuf,
     return NULL;
 }
 
+/* Track actor-only SITH_AF_HEADLIGHT fill lights so GPU world lighting never turns the player's
+ * 3DO visibility fill light into a 4m neutral-white world flashlight on foreground walls. */
+static uint8_t sithRender_aThingLightIsHeadlight[SITHREND_NUM_LIGHTS];
+
 static uint32_t sithRender_CaptureMaterialToScene(std3D_sceneFrame_t* scene,
                                                   rdMaterial* mat,
                                                   int wallCel,
@@ -912,12 +916,26 @@ static uint32_t sithRender_CaptureMaterialToScene(std3D_sceneFrame_t* scene,
     float texH = 64.0f;
 
     if (mat) {
-#if defined(SDL2_RENDER) || defined(SITH_DEBUG_STRUCT_NAMES) || defined(RDMATERIAL_LRU_LOAD_UNLOAD)
-        if (mat->mat_fpath[0]) {
-            strncpy(sm.matName, mat->mat_fpath, sizeof(sm.matName) - 1);
-            sm.matName[sizeof(sm.matName) - 1] = '\0';
-        }
+        {
+            const char* srcName = NULL;
+#ifdef SITH_DEBUG_STRUCT_NAMES
+            if (mat->mat_fpath[0]) srcName = mat->mat_fpath;
 #endif
+#if defined(SDL2_RENDER) || defined(RDMATERIAL_LRU_LOAD_UNLOAD)
+            if ((!srcName || !srcName[0]) && mat->mat_full_fpath[0]) srcName = mat->mat_full_fpath;
+#endif
+            if (srcName && srcName[0]) {
+                const char* slash = strrchr(srcName, '/');
+                const char* bslash = strrchr(srcName, '\\');
+                const char* base = srcName;
+                if (slash && slash + 1 > base) base = slash + 1;
+                if (bslash && bslash + 1 > base) base = bslash + 1;
+                size_t baseLen = strlen(base);
+                if (baseLen >= sizeof(sm.matName)) baseLen = sizeof(sm.matName) - 1;
+                memcpy(sm.matName, base, baseLen);
+                sm.matName[baseLen] = '\0';
+            }
+        }
         if (mat->num_texinfo > 0) {
             uint32_t cel = (wallCel < 0 || (uint32_t)wallCel >= mat->num_texinfo)
                 ? mat->curCelNum : (uint32_t)wallCel;
@@ -1071,12 +1089,23 @@ static void sithRender_TransformDir34f(const rdMatrix34* m, const float in[3], f
     out[2] = (float)m->rvec.z * x + (float)m->lvec.z * y + (float)m->uvec.z * z;
 }
 
-void sithRender_CaptureModel3ToScene(rdThing* pRdThing,
-                                     const rdMatrix34* pRootOrient,
-                                     int32_t objectId,
-                                     int32_t sectorId,
-                                     float sectorAmb,
-                                     uint32_t extraSurfFlags)
+static float sithRender_GetModernWorldFlash(void)
+{
+#ifdef JKM_LIGHTING
+    if (sithRender_008d4094) {
+        return (float)sithRender_008d4098;
+    }
+#endif
+    return 0.0f;
+}
+
+static void sithRender_CaptureModel3ToSceneInternal(rdThing* pRdThing,
+                                                    const SithThing* pThing,
+                                                    const rdMatrix34* pRootOrient,
+                                                    int32_t objectId,
+                                                    int32_t sectorId,
+                                                    float sectorAmb,
+                                                    uint32_t extraSurfFlags)
 {
     if (!std3D_modernNeedsSceneCapture(std3D_modernGetActiveConfig()))
         return;
@@ -1092,6 +1121,51 @@ void sithRender_CaptureModel3ToScene(rdThing* pRdThing,
     rdGeoset* geoset = &model->aGeos[geosetIdx];
     if (!geoset->aMeshes || !model->aHierarchyNodes || model->numHNodes == 0)
         return;
+
+    SithWorld* world = sithWorld_g_pCurrentWorld;
+    const rdColormap* secCmp = (world && sectorId >= 0 && (uint32_t)sectorId < world->numSectors)
+        ? world->aSectors[sectorId].colormap : NULL;
+    int applyCmpTint = (secCmp && world && world->colormaps && secCmp != world->colormaps &&
+                        (secCmp->tint.x > 0.0 || secCmp->tint.y > 0.0 || secCmp->tint.z > 0.0));
+
+    float effFloor = sectorAmb;
+    if (effFloor < 0.0f) effFloor = 0.0f;
+    if (effFloor > 1.0f) effFloor = 1.0f;
+
+#ifdef JKM_LIGHTING
+    const sithArchLight* arch = NULL;
+    int bArchRgb = 0;
+    if (pThing && (pThing->flags & SITH_TF_LEVELGEO) && world &&
+        pThing->archlightIdx >= 0 && pThing->archlightIdx < world->numArchLights && world->aArchlights) {
+        const sithArchLight* cand = &world->aArchlights[pThing->archlightIdx];
+        if (cand->numMeshes > 0 && cand->aMeshes && geoset->numMeshes <= (uint32_t)cand->numMeshes) {
+            int archValid = 1;
+            for (uint32_t mi = 0; mi < geoset->numMeshes; ++mi) {
+                const rdMesh* gm = &geoset->aMeshes[mi];
+                const sithArchLightMesh* am = &cand->aMeshes[mi];
+                if (gm->numVertices < 0 || am->numVertices < gm->numVertices ||
+                    (gm->numVertices > 0 && (!am->aMono || !am->aRed || !am->aGreen || !am->aBlue))) {
+                    archValid = 0;
+                    break;
+                }
+            }
+            if (archValid) {
+                arch = cand;
+                bArchRgb = sithRender_WorldDrawsStoredRGB() || !Main_bMotsCompat;
+                float secExtra = (sectorId >= 0 && (uint32_t)sectorId < world->numSectors)
+                    ? (float)world->aSectors[sectorId].extraLight : 0.0f;
+                effFloor = secExtra + sithRender_GetModernWorldFlash();
+                if (effFloor < 0.0f) effFloor = 0.0f;
+                if (effFloor > 1.0f) effFloor = 1.0f;
+            }
+        }
+    }
+#endif
+
+    int thingLightCap = (int)sithRender_lightMode;
+    if (pRdThing->curLightMode < thingLightCap && pRdThing->curLightMode >= 0) {
+        thingLightCap = (int)pRdThing->curLightMode;
+    }
 
     rdHierarchyNode* nodeStack[128];
     int stackTop = 0;
@@ -1112,6 +1186,15 @@ void sithRender_CaptureModel3ToScene(rdThing* pRdThing,
                     sithRender_PackMatrix34(jointMat, curMat);
                     std3D_sceneRecordObjectTransform(scene, subObjId, curMat);
 
+#ifdef JKM_LIGHTING
+                    const sithArchLightMesh* archMesh = (arch && node->meshIdx < (uint32_t)arch->numMeshes)
+                        ? &arch->aMeshes[node->meshIdx] : NULL;
+#endif
+                    int meshLightCap = thingLightCap;
+                    if (mesh->lightingMode < meshLightCap && mesh->lightingMode >= 0) {
+                        meshLightCap = (int)mesh->lightingMode;
+                    }
+
                     for (int fi = 0; fi < mesh->numFaces; ++fi) {
                         rdFace* face = &mesh->faces[fi];
                         if (!face->geometryMode || face->numVertices < 3 || !face->vertexPosIdx)
@@ -1120,14 +1203,16 @@ void sithRender_CaptureModel3ToScene(rdThing* pRdThing,
                         uint32_t sFlags = extraSurfFlags | STD3D_SURF_FLAG_DYNAMIC_3DO;
                         if (face->type & RD_FF_DOUBLE_SIDED)    sFlags |= STD3D_SURF_FLAG_TWO_SIDED;
                         if (face->type & RD_FF_TEX_TRANSLUCENT) sFlags |= STD3D_SURF_FLAG_TRANSLUCENT;
-                        if (face->lightingMode == RD_LIGHTMODE_FULLYLIT || face->extraLight >= 0.85)
-                            sFlags |= STD3D_SURF_FLAG_FULLBRIGHT;
+
+                        int effMode = (int)face->lightingMode;
+                        if (effMode > meshLightCap) effMode = meshLightCap;
+                        if (sithRender_bFullbright) effMode = RD_LIGHTMODE_FULLYLIT;
 
                         float invW = 1.0f / 64.0f, invH = 1.0f / 64.0f;
-                        const rdColormap* secCmp = (sithWorld_g_pCurrentWorld && sectorId >= 0 &&
-                            (uint32_t)sectorId < sithWorld_g_pCurrentWorld->numSectors)
-                            ? sithWorld_g_pCurrentWorld->aSectors[sectorId].colormap : NULL;
                         uint32_t matId = sithRender_CaptureMaterialToScene(scene, face->material, (int)face->wallCel, secCmp, sFlags, &invW, &invH);
+                        if (matId < scene->materialCount && (scene->materials[matId].flags & STD3D_MAT_FLAG_ALPHA_TEST)) {
+                            sFlags |= STD3D_SURF_FLAG_ALPHA_TEST;
+                        }
 
                         int nVerts = (int)face->numVertices;
                         if (nVerts > 32) nVerts = 32;
@@ -1137,6 +1222,7 @@ void sithRender_CaptureModel3ToScene(rdThing* pRdThing,
                         float faceNLocal[3] = { (float)face->normal.x, (float)face->normal.y, (float)face->normal.z };
                         float faceNWorld[3];
                         sithRender_TransformDir34f(jointMat, faceNLocal, faceNWorld);
+                        float faceExtra = (float)face->extraLight;
 
                         for (int vi = 0; vi < nVerts; ++vi) {
                             int vIdx = face->vertexPosIdx[vi];
@@ -1174,23 +1260,61 @@ void sithRender_CaptureModel3ToScene(rdThing* pRdThing,
                                 }
                             }
 
-                            float lum = sectorAmb + (float)face->extraLight;
-                            if (mesh->vertices_i) {
-                                lum += (float)mesh->vertices_i[vIdx];
+                            float r = effFloor, g = effFloor, b = effFloor;
+                            if (effMode == RD_LIGHTMODE_FULLYLIT) {
+                                r = g = b = 1.0f;
+                            } else if (effMode == RD_LIGHTMODE_NOTLIT) {
+                                float c = faceExtra;
+                                if (c < 0.0f) c = 0.0f;
+                                if (c > 1.0f) c = 1.0f;
+                                if (c < effFloor) c = effFloor;
+                                r = g = b = c;
+                            } else if (effMode == RD_LIGHTMODE_DIFFUSE) {
+                                float c = 1.0f + faceExtra;
+                                if (c < 0.0f) c = 0.0f;
+                                if (c > 1.0f) c = 1.0f;
+                                if (c < effFloor) c = effFloor;
+                                r = g = b = c;
+                            } else {
+#ifdef JKM_LIGHTING
+                                if (archMesh) {
+                                    if (bArchRgb) {
+                                        r = (float)archMesh->aRed[vIdx] + faceExtra;
+                                        g = (float)archMesh->aGreen[vIdx] + faceExtra;
+                                        b = (float)archMesh->aBlue[vIdx] + faceExtra;
+                                    } else {
+                                        float m = (float)archMesh->aMono[vIdx] + faceExtra;
+                                        r = g = b = m;
+                                    }
+                                } else
+#endif
+                                if (mesh->vertices_i) {
+                                    float m = (float)mesh->vertices_i[vIdx] + faceExtra;
+                                    r = g = b = m;
+                                } else {
+                                    r = g = b = faceExtra;
+                                }
+                                if (r < 0.0f) r = 0.0f;
+                                if (r > 1.5f) r = 1.5f;
+                                if (g < 0.0f) g = 0.0f;
+                                if (g > 1.5f) g = 1.5f;
+                                if (b < 0.0f) b = 0.0f;
+                                if (b > 1.5f) b = 1.5f;
+                                if (r < effFloor) r = effFloor;
+                                if (g < effFloor) g = effFloor;
+                                if (b < effFloor) b = effFloor;
                             }
-                            if (sFlags & STD3D_SURF_FLAG_FULLBRIGHT) lum = 1.0f;
-                            if (lum < 0.0f) lum = 0.0f;
-                            if (lum > 2.0f) lum = 2.0f;
 
-                            polyVerts[vi].colorRGBA[0] = lum;
-                            polyVerts[vi].colorRGBA[1] = lum;
-                            polyVerts[vi].colorRGBA[2] = lum;
-                            polyVerts[vi].colorRGBA[3] = (sFlags & STD3D_SURF_FLAG_TRANSLUCENT) ? 0.5f : 1.0f;
-                            if (sFlags & STD3D_SURF_FLAG_FULLBRIGHT) {
-                                polyVerts[vi].emissiveRGB[0] = 0.6f;
-                                polyVerts[vi].emissiveRGB[1] = 0.6f;
-                                polyVerts[vi].emissiveRGB[2] = 0.6f;
+                            if (applyCmpTint) {
+                                r *= (float)secCmp->tint.x;
+                                g *= (float)secCmp->tint.y;
+                                b *= (float)secCmp->tint.z;
                             }
+
+                            polyVerts[vi].colorRGBA[0] = r;
+                            polyVerts[vi].colorRGBA[1] = g;
+                            polyVerts[vi].colorRGBA[2] = b;
+                            polyVerts[vi].colorRGBA[3] = (sFlags & STD3D_SURF_FLAG_TRANSLUCENT) ? 0.5f : 1.0f;
                         }
 
                         if (!validPoly) continue;
@@ -1221,6 +1345,22 @@ void sithRender_CaptureModel3ToScene(rdThing* pRdThing,
             child = child->nextSibling;
         }
     }
+}
+
+void sithRender_CaptureModel3ToScene(rdThing* pRdThing,
+                                     const rdMatrix34* pRootOrient,
+                                     int32_t objectId,
+                                     int32_t sectorId,
+                                     float sectorAmb,
+                                     uint32_t extraSurfFlags)
+{
+    sithRender_CaptureModel3ToSceneInternal(pRdThing,
+                                            pRdThing ? pRdThing->pThing : NULL,
+                                            pRootOrient,
+                                            objectId,
+                                            sectorId,
+                                            sectorAmb,
+                                            extraSurfFlags);
 }
 
 static void sithRender_BeginModernSceneFrame(void)
@@ -1304,143 +1444,176 @@ static void sithRender_CaptureModernSceneGeometryAndLights(void)
     SithWorld* world = sithWorld_g_pCurrentWorld;
     int bStoredRGB = sithRender_WorldDrawsStoredRGB();
     int hasSkySurface = 0;
+    int camSectorHasSky = 0;
+    SithSector* camSec = sithCamera_g_pCurCamera ? sithCamera_g_pCurCamera->sector : NULL;
+    float worldFlash = sithRender_GetModernWorldFlash();
 
     /* 1. Capture visible world-space sector geometry (static walls/floors/ceilings/water/sky) */
     for (int si = 0; si < sithRender_g_numVisibleSectors; ++si) {
         SithSector* sec = sithRender_aVisibleSectors[si];
-        if (!sec || !sec->surfaces) continue;
+        if (!sec) continue;
 
-        float secAmb = (float)(sec->ambientLight + sec->extraLight);
-        if (secAmb < 0.0f) secAmb = 0.0f;
-        if (secAmb > 1.0f) secAmb = 1.0f;
+        /* Classic Sith: sec->ambientLight is ONLY for 3DO Things; world sector surfaces
+         * strictly use Clamp(sec->extraLight + worldFlash, 0, 1) as their floor (sithRender.c:3300). */
+        float secExtraFloor = (float)sec->extraLight + worldFlash;
+        if (secExtraFloor < 0.0f) secExtraFloor = 0.0f;
+        if (secExtraFloor > 1.0f) secExtraFloor = 1.0f;
 
-        for (uint32_t fi = 0; fi < sec->numSurfaces; ++fi) {
-            SithSurface* s = &sec->surfaces[fi];
-            rdFace* face = &s->surfaceInfo.face;
-            if (!face->geometryMode || face->numVertices < 3 || !face->vertexPosIdx)
-                continue;
-            if (s->pAdjoin && (!face->material || face->geometryMode == RD_GEOMETRY_NONE))
-                continue;
+        float secThingAmb = (float)(sec->ambientLight + sec->extraLight) + worldFlash;
+        if (secThingAmb < 0.0f) secThingAmb = 0.0f;
+        if (secThingAmb > 1.0f) secThingAmb = 1.0f;
 
-            uint32_t sFlags = STD3D_SURF_FLAG_NONE;
-            if (s->flags & (SITH_SURFACE_CEILING_SKY | SITH_SURFACE_HORIZON_SKY)) {
-                sFlags |= STD3D_SURF_FLAG_SKY;
-                hasSkySurface = 1;
-            }
-            if (s->flags & (SITH_SURFACE_WATER | SITH_SURFACE_PUDDLE | SITH_SURFACE_VERYDEEPWATER)) {
-                sFlags |= STD3D_SURF_FLAG_WATER;
-            }
-            if (s->flags & SITH_SURFACE_METAL) {
-                sFlags |= STD3D_SURF_FLAG_METAL;
-            }
-            if (face->type & RD_FF_DOUBLE_SIDED) {
-                sFlags |= STD3D_SURF_FLAG_TWO_SIDED;
-            }
-            if (face->type & RD_FF_TEX_TRANSLUCENT) {
-                sFlags |= STD3D_SURF_FLAG_TRANSLUCENT;
-            }
-            if (face->lightingMode == RD_LIGHTMODE_FULLYLIT || face->extraLight >= 0.85) {
-                sFlags |= STD3D_SURF_FLAG_FULLBRIGHT;
-            }
+        int applyCmpTint = (sec->colormap && world->colormaps && sec->colormap != world->colormaps &&
+                            (sec->colormap->tint.x > 0.0 || sec->colormap->tint.y > 0.0 || sec->colormap->tint.z > 0.0));
 
-            float invW = 1.0f / 64.0f, invH = 1.0f / 64.0f;
-            uint32_t matId = sithRender_CaptureMaterialToScene(scene, face->material, (int)face->wallCel, sec->colormap, sFlags, &invW, &invH);
-            if (matId < scene->materialCount && (scene->materials[matId].flags & STD3D_MAT_FLAG_ALPHA_TEST)) {
-                sFlags |= STD3D_SURF_FLAG_ALPHA_TEST;
-            }
+        if (sec->surfaces) {
+            for (uint32_t fi = 0; fi < sec->numSurfaces; ++fi) {
+                SithSurface* s = &sec->surfaces[fi];
+                rdFace* face = &s->surfaceInfo.face;
+                if (!face->geometryMode || face->numVertices < 3 || !face->vertexPosIdx)
+                    continue;
+                if (s->pAdjoin && (!face->material || face->geometryMode == RD_GEOMETRY_NONE))
+                    continue;
 
-            int nVerts = (int)face->numVertices;
-            if (nVerts > 32) nVerts = 32;
-            std3D_sceneVertex_t polyVerts[32];
-            int validPoly = 1;
-
-            int hasRowRGB = (bStoredRGB && (s->flags & SITH_SURFACE_1000000) && s->surfaceInfo.intensities);
-
-            for (int vi = 0; vi < nVerts; ++vi) {
-                int vIdx = face->vertexPosIdx[vi];
-                if (vIdx < 0 || vIdx >= (int)world->numVertices) {
-                    validPoly = 0;
-                    break;
-                }
-                memset(&polyVerts[vi], 0, sizeof(polyVerts[vi]));
-                polyVerts[vi].pos[0] = (float)world->aVertices[vIdx].x;
-                polyVerts[vi].pos[1] = (float)world->aVertices[vIdx].y;
-                polyVerts[vi].pos[2] = (float)world->aVertices[vIdx].z;
-                polyVerts[vi].prevPos[0] = polyVerts[vi].pos[0];
-                polyVerts[vi].prevPos[1] = polyVerts[vi].pos[1];
-                polyVerts[vi].prevPos[2] = polyVerts[vi].pos[2];
-
-                polyVerts[vi].normal[0] = (float)face->normal.x;
-                polyVerts[vi].normal[1] = (float)face->normal.y;
-                polyVerts[vi].normal[2] = (float)face->normal.z;
-
-                if (face->vertexUVIdx && world->aTexVerticies) {
-                    int uvIdx = face->vertexUVIdx[vi];
-                    if (uvIdx >= 0 && (world->numTexVertices == 0 || uvIdx < (int)world->numTexVertices)) {
-                        polyVerts[vi].uv[0] = ((float)world->aTexVerticies[uvIdx].x + (float)face->texVertOffset.x) * invW;
-                        polyVerts[vi].uv[1] = ((float)world->aTexVerticies[uvIdx].y + (float)face->texVertOffset.y) * invH;
+                uint32_t sFlags = STD3D_SURF_FLAG_NONE;
+                if (s->flags & (SITH_SURFACE_CEILING_SKY | SITH_SURFACE_HORIZON_SKY)) {
+                    sFlags |= STD3D_SURF_FLAG_SKY;
+                    hasSkySurface = 1;
+                    if (sec == camSec) {
+                        camSectorHasSky = 1;
                     }
                 }
-
-                float r = secAmb + (float)face->extraLight;
-                float g = r;
-                float b = r;
-                if (hasRowRGB) {
-                    r += (float)s->surfaceInfo.intensities[face->numVertices + vi];
-                    g += (float)s->surfaceInfo.intensities[face->numVertices * 2 + vi];
-                    b += (float)s->surfaceInfo.intensities[face->numVertices * 3 + vi];
-                } else if (s->surfaceInfo.intensities) {
-                    float lv = (float)s->surfaceInfo.intensities[vi];
-                    r += lv; g += lv; b += lv;
+                if (s->flags & (SITH_SURFACE_WATER | SITH_SURFACE_PUDDLE | SITH_SURFACE_VERYDEEPWATER)) {
+                    sFlags |= STD3D_SURF_FLAG_WATER;
                 }
-                if (sFlags & (STD3D_SURF_FLAG_FULLBRIGHT | STD3D_SURF_FLAG_SKY)) {
-                    r = g = b = 1.0f;
+                if (s->flags & SITH_SURFACE_METAL) {
+                    sFlags |= STD3D_SURF_FLAG_METAL;
                 }
-                if (r < 0.0f) { r = 0.0f; }
-                if (r > 2.0f) { r = 2.0f; }
-                if (g < 0.0f) { g = 0.0f; }
-                if (g > 2.0f) { g = 2.0f; }
-                if (b < 0.0f) { b = 0.0f; }
-                if (b > 2.0f) { b = 2.0f; }
-
-                polyVerts[vi].colorRGBA[0] = r;
-                polyVerts[vi].colorRGBA[1] = g;
-                polyVerts[vi].colorRGBA[2] = b;
-                polyVerts[vi].colorRGBA[3] = (sFlags & STD3D_SURF_FLAG_TRANSLUCENT) ? 0.55f : 1.0f;
-
-                if (sFlags & STD3D_SURF_FLAG_FULLBRIGHT) {
-                    polyVerts[vi].emissiveRGB[0] = r * 0.8f;
-                    polyVerts[vi].emissiveRGB[1] = g * 0.8f;
-                    polyVerts[vi].emissiveRGB[2] = b * 0.8f;
+                if (face->type & RD_FF_DOUBLE_SIDED) {
+                    sFlags |= STD3D_SURF_FLAG_TWO_SIDED;
                 }
-            }
+                if (face->type & RD_FF_TEX_TRANSLUCENT) {
+                    sFlags |= STD3D_SURF_FLAG_TRANSLUCENT;
+                }
 
-            if (!validPoly) continue;
+                int effMode = (int)face->lightingMode;
+                if (effMode > (int)sithRender_lightMode) {
+                    effMode = (int)sithRender_lightMode;
+                }
+                if (sithRender_bFullbright) {
+                    effMode = RD_LIGHTMODE_FULLYLIT;
+                }
 
-            for (int k = 1; k + 1 < nVerts; ++k) {
-                std3D_sceneTri_t tri;
-                tri.v[0] = polyVerts[0];
-                tri.v[1] = polyVerts[k];
-                tri.v[2] = polyVerts[k + 1];
-                tri.matId = matId;
-                tri.surfaceFlags = sFlags;
-                tri.sectorId = (int32_t)sec->id;
-                tri.objectId = -1;
-                std3D_sceneAddTriangle(scene, &tri);
+                float invW = 1.0f / 64.0f, invH = 1.0f / 64.0f;
+                uint32_t matId = sithRender_CaptureMaterialToScene(scene, face->material, (int)face->wallCel, sec->colormap, sFlags, &invW, &invH);
+                if (matId < scene->materialCount && (scene->materials[matId].flags & STD3D_MAT_FLAG_ALPHA_TEST)) {
+                    sFlags |= STD3D_SURF_FLAG_ALPHA_TEST;
+                }
+
+                int nVerts = (int)face->numVertices;
+                if (nVerts > 32) nVerts = 32;
+                std3D_sceneVertex_t polyVerts[32];
+                int validPoly = 1;
+
+                int hasRowRGB = (bStoredRGB && (s->flags & SITH_SURFACE_1000000) && s->surfaceInfo.intensities);
+                float faceExtra = (float)face->extraLight;
+
+                for (int vi = 0; vi < nVerts; ++vi) {
+                    int vIdx = face->vertexPosIdx[vi];
+                    if (vIdx < 0 || vIdx >= (int)world->numVertices) {
+                        validPoly = 0;
+                        break;
+                    }
+                    memset(&polyVerts[vi], 0, sizeof(polyVerts[vi]));
+                    polyVerts[vi].pos[0] = (float)world->aVertices[vIdx].x;
+                    polyVerts[vi].pos[1] = (float)world->aVertices[vIdx].y;
+                    polyVerts[vi].pos[2] = (float)world->aVertices[vIdx].z;
+                    polyVerts[vi].prevPos[0] = polyVerts[vi].pos[0];
+                    polyVerts[vi].prevPos[1] = polyVerts[vi].pos[1];
+                    polyVerts[vi].prevPos[2] = polyVerts[vi].pos[2];
+
+                    polyVerts[vi].normal[0] = (float)face->normal.x;
+                    polyVerts[vi].normal[1] = (float)face->normal.y;
+                    polyVerts[vi].normal[2] = (float)face->normal.z;
+
+                    if (face->vertexUVIdx && world->aTexVerticies) {
+                        int uvIdx = face->vertexUVIdx[vi];
+                        if (uvIdx >= 0 && (world->numTexVertices == 0 || uvIdx < (int)world->numTexVertices)) {
+                            polyVerts[vi].uv[0] = ((float)world->aTexVerticies[uvIdx].x + (float)face->texVertOffset.x) * invW;
+                            polyVerts[vi].uv[1] = ((float)world->aTexVerticies[uvIdx].y + (float)face->texVertOffset.y) * invH;
+                        }
+                    }
+
+                    float r = secExtraFloor, g = secExtraFloor, b = secExtraFloor;
+                    if ((sFlags & STD3D_SURF_FLAG_SKY) || effMode == RD_LIGHTMODE_FULLYLIT) {
+                        r = g = b = 1.0f;
+                    } else if (effMode == RD_LIGHTMODE_NOTLIT) {
+                        float c = faceExtra;
+                        if (c < 0.0f) c = 0.0f;
+                        if (c > 1.0f) c = 1.0f;
+                        if (c < secExtraFloor) c = secExtraFloor;
+                        r = g = b = c;
+                    } else if (effMode == RD_LIGHTMODE_DIFFUSE) {
+                        float c = 1.0f + faceExtra;
+                        if (c < 0.0f) c = 0.0f;
+                        if (c > 1.0f) c = 1.0f;
+                        if (c < secExtraFloor) c = secExtraFloor;
+                        r = g = b = c;
+                    } else {
+                        if (hasRowRGB) {
+                            r = (float)s->surfaceInfo.intensities[face->numVertices + vi] + faceExtra;
+                            g = (float)s->surfaceInfo.intensities[face->numVertices * 2 + vi] + faceExtra;
+                            b = (float)s->surfaceInfo.intensities[face->numVertices * 3 + vi] + faceExtra;
+                        } else if (s->surfaceInfo.intensities) {
+                            float lv = (float)s->surfaceInfo.intensities[vi] + faceExtra;
+                            r = g = b = lv;
+                        } else {
+                            r = g = b = faceExtra;
+                        }
+                        if (r < 0.0f) { r = 0.0f; }
+                        if (r > 1.5f) { r = 1.5f; }
+                        if (g < 0.0f) { g = 0.0f; }
+                        if (g > 1.5f) { g = 1.5f; }
+                        if (b < 0.0f) { b = 0.0f; }
+                        if (b > 1.5f) { b = 1.5f; }
+                        if (r < secExtraFloor) { r = secExtraFloor; }
+                        if (g < secExtraFloor) { g = secExtraFloor; }
+                        if (b < secExtraFloor) { b = secExtraFloor; }
+                    }
+
+                    if (applyCmpTint && !(sFlags & STD3D_SURF_FLAG_SKY)) {
+                        r *= (float)sec->colormap->tint.x;
+                        g *= (float)sec->colormap->tint.y;
+                        b *= (float)sec->colormap->tint.z;
+                    }
+
+                    polyVerts[vi].colorRGBA[0] = r;
+                    polyVerts[vi].colorRGBA[1] = g;
+                    polyVerts[vi].colorRGBA[2] = b;
+                    polyVerts[vi].colorRGBA[3] = (sFlags & STD3D_SURF_FLAG_TRANSLUCENT) ? 0.55f : 1.0f;
+                }
+
+                if (!validPoly) continue;
+
+                for (int k = 1; k + 1 < nVerts; ++k) {
+                    std3D_sceneTri_t tri;
+                    tri.v[0] = polyVerts[0];
+                    tri.v[1] = polyVerts[k];
+                    tri.v[2] = polyVerts[k + 1];
+                    tri.matId = matId;
+                    tri.surfaceFlags = sFlags;
+                    tri.sectorId = (int32_t)sec->id;
+                    tri.objectId = -1;
+                    std3D_sceneAddTriangle(scene, &tri);
+                }
             }
         }
-    }
 
-    /* 2. Capture visible dynamic 3DO models (doors, elevators, actors, droids, ships, levelgeo 3DOs) */
-    for (int si = 0; si < sithRender_numThingSectors; ++si) {
-        SithSector* sec = sithRender_aThingSectors[si];
-        if (!sec) continue;
-        float secAmb = (float)(sec->ambientLight + sec->extraLight);
-        if (secAmb < 0.0f) secAmb = 0.0f;
-        if (secAmb > 1.0f) secAmb = 1.0f;
-
-        int safeguard = 0;
-        for (SithThing* th = sec->pFirstThingInSector; th && safeguard < SITH_MAX_THINGS; th = th->pNextThingInSector, ++safeguard) {
+        /* Capture SITH_TF_LEVELGEO 3DOs across all visible sectors (with MotS ARCHLIGHT RGB support) */
+        int lgSafeguard = 0;
+        for (SithThing* th = sec->pFirstThingInSector; th && lgSafeguard < SITH_MAX_THINGS; th = th->pNextThingInSector, ++lgSafeguard) {
+            if (!(th->flags & SITH_TF_LEVELGEO))
+                continue;
             if (th->flags & (SITH_TF_DISABLED | SITH_TF_10 | SITH_TF_DESTROYED))
                 continue;
             if (sithCamera_g_pCurCamera && !(sithCamera_g_pCurCamera->type & 0x1FC) &&
@@ -1451,9 +1624,44 @@ static void sithRender_CaptureModernSceneGeometryAndLights(void)
                 th->renderData.curGeoMode > RD_GEOMETRY_NONE) {
                 rdMatrix34 worldOrient = th->orient;
                 worldOrient.scale = th->position;
-                sithRender_CaptureModel3ToScene(&th->renderData, &worldOrient,
-                                                (int32_t)th->idx, (int32_t)sec->id,
-                                                secAmb, STD3D_SURF_FLAG_NONE);
+                sithRender_CaptureModel3ToSceneInternal(&th->renderData, th, &worldOrient,
+                                                        (int32_t)th->idx, (int32_t)sec->id,
+                                                        secThingAmb, STD3D_SURF_FLAG_NONE);
+            }
+        }
+    }
+
+    /* 2. Capture visible non-LEVELGEO dynamic 3DO models (actors, droids, ships, doors, items) */
+    for (int si = 0; si < sithRender_numThingSectors; ++si) {
+        SithSector* sec = sithRender_aThingSectors[si];
+        if (!sec) continue;
+        float secAmb = (float)(sec->ambientLight + sec->extraLight) + worldFlash;
+        if (secAmb < 0.0f) secAmb = 0.0f;
+        if (secAmb > 1.0f) secAmb = 1.0f;
+
+        int safeguard = 0;
+        for (SithThing* th = sec->pFirstThingInSector; th && safeguard < SITH_MAX_THINGS; th = th->pNextThingInSector, ++safeguard) {
+            if (th->flags & SITH_TF_LEVELGEO)
+                continue;
+            if (th->flags & (SITH_TF_DISABLED | SITH_TF_10 | SITH_TF_DESTROYED))
+                continue;
+            if (sithCamera_g_pCurCamera && !(sithCamera_g_pCurCamera->type & 0x1FC) &&
+                th == sithCamera_g_pCurCamera->pPrimaryFocusThing) {
+                continue;
+            }
+            if (th->renderData.type == RD_THING_MODEL3 && th->renderData.model3 &&
+                th->renderData.curGeoMode > RD_GEOMETRY_NONE) {
+                float thingFloor = secAmb;
+                if ((th->flags & SITH_TF_EMITLIGHT) && th->light > 0.0) {
+                    float tl = (float)th->light;
+                    if (tl > 1.0f) tl = 1.0f;
+                    if (tl > thingFloor) thingFloor = tl;
+                }
+                rdMatrix34 worldOrient = th->orient;
+                worldOrient.scale = th->position;
+                sithRender_CaptureModel3ToSceneInternal(&th->renderData, th, &worldOrient,
+                                                        (int32_t)th->idx, (int32_t)sec->id,
+                                                        thingFloor, STD3D_SURF_FLAG_NONE);
             }
         }
     }
@@ -1466,6 +1674,19 @@ static void sithRender_CaptureModernSceneGeometryAndLights(void)
         for (int li = 0; li < nLights; ++li) {
             rdLight* rl = rdCamera_g_pCurCamera->aLights[li];
             if (!rl || rl->intensity <= 0.0) continue;
+
+            /* Skip SITH_AF_HEADLIGHT actor-visibility fill lights (Classic Sith applies these
+             * only to 3DO models, never to world sector walls/floors). */
+            {
+                int isHeadlight = 0;
+                for (int ti = 0; ti < SITHREND_NUM_LIGHTS; ++ti) {
+                    if (rl == &sithRender_aThingLights[ti] && sithRender_aThingLightIsHeadlight[ti]) {
+                        isHeadlight = 1;
+                        break;
+                    }
+                }
+                if (isHeadlight) continue;
+            }
 
             float lp[3] = {
                 (float)rdCamera_g_pCurCamera->aLightPositions[li].x,
@@ -1481,7 +1702,7 @@ static void sithRender_CaptureModernSceneGeometryAndLights(void)
                 float mx = 0.5f * (cl->posA[0] + cl->posB[0]) - lp[0];
                 float my = 0.5f * (cl->posA[1] + cl->posB[1]) - lp[1];
                 float mz = 0.5f * (cl->posA[2] + cl->posB[2]) - lp[2];
-                if (mx * mx + my * my + mz * mz < 0.09f) {
+                if (mx * mx + my * my + mz * mz < 1.44f) {
                     coveredByCapsule = 1;
                     break;
                 }
@@ -1494,24 +1715,30 @@ static void sithRender_CaptureModernSceneGeometryAndLights(void)
             }
             float radius = (float)rl->maxRadius;
             if (radius < 0.25f) radius = 0.8f;
-            std3D_sceneAddPointLight(scene, lp, col, (float)rl->intensity * 1.25f,
+            std3D_sceneAddPointLight(scene, lp, col, (float)rl->intensity * 0.85f,
                                      radius, (li < 4) ? 1 : 0, -1, -1);
         }
     }
 
-    /* 4. Configure outdoor sky sun/sky tint vs enclosed indoor ambient fill */
-    if (hasSkySurface) {
-        scene->skyColorRGB[0] = 0.22f;
-        scene->skyColorRGB[1] = 0.30f;
-        scene->skyColorRGB[2] = 0.45f;
+    /* 4. Configure outdoor sky sun/sky tint vs enclosed indoor ambient fill.
+     * Only add a directional sun light when the camera sector itself is outdoors (camSectorHasSky),
+     * so distant sky windows never fire an unoccluded sun beam through indoor rooms/corridors! */
+    if (camSectorHasSky) {
+        scene->skyColorRGB[0] = 0.20f;
+        scene->skyColorRGB[1] = 0.28f;
+        scene->skyColorRGB[2] = 0.42f;
         float sunDir[3] = { 0.35f, -0.45f, 0.82f };
         float sunCol[3] = { 1.0f, 0.96f, 0.88f };
-        std3D_sceneAddDirectionalSkyLight(scene, sunDir, sunCol, 1.15f, 1);
+        std3D_sceneAddDirectionalSkyLight(scene, sunDir, sunCol, 0.55f, 1);
+    } else if (hasSkySurface) {
+        scene->skyColorRGB[0] = 0.14f;
+        scene->skyColorRGB[1] = 0.19f;
+        scene->skyColorRGB[2] = 0.28f;
     } else {
         /* Closed indoor room/corridor: dark ambient sky bounce prevents PT whiteout */
-        scene->skyColorRGB[0] = scene->ambientRGB[0] * 0.25f;
-        scene->skyColorRGB[1] = scene->ambientRGB[1] * 0.25f;
-        scene->skyColorRGB[2] = scene->ambientRGB[2] * 0.30f;
+        scene->skyColorRGB[0] = scene->ambientRGB[0] * 0.20f;
+        scene->skyColorRGB[1] = scene->ambientRGB[1] * 0.20f;
+        scene->skyColorRGB[2] = scene->ambientRGB[2] * 0.25f;
     }
 }
 
@@ -1628,8 +1855,10 @@ void sithRender_Draw()
     // Added: colored saber glow. Every light starts white; saber lights set their color as they're added.
     sithRender_bColoredLights = 0;
     sithRender_bColoredWorld = 0;
-    for (int i = 0; i < SITHREND_NUM_LIGHTS; i++)
+    for (int i = 0; i < SITHREND_NUM_LIGHTS; i++) {
         rdVector_Set3(&sithRender_aThingLights[i].rgb, 1.0, 1.0, 1.0);
+        sithRender_aThingLightIsHeadlight[i] = 0;
+    }
     sithRender_numAlphaAdjoins = 0;
     sithRender_numSpritesToDraw = 0;
     sithRender_numRenderedSectors = 0;
@@ -1966,6 +2195,7 @@ void sithRender_BuildVisibleSectorList(SithSector *pSector, rdClipFrustum *pFrus
                     {
                         rdMatrix_TransformPoint34(&vertex_out, &thing->actorParams.lightOffset, &thing->orient);
                         rdVector_Add3Acc(&vertex_out, &thing->position);
+                        sithRender_aThingLightIsHeadlight[sithRender_numThingLights] = 1;
                         sithRender_aThingLights[sithRender_numThingLights].intensity = thing->actorParams.lightIntensity;
                         rdCamera_AddLight(rdCamera_g_pCurCamera, &sithRender_aThingLights[sithRender_numThingLights], &vertex_out);
                         lightIdx = ++sithRender_numThingLights;
@@ -2314,6 +2544,7 @@ void sithRender_NoClip(SithSector *sector, rdClipFrustum *frustumArg, flex_t pre
                     {
                         rdMatrix_TransformPoint34(&vertex_out, &thing->actorParams.lightOffset, &thing->orient);
                         rdVector_Add3Acc(&vertex_out, &thing->position);
+                        sithRender_aThingLightIsHeadlight[sithRender_numThingLights] = 1;
                         sithRender_aThingLights[sithRender_numThingLights].intensity = thing->actorParams.lightIntensity;
                         rdCamera_AddLight(rdCamera_g_pCurCamera, &sithRender_aThingLights[sithRender_numThingLights], &vertex_out);
                         lightIdx = ++sithRender_numThingLights;
@@ -2538,6 +2769,7 @@ void sithRender_KindaClipAssignFrustum(SithSector *sector, rdClipFrustum *frustu
                 {
                     rdMatrix_TransformPoint34(&vertex_out, &thing->actorParams.lightOffset, &thing->orient);
                     rdVector_Add3Acc(&vertex_out, &thing->position);
+                    sithRender_aThingLightIsHeadlight[sithRender_numThingLights] = 1;
                     sithRender_aThingLights[sithRender_numThingLights].intensity = thing->actorParams.lightIntensity;
                     rdCamera_AddLight(rdCamera_g_pCurCamera, &sithRender_aThingLights[sithRender_numThingLights], &vertex_out);
                     lightIdx = ++sithRender_numThingLights;
@@ -3804,6 +4036,7 @@ void sithRender_BuildSectorThingList(SithSector *pSector, flex_t curDistance, fl
                         rdMatrix_TransformPoint34(&vertex_out, &i->actorParams.lightOffset, &i->orient);
                         rdVector_Add3Acc(&vertex_out, &i->position);
                         
+                        sithRender_aThingLightIsHeadlight[sithRender_numThingLights] = 1;
                         sithRender_aThingLights[sithRender_numThingLights].intensity = i->actorParams.lightIntensity;
                         rdCamera_AddLight(rdCamera_g_pCurCamera, &sithRender_aThingLights[sithRender_numThingLights], &vertex_out);
                         ++sithRender_numThingLights;

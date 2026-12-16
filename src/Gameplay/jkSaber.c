@@ -20,6 +20,7 @@
 #include "Win95/stdDisplay.h"
 #include "Platform/std3D_modern.h"
 #include "Platform/std3D_scene.h"
+#include <math.h>
 #include <string.h>
 
 #include "jk.h"
@@ -100,12 +101,41 @@ static const jkSaberBladeColor jkSaber_aBladeColors[] = {
     {"sabersilver1.mat",  "silveranim.mat",   {1.00, 1.00, 1.00}, 0, 0},
 };
 
+static const char* jkSaber_GetMatBaseName(const rdMaterial* mat)
+{
+    const char* src = NULL;
+    if (!mat)
+        return "";
+#ifdef SITH_DEBUG_STRUCT_NAMES
+    if (mat->mat_fpath[0])
+        src = mat->mat_fpath;
+#endif
+#if defined(SDL2_RENDER) || defined(RDMATERIAL_LRU_LOAD_UNLOAD)
+    if ((!src || !src[0]) && mat->mat_full_fpath[0])
+        src = mat->mat_full_fpath;
+#elif !defined(SITH_DEBUG_STRUCT_NAMES)
+    if (mat->mat_fpath[0])
+        src = mat->mat_fpath;
+#endif
+    if (!src)
+        return "";
+    const char* slash = strrchr(src, '/');
+    const char* bslash = strrchr(src, '\\');
+    const char* base = src;
+    if (slash && slash + 1 > base) base = slash + 1;
+    if (bslash && bslash + 1 > base) base = bslash + 1;
+    return base;
+}
+
 static const jkSaberBladeColor* jkSaber_FindBladeColor(const rdMaterial* mat)
 {
     if (!mat)
         return NULL;
+    const char* baseName = jkSaber_GetMatBaseName(mat);
+    if (!baseName[0])
+        return NULL;
     for (size_t i = 0; i < sizeof(jkSaber_aBladeColors) / sizeof(jkSaber_aBladeColors[0]); ++i) {
-        if (!__strcmpi(mat->mat_fpath, jkSaber_aBladeColors[i].side))
+        if (!__strcmpi(baseName, jkSaber_aBladeColors[i].side))
             return &jkSaber_aBladeColors[i];
     }
     return NULL;
@@ -339,9 +369,12 @@ static rdMaterial* jkSaber_FindModelBlade(const rdModel3* model, const jkSaberBl
         rdMaterial* mat = model->aMaterials[i];
         if (!mat)
             continue;
+        const char* baseName = jkSaber_GetMatBaseName(mat);
+        if (!baseName[0])
+            continue;
         for (size_t j = 0; j < sizeof(jkSaber_aBladeColors) / sizeof(jkSaber_aBladeColors[0]); ++j) {
             const jkSaberBladeColor* color = &jkSaber_aBladeColors[j];
-            if (__strcmpi(mat->mat_fpath, color->sbxBlade))
+            if (__strcmpi(baseName, color->sbxBlade))
                 continue;
             if (color == selected)
                 return mat;
@@ -499,7 +532,7 @@ void jkSaber_CaptureCapsuleLight(SithThing *thing, const rdMatrix34 *bladeMat, i
         col[2] = (float)playerInfo->saberGlowColor.z;
     }
 
-    float rad = (playerInfo->polyline.baseRadius > 0.001) ? (float)playerInfo->polyline.baseRadius : 0.004f;
+    float rad = (playerInfo->polyline.baseRadius > 0.0008) ? (float)playerInfo->polyline.baseRadius : 0.0032f;
     float capsuleRad = (rad > 0.008f) ? rad : 0.015f;
     int32_t sectorId = thing->sector ? (int32_t)thing->sector->id : -1;
     int32_t ownerId  = (int32_t)thing->idx;
@@ -509,16 +542,17 @@ void jkSaber_CaptureCapsuleLight(SithThing *thing, const rdMatrix34 *bladeMat, i
                                     1.85f, 1.6f, capsuleRad, 1,
                                     ownerId, sectorId);
 
-    /* Emit crossed emissive blade quads so RT reflections & path-traced GI see the glowing blade */
+    /* Emit a camera-facing billboard plasma rectangle (with exact bilinear UVs [0..1]x[0..1] so
+     * shaders evaluate an analytic tapered white-hot core + rounded tip + saturated colored corona). */
     std3D_sceneMaterial_t sm;
     memset(&sm, 0, sizeof(sm));
     sm.albedoFactor[0] = col[0];
     sm.albedoFactor[1] = col[1];
     sm.albedoFactor[2] = col[2];
-    sm.albedoFactor[3] = 0.95f;
-    sm.emissiveFactor[0] = col[0] * 4.5f;
-    sm.emissiveFactor[1] = col[1] * 4.5f;
-    sm.emissiveFactor[2] = col[2] * 4.5f;
+    sm.albedoFactor[3] = 1.0f;
+    sm.emissiveFactor[0] = col[0];
+    sm.emissiveFactor[1] = col[1];
+    sm.emissiveFactor[2] = col[2];
     sm.roughnessFactor = 0.15f;
     sm.metallicFactor  = 0.0f;
     sm.flags = STD3D_MAT_FLAG_HAS_EMISSIVE | STD3D_MAT_FLAG_FULLBRIGHT | STD3D_MAT_FLAG_TRANSLUCENT;
@@ -530,40 +564,78 @@ void jkSaber_CaptureCapsuleLight(SithThing *thing, const rdMatrix34 *bladeMat, i
                          STD3D_SURF_FLAG_TWO_SIDED;
     if (bPovModel) surfFlags |= STD3D_SURF_FLAG_POV_MODEL;
 
-    float axes[2][3] = {
-        { (float)bladeMat->rvec.x * rad, (float)bladeMat->rvec.y * rad, (float)bladeMat->rvec.z * rad },
-        { (float)bladeMat->uvec.x * rad, (float)bladeMat->uvec.y * rad, (float)bladeMat->uvec.z * rad }
-    };
-    for (int a = 0; a < 2; ++a) {
-        std3D_sceneVertex_t q[4];
-        memset(q, 0, sizeof(q));
-        float p0[3] = { hiltPos[0] - axes[a][0], hiltPos[1] - axes[a][1], hiltPos[2] - axes[a][2] };
-        float p1[3] = { hiltPos[0] + axes[a][0], hiltPos[1] + axes[a][1], hiltPos[2] + axes[a][2] };
-        float p2[3] = { tipPos[0]  + axes[a][0], tipPos[1]  + axes[a][1], tipPos[2]  + axes[a][2] };
-        float p3[3] = { tipPos[0]  - axes[a][0], tipPos[1]  - axes[a][1], tipPos[2]  - axes[a][2] };
-        const float* pts[4] = { p0, p1, p2, p3 };
-        const float uvs[4][2] = { {0.0f, 0.0f}, {1.0f, 0.0f}, {1.0f, 1.0f}, {0.0f, 1.0f} };
-        for (int i = 0; i < 4; ++i) {
-            memcpy(q[i].pos, pts[i], sizeof(float) * 3);
-            memcpy(q[i].prevPos, pts[i], sizeof(float) * 3);
-            q[i].uv[0] = uvs[i][0];
-            q[i].uv[1] = uvs[i][1];
-            q[i].colorRGBA[0] = 1.0f;
-            q[i].colorRGBA[1] = 1.0f;
-            q[i].colorRGBA[2] = 1.0f;
-            q[i].colorRGBA[3] = 0.95f;
-            q[i].emissiveRGB[0] = col[0] * 4.5f;
-            q[i].emissiveRGB[1] = col[1] * 4.5f;
-            q[i].emissiveRGB[2] = col[2] * 4.5f;
-        }
-        std3D_sceneTri_t t1, t2;
-        t1.v[0] = q[0]; t1.v[1] = q[1]; t1.v[2] = q[2];
-        t1.matId = matId; t1.surfaceFlags = surfFlags; t1.sectorId = sectorId; t1.objectId = ownerId;
-        t2.v[0] = q[0]; t2.v[1] = q[2]; t2.v[2] = q[3];
-        t2.matId = matId; t2.surfaceFlags = surfFlags; t2.sectorId = sectorId; t2.objectId = ownerId;
-        std3D_sceneAddTriangle(scene, &t1);
-        std3D_sceneAddTriangle(scene, &t2);
+    float bDir[3] = { dir[0], dir[1], dir[2] };
+    float bDirLen = sqrtf(bDir[0] * bDir[0] + bDir[1] * bDir[1] + bDir[2] * bDir[2]);
+    if (bDirLen > 1e-5f) {
+        bDir[0] /= bDirLen; bDir[1] /= bDirLen; bDir[2] /= bDirLen;
+    } else {
+        bDir[0] = 0.0f; bDir[1] = 0.0f; bDir[2] = 1.0f;
     }
+
+    float midPos[3] = {
+        0.5f * (hiltPos[0] + tipPos[0]),
+        0.5f * (hiltPos[1] + tipPos[1]),
+        0.5f * (hiltPos[2] + tipPos[2])
+    };
+    float toCam[3] = {
+        scene->camera.camPos[0] - midPos[0],
+        scene->camera.camPos[1] - midPos[1],
+        scene->camera.camPos[2] - midPos[2]
+    };
+    float side[3] = {
+        bDir[1] * toCam[2] - bDir[2] * toCam[1],
+        bDir[2] * toCam[0] - bDir[0] * toCam[2],
+        bDir[0] * toCam[1] - bDir[1] * toCam[0]
+    };
+    float sideLen = sqrtf(side[0] * side[0] + side[1] * side[1] + side[2] * side[2]);
+    if (sideLen > 1e-5f) {
+        side[0] /= sideLen; side[1] /= sideLen; side[2] /= sideLen;
+    } else {
+        side[0] = (float)bladeMat->rvec.x;
+        side[1] = (float)bladeMat->rvec.y;
+        side[2] = (float)bladeMat->rvec.z;
+    }
+
+    float faceN[3] = {
+        side[1] * bDir[2] - side[2] * bDir[1],
+        side[2] * bDir[0] - side[0] * bDir[2],
+        side[0] * bDir[1] - side[1] * bDir[0]
+    };
+    float quadRad = rad * 2.20f;
+    float tipCap  = rad * 0.90f;
+    float axis[3] = { side[0] * quadRad, side[1] * quadRad, side[2] * quadRad };
+    float baseP[3] = { hiltPos[0] - bDir[0] * (tipCap * 0.25f), hiltPos[1] - bDir[1] * (tipCap * 0.25f), hiltPos[2] - bDir[2] * (tipCap * 0.25f) };
+    float endP[3]  = { tipPos[0]  + bDir[0] * tipCap,           tipPos[1]  + bDir[1] * tipCap,           tipPos[2]  + bDir[2] * tipCap };
+
+    std3D_sceneVertex_t q[4];
+    memset(q, 0, sizeof(q));
+    float p0[3] = { baseP[0] - axis[0], baseP[1] - axis[1], baseP[2] - axis[2] };
+    float p1[3] = { baseP[0] + axis[0], baseP[1] + axis[1], baseP[2] + axis[2] };
+    float p2[3] = { endP[0]  + axis[0], endP[1]  + axis[1], endP[2]  + axis[2] };
+    float p3[3] = { endP[0]  - axis[0], endP[1]  - axis[1], endP[2]  - axis[2] };
+    const float* pts[4] = { p0, p1, p2, p3 };
+    const float uvs[4][2] = { {0.0f, 0.0f}, {1.0f, 0.0f}, {1.0f, 1.0f}, {0.0f, 1.0f} };
+    for (int i = 0; i < 4; ++i) {
+        memcpy(q[i].pos, pts[i], sizeof(float) * 3);
+        memcpy(q[i].prevPos, pts[i], sizeof(float) * 3);
+        memcpy(q[i].normal, faceN, sizeof(float) * 3);
+        q[i].uv[0] = uvs[i][0];
+        q[i].uv[1] = uvs[i][1];
+        q[i].colorRGBA[0] = col[0];
+        q[i].colorRGBA[1] = col[1];
+        q[i].colorRGBA[2] = col[2];
+        q[i].colorRGBA[3] = 1.0f;
+        q[i].emissiveRGB[0] = col[0];
+        q[i].emissiveRGB[1] = col[1];
+        q[i].emissiveRGB[2] = col[2];
+    }
+    std3D_sceneTri_t t1, t2;
+    t1.v[0] = q[0]; t1.v[1] = q[1]; t1.v[2] = q[2];
+    t1.matId = matId; t1.surfaceFlags = surfFlags; t1.sectorId = sectorId; t1.objectId = ownerId;
+    t2.v[0] = q[0]; t2.v[1] = q[2]; t2.v[2] = q[3];
+    t2.matId = matId; t2.surfaceFlags = surfFlags; t2.sectorId = sectorId; t2.objectId = ownerId;
+    std3D_sceneAddTriangle(scene, &t1);
+    std3D_sceneAddTriangle(scene, &t2);
 }
 
 void jkSaber_Draw(rdMatrix34* posRotMat)

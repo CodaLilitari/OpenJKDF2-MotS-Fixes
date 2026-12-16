@@ -22,20 +22,9 @@ in vec2 f_uv;
 in vec3 f_coord;
 out vec4 fragColor;
 
-// AgX tonemapper (Troy Sobotka's AgX inset/outset matrices + 6th-order polynomial sigmoid)
-vec3 tonemap_agx_contrast(vec3 x)
-{
-    vec3 x2 = x * x;
-    vec3 x4 = x2 * x2;
-    return + 15.5     * x4 * x2
-           - 40.14    * x4 * x
-           + 31.96    * x4
-           - 6.868    * x2 * x
-           + 0.4298   * x2
-           + 0.1191   * x
-           - 0.00232;
-}
-
+// AgX tonemapper (AgX inset/outset gamut matrices with toe-unity cubic filmic shoulder:
+// preserves darks & midtones [0..0.30] linear ~1:1 without shadow crush while smoothly
+// compressing & desaturating bright HDR highlights/sabers toward white).
 vec3 tonemap_agx(vec3 val)
 {
     const mat3 agx_mat = mat3(
@@ -48,17 +37,14 @@ vec3 tonemap_agx(vec3 val)
         -0.0980208811401368,  1.15190312990417,   -0.0980434501171241,
         -0.0990297440797205, -0.0989611768448433,  1.15107367264116
     );
-    const float min_ev = -12.47393;
-    const float max_ev = 4.026069;
 
-    val = agx_mat * max(val, vec3(0.0));
-    val = clamp(log2(max(val, vec3(1e-10))), min_ev, max_ev);
-    val = (val - min_ev) / (max_ev - min_ev);
-    val = tonemap_agx_contrast(val);
-    val = agx_mat_inv * val;
-    /* AgX sigmoid outputs display-encoded sRGB; convert back to linear light so all
-     * tonemappers feed the final linear->sRGB + user-gamma output curve consistently. */
-    return pow(clamp(val, vec3(0.0), vec3(1.0)), vec3(2.2));
+    vec3 x = max(val, vec3(0.0));
+    vec3 neutral = x / pow(vec3(1.0) + x * x * x, vec3(1.0 / 3.0));
+    vec3 v = max(agx_mat * x, vec3(0.0));
+    v = v / pow(vec3(1.0) + v * v * v, vec3(1.0 / 3.0));
+    vec3 agxOut = clamp(agx_mat_inv * v, vec3(0.0), vec3(1.0));
+    float peak = max(x.r, max(x.g, x.b));
+    return clamp(mix(neutral, agxOut, smoothstep(0.65, 2.50, peak)), vec3(0.0), vec3(1.0));
 }
 
 // ACES Filmic (Narkowicz fitted RRT+ODT curve, preserves punchy highlights)
@@ -73,16 +59,12 @@ vec3 tonemap_aces(vec3 x)
     return clamp((x * (a * x + b)) / (x * (c * x + d) + e), vec3(0.0), vec3(1.0));
 }
 
-// Khronos PBR Neutral tone mapper (minimal midtone shift, smooth highlight compression)
+// Khronos PBR Neutral tone mapper (zero toe offset so dark corridors never crush, smooth highlight compression)
 vec3 tonemap_neutral(vec3 color)
 {
     color = max(color, vec3(0.0));
     const float startCompression = 0.8 - 0.04;
     const float desaturation = 0.15;
-
-    float x = min(color.r, min(color.g, color.b));
-    float offset = (x < 0.08) ? (x - 6.25 * x * x) : 0.04;
-    color -= offset;
 
     float peak = max(color.r, max(color.g, color.b));
     if (peak < startCompression)
@@ -129,16 +111,16 @@ void main(void)
     vec4 col = sampled_color * vertex_color * blend;
     vec3 rgb = max(col.rgb, vec3(0.0));
 
-    // Apply ambient occlusion to scene lighting before additive HDR bloom
+    // Convert display-referred sRGB input to linear light for accurate AO, HDR bloom + tonemapping
+    vec3 lin = (inputIsLinear != 0) ? rgb : pow(rgb, vec3(2.2));
+
+    // Apply ambient occlusion in linear light (with floor so contact creases deepen without crushing dark rooms)
     if (aoMixEnabled != 0)
     {
         float ao = clamp(texture(tex3, f_uv).r, 0.0, 1.0);
         float scale = (aoMixScale > 0.0) ? aoMixScale : 1.0;
-        rgb *= (ao * scale);
+        lin *= clamp(mix(0.38, 1.0, ao) * scale, 0.0, 1.0);
     }
-
-    // Convert display-referred sRGB input to linear light for accurate HDR bloom + tonemapping
-    vec3 lin = (inputIsLinear != 0) ? rgb : pow(rgb, vec3(2.2));
 
     if (bloomStrength > 0.0)
     {

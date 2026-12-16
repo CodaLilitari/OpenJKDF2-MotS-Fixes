@@ -44,8 +44,13 @@ layout(location = 7) out float outLinearDepth;
 void main()
 {
     vec4 clip = ubo.viewProj * vec4(inPos, 1.0);
-    /* Convert OpenGL-style clip space (Y up, Z in [-w, w]) to Vulkan NDC (Y down, Z in [0, w]) */
-    gl_Position = vec4(clip.x, -clip.y, 0.5 * (clip.z + clip.w), clip.w);
+    /* Convert OpenGL-style clip space (Y up, Z in [-w, w]) to Vulkan NDC (Y down, Z in [0, w]);
+     * bias 1st-person POV weapon (bit 7) into near depth range so it never clips into nearby walls. */
+    float vkZ = 0.5 * (clip.z + clip.w);
+    if ((inMatFlags.y & (1u << 7)) != 0u) {
+        vkZ *= 0.10;
+    }
+    gl_Position = vec4(clip.x, -clip.y, vkZ, clip.w);
 
     vec4 eyePos = ubo.view * vec4(inPos, 1.0);
     outLinearDepth = max(-eyePos.z, 0.001);

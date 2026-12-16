@@ -194,6 +194,7 @@ void std3D_SetFogSuspended(int suspended)
 }
 
 // RGB state defined in jkSaber.c.
+extern int jkSaber_rgbEnabled;
 extern float jkSaber_rgbRed;
 extern float jkSaber_rgbGreen;
 extern float jkSaber_rgbBlue;
@@ -1330,6 +1331,29 @@ int std3D_StartScene()
         }
     }
     loaded_colormap = scene;
+
+    /* Ensure any 8-bit paletted surfaces precached before the level colormap was active
+     * (e.g. during sithWorld_Load Section: MATERIALS) are upgraded to RGBA8 + mipmaps + AF
+     * + row-0 emissive split on Frame 1 before Phase 1 or Phase 2 renders. */
+    {
+        const std3D_modernConfig_t* mcfgStart = std3D_modernGetActiveConfig();
+        if (scene && mcfgStart && mcfgStart->modernFiltering8bit)
+        {
+            for (int i = 0; i < STD3D_MAX_TEXTURES; ++i)
+            {
+                rdDDrawSurface* tex = std3D_aLoadedSurfaces[i];
+                if (tex && !tex->is_16bit &&
+                    (!std3D_aTexExpanded8Bit[i] || std3D_aTexExpandedColormap[i] != scene))
+                {
+                    std3D_PurgeTextureEntry(i);
+                    if (std3D_aLoadedSurfaces[i] != NULL && std3D_aLoadedSurfaces[i] != tex)
+                    {
+                        --i;
+                    }
+                }
+            }
+        }
+    }
 
     if (memcmp(displaypal_data, stdDisplay_masterPalette, 0x300))
     {
@@ -3378,7 +3402,7 @@ void std3D_DrawSceneFbo()
         pbrCtx.saberRgb[0] = jkSaber_rgbRed;
         pbrCtx.saberRgb[1] = jkSaber_rgbGreen;
         pbrCtx.saberRgb[2] = jkSaber_rgbBlue;
-        pbrCtx.saberRgbOverride = (jkSaber_rgbRed > 0.0f || jkSaber_rgbGreen > 0.0f || jkSaber_rgbBlue > 0.0f) ? 1 : 0;
+        pbrCtx.saberRgbOverride = jkSaber_rgbEnabled ? 1 : 0;
         pbrCtx.isExpanded8BitFn = std3D_IsTexIdExpanded8Bit;
 
         pbrRendered = glModernPbr_RenderScene(sceneFrame, mcfg, &pbrCtx);
@@ -3780,7 +3804,7 @@ void std3D_DrawRenderList()
         if (uniform_hdrEnabled >= 0)
             glUniform1i(uniform_hdrEnabled, hdrOn);
         if (uniform_hdrEmissiveBoost >= 0)
-            glUniform1f(uniform_hdrEmissiveBoost, hdrOn ? 1.45f : 0.0f);
+            glUniform1f(uniform_hdrEmissiveBoost, hdrOn ? 1.15f : 0.0f);
     }
 
     // Added: Upload per-pixel depth fog uniforms for world perspective passes.
