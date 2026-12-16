@@ -1,0 +1,174 @@
+# OpenJKDF2-MotS-Fixes Local MCP Server (`openjkdf2-mcp`)
+
+`tools/openjkdf2-mcp/server.py` is a **Python 3.11+ standard-library-only** (zero external `pip` dependencies) local stdio [Model Context Protocol (MCP)](https://modelcontextprotocol.io/) server for `OpenJKDF2-MotS-Fixes`.
+
+It unifies all four opt-in engine runtime hooks plus the scenario and report runners behind a single validated 10-tool interface:
+
+- **`-capture` (`sed-engine-capture-v1` + `sdl-offscreen` EGL)**: posed multi-shot camera inspection in JK1 and MotS (single-player and `-mp` character model checks).
+- **`-renderprobe`**: post-composite backbuffer PNG captures with bloom/SSAO toggles, `.png.txt` metadata sidecars, and `RENDERPROBE_JKGM_UPLOAD` JSON receipts.
+- **`-agent` (`openjkdf2-agent-v1`)**: supervised live single-player gameplay sessions with ordinary keyboard/mouse/text/RP input, read-only telemetry (`player.puppetTracks`, `cogs`, `paths`, `render`, `roleplay`, `graphics`), live frame capture, and orderly shutdown.
+- **`OPENJKDF2_PUPPET_TRACE=1`**: structured `PUPTRACE` track blend parsing alongside diagnostic log scanning (`scripts/agent_report.py` matchers).
+- **`scripts/agent_scenario.py` + `scripts/agent_report.py`**: bounded JSON mod smoke tests with pass/fail receipts and portable HTML/PNG reports.
+
+---
+
+## Prerequisites & Build
+
+Build `openjkdf2` on Linux x64 with `-DOPENJKDF2_AGENT_HOOKS=ON` (opt-in; defaults `OFF` upstream):
+
+```sh
+git submodule update --init --recursive
+cmake -S . -B build_agent_linux -G Ninja \
+  -DPLAT_LINUX_64=ON \
+  -DCMAKE_BUILD_TYPE=Release \
+  -DOPENJKDF2_AGENT_HOOKS=ON
+cmake --build build_agent_linux --target PROTOBUF --parallel 4
+cmake --build build_agent_linux --target openjkdf2 --parallel 4
+```
+
+Runtime notes:
+- **Python 3.11+** only — no virtual environment or `pip install` needed.
+- **`sdl-offscreen` (default on Linux)** uses SDL3's `offscreen` video driver + Mesa EGL (`llvmpipe` when `software: true`) with **zero Xvfb processes** for both `capture_view` and live `-agent` sessions.
+- **Xvfb** is only needed for `-renderprobe` on headless hosts or when explicitly selecting `backend: "xvfb"`.
+- Supply your own local JK1 (`resource/res2.gob`, `episode/jk1.gob`, sound GOB) and/or MotS (`resource/jkmres.goo`, `episode/jkm.goo`, sound GOO) data roots. Source game directories are **never modified**.
+
+---
+
+## Configuration (`mcp_config.json`)
+
+The server accepts configuration via CLI flags, `--config <json>`, or environment variables (precedence: CLI > `--config` > env):
+
+| CLI flag | JSON config key | Environment variable | Default |
+| --- | --- | --- | --- |
+| `--binary` | `binary` | `OPENJKDF2_MCP_BINARY` | *(none; pass per-tool override)* |
+| `--jk-root` | `jk_root` | `OPENJKDF2_MCP_JK_ROOT` | *(none; pass `data_root` override)* |
+| `--mots-root` | `mots_root` | `OPENJKDF2_MCP_MOTS_ROOT` | *(none; pass `data_root` override)* |
+| `--sessions-dir` | `sessions_dir` | `OPENJKDF2_MCP_SESSIONS_DIR` | `/tmp/openjkdf2-mcp-sessions-<uid>` (`0700`) |
+
+### Example Antigravity / MCP client config
+
+```json
+{
+  "mcpServers": {
+    "openjkdf2": {
+      "command": "python3",
+      "args": [
+        "-B",
+        "/absolute/path/to/OpenJKDF2-MotS-Fixes/tools/openjkdf2-mcp/server.py"
+      ],
+      "env": {
+        "OPENJKDF2_MCP_BINARY": "/absolute/path/to/build_agent_linux/openjkdf2",
+        "OPENJKDF2_MCP_JK_ROOT": "/absolute/path/to/Jedi Knight",
+        "OPENJKDF2_MCP_MOTS_ROOT": "/absolute/path/to/Mysteries of the Sith"
+      }
+    }
+  }
+}
+```
+
+Alternatively, pass `--config /absolute/path/to/config.json` (see `tools/openjkdf2-mcp/example_config.json`).
+
+Protocol support:
+- JSON-RPC 2.0 over stdio, supporting both newline-delimited JSON (NDJSON, default) and `Content-Length:` framed streams transparently.
+- Negotiates MCP protocol versions `2025-03-26` and `2024-11-05`.
+- Dedicated protocol stdout: file descriptor 1 is duplicated exclusively for JSON-RPC frames and `sys.stdout` is redirected to `stderr`, preventing stray library output from ever corrupting the wire.
+
+---
+
+## Tool Reference (10 V1 Tools)
+
+Every tool accepts optional `binary` and `data_root` absolute-path overrides where applicable. Visual tools (`capture_view`, `render_probe`, `session_capture`) return PNG file paths and metadata in JSON, and additionally attach MCP `image/png` base64 content blocks when `include_image: true` is passed.
+
+### 1. `engine_doctor`
+Checks the configured or overridden `binary` (executable check, SHA-256, safe `-agent` probe distinguishing `OPENJKDF2_AGENT_HOOKS=ON` vs `OFF`), `Xvfb` availability, EGL/GL/Mesa software DRI readiness, Python version, JK1/MotS container validation, and currently active managed sessions.
+
+- **Optional params**: `binary`, `jk_root`, `mots_root`.
+
+### 2. `capture_view`
+Captures 1–16 posed camera views via `-capture` (`sed-engine-capture-v1`) in an isolated temp staging directory (never copying `player/` or `controls/`). Converts each lossless P6 `.ppm` to `.png` using pure-stdlib zlib and parses `<shot>.ppm.json` sidecars (including `graphics` driver/GL receipts and world/model state).
+
+- **Required params**: `game` (`"jk"` | `"mots"`), `episode`, `map`, plus either `shots` (array of 1–16 `{name?, width?, height?, sector, frame?, timeout_ms?, pos:[x,y,z], pyr:[p,y,r], fov?}`) or top-level single-shot fields (`sector`, `pos`, `pyr`, ...).
+- **Optional params**: `binary`, `data_root`, `startup`, `episode_files`, `backend` (`"sdl-offscreen"` default on Linux | `"xvfb"` | `"native"`), `software` (default `true`), `multiplayer` (default `false`; passes `-mp`), `character` (MPC basename, MP only), `no_hud` (default `true`), `include_image` (default `false`), `keep_session` (default `false`), `output_dir`.
+- **Cleanup**: Removes the heavy staged game copy unless `keep_session: true`, preserving PNGs and sidecars in `output_dir` (or `<sessions_dir>/artifacts/<run_id>/`).
+
+### 3. `render_probe`
+Runs `-renderprobe` to capture 3 post-composite backbuffer PNGs (including HUD and post-processing) and parses `RENDERPROBE_CAPTURE`, `RENDERPROBE_COMPLETE`/`RENDERPROBE_FAILED`, `RENDERPROBE_JKGM_UPLOAD` JSON lines, and all 3 `.png.txt` sidecars.
+
+- **Required params**: `game`, `episode`, `map`.
+- **Optional params**: `bloom` (`false`), `ssao` (`false`), `width` (`1280`, 640–4096), `height` (`720`, 480–2160), `frames` (`300`, 3–18000), `delay_ms` (`3000`, 0–60000), `binary`, `data_root`, `startup`, `episode_files`, `xvfb` (defaults `true` when `DISPLAY` is unset), `software` (`true`), `timeout_seconds` (`150`), `output_dir`, `include_image` (`false`), `keep_session` (`false`).
+
+### 4. `session_start`
+Stages a fresh isolated `-agent` session via `agent_workspace.prepare_session`, starts a supervised single-player engine process (zero Xvfb on `backend: "sdl-offscreen"`), waits for agent `ping`, and returns `session_id`, `session_dir`, `pid`, `ping`, and initial `state`.
+
+- **Required params**: `game`, `episode`, `map`.
+- **Optional params**: `binary`, `data_root`, `startup`, `episode_files`, `backend` (`"sdl-offscreen"` | `"xvfb"` | `"native"`), `software` (`true`), `audio` (`false`), `width` (`1024`), `height` (`768`), `cog_prefixes` (list of 1–16 tokens such as `["*"]` or `["gb_", "01_"]`, sets `OPENJKDF2_AGENT_COG_PREFIXES`), `puppet_trace` (`false`, sets `OPENJKDF2_PUPPET_TRACE=1`), `max_seconds` (`300`, max `3600` enforced by watchdog reaper), `startup_timeout` (`30`), `wait_for_level` (`false`), `dismiss_briefing` (`false`, taps `Escape` on cutscene/video states `guiState ∈ {1,4,8,10,12,15}` and `Enter` on briefing menus until `levelActive: true`, `menuActive: false`, `player != null`).
+
+### 5. `session_state`
+Queries read-only live telemetry from `session_id`: `monotonicMs`, `renderedFrame`, `guiState`, `menuActive`, `levelActive`, `worldLoaded`, `gameTimeMs`, `paused`, `windowSize`, `drawableSize`, `pointer`, `heldKeys`, `heldButtons`, `world`, `paths`, `cogs` (filtered by `cog_prefixes`, default `gb_`), `render`, `graphics` (`requestedBackend`, `sdlVideoDriver`, `sdlVersion`, `glVendor`, `glRenderer`, `glVersion`), `roleplay`, and `player` (including `position`, `velocity`, `health`, `headPYR`, `orientationPYR`, `sectorLight`, `weapon`, `inventory`, and `puppetTracks`).
+
+- **Required params**: `session_id`. Optional: `timeout` (`10`).
+
+### 6. `session_input`
+Executes one ordinary input action or a bounded `sequence` (1–32 steps) on `session_id`:
+- `tap`: `{op: "tap", key, seconds?}` (named key like `Up`, `W`, `Enter`, `Escape`, `Digit4`, `F9` or SDL scancode 1–255; `seconds <= 1.5`)
+- `key`: `{op: "key", key, down}`
+- `mouse`: `{op: "mouse", dx, dy}` (`-2048..2048`)
+- `button`: `{op: "button", button, down}` (`1..5`)
+- `text`: `{op: "text", text}` (`1..127` printable ASCII)
+- `release`: `{op: "release"}`
+- `rp_cmd`: `{op: "rp_cmd", command}` (`1..127` printable ASCII)
+- `sleep`: `{op: "sleep", seconds}` (`<= 10s` per step, `<= 30s` combined sequence sleep/tap budget)
+
+- **Required params**: `session_id`, plus `sequence` OR single-step `action`/`op` fields.
+- **Optional params**: `return_state` (`true`), `timeout` (`10`).
+
+### 7. `session_capture`
+Requests a live composed frame (`agent/frame-N.ppm`) from `session_id`, converts it to `agent/frame-N.png`, verifies dimensions, and returns paths, hashes, frame counter, optional fresh `state` (`include_state: true`), and optional inline base64 PNG (`include_image: true`).
+
+- **Required params**: `session_id`. Optional: `include_image` (`false`), `include_state` (`false`), `timeout` (`15`).
+
+### 8. `session_logs`
+Reads bounded tails and diagnostic matches (reusing `agent_report.MATCHERS`: model, archive, material, keyframe, COG parser, audio, diagnostic text) from `engine.stdout.log`, `engine.stderr.log`, `debug.log`, and `xvfb.log`, and parses `OPENJKDF2_PUPPET_TRACE=1` `PUPTRACE` lines from `engine.stdout.log` into structured `{gameTimeMs, tracks:[{slot, key, status, statusHex, weight, frame, lowPriority, highPriority}]}` records. Works on both running and recently stopped sessions (unless cleaned up).
+
+- **Required params**: `session_id`. Optional: `tail_lines` (`80`), `max_matches` (`64`), `max_puptrace` (`256`), `sources`.
+
+### 9. `session_stop`
+Sends `release` and `quit`, waits up to `grace_seconds` for clean exit (force-killing the process group only on timeout), stops any owned Xvfb, updates `run.json`, optionally builds a portable HTML/PNG report via `scripts/agent_report.py` (`build_report: true`), and optionally deletes the session directory (`cleanup: true`, mutually exclusive with `build_report: true`).
+
+- **Required params**: `session_id`. Optional: `build_report` (`false`), `cleanup` (`false`), `grace_seconds` (`5`).
+
+### 10. `run_scenario`
+Validates and runs a bounded JSON mod smoke scenario (`scenario` inline object or `scenario_path`) in an isolated subprocess via `scripts/agent_scenario.py`, supporting `backend: "sdl-offscreen" | "xvfb" | "native"`, `cog_prefixes`, `puppet_trace`, and HTML/PNG report generation (`build_report: true` default).
+
+- **Required params**: exactly one of `scenario` or `scenario_path`.
+- **Optional params**: `game` override, `binary`, `data_root`, `startup`, `episode_files`, `backend` (`"sdl-offscreen"`), `software` (`true`), `audio` (`false`), `width` (`1024`), `height` (`768`), `cog_prefixes`, `puppet_trace` (`false`), `timeout_seconds` (`180`), `build_report` (`true`).
+
+---
+
+## Safety & Isolation Boundaries
+
+- **Zero gameplay mutation**: All `-agent` observations (`player.puppetTracks`, `cogs`, `paths`, `render`, `graphics`) are strictly read-only. Input enters the normal SDL event/binding path with the engine's 2-second input lease. No teleporting, stat modification, or synthetic timestep stepping exists.
+- **Strictly local single-player isolation**: `-agent` rejects multiplayer/dedicated launches and blocks input if multiplayer is entered. `-capture` allows explicit `-mp -character <mpc>` strictly for offline local character model inspection.
+- **Source installations are never mutated**: Every session copies only explicit clean resource/episode trees into a new `0700` directory outside the source install, sets `HOME` and `XDG_*` inside the session, and never imports `player/` or `controls/` (preventing stale or empty `.plr` files from breaking startup).
+- **Path & link validation**: All path parameters must be absolute POSIX paths free of `..`, NUL bytes, control characters, and forbidden symlinks. Staging targets and output directories reject symlinked ancestors.
+- **Guaranteed process cleanup**: Every child engine, scenario runner, and private Xvfb runs in its own process group (`start_new_session=True`), tracked in a server-wide registry and reaped on `session_stop`, `max_seconds` expiry, MCP stdin `EOF`, `SIGINT`, `SIGTERM`, and `atexit`.
+
+---
+
+## Testing
+
+Run the pure-stdlib mock end-to-end unit suite (exercises JSON-RPC NDJSON + `Content-Length` framing, path/symlink rejection, PPM→PNG roundtrip, `PUPTRACE`/`RENDERPROBE` parsers, all 10 tools, and real subprocess EOF orphan cleanup):
+
+```sh
+python3 -B tools/openjkdf2-mcp/tests/test_mcp_server.py
+```
+
+---
+
+## Troubleshooting
+
+- **`agentHooks: false` in `engine_doctor`**: Rebuild `openjkdf2` with `-DOPENJKDF2_AGENT_HOOKS=ON` (the option defaults `OFF`).
+- **`sdl-offscreen` fails to create GL context**: Ensure `software: true` (default) and Mesa EGL + `llvmpipe` are installed, or switch to `backend: "xvfb"` if Xvfb is available.
+- **`render_probe` fails on a headless machine**: Leave `xvfb` unset (auto-enabled when `DISPLAY` is absent) or explicitly set `xvfb: true`; `-renderprobe` uses standard GLX/X11 window init rather than EGL `sdl-offscreen`.
+- **Level stays on mission objectives screen after `session_start`**: Pass `dismiss_briefing: true` to `session_start`, or tap `Enter` via `session_input` until `levelActive: true` and `menuActive: false`.
+- **No `PUPTRACE` records in `session_logs`**: Ensure `puppet_trace: true` was passed to `session_start` and the player has entered an active level (`levelActive: true`).

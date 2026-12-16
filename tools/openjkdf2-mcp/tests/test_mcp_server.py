@@ -1,0 +1,1478 @@
+#!/usr/bin/env python3
+"""Pure-stdlib unittest suite for tools/openjkdf2-mcp/."""
+from __future__ import annotations
+
+import base64
+import hashlib
+import io
+import json
+import os
+from pathlib import Path
+import shutil
+import signal
+import stat
+import struct
+import subprocess
+import sys
+import tempfile
+import textwrap
+import time
+import unittest
+import zlib
+
+MCP_DIR = Path(__file__).resolve().parents[1]
+REPO_ROOT = MCP_DIR.parent.parent
+if str(MCP_DIR) not in sys.path:
+    sys.path.insert(0, str(MCP_DIR))
+
+from engine_ops import (
+    ProcessRegistry,
+    ServerConfig,
+    parse_puptrace_lines,
+    parse_renderprobe_meta_txt,
+    parse_renderprobe_streams,
+    reap_orphaned_scenario_processes,
+    scan_log_diagnostics,
+    start_private_xvfb,
+    stop_process_group,
+)
+from mcp_stdio import (
+    JSONRPC_INVALID_PARAMS,
+    JSONRPC_INVALID_REQUEST,
+    JSONRPC_METHOD_NOT_FOUND,
+    JSONRPC_PARSE_ERROR,
+    StdioMCPServer,
+    ToolExecutionError,
+)
+from paths import (
+    PathValidationError,
+    ensure_private_dir,
+    inspect_game_root,
+    stage_isolated_game_dir,
+    validate_absolute_path,
+    validate_cog_prefixes,
+    validate_engine_name,
+)
+from png_util import (
+    ImageError,
+    encode_png,
+    inspect_png_bytes,
+    parse_ppm,
+    ppm_to_png_bytes,
+)
+from server import create_mcp_server
+
+EXPECTED_TOOLS = {
+    "engine_doctor",
+    "capture_view",
+    "render_probe",
+    "session_start",
+    "session_state",
+    "session_input",
+    "session_capture",
+    "session_logs",
+    "session_stop",
+    "run_scenario",
+}
+
+
+def make_fake_game_root(root: Path, game: str) -> dict[str, str]:
+    """Create a synthetic JK or MotS data root with dummy player/controls to verify isolation."""
+    (root / "resource").mkdir(parents=True)
+    (root / "episode").mkdir(parents=True)
+    (root / "player" / "StaleUser").mkdir(parents=True)
+    (root / "controls").mkdir(parents=True)
+    # Deliberately plant stale empty profile files that must NEVER be copied or mutated.
+    (root / "player" / "StaleUser" / "StaleUser.plr").write_bytes(b"")
+    (root / "controls" / "stale.ctl").write_bytes(b"stale")
+
+    if game == "jk":
+        files = {
+            "resource/res2.gob": b"GOB fake res2",
+            "resource/res1hi.gob": b"GOB fake res1hi",
+            "episode/jk1.gob": b"GOB fake jk1",
+            "resource/jk_.cd": struct.pack("<I", 0x699232C4),
+        }
+    else:
+        files = {
+            "resource/jkmres.goo": b"GOO fake jkmres",
+            "resource/jkmsndhi.goo": b"GOO fake jkmsndhi",
+            "episode/jkm.goo": b"GOO fake jkm",
+            "resource/jk_.cd": struct.pack("<I", 0x3B426929),
+        }
+    hashes: dict[str, str] = {}
+    for rel, content in files.items():
+        path = root / rel
+        path.write_bytes(content)
+        hashes[rel] = hashlib.sha256(content).hexdigest()
+    return hashes
+
+
+def make_fake_engine(path: Path, *, agent_hooks: bool = True) -> Path:
+    """Create an executable pure-stdlib mock openjkdf2 implementing -agent, -capture, and -renderprobe."""
+    script = textwrap.dedent(f"""\
+        #!{sys.executable}
+        import json
+        import os
+        from pathlib import Path
+        import struct
+        import sys
+        import time
+        import zlib
+
+        AGENT_HOOKS = {agent_hooks!r}
+
+        def write_png(out_path: Path, w: int, h: int, r: int, g: int, b: int) -> None:
+            def chunk(kind: bytes, payload: bytes) -> bytes:
+                crc = zlib.crc32(kind + payload) & 0xFFFFFFFF
+                return struct.pack(">I", len(payload)) + kind + payload + struct.pack(">I", crc)
+            row = bytes([0] + [r, g, b] * w)
+            comp = zlib.compress(row * h)
+            ihdr = struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0)
+            out_path.write_bytes(b"\\x89PNG\\r\\n\\x1a\\n" + chunk(b"IHDR", ihdr) + chunk(b"IDAT", comp) + chunk(b"IEND", b""))
+
+        def write_ppm(out_path: Path, w: int, h: int, r: int, g: int, b: int) -> None:
+            header = f"P6\\n{{w}} {{h}}\\n255\\n".encode("ascii")
+            out_path.write_bytes(header + bytes([r, g, b]) * (w * h))
+
+        def handle_capture(argv):
+            req_path = os.environ.get("OPENJKDF2_CAPTURE_REQUEST", "")
+            backend = os.environ.get("OPENJKDF2_CAPTURE_BACKEND", "native")
+            if not req_path or not Path(".openjkdf2-capture-session").is_file() or not Path("resource/jk_.cd").is_file():
+                sys.stderr.write("capture: invalid request or isolated session\\n")
+                return 6
+            lines = Path(req_path).read_text(encoding="ascii").splitlines()
+            if len(lines) != 4 or lines[0] != "sed-engine-capture-v1":
+                sys.stderr.write("capture: malformed request\\n")
+                return 6
+            w, h, sector, frame, timeout_ms = map(int, lines[1].split())
+            x, y, z, pitch, yaw, roll, fov = map(float, lines[2].split())
+            out_ppm = Path(lines[3])
+            write_ppm(out_ppm, w, h, 40, 120, 200)
+            driver = "offscreen" if backend == "sdl-offscreen" else ("x11" if backend == "xvfb" else "x11")
+            mots = "-motsCompat" in argv
+            mp = "-mp" in argv
+            world = argv[argv.index("-map") + 1] if "-map" in argv else "unknown.jkl"
+            char_model = "ky.3do"
+            if "-character" in argv:
+                char_model = argv[argv.index("-character") + 1].lower() + ".3do"
+            sidecar = {{
+                "schemaVersion": 1,
+                "mode": "hidden-rendered-inspection",
+                "format": "ppm-rgb8",
+                "width": w,
+                "height": h,
+                "renderedFrame": frame,
+                "sector": sector,
+                "position": [x, y, z],
+                "pitchYawRoll": [pitch, yaw, roll],
+                "horizontalFov": fov,
+                "deterministicSimulation": False,
+                "resourceHashesVerifiedByEngine": False,
+                "graphics": {{
+                    "schemaVersion": 1,
+                    "requestedBackend": backend,
+                    "sdlVideoDriver": driver,
+                    "sdlVersion": "3.4.12",
+                    "glVendor": "Mesa",
+                    "glRenderer": "llvmpipe (mock)",
+                    "glVersion": "4.5 (Core Profile) Mesa Mock",
+                }},
+                "engineWorldStateAvailable": True,
+                "isMultiplayer": mp,
+                "motsCompat": mots,
+                "world": world,
+                "localPlayerModel": char_model,
+                "localPlayerSoundClass": "ky.snd",
+                "hostRequestedModel": char_model if mp else None,
+                "localPlayerHierarchyNodes": 18,
+            }}
+            Path(str(out_ppm) + ".json").write_text(json.dumps(sidecar, indent=2) + "\\n", encoding="utf-8")
+            sys.stderr.write("capture: image and receipt written\\n")
+            return 0
+
+        def handle_renderprobe(argv):
+            if not Path("resource/jk_.cd").is_file():
+                sys.stderr.write("RENDERPROBE_FAILED missing resource/jk_.cd\\n")
+                return 5
+            def opt(name, default):
+                return argv[argv.index(name) + 1] if name in argv else default
+            out_dir = Path(opt("-renderout", ""))
+            w = int(opt("-renderwidth", "1280"))
+            h = int(opt("-renderheight", "720"))
+            frames = int(opt("-renderframes", "30"))
+            bloom = int(opt("-renderbloom", "0"))
+            ssao = int(opt("-renderssao", "0"))
+            if not out_dir.is_dir():
+                sys.stderr.write("Render probe output directory must already exist.\\n")
+                return 2
+            upload = {{
+                "status": "uploaded",
+                "kind": "albedo",
+                "material": "mat/test.mat",
+                "cel": 0,
+                "path": "materials/test.png",
+                "texture_id": 42,
+                "cpu_cached": False,
+                "constant_albedo": False,
+                "decoded_width": 64,
+                "decoded_height": 64,
+                "has_alpha": False,
+                "gpu_width": 64,
+                "gpu_height": 64,
+                "gpu_internal_format": 32849,
+            }}
+            print("RENDERPROBE_JKGM_UPLOAD " + json.dumps(upload), flush=True)
+            targets = [((i + 1) * frames + 2) // 3 for i in range(3)]
+            for idx, frame in enumerate(targets):
+                png = out_dir / f"frame-{{frame:06d}}.png"
+                write_png(png, w, h, 20 + idx * 50, 80, 140)
+                meta = (
+                    "capture=post-composite-back-buffer-before-swap\\n"
+                    f"frame={{frame}}\\n"
+                    f"requested_width={{w}}\\nrequested_height={{h}}\\n"
+                    f"drawable_width={{w}}\\ndrawable_height={{h}}\\n"
+                    f"window_width={{w}}\\nwindow_height={{h}}\\n"
+                    f"scene_fbo_width={{w}}\\nscene_fbo_height={{h}}\\n"
+                    f"scene_fbo_extra={{(1 if bloom else 0) | (2 if ssao else 0)}}\\n"
+                    f"bloom={{bloom}}\\nssao={{ssao}}\\nssaa=1\\ntexture_filter=1\\ngamma=1\\n"
+                    "window_flags=8\\ngl_vendor=Mesa\\ngl_renderer=llvmpipe\\ngl_version=4.5\\n"
+                    "prior_gl_error=0\\ncapture_gl_error=0\\n"
+                    f"draw_bloom={{bloom}}\\ndraw_ssao={{ssao}}\\nsoftware_renderer=0\\n"
+                )
+                Path(str(png) + ".txt").write_text(meta, encoding="utf-8")
+                print(
+                    f"RENDERPROBE_CAPTURE frame={{frame}} drawable={{w}}x{{h}} scene_fbo={{w}}x{{h}} "
+                    f"bloom={{bloom}} ssao={{ssao}} ssaa=1 file={{png}}",
+                    flush=True,
+                )
+            print(f"RENDERPROBE_COMPLETE frames={{targets[-1]}} captures=3 elapsed_ms=123", flush=True)
+            return 0
+
+        def handle_agent(argv):
+            if not AGENT_HOOKS:
+                sys.stderr.write("agent: this build does not include OPENJKDF2_AGENT_HOOKS\\n")
+                return 6
+            agent_dir_raw = os.environ.get("OPENJKDF2_AGENT_DIR", "")
+            if not agent_dir_raw or not Path(".openjkdf2-agent-session").is_file():
+                sys.stderr.write("agent: invalid options or private staged session\\n")
+                return 6
+            backend = os.environ.get("OPENJKDF2_AGENT_BACKEND", "native")
+            if backend not in ("native", "xvfb", "sdl-offscreen"):
+                sys.stderr.write("agent: invalid backend\\n")
+                return 6
+            cog_prefixes = os.environ.get("OPENJKDF2_AGENT_COG_PREFIXES", "gb_")
+            puppet_trace = os.environ.get("OPENJKDF2_PUPPET_TRACE", "") == "1"
+            world = argv[argv.index("-map") + 1] if "-map" in argv else "01narshadda.jkl"
+            w = int(os.environ.get("OPENJKDF2_AGENT_WIDTH", "320"))
+            h = int(os.environ.get("OPENJKDF2_AGENT_HEIGHT", "240"))
+            agent_dir = Path(agent_dir_raw)
+
+            sys.stderr.write("agent: private local command channel enabled; normal real-time gameplay\\n")
+            sys.stderr.write("warning: mock optional music track unavailable\\n")
+            sys.stderr.flush()
+            if puppet_trace:
+                print("PUPTRACE 1050 | 0 kystand1.key st=3 w=1.000 f=1.25 p=0/0 | 1 kywalkf.key st=5b w=0.450 f=8.50 p=2/4", flush=True)
+
+            mots_mode = "-motsCompat" in argv
+            # Simulate real MotS starting in JK_GAMEMODE_MOTS_CUTSCENE (15) with menuActive=False
+            # where only Escape skips the cutscene, while JK starts on briefing menu (guiState=2).
+            cutscene_active = mots_mode
+            menu_active = not mots_mode
+            level_active = False
+            paused = False
+            player_pos = [0.0, 0.0, 0.5]
+            held_keys = set()
+            held_buttons = set()
+            pointer = [100, 100]
+            rendered_frame = 1
+            last_rp = ""
+            driver = "offscreen" if backend == "sdl-offscreen" else "x11"
+
+            def build_cogs():
+                tokens = [t.lower() for t in cog_prefixes.split(",") if t]
+                sample = [
+                    {{"index": 0, "script": "gb_door.cog", "symbols": {{"open": 1, "speed": 2.5}}}},
+                    {{"index": 1, "script": "01_elevator.cog", "symbols": {{"floor": 2}}}},
+                ]
+                if "*" in tokens:
+                    return sample
+                return [c for c in sample if any(c["script"].lower().startswith(t) for t in tokens)]
+
+            def respond(req_id, cmd_verb, result=None, error=None):
+                payload = {{"schemaVersion": 1, "id": req_id, "command": cmd_verb, "ok": error is None}}
+                if error is not None:
+                    payload["error"] = error
+                else:
+                    payload["result"] = result
+                tmp = agent_dir / f".resp-{{req_id}}.tmp"
+                tmp.write_text(json.dumps(payload), encoding="utf-8")
+                os.replace(tmp, agent_dir / "response.json")
+
+            cmd_file = agent_dir / "command.txt"
+            while True:
+                if not cmd_file.exists():
+                    time.sleep(0.01)
+                    continue
+                raw = cmd_file.read_text(encoding="ascii")
+                cmd_file.unlink()
+                lines = raw.splitlines()
+                req_id = int(lines[1])
+                line = lines[2]
+                parts = line.split(" ")
+                verb = parts[0]
+                rendered_frame += 1
+
+                if verb == "ping":
+                    respond(req_id, "ping", {{"protocol": "openjkdf2-agent-v1", "leaseMs": 2000, "maxCaptureWaitMs": 10000, "backend": backend}})
+                elif verb == "state":
+                    player_obj = None
+                    if level_active:
+                        player_obj = {{
+                            "thingId": 1,
+                            "signature": 100,
+                            "sector": 0,
+                            "position": list(player_pos),
+                            "sectorLight": {{"ambient": 0.4, "extraLight": 0.0, "tint": [0.0, 0.0, 0.0]}},
+                            "velocity": [0.0, 0.0, 0.0],
+                            "health": 100.0,
+                            "headPYR": [0.0, 0.0, 0.0],
+                            "orientationPYR": [0.0, 0.0, 0.0],
+                            "weapon": 1,
+                            "inventory": {{"1": 1.0, "60": 50.0}},
+                            "puppetTracks": [
+                                {{"slot": 0, "key": "kystand1.key", "keyId": 12, "status": 3, "weight": 1.0, "frame": 1.25, "lowPriority": 0, "highPriority": 0}},
+                            ],
+                        }}
+                    state = {{
+                        "monotonicMs": int(time.monotonic() * 1000) & 0x7FFFFFFF,
+                        "renderedFrame": rendered_frame,
+                        "guiState": 15 if cutscene_active else (5 if level_active and not paused else (6 if paused else 2)),
+                        "menuActive": menu_active,
+                        "levelActive": level_active,
+                        "worldLoaded": True,
+                        "multiplayer": False,
+                        "gameTimeMs": 1050 + rendered_frame * 16,
+                        "paused": paused,
+                        "windowSize": [w, h],
+                        "drawableSize": [w, h],
+                        "pointer": list(pointer),
+                        "heldKeys": sorted(held_keys),
+                        "heldButtons": sorted(held_buttons),
+                        "world": world,
+                        "thingCapacity": 256,
+                        "sectorCount": 12,
+                        "paths": [],
+                        "cogs": build_cogs() if level_active else [],
+                        "render": {{
+                            "frames": rendered_frame,
+                            "visibleSectors": 8,
+                            "alphaAdjoins": 1,
+                            "peakVisibleSectors": 10,
+                            "peakAlphaAdjoins": 2,
+                            "framesOverRetailSectors": 0,
+                            "framesOverRetailAlpha": 0,
+                            "framesAtEngineLimit": 0,
+                            "retailLimits": {{"visibleSectors": 128, "alphaAdjoins": 32}},
+                            "engineLimits": {{"visibleSectors": 1024, "alphaAdjoins": 512}},
+                        }} if level_active else None,
+                        "graphics": {{
+                            "schemaVersion": 1,
+                            "requestedBackend": backend,
+                            "sdlVideoDriver": driver,
+                            "sdlVersion": "3.4.12",
+                            "glVendor": "Mesa",
+                            "glRenderer": "llvmpipe (mock)",
+                            "glVersion": "4.5 (Core Profile) Mesa Mock",
+                        }},
+                        "player": player_obj,
+                        "roleplay": {{"pose": 0, "poseName": "none", "lastNotice": last_rp}},
+                    }}
+                    respond(req_id, "state", state)
+                elif verb == "key":
+                    code, down = int(parts[1]), int(parts[2])
+                    if down:
+                        held_keys.add(code)
+                        if code == 41 and cutscene_active:  # Escape skips MotS cutscene -> gameplay ready
+                            cutscene_active = False
+                            menu_active = False
+                            level_active = True
+                            paused = False
+                        elif code == 40 and menu_active:  # Enter dismisses JK briefing menu
+                            menu_active = False
+                            level_active = True
+                            paused = False
+                        elif code == 82 and level_active:  # Up moves player forward
+                            player_pos[1] += 0.35
+                        elif code == 41 and level_active:  # Escape opens pause menu
+                            menu_active = True
+                            paused = True
+                    else:
+                        held_keys.discard(code)
+                    respond(req_id, "key", {{"accepted": True}})
+                elif verb == "mouse":
+                    dx, dy = int(parts[1]), int(parts[2])
+                    pointer[0] = max(0, min(w - 1, pointer[0] + dx))
+                    pointer[1] = max(0, min(h - 1, pointer[1] + dy))
+                    respond(req_id, "mouse", {{"accepted": True}})
+                elif verb == "button":
+                    btn, down = int(parts[1]), int(parts[2])
+                    if down:
+                        held_buttons.add(btn)
+                    else:
+                        held_buttons.discard(btn)
+                    respond(req_id, "button", {{"accepted": True}})
+                elif verb == "text":
+                    respond(req_id, "text", {{"accepted": True}})
+                elif verb == "rp_cmd":
+                    last_rp = line[7:]
+                    respond(req_id, "rp_cmd", {{"accepted": True, "executed": True}})
+                elif verb == "release":
+                    held_keys.clear()
+                    held_buttons.clear()
+                    respond(req_id, "release", {{"released": True}})
+                elif verb == "capture":
+                    fname = f"frame-{{req_id}}.ppm"
+                    write_ppm(agent_dir / fname, 64, 48, 10, 180, 90)
+                    respond(req_id, "capture", {{"file": fname, "width": 64, "height": 48, "renderedFrame": rendered_frame, "monotonicMs": 1234}})
+                elif verb == "quit":
+                    held_keys.clear()
+                    held_buttons.clear()
+                    respond(req_id, "quit", {{"released": True}})
+                    return 0
+                else:
+                    respond(req_id, verb, error="unsupported command")
+
+        def main():
+            argv = sys.argv[1:]
+            if "-capture" in argv:
+                return handle_capture(argv)
+            if "-renderprobe" in argv:
+                return handle_renderprobe(argv)
+            if "-agent" in argv:
+                return handle_agent(argv)
+            return 1
+
+        if __name__ == "__main__":
+            raise SystemExit(main())
+    """)
+    path.write_text(script, encoding="utf-8")
+    path.chmod(0o755)
+    return path
+
+
+class TestProtocolAndFraming(unittest.TestCase):
+    def _dummy_server(self) -> StdioMCPServer:
+        srv = StdioMCPServer("test-srv", "0.1.0", "instructions")
+        return srv
+
+    def test_ndjson_initialize_ping_notifications_and_errors(self) -> None:
+        srv = self._dummy_server()
+        messages = [
+            {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2024-11-05"}},
+            {"jsonrpc": "2.0", "method": "notifications/initialized"},
+            {"jsonrpc": "2.0", "method": "notifications/cancelled", "params": {"requestId": 99}},
+            {"jsonrpc": "2.0", "id": 2, "method": "ping"},
+            {"jsonrpc": "2.0", "id": 3, "method": "unknown/method"},
+            {"jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": {"name": "no_such_tool"}},
+            {"jsonrpc": "2.0", "id": True, "method": "ping"},
+        ]
+        raw_in = b"\n".join(json.dumps(m).encode("utf-8") for m in messages) + b"\n{not-json\n"
+        in_buf = io.BytesIO(raw_in)
+        out_buf = io.BytesIO()
+        srv.serve(in_buf, out_buf)
+
+        lines = [json.loads(line.decode("utf-8")) for line in out_buf.getvalue().splitlines() if line.strip()]
+        # 2 notifications emit nothing -> 6 responses total.
+        self.assertEqual(len(lines), 6)
+        self.assertEqual(lines[0]["id"], 1)
+        self.assertEqual(lines[0]["result"]["protocolVersion"], "2024-11-05")
+        self.assertEqual(lines[1], {"jsonrpc": "2.0", "id": 2, "result": {}})
+        self.assertEqual(lines[2]["error"]["code"], JSONRPC_METHOD_NOT_FOUND)
+        self.assertEqual(lines[3]["error"]["code"], JSONRPC_INVALID_PARAMS)
+        self.assertEqual(lines[4]["error"]["code"], JSONRPC_INVALID_REQUEST)
+        self.assertEqual(lines[5]["error"]["code"], JSONRPC_PARSE_ERROR)
+
+    def test_content_length_framing(self) -> None:
+        srv = self._dummy_server()
+        body = json.dumps({"jsonrpc": "2.0", "id": "cl-1", "method": "initialize", "params": {"protocolVersion": "2025-03-26"}}).encode("utf-8")
+        frame = f"Content-Length: {len(body)}\r\nContent-Type: application/vscode-jsonrpc; charset=utf-8\r\n\r\n".encode("ascii") + body
+        out_buf = io.BytesIO()
+        srv.serve(io.BytesIO(frame), out_buf)
+
+        raw = out_buf.getvalue()
+        header, sep, resp_body = raw.partition(b"\r\n\r\n")
+        self.assertEqual(sep, b"\r\n\r\n")
+        self.assertTrue(header.startswith(b"Content-Length: "))
+        declared = int(header.split(b":", 1)[1].strip())
+        self.assertEqual(declared, len(resp_body))
+        parsed = json.loads(resp_body.decode("utf-8"))
+        self.assertEqual(parsed["id"], "cl-1")
+        self.assertEqual(parsed["result"]["protocolVersion"], "2025-03-26")
+
+
+class TestPathAndImageUtilities(unittest.TestCase):
+    def test_path_validation_rejects_traversal_nul_and_symlinks(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            real_dir = root / "real"
+            real_dir.mkdir()
+            link_dir = root / "link"
+            link_dir.symlink_to(real_dir)
+
+            with self.assertRaises(PathValidationError):
+                validate_absolute_path("relative/path", must_exist=False)
+            with self.assertRaises(PathValidationError):
+                validate_absolute_path(str(real_dir) + "/../escape", must_exist=False)
+            with self.assertRaises(PathValidationError):
+                validate_absolute_path(str(real_dir) + "\x00bad", must_exist=False)
+            with self.assertRaises(PathValidationError):
+                validate_absolute_path(str(link_dir), must_exist=True, expect_dir=True, reject_symlinks=True)
+            with self.assertRaises(PathValidationError):
+                validate_absolute_path(str(link_dir / "child"), must_exist=False, reject_ancestor_symlinks=True)
+
+            # Mode 0755 must be rejected by ensure_private_dir
+            pub_dir = root / "public"
+            pub_dir.mkdir(mode=0o755)
+            os.chmod(pub_dir, 0o755)
+            with self.assertRaises(PathValidationError):
+                ensure_private_dir(pub_dir)
+
+            # Valid engine names & cog prefixes
+            self.assertEqual(validate_engine_name("01narshadda.jkl", "map"), "01narshadda.jkl")
+            with self.assertRaises(PathValidationError):
+                validate_engine_name("../evil.jkl", "map")
+            self.assertEqual(validate_cog_prefixes(["gb_", "01_"]), "gb_,01_")
+            self.assertEqual(validate_cog_prefixes("*"), "*")
+            with self.assertRaises(PathValidationError):
+                validate_cog_prefixes(["bad prefix"])
+            with self.assertRaises(PathValidationError):
+                validate_cog_prefixes([])
+
+    def test_ppm_to_png_roundtrip_and_crlf_lf_pixel(self) -> None:
+        # 2x2 image where first pixel byte is 0x0a (LF) after a CR header terminator
+        pixels = bytes([
+            10, 20, 30, 40, 50, 60,
+            70, 80, 90, 255, 0, 128,
+        ])
+        ppm = b"P6\n# synthetic test comment\n2 2 255\r" + pixels
+        w, h, raw = parse_ppm(ppm)
+        self.assertEqual((w, h), (2, 2))
+        self.assertEqual(raw, pixels)
+
+        w2, h2, png_bytes = ppm_to_png_bytes(ppm)
+        self.assertEqual((w2, h2), (2, 2))
+        meta = inspect_png_bytes(png_bytes)
+        self.assertEqual((meta["width"], meta["height"], meta["colorType"]), (2, 2, 2))
+
+        # Decode IDAT and verify lossless RGB match
+        pos = 8
+        idat = bytearray()
+        while pos < len(png_bytes):
+            clen, ctype = struct.unpack(">I4s", png_bytes[pos:pos + 8])
+            cdata = png_bytes[pos + 8:pos + 8 + clen]
+            if ctype == b"IDAT":
+                idat.extend(cdata)
+            pos += 12 + clen
+        raw_rows = zlib.decompress(bytes(idat))
+        reconstructed = b"".join(raw_rows[i * 7 + 1:(i + 1) * 7] for i in range(2))
+        self.assertEqual(reconstructed, pixels)
+
+        with self.assertRaises(ImageError):
+            parse_ppm(b"P5\n2 2\n255\n" + b"\x00" * 4)
+        with self.assertRaises(ImageError):
+            inspect_png_bytes(b"not-a-png")
+
+    def test_parsers_puptrace_renderprobe_and_diagnostics(self) -> None:
+        sample_stdout = "\n".join([
+            "PUPTRACE 29861 | 0 rlwkd2a.key st=5b w=0.973 f=52.00 p=2/4 | 1 rlwkstn2.key st=7 w=0.067 f=0.20 p=2/4",
+            "PUPTRACE 29877",
+            "PUPTRACE 29900 | 0 kf12 st=3 w=nan f=1.00 p=0/0",
+            "normal log line",
+            "rdModel3_LoadEntry: fallback dflt.3do",
+        ])
+        pt = parse_puptrace_lines(sample_stdout)
+        self.assertEqual(pt["totalLines"], 3)
+        self.assertFalse(pt["truncated"])
+        self.assertEqual(pt["records"][0]["gameTimeMs"], 29861)
+        self.assertEqual(len(pt["records"][0]["tracks"]), 2)
+        self.assertEqual(pt["records"][0]["tracks"][0]["key"], "rlwkd2a.key")
+        self.assertEqual(pt["records"][0]["tracks"][0]["status"], 0x5B)
+        self.assertEqual(pt["records"][0]["tracks"][0]["highPriority"], 4)
+        self.assertEqual(pt["records"][1]["tracks"], [])
+        self.assertIsNone(pt["records"][2]["tracks"][0]["weight"])
+
+        diag = scan_log_diagnostics(sample_stdout, source="engine.stdout.log")
+        self.assertEqual(diag["matchedLineCount"], 1)
+        self.assertIn("model", diag["matches"][0]["categories"])
+
+        rp_out = "\n".join([
+            'RENDERPROBE_JKGM_UPLOAD {"status":"uploaded","kind":"albedo","material":"a.mat","cel":0}',
+            "RENDERPROBE_CAPTURE frame=10 drawable=1280x720 scene_fbo=1280x720 bloom=1 ssao=0 ssaa=1 file=/tmp/frame-000010.png",
+            "RENDERPROBE_COMPLETE frames=30 captures=3 elapsed_ms=420",
+        ])
+        parsed_rp = parse_renderprobe_streams(rp_out, "")
+        self.assertEqual(len(parsed_rp["jkgmUploads"]), 1)
+        self.assertEqual(parsed_rp["jkgmUploads"][0]["status"], "uploaded")
+        self.assertEqual(parsed_rp["captures"][0]["bloom"], True)
+        self.assertEqual(parsed_rp["complete"]["elapsedMs"], 420)
+
+        meta = parse_renderprobe_meta_txt("capture=post-composite-back-buffer-before-swap\nframe=10\nbloom=1\nssaa=1.5\ngl_vendor=Mesa\n")
+        self.assertEqual(meta["frame"], 10)
+        self.assertEqual(meta["bloom"], 1)
+        self.assertEqual(meta["ssaa"], 1.5)
+        self.assertEqual(meta["gl_vendor"], "Mesa")
+
+
+class TestAllTenToolsEndToEnd(unittest.TestCase):
+    def setUp(self) -> None:
+        self.tmpdir = Path(tempfile.mkdtemp(prefix="openjkdf2-mcp-test-"))
+        self.jk_root = self.tmpdir / "jk"
+        self.mots_root = self.tmpdir / "mots"
+        self.jk_hashes = make_fake_game_root(self.jk_root, "jk")
+        self.mots_hashes = make_fake_game_root(self.mots_root, "mots")
+        self.fake_bin = make_fake_engine(self.tmpdir / "fake_openjkdf2", agent_hooks=True)
+        self.fake_nohooks_bin = make_fake_engine(self.tmpdir / "fake_nohooks", agent_hooks=False)
+        self.sessions_dir = self.tmpdir / "sessions"
+        self.sessions_dir.mkdir(mode=0o700)
+        os.chmod(self.sessions_dir, 0o700)
+
+        self.config = ServerConfig(
+            binary=self.fake_bin,
+            jk_root=self.jk_root,
+            mots_root=self.mots_root,
+            sessions_dir=self.sessions_dir,
+            repo_root=REPO_ROOT,
+        )
+        self.server, self.manager, self.registry = create_mcp_server(self.config)
+
+    def tearDown(self) -> None:
+        self.manager.shutdown_all()
+        self.registry.cleanup_all()
+        shutil.rmtree(self.tmpdir, ignore_errors=True)
+
+    def _call(self, name: str, arguments: dict) -> tuple[dict, list[dict], bool]:
+        resp = self.server.handle_message({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "tools/call",
+            "params": {"name": name, "arguments": arguments},
+        })
+        assert resp is not None
+        self.assertIn("result", resp, f"Unexpected JSON-RPC error: {resp}")
+        result = resp["result"]
+        content = result["content"]
+        payload = json.loads(content[0]["text"])
+        return payload, content, bool(result.get("isError", False))
+
+    def _verify_source_unmodified(self) -> None:
+        for rel, expected in self.jk_hashes.items():
+            actual = hashlib.sha256((self.jk_root / rel).read_bytes()).hexdigest()
+            self.assertEqual(actual, expected)
+        for rel, expected in self.mots_hashes.items():
+            actual = hashlib.sha256((self.mots_root / rel).read_bytes()).hexdigest()
+            self.assertEqual(actual, expected)
+
+    def test_tools_list_has_exact_ten_tools(self) -> None:
+        resp = self.server.handle_message({"jsonrpc": "2.0", "id": 1, "method": "tools/list"})
+        assert resp is not None
+        names = {t["name"] for t in resp["result"]["tools"]}
+        self.assertEqual(names, EXPECTED_TOOLS)
+
+    def test_01_engine_doctor(self) -> None:
+        payload, _, is_err = self._call("engine_doctor", {})
+        self.assertFalse(is_err)
+        self.assertTrue(payload["ok"])
+        self.assertTrue(payload["binary"]["agentHooks"])
+        self.assertTrue(payload["gameRoots"]["jk"]["valid"])
+        self.assertTrue(payload["gameRoots"]["mots"]["valid"])
+        self.assertEqual(payload["activeSessions"], [])
+
+        # Override binary with hooks=OFF build
+        payload_off, _, is_err = self._call("engine_doctor", {"binary": str(self.fake_nohooks_bin)})
+        self.assertFalse(is_err)
+        self.assertFalse(payload_off["binary"]["agentHooks"])
+        self.assertTrue(any("OPENJKDF2_AGENT_HOOKS" in w for w in payload_off["warnings"]))
+
+    def test_02_capture_view_batch_and_single(self) -> None:
+        out_dir = self.tmpdir / "exported-shots"
+        payload, content, is_err = self._call(
+            "capture_view",
+            {
+                "game": "mots",
+                "episode": "JKM",
+                "map": "s1l1_rebelbase.jkl",
+                "backend": "sdl-offscreen",
+                "shots": [
+                    {"name": "corridor", "width": 160, "height": 120, "sector": 80, "pos": [-5.2, 5.1, 3.0], "pyr": [0, 180, 0], "fov": 98.0},
+                    {"name": "alt", "width": 128, "height": 96, "sector": 80, "pos": [0, 0, 1], "pyr": [0, 0, 0]},
+                ],
+                "output_dir": str(out_dir),
+                "include_image": True,
+                "keep_session": False,
+            },
+        )
+        self.assertFalse(is_err)
+        self.assertTrue(payload["ok"])
+        self.assertTrue(payload["stagingCleaned"])
+        self.assertFalse(Path(payload["stagingDir"]).exists())
+        self.assertEqual(len(payload["shots"]), 2)
+        self.assertEqual(payload["shots"][0]["sidecar"]["graphics"]["sdlVideoDriver"], "offscreen")
+        self.assertTrue(Path(payload["shots"][0]["pngPath"]).is_file())
+        self.assertTrue((out_dir / "corridor.png").is_file())
+        self.assertTrue((out_dir / "corridor.ppm.json").is_file())
+        # 1 text block + 2 inline PNG image blocks
+        self.assertEqual(len(content), 3)
+        self.assertEqual(content[1]["type"], "image")
+        self.assertEqual(content[1]["mimeType"], "image/png")
+        decoded_png = base64.b64decode(content[1]["data"])
+        self.assertEqual(inspect_png_bytes(decoded_png)["width"], 160)
+
+        # Single-shot MP character inspection + keep_session=True to verify player/ was NOT copied from source
+        payload_mp, _, is_err = self._call(
+            "capture_view",
+            {
+                "game": "jk",
+                "episode": "JK1MP",
+                "map": "m4.jkl",
+                "sector": 0,
+                "pos": [0, 0, 0],
+                "pyr": [0, 0, 0],
+                "width": 128,
+                "height": 96,
+                "multiplayer": True,
+                "character": "Reviewed",
+                "keep_session": True,
+            },
+        )
+        self.assertFalse(is_err)
+        self.assertTrue(payload_mp["ok"])
+        self.assertTrue(payload_mp["shots"][0]["sidecar"]["isMultiplayer"])
+        self.assertEqual(payload_mp["shots"][0]["sidecar"]["localPlayerModel"], "reviewed.3do")
+        staged = Path(payload_mp["stagingDir"])
+        self.assertFalse((staged / "player" / "StaleUser").exists())
+        self.assertFalse((staged / "controls").exists())
+        self._verify_source_unmodified()
+
+    def test_03_render_probe(self) -> None:
+        out_dir = self.tmpdir / "probe-out"
+        payload, content, is_err = self._call(
+            "render_probe",
+            {
+                "game": "jk",
+                "episode": "jk1",
+                "map": "01narshadda.jkl",
+                "width": 640,
+                "height": 480,
+                "frames": 15,
+                "delay_ms": 0,
+                "bloom": True,
+                "ssao": True,
+                "xvfb": False,
+                "output_dir": str(out_dir),
+                "include_image": True,
+            },
+        )
+        self.assertFalse(is_err)
+        self.assertTrue(payload["ok"])
+        self.assertEqual(len(payload["files"]), 3)
+        self.assertEqual(payload["complete"]["captures"], 3)
+        self.assertEqual(len(payload["jkgmUploads"]), 1)
+        self.assertEqual(payload["files"][0]["metadata"]["bloom"], 1)
+        self.assertEqual(payload["files"][0]["metadata"]["ssao"], 1)
+        self.assertFalse(Path(payload["stagingDir"]).exists())
+        self.assertEqual(len(content), 4)  # 1 text + 3 PNGs
+        self._verify_source_unmodified()
+
+    def test_04_through_09_live_session_lifecycle(self) -> None:
+        # 4. session_start
+        start, _, is_err = self._call(
+            "session_start",
+            {
+                "game": "jk",
+                "episode": "jk1",
+                "map": "01narshadda.jkl",
+                "backend": "sdl-offscreen",
+                "cog_prefixes": ["gb_", "01_"],
+                "puppet_trace": True,
+                "dismiss_briefing": True,
+            },
+        )
+        self.assertFalse(is_err)
+        self.assertTrue(start["ok"])
+        sid = start["session_id"]
+        self.assertEqual(start["ping"]["backend"], "sdl-offscreen")
+        self.assertTrue(start["state"]["levelActive"])
+        self.assertFalse(start["state"]["menuActive"])
+        self.assertEqual(start["state"]["graphics"]["sdlVideoDriver"], "offscreen")
+        self.assertEqual(len(start["state"]["cogs"]), 2)
+        self.assertEqual(start["state"]["player"]["puppetTracks"][0]["key"], "kystand1.key")
+
+        # 5. session_state
+        st, _, is_err = self._call("session_state", {"session_id": sid})
+        self.assertFalse(is_err)
+        self.assertEqual(st["state"]["player"]["position"], [0.0, 0.0, 0.5])
+
+        # 6. session_input (sequence covering all supported actions)
+        inp, _, is_err = self._call(
+            "session_input",
+            {
+                "session_id": sid,
+                "sequence": [
+                    {"op": "tap", "key": "Up", "seconds": 0.05},
+                    {"op": "mouse", "dx": 15, "dy": -5},
+                    {"op": "button", "button": 1, "down": True},
+                    {"op": "button", "button": 1, "down": False},
+                    {"op": "text", "text": "hello"},
+                    {"op": "rp_cmd", "command": "sit"},
+                    {"op": "sleep", "seconds": 0.02},
+                    {"op": "release"},
+                ],
+                "return_state": True,
+            },
+        )
+        self.assertFalse(is_err)
+        self.assertEqual(inp["stepsExecuted"], 8)
+        self.assertGreater(inp["state"]["player"]["position"][1], 0.1)
+        self.assertEqual(inp["state"]["roleplay"]["lastNotice"], "sit")
+
+        # 7. session_capture
+        cap, content, is_err = self._call(
+            "session_capture",
+            {"session_id": sid, "include_image": True, "include_state": True},
+        )
+        self.assertFalse(is_err)
+        self.assertEqual((cap["width"], cap["height"]), (64, 48))
+        self.assertTrue(Path(cap["pngPath"]).is_file())
+        self.assertEqual(len(content), 2)
+        self.assertEqual(content[1]["type"], "image")
+
+        # 8. session_logs
+        logs, _, is_err = self._call("session_logs", {"session_id": sid})
+        self.assertFalse(is_err)
+        self.assertTrue(logs["active"])
+        self.assertEqual(logs["puppetTrace"]["totalLines"], 1)
+        self.assertEqual(logs["puppetTrace"]["records"][0]["tracks"][0]["key"], "kystand1.key")
+        stderr_log = next(item for item in logs["logs"] if item["source"] == "engine.stderr.log")
+        self.assertGreaterEqual(stderr_log["matchedLineCount"], 1)
+
+        # 9. session_stop with report generation
+        stop, _, is_err = self._call("session_stop", {"session_id": sid, "build_report": True, "cleanup": False})
+        self.assertFalse(is_err)
+        self.assertTrue(stop["cleanExit"])
+        self.assertEqual(stop["exitCode"], 0)
+        self.assertTrue(Path(stop["reportPath"]).is_file())
+        self.assertTrue(Path(stop["summaryPath"]).is_file())
+
+        # Logs still inspectable after stop when cleanup=False
+        logs_after, _, is_err = self._call("session_logs", {"session_id": sid})
+        self.assertFalse(is_err)
+        self.assertFalse(logs_after["active"])
+
+        # Second session: MotS cutscene (guiState=15, menuActive=False) dismissed via Escape -> levelReady=True
+        start2, _, is_err = self._call(
+            "session_start",
+            {
+                "game": "mots",
+                "episode": "JKM",
+                "map": "s1l1_rebelbase.jkl",
+                "backend": "sdl-offscreen",
+                "dismiss_briefing": True,
+            },
+        )
+        self.assertFalse(is_err)
+        self.assertTrue(start2["levelReady"], f"MotS cutscene was not dismissed: {start2}")
+        self.assertTrue(start2["state"]["levelActive"])
+        self.assertFalse(start2["state"]["menuActive"])
+        self.assertEqual(start2["state"]["guiState"], 5)
+        stop2, _, is_err = self._call("session_stop", {"session_id": start2["session_id"], "cleanup": True})
+        self.assertFalse(is_err)
+        self.assertTrue(stop2["cleanedUp"])
+        self.assertFalse(Path(start2["session_dir"]).exists())
+        self._verify_source_unmodified()
+
+    def test_10_run_scenario_end_to_end(self) -> None:
+        scenario = json.loads((REPO_ROOT / "examples" / "agent" / "jk-smoke.json").read_text(encoding="utf-8"))
+        # Speed up waits for unit test
+        for step in scenario["steps"]:
+            if step["op"] == "wait":
+                step["stableFor"] = 0.05
+                if "retryTap" in step:
+                    step["retryTap"]["every"] = 0.2
+            elif step["op"] == "tap":
+                step["seconds"] = 0.05
+            elif step["op"] == "sleep":
+                step["seconds"] = 0.05
+
+        payload, _, is_err = self._call(
+            "run_scenario",
+            {
+                "scenario": scenario,
+                "backend": "sdl-offscreen",
+                "timeout_seconds": 30,
+                "build_report": True,
+            },
+        )
+        self.assertFalse(is_err)
+        self.assertTrue(payload["ok"], f"Scenario failed: {payload}")
+        self.assertEqual(payload["status"], "passed")
+        self.assertEqual(payload["failedSteps"], [])
+        self.assertTrue(Path(payload["reportPath"]).is_file())
+        self.assertTrue(Path(payload["summaryPath"]).is_file())
+        self._verify_source_unmodified()
+
+    def test_subprocess_stdio_wire_cleanliness_and_eof_cleanup(self) -> None:
+        cfg_path = self.tmpdir / "mcp-config.json"
+        cfg_path.write_text(
+            json.dumps({
+                "binary": str(self.fake_bin),
+                "jk_root": str(self.jk_root),
+                "mots_root": str(self.mots_root),
+                "sessions_dir": str(self.sessions_dir),
+            }),
+            encoding="utf-8",
+        )
+        proc = subprocess.Popen(
+            [sys.executable, "-B", str(MCP_DIR / "server.py"), "--config", str(cfg_path)],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+        )
+        assert proc.stdin is not None and proc.stdout is not None
+        engine_pid: int | None = None
+        try:
+            def send(obj: dict) -> None:
+                proc.stdin.write((json.dumps(obj) + "\n").encode("utf-8"))
+                proc.stdin.flush()
+
+            def recv() -> dict:
+                line = proc.stdout.readline()
+                self.assertTrue(line, "Unexpected EOF from MCP server")
+                return json.loads(line.decode("utf-8"))
+
+            send({"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-03-26"}})
+            init_resp = recv()
+            self.assertEqual(init_resp["result"]["serverInfo"]["name"], "openjkdf2-mcp")
+
+            send({"jsonrpc": "2.0", "method": "notifications/initialized"})
+            send({"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
+            list_resp = recv()
+            self.assertEqual({t["name"] for t in list_resp["result"]["tools"]}, EXPECTED_TOOLS)
+
+            send({
+                "jsonrpc": "2.0",
+                "id": 3,
+                "method": "tools/call",
+                "params": {
+                    "name": "session_start",
+                    "arguments": {
+                        "game": "jk",
+                        "episode": "jk1",
+                        "map": "01narshadda.jkl",
+                        "backend": "sdl-offscreen",
+                    },
+                },
+            })
+            start_resp = recv()
+            start_payload = json.loads(start_resp["result"]["content"][0]["text"])
+            self.assertTrue(start_payload["ok"])
+            engine_pid = start_payload["pid"]
+            # Confirm fake engine is alive before closing MCP stdin
+            os.kill(engine_pid, 0)
+
+            # Close stdin (EOF) WITHOUT calling session_stop -> server MUST kill engine cleanly!
+            proc.stdin.close()
+            rc = proc.wait(timeout=10)
+            self.assertEqual(rc, 0)
+
+            # Verify engine process is terminated (no orphan/zombie)
+            deadline = time.monotonic() + 3.0
+            alive = True
+            while time.monotonic() < deadline:
+                try:
+                    os.kill(engine_pid, 0)
+                except ProcessLookupError:
+                    alive = False
+                    break
+                time.sleep(0.05)
+            self.assertFalse(alive, f"Engine PID {engine_pid} survived MCP server EOF!")
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+                proc.wait(timeout=5)
+            if proc.stderr is not None:
+                proc.stderr.close()
+            if proc.stdout is not None:
+                proc.stdout.close()
+            if engine_pid is not None:
+                try:
+                    os.kill(engine_pid, 9)
+                except ProcessLookupError:
+                    pass
+
+    def test_validation_errors_and_case_insensitive_roots(self) -> None:
+        # Uppercase JK container names & Resource/Episode dirs must validate and stage with lowercase jk_.cd
+        upper_root = self.tmpdir / "jk-upper"
+        (upper_root / "Resource").mkdir(parents=True)
+        (upper_root / "Episode").mkdir(parents=True)
+        (upper_root / "Resource" / "Res2.gob").write_bytes(b"res2")
+        (upper_root / "Resource" / "Res1hi.gob").write_bytes(b"res1hi")
+        (upper_root / "Episode" / "JK1.GOB").write_bytes(b"jk1")
+        (upper_root / "Resource" / "JK_.CD").write_bytes(struct.pack("<I", 0x699232C4))
+        inspected = inspect_game_root(upper_root, "jk")
+        self.assertTrue(inspected["valid"], f"Uppercase root failed: {inspected}")
+        staged_upper = self.tmpdir / "staged-upper"
+        stage_isolated_game_dir(upper_root, staged_upper, game="jk")
+        self.assertTrue((staged_upper / "resource" / "jk_.cd").is_file())
+
+        # capture_view rejects both shots and top-level pos
+        _, _, is_err = self._call(
+            "capture_view",
+            {
+                "game": "jk", "episode": "jk1", "map": "01narshadda.jkl",
+                "shots": [{"sector": 0, "pos": [0, 0, 0], "pyr": [0, 0, 0]}],
+                "sector": 0, "pos": [0, 0, 0], "pyr": [0, 0, 0],
+            },
+        )
+        self.assertTrue(is_err)
+
+        # capture_view rejects character without multiplayer=True
+        _, _, is_err = self._call(
+            "capture_view",
+            {
+                "game": "jk", "episode": "jk1", "map": "01narshadda.jkl",
+                "sector": 0, "pos": [0, 0, 0], "pyr": [0, 0, 0],
+                "character": "Reviewed",
+            },
+        )
+        self.assertTrue(is_err)
+
+        # run_scenario rejects providing both scenario and scenario_path
+        _, _, is_err = self._call(
+            "run_scenario",
+            {"scenario": {}, "scenario_path": str(REPO_ROOT / "examples" / "agent" / "jk-smoke.json")},
+        )
+        self.assertTrue(is_err)
+
+        # session_start fails cleanly when binary lacks OPENJKDF2_AGENT_HOOKS
+        err_payload, _, is_err = self._call(
+            "session_start",
+            {
+                "game": "jk", "episode": "jk1", "map": "01narshadda.jkl",
+                "binary": str(self.fake_nohooks_bin),
+                "backend": "sdl-offscreen",
+            },
+        )
+        self.assertTrue(is_err)
+        self.assertIn("OPENJKDF2_AGENT_HOOKS", err_payload["error"])
+
+        # session_input rejects excessive sleep, conflicting op/action, unknown step keys
+        start, _, is_err = self._call(
+            "session_start",
+            {"game": "jk", "episode": "jk1", "map": "01narshadda.jkl", "backend": "sdl-offscreen"},
+        )
+        self.assertFalse(is_err)
+        sid = start["session_id"]
+        _, _, is_err = self._call(
+            "session_input",
+            {"session_id": sid, "sequence": [{"op": "sleep", "seconds": 10.0}] * 4},
+        )
+        self.assertTrue(is_err)
+        _, _, is_err = self._call(
+            "session_input",
+            {"session_id": sid, "sequence": [{"op": "tap", "action": "release", "key": "Up"}]},
+        )
+        self.assertTrue(is_err)
+        _, _, is_err = self._call(
+            "session_input",
+            {"session_id": sid, "sequence": [{"op": "release", "bogus": 1}]},
+        )
+        self.assertTrue(is_err)
+
+        # session_stop rejects build_report=True + cleanup=True
+        _, _, is_err = self._call(
+            "session_stop",
+            {"session_id": sid, "build_report": True, "cleanup": True},
+        )
+        self.assertTrue(is_err)
+        _, _, is_err = self._call("session_stop", {"session_id": sid, "cleanup": True})
+        self.assertFalse(is_err)
+
+    def test_subprocess_sigterm_cleanup(self) -> None:
+        proc = subprocess.Popen(
+            [
+                sys.executable, "-B", str(MCP_DIR / "server.py"),
+                "--binary", str(self.fake_bin),
+                "--jk-root", str(self.jk_root),
+                "--sessions-dir", str(self.sessions_dir),
+            ],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+        )
+        assert proc.stdin is not None and proc.stdout is not None
+        engine_pid: int | None = None
+        try:
+            proc.stdin.write((json.dumps({
+                "jsonrpc": "2.0",
+                "id": 1,
+                "method": "tools/call",
+                "params": {
+                    "name": "session_start",
+                    "arguments": {"game": "jk", "episode": "jk1", "map": "01narshadda.jkl", "backend": "sdl-offscreen"},
+                },
+            }) + "\n").encode("utf-8"))
+            proc.stdin.flush()
+            resp = json.loads(proc.stdout.readline().decode("utf-8"))
+            payload = json.loads(resp["result"]["content"][0]["text"])
+            self.assertTrue(payload["ok"])
+            engine_pid = payload["pid"]
+            os.kill(engine_pid, 0)
+
+            proc.send_signal(signal.SIGTERM)
+            rc = proc.wait(timeout=10)
+            self.assertEqual(rc, 0)
+
+            deadline = time.monotonic() + 3.0
+            alive = True
+            while time.monotonic() < deadline:
+                try:
+                    os.kill(engine_pid, 0)
+                except ProcessLookupError:
+                    alive = False
+                    break
+                time.sleep(0.05)
+            self.assertFalse(alive, f"Engine PID {engine_pid} survived SIGTERM!")
+        finally:
+            if proc.poll() is None:
+                proc.kill()
+                proc.wait(timeout=5)
+            if proc.stdin:
+                proc.stdin.close()
+            if proc.stdout:
+                proc.stdout.close()
+            if proc.stderr:
+                proc.stderr.close()
+            if engine_pid is not None:
+                try:
+                    os.kill(engine_pid, 9)
+                except ProcessLookupError:
+                    pass
+
+    def test_hung_scenario_engine_timeout_leaves_zero_orphans(self) -> None:
+        # Build a mock engine that answers ping, records its PID, ignores SIGTERM, and hangs forever.
+        pid_file = self.tmpdir / "hung_engine.pid"
+        hung_bin = self.tmpdir / "hung_openjkdf2"
+        hung_bin.write_text(
+            textwrap.dedent(f"""\
+                #!{sys.executable}
+                import json, os, signal, time
+                from pathlib import Path
+
+                signal.signal(signal.SIGTERM, signal.SIG_IGN)
+                agent_dir = Path(os.environ["OPENJKDF2_AGENT_DIR"])
+                Path({str(pid_file)!r}).write_text(str(os.getpid()), encoding="ascii")
+                cmd_file = agent_dir / "command.txt"
+                answered_ping = False
+                while True:
+                    if not answered_ping and cmd_file.exists():
+                        lines = cmd_file.read_text(encoding="ascii").splitlines()
+                        cmd_file.unlink()
+                        req_id = int(lines[1])
+                        resp = {{"schemaVersion": 1, "id": req_id, "command": "ping", "ok": True,
+                                 "result": {{"protocol": "openjkdf2-agent-v1", "leaseMs": 2000,
+                                            "maxCaptureWaitMs": 10000, "backend": "sdl-offscreen"}}}}
+                        tmp = agent_dir / ".resp.tmp"
+                        tmp.write_text(json.dumps(resp), encoding="utf-8")
+                        os.replace(tmp, agent_dir / "response.json")
+                        answered_ping = True
+                    time.sleep(0.05)
+            """),
+            encoding="utf-8",
+        )
+        hung_bin.chmod(0o755)
+
+        # Case A: run_scenario hits timeout on hung engine -> zero surviving engine processes
+        scenario = {
+            "schemaVersion": 1,
+            "name": "Hung engine timeout check",
+            "launch": {"game": "jk", "episode": "jk1", "map": "01narshadda.jkl"},
+            "steps": [{"op": "sleep", "name": "wait-short", "seconds": 0.5}],
+        }
+        payload, _, is_err = self._call(
+            "run_scenario",
+            {
+                "scenario": scenario,
+                "binary": str(hung_bin),
+                "backend": "sdl-offscreen",
+                "timeout_seconds": 1.5,
+                "build_report": False,
+            },
+        )
+        self.assertFalse(is_err)
+        self.assertFalse(payload["ok"])
+        self.assertTrue(pid_file.is_file(), "Hung mock engine never started")
+        hung_pid = int(pid_file.read_text(encoding="ascii").strip())
+        deadline = time.monotonic() + 3.0
+        alive = True
+        while time.monotonic() < deadline:
+            try:
+                os.kill(hung_pid, 0)
+            except ProcessLookupError:
+                alive = False
+                break
+            time.sleep(0.05)
+        self.assertFalse(alive, f"Hung scenario engine PID {hung_pid} survived timeout!")
+
+        # Case B: belt-and-suspenders reap_orphaned_scenario_processes kills a surviving orphan
+        # even if scenario_runner itself was abruptly SIGKILLed before its finally block ran.
+        orphan_session = self.sessions_dir / "orphan-sim"
+        (orphan_session / "agent").mkdir(parents=True, mode=0o700)
+        env = os.environ.copy()
+        env["OPENJKDF2_AGENT_DIR"] = str(orphan_session / "agent")
+        orphan = subprocess.Popen(
+            [sys.executable, "-c", "import signal, time; signal.signal(signal.SIGTERM, signal.SIG_IGN); time.sleep(60)"],
+            env=env,
+            start_new_session=True,
+        )
+        try:
+            (orphan_session / "run.json").write_text(json.dumps({"pid": orphan.pid}), encoding="utf-8")
+            reaped = reap_orphaned_scenario_processes(orphan_session)
+            self.assertIn(orphan.pid, reaped)
+            orphan.wait(timeout=3)
+        finally:
+            if orphan.poll() is None:
+                orphan.kill()
+                orphan.wait(timeout=3)
+
+    def test_no_leaked_stage_dir_on_invalid_output_dir(self) -> None:
+        existing_file = self.tmpdir / "not-a-dir.txt"
+        existing_file.write_text("file", encoding="utf-8")
+        real_out = self.tmpdir / "real-out"
+        real_out.mkdir()
+        link_out = self.tmpdir / "link-out"
+        link_out.symlink_to(real_out)
+
+        before_entries = set(os.listdir(self.sessions_dir))
+        for bad_out in (str(self.tmpdir) + "/../escape", str(link_out), str(existing_file)):
+            _, _, is_err = self._call(
+                "render_probe",
+                {
+                    "game": "jk", "episode": "jk1", "map": "01narshadda.jkl",
+                    "xvfb": False, "output_dir": bad_out,
+                },
+            )
+            self.assertTrue(is_err)
+            _, _, is_err = self._call(
+                "capture_view",
+                {
+                    "game": "jk", "episode": "jk1", "map": "01narshadda.jkl",
+                    "sector": 0, "pos": [0, 0, 0], "pyr": [0, 0, 0],
+                    "output_dir": bad_out,
+                },
+            )
+            self.assertTrue(is_err)
+        after_entries = set(os.listdir(self.sessions_dir))
+        self.assertEqual(before_entries, after_entries, f"Leaked staging entries: {after_entries - before_entries}")
+
+    def test_native_xvfb_fallback_unsets_wayland_and_forces_x11(self) -> None:
+        from unittest import mock
+
+        env_dump_file = self.tmpdir / "captured_env.json"
+        env_bin = self.tmpdir / "env_checker_openjkdf2"
+        env_bin.write_text(
+            textwrap.dedent(f"""\
+                #!{sys.executable}
+                import json, os, sys
+                from pathlib import Path
+                Path({str(env_dump_file)!r}).write_text(json.dumps({{
+                    "DISPLAY": os.environ.get("DISPLAY"),
+                    "WAYLAND_DISPLAY": os.environ.get("WAYLAND_DISPLAY"),
+                    "SDL_VIDEO_DRIVER": os.environ.get("SDL_VIDEO_DRIVER"),
+                    "SDL_VIDEODRIVER": os.environ.get("SDL_VIDEODRIVER"),
+                }}), encoding="utf-8")
+                if "-capture" in sys.argv:
+                    # Delegate to normal fake capture output
+                    os.execv({str(self.fake_bin)!r}, [{str(self.fake_bin)!r}] + sys.argv[1:])
+                os.execv({str(self.fake_bin)!r}, [{str(self.fake_bin)!r}] + sys.argv[1:])
+            """),
+            encoding="utf-8",
+        )
+        env_bin.chmod(0o755)
+
+        fake_xvfb_proc = mock.MagicMock()
+        fake_xvfb_proc.pid = 999999
+        fake_xvfb_proc.poll.return_value = 0
+
+        patched_env = os.environ.copy()
+        patched_env.pop("DISPLAY", None)
+        patched_env["WAYLAND_DISPLAY"] = "wayland-0"
+
+        import engine_ops as _engine_ops
+        real_stop = _engine_ops.stop_process_group
+        guarded_stop = lambda child, **kw: None if child is fake_xvfb_proc else real_stop(child, **kw)
+
+        with (
+            mock.patch.dict(os.environ, patched_env, clear=True),
+            mock.patch("engine_ops.start_private_xvfb", return_value=(fake_xvfb_proc, ":88")),
+            mock.patch("session_manager.start_private_xvfb", return_value=(fake_xvfb_proc, ":88")),
+            mock.patch("engine_ops.stop_process_group", side_effect=guarded_stop),
+            mock.patch("session_manager.stop_process_group", side_effect=guarded_stop),
+        ):
+            cap, _, is_err = self._call(
+                "capture_view",
+                {
+                    "game": "jk", "episode": "jk1", "map": "01narshadda.jkl",
+                    "binary": str(env_bin),
+                    "backend": "native",
+                    "sector": 0, "pos": [0, 0, 0], "pyr": [0, 0, 0],
+                    "width": 128, "height": 96,
+                },
+            )
+            self.assertFalse(is_err, f"capture_view failed: {cap}")
+            self.assertTrue(cap["ok"])
+            cap_env = json.loads(env_dump_file.read_text(encoding="utf-8"))
+            self.assertEqual(cap_env["DISPLAY"], ":88")
+            self.assertIsNone(cap_env["WAYLAND_DISPLAY"])
+            self.assertEqual(cap_env["SDL_VIDEO_DRIVER"], "x11")
+            self.assertEqual(cap_env["SDL_VIDEODRIVER"], "x11")
+
+            env_dump_file.unlink()
+            start, _, is_err = self._call(
+                "session_start",
+                {
+                    "game": "jk", "episode": "jk1", "map": "01narshadda.jkl",
+                    "binary": str(env_bin),
+                    "backend": "native",
+                },
+            )
+            self.assertFalse(is_err, f"session_start failed: {start}")
+            sess_env = json.loads(env_dump_file.read_text(encoding="utf-8"))
+            self.assertEqual(sess_env["DISPLAY"], ":88")
+            self.assertIsNone(sess_env["WAYLAND_DISPLAY"])
+            self.assertEqual(sess_env["SDL_VIDEO_DRIVER"], "x11")
+            self.assertEqual(sess_env["SDL_VIDEODRIVER"], "x11")
+            _, _, is_err = self._call("session_stop", {"session_id": start["session_id"], "cleanup": True})
+            self.assertFalse(is_err)
+
+    def test_xvfb_readonly_x11_fallback_and_collision_retry(self) -> None:
+        from unittest import mock
+
+        invocations_log = self.tmpdir / "xvfb_invocations.jsonl"
+        fake_xvfb = self.tmpdir / "fake_xvfb"
+        fake_xvfb.write_text(
+            textwrap.dedent(f"""\
+                #!{sys.executable}
+                import json, os, sys, time
+                from pathlib import Path
+
+                argv = sys.argv[1:]
+                log_path = Path({str(invocations_log)!r})
+                with log_path.open("a", encoding="utf-8") as f:
+                    f.write(json.dumps(argv) + "\\n")
+
+                assert argv[0] == "-displayfd", f"Unexpected argv[0]: {{argv}}"
+                fd = int(argv[1])
+                explicit = argv[-1] if argv[-1].startswith(":") else None
+                mode = os.environ.get("FAKE_XVFB_MODE", "ok")
+
+                if mode == "malformed":
+                    os.write(fd, b"bad")
+                    sys.exit(1)
+
+                if explicit == ":201":
+                    # Simulate collision on first candidate: exit 1 with empty displayfd
+                    sys.stderr.write("Fatal server error: Server is already active for display 201\\n")
+                    sys.exit(1)
+
+                disp = explicit[1:] if explicit else "77"
+                os.write(fd, (disp + "\\n").encode("ascii"))
+                time.sleep(30)
+            """),
+            encoding="utf-8",
+        )
+        fake_xvfb.chmod(0o755)
+
+        reg = ProcessRegistry()
+        try:
+            # 1. Writable /tmp/.X11-unix -> standard dynamic -displayfd (no :<N> arg)
+            log_dir_1 = self.tmpdir / "xvfb-dyn"
+            log_dir_1.mkdir()
+            with (
+                mock.patch("engine_ops.shutil.which", return_value=str(fake_xvfb)),
+                mock.patch("engine_ops._x11_socket_dir_readonly", return_value=False),
+            ):
+                child1, disp1 = start_private_xvfb(log_dir_1, 800, 600, registry=reg)
+                try:
+                    self.assertEqual(disp1, ":77")
+                finally:
+                    stop_process_group(child1)
+                    reg.unregister(child1)
+            calls1 = [json.loads(line) for line in invocations_log.read_text(encoding="utf-8").splitlines()]
+            self.assertEqual(len(calls1), 1)
+            self.assertFalse(calls1[0][-1].startswith(":"))
+            self.assertEqual(calls1[0][0], "-displayfd")
+
+            # 2. Read-only /tmp/.X11-unix -> explicit :<N> at end, collides on :201, succeeds on :202
+            invocations_log.unlink()
+            log_dir_2 = self.tmpdir / "xvfb-ro"
+            log_dir_2.mkdir()
+            with (
+                mock.patch("engine_ops.shutil.which", return_value=str(fake_xvfb)),
+                mock.patch("engine_ops._x11_socket_dir_readonly", return_value=True),
+                mock.patch("engine_ops._candidate_x11_displays", return_value=[201, 202, 203]),
+            ):
+                child2, disp2 = start_private_xvfb(log_dir_2, 1024, 768, registry=reg)
+                try:
+                    self.assertEqual(disp2, ":202")
+                finally:
+                    stop_process_group(child2)
+                    reg.unregister(child2)
+            calls2 = [json.loads(line) for line in invocations_log.read_text(encoding="utf-8").splitlines()]
+            self.assertEqual(len(calls2), 2)
+            self.assertEqual(calls2[0][-1], ":201")
+            self.assertEqual(calls2[1][-1], ":202")
+            self.assertEqual(calls2[1][0], "-displayfd")
+            # Retry truncated xvfb.log cleanly instead of leaking collision spam
+            self.assertEqual((log_dir_2 / "xvfb.log").read_bytes(), b"")
+
+            # 3. Non-empty malformed displayfd output must NOT retry
+            invocations_log.unlink()
+            log_dir_3 = self.tmpdir / "xvfb-bad"
+            log_dir_3.mkdir()
+            with (
+                mock.patch.dict(os.environ, {"FAKE_XVFB_MODE": "malformed"}),
+                mock.patch("engine_ops.shutil.which", return_value=str(fake_xvfb)),
+                mock.patch("engine_ops._x11_socket_dir_readonly", return_value=True),
+                mock.patch("engine_ops._candidate_x11_displays", return_value=[205, 206]),
+            ):
+                with self.assertRaises(ToolExecutionError):
+                    start_private_xvfb(log_dir_3, 1024, 768, registry=reg)
+            calls3 = [json.loads(line) for line in invocations_log.read_text(encoding="utf-8").splitlines()]
+            self.assertEqual(len(calls3), 1)
+        finally:
+            reg.cleanup_all()
+
+    def test_stage_omits_resource_video_and_music_when_include_media_false(self) -> None:
+        mots_media_root = self.tmpdir / "mots-with-media"
+        make_fake_game_root(mots_media_root, "mots")
+        (mots_media_root / "resource" / "VIDEO").mkdir(parents=True)
+        (mots_media_root / "resource" / "VIDEO" / "S1L1OCS.SAN").write_bytes(b"SAN-fake-movie")
+        (mots_media_root / "resource" / "MUSIC").mkdir(parents=True)
+        (mots_media_root / "resource" / "MUSIC" / "track01.ogg").write_bytes(b"OGG-fake-music")
+
+        stage_no_media = self.tmpdir / "stage-no-media"
+        stage_isolated_game_dir(mots_media_root, stage_no_media, game="mots", include_media=False)
+        self.assertTrue((stage_no_media / "resource" / "jkmres.goo").is_file())
+        self.assertTrue((stage_no_media / "resource" / "jk_.cd").is_file())
+        self.assertFalse((stage_no_media / "resource" / "VIDEO").exists())
+        self.assertFalse((stage_no_media / "resource" / "MUSIC").exists())
+
+        stage_with_media = self.tmpdir / "stage-with-media"
+        stage_isolated_game_dir(mots_media_root, stage_with_media, game="mots", include_media=True)
+        self.assertTrue((stage_with_media / "resource" / "VIDEO" / "S1L1OCS.SAN").is_file())
+        self.assertTrue((stage_with_media / "resource" / "MUSIC" / "track01.ogg").is_file())
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)
