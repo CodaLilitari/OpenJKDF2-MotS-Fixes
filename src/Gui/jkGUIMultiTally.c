@@ -17,6 +17,7 @@
 #include "Win95/stdDisplay.h"
 #include "General/stdString.h"
 #include "Dss/sithMulti.h"
+#include "Gameplay/jkCoop.h"
 
 static jkGuiElement jkGuiMultiTally_buttons[92] = {
     { ELEMENT_TEXT, 0, 2, "GUI_MULTIPLAYER_SCORE", 3, { 90, 20, 460, 30 }, 1, 0, NULL, NULL, NULL, NULL, { 0, 0, 0, 0, 0, { 0, 0, 0, 0 } }, 0 },
@@ -202,12 +203,16 @@ int jkGuiMultiTally_Show(int a1)
     memset(jkGuiMultiTally_waTmp, 0, 0x40u);
     jkGuiMultiTally_msStart = stdPlatform_GetTimeMsec();
     jkGuiMultiTally_idkType = a1;
-    if ( (sithNet_MultiModeFlags & MULTIMODEFLAG_TEAMS) != 0 )
+    int bCoop = jkCoop_IsActive();
+    if ( !bCoop && (sithNet_MultiModeFlags & MULTIMODEFLAG_TEAMS) != 0 )
     {
         result = jkGuiMultiTally_ShowTeamScores(a1);
         if ( result == -1 )
             return result;
     }
+
+    jkGuiMultiTally_buttons[0].wstr = jkStrings_GetUniStringWithFallback(bCoop ? "GUIEXT_COOP_SCORE_TITLE" : "GUI_MULTIPLAYER_SCORE");
+    jkGuiMultiTally_buttons[4].wstr = jkStrings_GetUniStringWithFallback(bCoop ? "GUIEXT_COOP_ENEMY_KILLS" : "GUI_KILLS");
 
     // Added
     stdBitmap_EnsureData(jkGui_stdBitmaps[JKGUI_BM_BK_TALLY]);
@@ -490,6 +495,9 @@ void jkGuiMultiTally_Shutdown()
 void jkGuiMultiTally_sub_4188B0(jkGuiMenu *pMenu)
 {
     uint32_t v1; // ecx
+
+    if ( jkCoop_IsActive() )
+        jkCoop_PumpNetwork();
 
     if ( jkGuiMultiTally_idkType )
     {

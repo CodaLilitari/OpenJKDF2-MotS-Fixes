@@ -1,4 +1,4 @@
-MSGS 131          # <--- DON'T FORGET TO UPDATE THIS COUNT
+MSGS 174          # <--- DON'T FORGET TO UPDATE THIS COUNT
 
 #  "<key>"     <unused number>   "<string>"
 
@@ -94,6 +94,53 @@ MSGS 131          # <--- DON'T FORGET TO UPDATE THIS COUNT
    "GUIEXT_HWYS_HITS_HINT"          0 "Hits count where the attacker sees them, checked by the target's game."
    "GUIEXT_HIT_REACH"               0 "Hit reach (ms):"
    "GUIEXT_HIT_REACH_HINT"          0 "With Hit what you see: how far back a hit can count, 150 to 500 ms."
+
+#******************************
+#  Online Co-op
+#******************************
+   "GUIEXT_COOP_MENU"               0 "Co-op"
+   "GUIEXT_COOP_TITLE"              0 "Co-op"
+   "GUIEXT_COOP_HOST"               0 "Host Co-op"
+   "GUIEXT_COOP_JOIN"               0 "Join Co-op"
+   "GUIEXT_COOP_CHARACTER"          0 "Co-op Character"
+   "GUIEXT_COOP_LOAD_SAVE"          0 "Load Co-op Save"
+   "GUIEXT_COOP_HOST_TITLE"         0 "Host Co-op"
+   "GUIEXT_COOP_GAME_NAME"          0 "Game Name:"
+   "GUIEXT_COOP_MAX_PLAYERS"        0 "Max Players:"
+   "GUIEXT_COOP_JOIN_TITLE"         0 "Join Co-op"
+   "GUIEXT_COOP_CHAR_TITLE"         0 "Co-op Character"
+   "GUIEXT_COOP_CAMPAIGN_DEFAULT"   0 "Campaign Default (Kyle / Mara)"
+   "GUIEXT_COOP_SKIN_LABEL"         0 "Character Model:"
+   "GUIEXT_COOP_SABER_LABEL"        0 "Lightsaber Color:"
+   "GUIEXT_COOP_CONN_LABEL"         0 "Connection:"
+   "GUIEXT_COOP_RELAY_LABEL"        0 "Relay URL:"
+   "GUIEXT_COOP_RULES_LABEL"        0 "Co-op Rules:"
+   "GUIEXT_COOP_RULES_BUTTON"       0 "Co-op Rules"
+   "GUIEXT_COOP_RULES_HINT"         0 "Configure Friendly Fire, Scaling, Wipe Reload, Skins, Cutscenes, and Unstuck."
+   "GUIEXT_COOP_RULE_FF"            0 "Friendly Fire"
+   "GUIEXT_COOP_RULE_FF_HINT"       0 "Allow players to damage teammates?"
+   "GUIEXT_COOP_RULE_SCALING"       0 "Boss/Enemy Scaling"
+   "GUIEXT_COOP_RULE_SCALING_HINT"  0 "Scale enemy and boss health by player count?"
+   "GUIEXT_COOP_RULE_WIPE"          0 "Classic Wipe Reload"
+   "GUIEXT_COOP_RULE_WIPE_HINT"     0 "Reload last checkpoint if all players die simultaneously?"
+   "GUIEXT_COOP_RULE_SKINS"         0 "Allow Custom Skins"
+   "GUIEXT_COOP_RULE_SKINS_HINT"    0 "Allow players to use selectable models instead of Kyle/Mara?"
+   "GUIEXT_COOP_RULE_CUTSCENES"     0 "Sync Cutscenes"
+   "GUIEXT_COOP_RULE_CUTSCENES_HINT" 0 "Synchronize cutscenes and camera locks across the party?"
+   "GUIEXT_COOP_RULE_CHEATS"        0 "Host Unstuck/Cheats"
+   "GUIEXT_COOP_RULE_CHEATS_HINT"   0 "Allow host /warp and unstuck commands during Co-op?"
+   "GUIEXT_COOP_NO_GAMES"           0 "No Co-op games found"
+   "GUIEXT_COOP_DIRECT_ADDR"        0 "Direct IP:Port / Relay:"
+   "GUIEXT_COOP_WARP_TEAM"          0 "Warp to Host / Teammate"
+   "GUIEXT_COOP_READY_TITLE"        0 "Mission Complete - Party Ready"
+   "GUIEXT_COOP_READY_BTN"          0 "Ready"
+   "GUIEXT_COOP_UNREADY_BTN"        0 "Not Ready"
+   "GUIEXT_COOP_FORCE_BTN"          0 "Jedi Powers"
+   "GUIEXT_COOP_LAUNCH_BTN"         0 "Start Next Mission"
+   "GUIEXT_COOP_VOTE_TITLE"         0 "Party Story Vote"
+   "GUIEXT_COOP_VOTE_SUBTITLE"      0 "Story branch only - Force powers are not locked"
+   "GUIEXT_COOP_SCORE_TITLE"        0 "Co-op Mission Score"
+   "GUIEXT_COOP_ENEMY_KILLS"        0 "Enemies"
 
    #"GUIEXT_"                0 ""
 

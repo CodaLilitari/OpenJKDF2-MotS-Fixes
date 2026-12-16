@@ -22,6 +22,7 @@
 #include "stdPlatform.h"
 #include "wprintf.h"
 #include "Dss/sithMulti.h"
+#include "Gameplay/jkCoop.h"
 #include "Dss/sithGamesave.h"
 #include "Dss/jkDSS.h"
 #include "../jk.h"
@@ -35,6 +36,13 @@ int jkDev_bUnlimitedResources = 0;
 // Added: One-hit kill/death console cheat
 int jkDev_bInstakill = 0;
 int jkDev_bInstadeath = 0;
+
+static int jkDev_CanUseCheats(void)
+{
+    if ( !sithNet_isMulti )
+        return 1;
+    return sithMulti_IsCoop() && sithNet_isServer && jkCoop_IsHostCheatsAllowed();
+}
 
 void jkDev_DrawEntriesGPU();
 void jkDev_BlitLogToScreenGPU();
@@ -68,6 +76,7 @@ void jkDev_Startup()
     sithConsole_RegisterCommand(jkDev_CmdDispStats, "dispstats", 0);
     sithConsole_RegisterCommand(jkDev_CmdKill, "kill", 0);
     sithConsole_RegisterCommand(jkDev_CmdEndLevel, "endlevel", 0);
+    sithConsole_RegisterCommand(jkDev_CmdWarp, "warp", 0);
 
     jkDev_RegisterCmd(jkDev_CmdDebugFlags, "whiteflag", "Disable AI", 0);
     jkDev_RegisterCmd(jkDev_CmdFly, "eriamjh", "", 0);
@@ -600,7 +609,12 @@ int jkDev_CmdKill(stdDebugConsoleCmd *pCmd, const char *pArgStr)
 int jkDev_CmdEndLevel(stdDebugConsoleCmd *pCmd, const char *pArgStr)
 {
     if ( sithNet_isMulti && sithNet_isServer )
-        jkDSS_SendEndLevel();
+    {
+        if ( sithMulti_IsCoop() )
+            jkCoop_OnEndLevel(1);
+        else
+            jkDSS_SendEndLevel();
+    }
     return 1;
 }
 
@@ -634,14 +648,14 @@ int jkDev_Custom_CmdJumpNextCheckpoint(stdDebugConsoleCmd* pCmd, const char* pAr
 
 int jkDev_CmdDebugFlags(stdDebugConsoleCmd *pCmd, const char *pArgStr)
 {
-    if ( !sithNet_isMulti )
+    if ( jkDev_CanUseCheats() )
         sithCommand_DebugMode(pCmd, pArgStr);
     return 1;
 }
 
 int jkDev_CmdFly(stdDebugConsoleCmd *pCmd, const char *pArgStr)
 {
-    if ( !sithNet_isMulti )
+    if ( jkDev_CanUseCheats() )
         sithCommand_Fly(pCmd, pArgStr);
     return 1;
 }
@@ -649,7 +663,7 @@ int jkDev_CmdFly(stdDebugConsoleCmd *pCmd, const char *pArgStr)
 // Added: Turbo Mode cheat
 int jkDev_CmdTurbo(stdDebugConsoleCmd* pCmd, const char* pArgStr)
 {
-    if (sithNet_isMulti)
+    if (!jkDev_CanUseCheats())
         return 1;
 
     if (pArgStr && !__strcmpi(pArgStr, "on"))
@@ -673,7 +687,7 @@ int jkDev_CmdTurbo(stdDebugConsoleCmd* pCmd, const char* pArgStr)
 // Added: Instant kill cheat
 int jkDev_CmdInstakill(stdDebugConsoleCmd* pCmd, const char* pArgStr)
 {
-    if (sithNet_isMulti)
+    if (!jkDev_CanUseCheats())
         return 1;
 
     if (pArgStr && !__strcmpi(pArgStr, "on"))
@@ -697,7 +711,7 @@ int jkDev_CmdInstakill(stdDebugConsoleCmd* pCmd, const char* pArgStr)
 // Added: Instant death cheat
 int jkDev_CmdInstadeath(stdDebugConsoleCmd* pCmd, const char* pArgStr)
 {
-    if (sithNet_isMulti)
+    if (!jkDev_CanUseCheats())
         return 1;
 
     if (pArgStr && !__strcmpi(pArgStr, "on"))
@@ -721,7 +735,7 @@ int jkDev_CmdInstadeath(stdDebugConsoleCmd* pCmd, const char* pArgStr)
 // Added: True invincibility cheat.
 int jkDev_CmdInvincible(stdDebugConsoleCmd* pCmd, const char* pArgStr)
 {
-    if (sithNet_isMulti)
+    if (!jkDev_CanUseCheats())
         return 1;
 
     if (pArgStr)
@@ -959,7 +973,7 @@ int jkDev_CmdSaberColor(stdDebugConsoleCmd* pCmd, const char* pArgStr)
 
 int jkDev_CmdFullbright(stdDebugConsoleCmd *pCmd, const char *pArgStr)
 {
-    if (!sithNet_isMulti)
+    if (jkDev_CanUseCheats())
     {
         sithRender_bFullbright = !sithRender_bFullbright;
 
@@ -974,7 +988,7 @@ int jkDev_CmdFullbright(stdDebugConsoleCmd *pCmd, const char *pArgStr)
 
 int jkDev_CmdUnlimited(stdDebugConsoleCmd *pCmd, const char *pArgStr)
 {
-    if (!sithNet_isMulti)
+    if (jkDev_CanUseCheats())
     {
         jkDev_bUnlimitedResources = !jkDev_bUnlimitedResources;
 
@@ -994,7 +1008,7 @@ int jkDev_CmdUnlimited(stdDebugConsoleCmd *pCmd, const char *pArgStr)
 
 int jkDev_CmdDebugFlags2(stdDebugConsoleCmd *pCmd, const char *pArgStr)
 {
-    if ( !sithNet_isMulti )
+    if ( jkDev_CanUseCheats() )
         sithCommand_DebugMode(pCmd, pArgStr);
     return 1;
 }
@@ -1004,6 +1018,20 @@ int jkDev_CmdWarp(stdDebugConsoleCmd *pCmd, const char *pArgStr)
     flex32_t v4; // [esp+4h] [ebp-8h] BYREF
     flex32_t v5; // [esp+8h] [ebp-4h] BYREF
     flex32_t v6;
+
+    if ( sithMulti_IsCoop() )
+    {
+        if ( pArgStr && _sscanf(pArgStr, "%f %f %f", &v5, &v4, &v6) == 3 )
+        {
+            if ( jkDev_CanUseCheats() )
+                sithCommand_Warp(pCmd, pArgStr);
+        }
+        else
+        {
+            jkCoop_RequestWarpToHost();
+        }
+        return 1;
+    }
 
     if ( !sithNet_isMulti )
     {
@@ -1018,28 +1046,30 @@ int jkDev_CmdWarp(stdDebugConsoleCmd *pCmd, const char *pArgStr)
 
 int jkDev_CmdActivate(stdDebugConsoleCmd *pCmd, const char *pArgStr)
 {
-    if ( !sithNet_isMulti )
+    if ( jkDev_CanUseCheats() )
         sithCommand_Activate(pCmd, pArgStr);
     return 1;
 }
 
 int jkDev_CmdDebugFlags3(stdDebugConsoleCmd *pCmd, const char *pArgStr)
 {
-    if ( !sithNet_isMulti )
+    if ( jkDev_CanUseCheats() )
         sithCommand_DebugMode(pCmd, pArgStr);
     return 1;
 }
 
 int jkDev_CmdJump(stdDebugConsoleCmd *pCmd, const char *pArgStr)
 {
-    if ( !sithNet_isMulti )
+    if ( jkDev_CanUseCheats() )
         sithCommand_Jump(pCmd, pArgStr);
     return 1;
 }
 
 int jkDev_CmdEndLevel2(stdDebugConsoleCmd *pCmd, const char *pArgStr)
 {
-    if ( !sithNet_isMulti )
+    if ( sithMulti_IsCoop() && sithNet_isServer && jkCoop_IsHostCheatsAllowed() )
+        jkCoop_OnEndLevel(1);
+    else if ( !sithNet_isMulti )
         jkMain_EndLevel(1);
     return 1;
 }
@@ -1047,7 +1077,7 @@ int jkDev_CmdEndLevel2(stdDebugConsoleCmd *pCmd, const char *pArgStr)
 // MOTS altered
 int jkDev_CmdAllWeapons(stdDebugConsoleCmd *pCmd, const char *pArgStr)
 {
-    if ( !sithNet_isMulti )
+    if ( jkDev_CanUseCheats() )
     {
         if (!Main_bMotsCompat) {
             sithInventory_SetInventory(sithPlayer_g_pLocalPlayerThing, SITHBIN_STORMTROOPER_RIFLE, 1.0);
@@ -1101,7 +1131,7 @@ int jkDev_CmdAllWeapons(stdDebugConsoleCmd *pCmd, const char *pArgStr)
 // MOTS altered
 int jkDev_CmdAllItems(stdDebugConsoleCmd *pCmd, const char *pArgStr)
 {
-    if ( !sithNet_isMulti )
+    if ( jkDev_CanUseCheats() )
     {
         if (!Main_bMotsCompat)
         {
@@ -1179,7 +1209,7 @@ int jkDev_CmdLightMaster(stdDebugConsoleCmd *pCmd, const char *pArgStr)
 {
     if (Main_bMotsCompat) return 1; // Added
 
-    if ( !sithNet_isMulti )
+    if ( jkDev_CanUseCheats() )
     {
         sithInventory_SetInventory(sithPlayer_g_pLocalPlayerThing, SITHBIN_JEDI_RANK, 2.0);
         jkPlayer_SetRank(2);
@@ -1216,7 +1246,7 @@ int jkDev_CmdDarkMaster(stdDebugConsoleCmd *pCmd, const char *pArgStr)
 {
     if (Main_bMotsCompat) return 1; // Added
 
-    if ( !sithNet_isMulti )
+    if ( jkDev_CanUseCheats() )
     {
         sithInventory_SetInventory(sithPlayer_g_pLocalPlayerThing, SITHBIN_JEDI_RANK, 2.0);
         jkPlayer_SetRank(2);
@@ -1252,7 +1282,7 @@ int jkDev_CmdDarkMaster(stdDebugConsoleCmd *pCmd, const char *pArgStr)
 // MOTS altered
 int jkDev_CmdUberJedi(stdDebugConsoleCmd *pCmd, const char *pArgStr)
 {
-    if ( !sithNet_isMulti )
+    if ( jkDev_CanUseCheats() )
     {
         if (!Main_bMotsCompat)
         {
@@ -1340,7 +1370,7 @@ int jkDev_CmdUberJedi(stdDebugConsoleCmd *pCmd, const char *pArgStr)
 // MOTS altered
 int jkDev_CmdLevelUp(stdDebugConsoleCmd *pCmd, const char *pArgStr)
 {
-    if ( !sithNet_isMulti )
+    if ( jkDev_CanUseCheats() )
     {
         jkDev_amt = jkDev_amt - -1.0;
         if ( jkDev_amt > 4.0 )
@@ -1386,7 +1416,7 @@ int jkDev_CmdLevelUp(stdDebugConsoleCmd *pCmd, const char *pArgStr)
 
 int jkDev_CmdHeal(stdDebugConsoleCmd *pCmd, const char *pArgStr)
 {
-    if ( !sithNet_isMulti )
+    if ( jkDev_CanUseCheats() )
     {
         sithPlayer_g_pLocalPlayerThing->actorParams.health = sithPlayer_g_pLocalPlayerThing->actorParams.maxHealth;
         sithInventory_SetInventory(sithPlayer_g_pLocalPlayerThing, SITHBIN_SHIELDS, 200.0);
@@ -1397,7 +1427,7 @@ int jkDev_CmdHeal(stdDebugConsoleCmd *pCmd, const char *pArgStr)
 
 int jkDev_CmdAllMap(stdDebugConsoleCmd *pCmd, const char *pArgStr)
 {
-    if ( !sithNet_isMulti )
+    if ( jkDev_CanUseCheats() )
     {
         g_mapModeFlags ^= (SITHMAPMODE_SHOWALLTHINGS | SITHMAPMODE_SHOWALLSECTORS);
         sithConsole_PrintWString(jkStrings_GetUniStringWithFallback("GAME_ALLMAP"));
@@ -1407,7 +1437,7 @@ int jkDev_CmdAllMap(stdDebugConsoleCmd *pCmd, const char *pArgStr)
 
 int jkDev_CmdMana(stdDebugConsoleCmd *pCmd, const char *pArgStr)
 {
-    if ( !sithNet_isMulti )
+    if ( jkDev_CanUseCheats() )
     {
         sithInventory_SetInventory(sithPlayer_g_pLocalPlayerThing, SITHBIN_FORCEMANA, 400.0);
         sithConsole_PrintWString(jkStrings_GetUniStringWithFallback("GAME_MANA"));
@@ -1570,7 +1600,7 @@ void jkDev_DrawEntriesGPU()
 #ifdef QOL_IMPROVEMENTS
 int jkDev_CmdNoclip(stdDebugConsoleCmd *pCmd, const char *pArgStr)
 {
-    if (sithNet_isMulti ) return 1;
+    if (!jkDev_CanUseCheats()) return 1;
 
     SithThing *v0; // ecx
     char16_t *v3; // eax

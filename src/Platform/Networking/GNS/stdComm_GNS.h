@@ -7,8 +7,11 @@ extern "C" {
 
 #ifdef PLATFORM_GNS
 
+struct jkCoopSessionConfig;
+
 void stdComm_GNS_Startup();
 void stdComm_GNS_Shutdown();
+int stdComm_GNS_GetLastCoopMeta(struct jkCoopSessionConfig* pOut);
 
 #endif // PLATFORM_GNS
 

@@ -13,6 +13,7 @@
 #define JKZONE_FORWARD_VOID(call) do { } while (0)
 #endif
 #include "Dss/sithMulti.h"
+#include "Gameplay/jkCoop.h"
 #include "General/stdString.h"
 #include "stdPlatform.h"
 #include "jk.h"
@@ -72,15 +73,25 @@ extern "C"
 void Hack_ResetClients();
 
 #pragma pack(push, 4)
+typedef struct GNSInfoPacketLegacy
+{
+    int id;
+    jkMultiEntry entry;
+} GNSInfoPacketLegacy;
+
 typedef struct GNSInfoPacket
 {
     int id;
     jkMultiEntry entry;
+    uint8_t coopMeta[JK_COOP_META_WIRE_SIZE];
 } GNSInfoPacket;
 #pragma pack(pop)
 
 static jkMultiEntry sithDplayGNS_storedEntryEnum;
 static jkMultiEntry sithDplayGNS_storedEntry;
+static int sithDplayGNS_bHasCoopMeta = 0;
+static jkCoopSessionConfig sithDplayGNS_lastCoopMeta;
+static SDL_Mutex* stdComm_EnumThread_mutex = NULL;
 extern char16_t jkGuiMultiplayer_ipText[256];
 char jkGuiMultiplayer_ipText_conv[256];
 static int sithDplayGNS_numEnumd = 0;
@@ -643,7 +654,8 @@ private:
 
                 sithDplayGNS_storedEntry.multiModeFlags = sithMulti_multiModeFlags;
 
-                GNSInfoPacket infoPkt = {0};
+                GNSInfoPacket infoPkt;
+                memset(&infoPkt, 0, sizeof(infoPkt));
                 infoPkt.id = nextId;
                 infoPkt.entry = sithDplayGNS_storedEntry;
                 infoPkt.entry.numPlayers = RealConnectedPlayers();
@@ -651,8 +663,17 @@ private:
 
                 jkPlayer_maxPlayers = sithDplayGNS_storedEntry.maxPlayers; // Hack?
 
-                memcpy(sendBuffer2, &infoPkt, sizeof(infoPkt));
-                SendBytesToClient( pInfo->m_hConn, sendBuffer2, sizeof(infoPkt)); 
+                uint32_t sendLen = (uint32_t)sizeof(GNSInfoPacketLegacy);
+                if (sithMulti_multiModeFlags & MULTIMODEFLAG_COOP)
+                {
+                    jkCoopSessionConfig cfg;
+                    jkCoop_GetSessionConfig(&cfg);
+                    jkCoop_EncodeMeta(&cfg, infoPkt.coopMeta, sizeof(infoPkt.coopMeta));
+                    sendLen = (uint32_t)sizeof(GNSInfoPacket);
+                }
+
+                memcpy(sendBuffer2, &infoPkt, sendLen);
+                SendBytesToClient( pInfo->m_hConn, sendBuffer2, sendLen );
 
                 // Add them to the client list, using std::map wacky syntax
                 m_mapClients[ pInfo->m_hConn ];
@@ -928,17 +949,39 @@ private:
         // Just echo anything we get from the server
         sithDplayGNS_verbosePrintf("Received %x bytes (%x)\n", pIncomingMsg->m_cbSize, sizeof(GNSInfoPacket));
 
-        if (id == 0xFFFFFFFF && pIncomingMsg->m_cbSize == sizeof(GNSInfoPacket)) {
-            GNSInfoPacket* pPkt = (GNSInfoPacket*)pIncomingMsg->m_pData;
-            id = pPkt->id;
+        if (id == 0xFFFFFFFF &&
+            (pIncomingMsg->m_cbSize == (int)sizeof(GNSInfoPacketLegacy) ||
+             pIncomingMsg->m_cbSize >= (int)sizeof(GNSInfoPacket))) {
+            GNSInfoPacketLegacy* pLegacy = (GNSInfoPacketLegacy*)pIncomingMsg->m_pData;
+            id = pLegacy->id;
             sithDplayGNS_verbosePrintf("We are ID %x\n", id);
 
-            sithDplayGNS_storedEntryEnum = pPkt->entry;
+            sithDplayGNS_storedEntryEnum = pLegacy->entry;
             sithDplayGNS_storedEntryEnum.field_E0 = 10;
 
+            sithDplayGNS_bHasCoopMeta = 0;
+            memset(&sithDplayGNS_lastCoopMeta, 0, sizeof(sithDplayGNS_lastCoopMeta));
+            if (pIncomingMsg->m_cbSize >= (int)sizeof(GNSInfoPacket))
+            {
+                GNSInfoPacket* pPkt = (GNSInfoPacket*)pIncomingMsg->m_pData;
+                jkCoopSessionConfig cfg;
+                if (jkCoop_DecodeMeta(pPkt->coopMeta, JK_COOP_META_WIRE_SIZE, &cfg))
+                {
+                    sithDplayGNS_lastCoopMeta = cfg;
+                    sithDplayGNS_bHasCoopMeta = 1;
+                    if (stdComm_dword_8321E0 && (sithDplayGNS_storedEntryEnum.multiModeFlags & MULTIMODEFLAG_COOP))
+                    {
+                        jkCoop_ApplySessionConfig(&cfg);
+                    }
+                }
+            }
+
             // Hack?
-            sithMulti_multiModeFlags = sithDplayGNS_storedEntryEnum.multiModeFlags;
-            sithNet_MultiModeFlags = sithDplayGNS_storedEntryEnum.multiModeFlags;
+            if (stdComm_dword_8321E0)
+            {
+                sithMulti_multiModeFlags = sithDplayGNS_storedEntryEnum.multiModeFlags;
+                sithNet_MultiModeFlags = sithDplayGNS_storedEntryEnum.multiModeFlags;
+            }
             sithDplayGNS_numEnumd = 1;
         }
 
@@ -1224,6 +1267,24 @@ void stdComm_CloseConnection()
         //DirectPlay_CloseConnection();
         stdComm_dword_8321DC = 0;
     }
+    sithDplayGNS_bHasCoopMeta = 0;
+}
+
+int stdComm_GNS_GetLastCoopMeta(struct jkCoopSessionConfig* pOut)
+{
+    if (!pOut)
+        return 0;
+    int hasMeta = 0;
+    if (stdComm_EnumThread_mutex)
+        SDL_LockMutex(stdComm_EnumThread_mutex);
+    if (sithDplayGNS_bHasCoopMeta)
+    {
+        *pOut = sithDplayGNS_lastCoopMeta;
+        hasMeta = 1;
+    }
+    if (stdComm_EnumThread_mutex)
+        SDL_UnlockMutex(stdComm_EnumThread_mutex);
+    return hasMeta;
 }
 
 int stdComm_Open(int idx, char16_t* pwPassword)
@@ -1237,6 +1298,16 @@ int stdComm_Open(int idx, char16_t* pwPassword)
     stdComm_bIsServer = 0;
     stdComm_dplayIdSelf = 2; // HACK
     jkGuiMultiplayer_checksumSeed = jkGuiMultiplayer_aEntries[idx].checksumSeed;
+
+    if (jkGuiMultiplayer_aEntries[idx].multiModeFlags & MULTIMODEFLAG_COOP)
+    {
+        sithMulti_multiModeFlags = jkGuiMultiplayer_aEntries[idx].multiModeFlags;
+        sithNet_MultiModeFlags = jkGuiMultiplayer_aEntries[idx].multiModeFlags;
+        if (sithDplayGNS_bHasCoopMeta)
+        {
+            jkCoop_ApplySessionConfig(&sithDplayGNS_lastCoopMeta);
+        }
+    }
 
     if (stdComm_GNS_bForceStubs)
         return 0;
@@ -1339,7 +1410,6 @@ int DirectPlay_GetSession_passwordidk(jkMultiEntry* pEntry)
 static int stdComm_EnumThread_bForce = 0;
 static int stdComm_EnumThread_bInit = 0;
 static SDL_Thread *stdComm_EnumThread_thread = NULL;
-static SDL_Mutex* stdComm_EnumThread_mutex = NULL;
 
 char *get_ip_str(const struct sockaddr *sa, char *s, size_t maxlen)
 {
@@ -1462,6 +1532,8 @@ int stdComm_EnumSessions(int a, void* b)
 
     dplay_dword_55D618 = 0;
     sithDplayGNS_numEnumd = 0;
+    sithDplayGNS_bHasCoopMeta = 0;
+    memset(&sithDplayGNS_lastCoopMeta, 0, sizeof(sithDplayGNS_lastCoopMeta));
     memset(&sithDplayGNS_storedEntryEnum, 0, sizeof(sithDplayGNS_storedEntryEnum));
     memset(&jkGuiMultiplayer_aEntries[0], 0, sizeof(jkGuiMultiplayer_aEntries[0]));
     memset(addrServerLast, 0, sizeof(addrServerLast));

@@ -5,6 +5,9 @@
 #include "World/sithWorld.h"
 #include "World/sithSector.h"
 #include "World/sithSurface.h"
+#include "Dss/sithDSS.h"
+#include "Dss/sithMulti.h"
+#include "Gameplay/jkCoop.h"
 #include "Main/Main.h"
 
 
@@ -105,7 +108,11 @@ void sithCogFunctionSurface_SlideHorizonSky(sithCog *pCog)
     a2.x = sithCogExec_PopFlex(pCog);
     v2 = sithSurface_SlideHorizonSky(0x200, &a2);
     if ( v2 )
+    {
+        if ( sithMulti_IsCoop() && sithNet_isServer && COG_SHOULD_SYNC(pCog) )
+            sithDSS_AnimStatus(v2, -1, 255);
         sithCogExec_PushInt(pCog, v2->index);
+    }
     else
         sithCogExec_PushInt(pCog, -1);
 }
@@ -119,7 +126,11 @@ void sithCogFunctionSurface_SlideCeilingSky(sithCog *pCog)
     a2.x = sithCogExec_PopFlex(pCog);
     v2 = sithSurface_SlideHorizonSky(0x400, &a2);
     if ( v2 )
+    {
+        if ( sithMulti_IsCoop() && sithNet_isServer && COG_SHOULD_SYNC(pCog) )
+            sithDSS_AnimStatus(v2, -1, 255);
         sithCogExec_PushInt(pCog, v2->index);
+    }
     else
         sithCogExec_PushInt(pCog, -1);
 }
@@ -134,7 +145,11 @@ void sithCogFunctionSurface_SurfaceLightAnim(sithCog *pCog)
     cog_flex_t a1 = sithCogExec_PopFlex(pCog);
     SithSurface* v2 = sithCogExec_PopSurface(pCog);
     if ( v2 && v6 >= (flex_d_t)a1 && v5 > 0.0 && (v4 = v5 * 0.5, v2->surfaceInfo.face.extraLight = a1, (v3 = sithSurface_SurfaceLightAnim(v2, v6, v4)) != 0) )
+    {
+        if ( sithMulti_IsCoop() && sithNet_isServer && COG_SHOULD_SYNC(pCog) )
+            sithDSS_AnimStatus(v3, -1, 255);
         sithCogExec_PushInt(pCog, v3->index);
+    }
     else
         sithCogExec_PushInt(pCog, -1);
 }
@@ -159,6 +174,8 @@ void sithCogFunctionSurface_SlideWall(sithCog *pCog)
         if ( COG_SHOULD_SYNC(pCog) )
         {
             sithSurface_SyncSurface(v4);
+            if ( sithMulti_IsCoop() && sithNet_isServer )
+                jkCoop_SendLevelVerbSurface(JK_COOP_VERB_SLIDE_WALL, v4, 0, 0, 0.0f, 0.0f, &v7);
         }
         sithCogExec_PushInt(pCog, v5->index);
     }
@@ -495,7 +512,9 @@ void sithCogFunctionSurface_SetSurfaceLight(sithCog *pCog)
         }
         else
         {
-            sithSurface_SurfaceLightAnim(v2, a1, v4);
+            rdSurface *v3 = sithSurface_SurfaceLightAnim(v2, a1, v4);
+            if ( v3 && sithMulti_IsCoop() && sithNet_isServer && COG_SHOULD_SYNC(pCog) )
+                sithDSS_AnimStatus(v3, -1, 255);
         }
     }
 }

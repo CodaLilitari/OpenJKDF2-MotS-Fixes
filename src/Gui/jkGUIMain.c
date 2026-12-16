@@ -13,6 +13,9 @@
 #include "General/Darray.h"
 #include "Gui/jkGUITitle.h"
 #include "Gui/jkGUISingleplayer.h"
+#ifndef TARGET_NO_MULTIPLAYER_MENUS
+#include "Gui/jkGUICoop.h"
+#endif
 #include "Gui/jkGUIMultiplayer.h"
 #include "Gui/jkGUIDialog.h"
 #include "Gui/jkGUIPlayer.h"
@@ -52,15 +55,37 @@ static jkGuiElement jkGuiMain_cutscenesElements[5] = {
 
 static jkGuiMenu jkGuiMain_cutscenesMenu = {jkGuiMain_cutscenesElements, -1, 0xFFFF, 0xFFFF, 0xF, 0, 0, jkGui_stdBitmaps, jkGui_stdFonts, 0, 0, "thermloop01.wav", "thrmlpu2.wav", 0, 0, 0, 0, 0, 0};
 
-static jkGuiElement jkGuiMain_elements[11] = {
+enum jkGuiMainElement_t
+{
+    JKGUIMAIN_SINGLEPLAYER = 0,
+    JKGUIMAIN_COOP         = 1,
+    JKGUIMAIN_MULTIPLAYER  = 2,
+    JKGUIMAIN_QUIT         = 3,
+    JKGUIMAIN_CHOOSEPLAYER = 4,
+    JKGUIMAIN_VIEWCUTSCENES= 5,
+    JKGUIMAIN_SETUP        = 6,
+    JKGUIMAIN_CREDITS      = 7,
+#ifdef QOL_IMPROVEMENTS
+    JKGUIMAIN_MODS         = 8,
+    JKGUIMAIN_VERSION      = 9,
+    JKGUIMAIN_COMMIT       = 10,
+    JKGUIMAIN_END          = 11,
+#else
+    JKGUIMAIN_END          = 8,
+#endif
+};
+
+static jkGuiElement jkGuiMain_elements[JKGUIMAIN_END + 1] = {
 #ifndef TARGET_NO_MULTIPLAYER_MENUS
-    {ELEMENT_TEXTBUTTON, 10, 5, "GUI_SINGLEPLAYER", 3, {0, 160, 640, 60}, 1, 0, 0, 0, 0, 0, {0}, 0},
-    {ELEMENT_TEXTBUTTON, 11, 5, "GUI_MULTIPLAYER", 3, {0, 220, 640, 60}, 1, 0, 0, 0, 0, 0, {0}, 0},
+    {ELEMENT_TEXTBUTTON, 10, 5, "GUI_SINGLEPLAYER", 3, {0, 155, 640, 50}, 1, 0, 0, 0, 0, 0, {0}, 0},
+    {ELEMENT_TEXTBUTTON, 18, 5, "GUIEXT_COOP_MENU", 3, {0, 205, 640, 50}, 1, 0, 0, 0, 0, 0, {0}, 0},
+    {ELEMENT_TEXTBUTTON, 11, 5, "GUI_MULTIPLAYER",  3, {0, 255, 640, 50}, 1, 0, 0, 0, 0, 0, {0}, 0},
 #else
     {ELEMENT_TEXTBUTTON, 10, 5, "GUI_SINGLEPLAYER", 3, {0, 220, 640, 60}, 1, 0, 0, 0, 0, 0, {0}, 0},
-    {ELEMENT_TEXT, 11, 5, NULL, 3, {0, 0, 0, 0}, 1, 0, 0, 0, 0, 0, {0}, 0},
+    {ELEMENT_TEXT,       18, 5, NULL,               3, {0, 0,   0,   0},  0, 0, 0, 0, 0, 0, {0}, 0},
+    {ELEMENT_TEXT,       11, 5, NULL,               3, {0, 0,   0,   0},  0, 0, 0, 0, 0, 0, {0}, 0},
 #endif
-    {ELEMENT_TEXTBUTTON, 12, 5, "GUI_QUIT", 3, {0, 280, 640, 60}, 1, 0, 0, 0, 0, 0, {0}, 0},
+    {ELEMENT_TEXTBUTTON, 12, 5, "GUI_QUIT",         3, {0, 305, 640, 50}, 1, 0, 0, 0, 0, 0, {0}, 0},
     {ELEMENT_TEXTBUTTON, 14, 2, "GUI_CHOOSEPLAYER", 3, {20, 380, 150, 40}, 1, 0, 0, 0, 0, 0, {0}, 0},
     {ELEMENT_TEXTBUTTON, 15, 2, "GUI_VIEWCUTSCENES", 3, {250, 380, 150, 40}, 1, 0, 0, 0, 0, 0, {0}, 0},
     {ELEMENT_TEXTBUTTON, 13, 2, "GUI_SETUP", 3, {470, 380, 150, 40}, 1, 0, 0, 0, 0, 0, {0}, 0},
@@ -85,59 +110,89 @@ void jkGuiMain_Show()
     char16_t *v4; // [esp-4h] [ebp-Ch]
 
 #ifdef JKGUI_SMOL_SCREEN
-    for (int i = 0; i < 11; i++) {
+    for (int i = 0; i < JKGUIMAIN_END + 1; i++) {
         jkGuiMain_elements[i].rect = jkGuiMain_elements[i].rectOrig;
         jkGuiMain_elements[i].bIsSmolDirty = 1; 
     }
 #endif
 
     if (!Main_bMotsCompat) {
-        jkGuiMain_elements[0].rect.y = 160;
-        jkGuiMain_elements[1].rect.y = 220;
-        jkGuiMain_elements[2].rect.y = 280;
-        jkGuiMain_elements[3].rect.y = 380;
-        jkGuiMain_elements[4].rect.y = 380;
-        jkGuiMain_elements[5].rect.y = 380;
-#ifdef QOL_IMPROVEMENTS
-        jkGuiMain_elements[6].rect.y = 430;
-        jkGuiMain_elements[7].rect.y = 430;
+#ifndef TARGET_NO_MULTIPLAYER_MENUS
+        jkGuiMain_elements[JKGUIMAIN_SINGLEPLAYER].rect.y = 155;
+        jkGuiMain_elements[JKGUIMAIN_SINGLEPLAYER].rect.height = 50;
+        jkGuiMain_elements[JKGUIMAIN_COOP].rect.y = 205;
+        jkGuiMain_elements[JKGUIMAIN_COOP].rect.height = 50;
+        jkGuiMain_elements[JKGUIMAIN_MULTIPLAYER].rect.y = 255;
+        jkGuiMain_elements[JKGUIMAIN_MULTIPLAYER].rect.height = 50;
+        jkGuiMain_elements[JKGUIMAIN_QUIT].rect.y = 305;
+        jkGuiMain_elements[JKGUIMAIN_QUIT].rect.height = 50;
 #else
-        jkGuiMain_elements[6].rect.y = 420;
+        jkGuiMain_elements[JKGUIMAIN_SINGLEPLAYER].rect.y = 220;
+        jkGuiMain_elements[JKGUIMAIN_SINGLEPLAYER].rect.height = 60;
+        jkGuiMain_elements[JKGUIMAIN_QUIT].rect.y = 280;
+        jkGuiMain_elements[JKGUIMAIN_QUIT].rect.height = 60;
+#endif
+        jkGuiMain_elements[JKGUIMAIN_CHOOSEPLAYER].rect.y = 380;
+        jkGuiMain_elements[JKGUIMAIN_VIEWCUTSCENES].rect.y = 380;
+        jkGuiMain_elements[JKGUIMAIN_SETUP].rect.y = 380;
+#ifdef QOL_IMPROVEMENTS
+        jkGuiMain_elements[JKGUIMAIN_CREDITS].rect.y = 430;
+        jkGuiMain_elements[JKGUIMAIN_MODS].rect.y = 430;
+#else
+        jkGuiMain_elements[JKGUIMAIN_CREDITS].rect.y = 420;
 #endif
     }
     else {
-        jkGuiMain_elements[0].rect.y = 160+25;
-        jkGuiMain_elements[1].rect.y = 220+25;
-        jkGuiMain_elements[2].rect.y = 280+25;
-        jkGuiMain_elements[3].rect.y = 380+5;
-        jkGuiMain_elements[4].rect.y = 380+5;
-        jkGuiMain_elements[5].rect.y = 380+5;
-#ifdef QOL_IMPROVEMENTS
-        jkGuiMain_elements[6].rect.y = 430;
-        jkGuiMain_elements[7].rect.y = 430;
+#ifndef TARGET_NO_MULTIPLAYER_MENUS
+        jkGuiMain_elements[JKGUIMAIN_SINGLEPLAYER].rect.y = 175;
+        jkGuiMain_elements[JKGUIMAIN_SINGLEPLAYER].rect.height = 48;
+        jkGuiMain_elements[JKGUIMAIN_COOP].rect.y = 225;
+        jkGuiMain_elements[JKGUIMAIN_COOP].rect.height = 48;
+        jkGuiMain_elements[JKGUIMAIN_MULTIPLAYER].rect.y = 275;
+        jkGuiMain_elements[JKGUIMAIN_MULTIPLAYER].rect.height = 48;
+        jkGuiMain_elements[JKGUIMAIN_QUIT].rect.y = 325;
+        jkGuiMain_elements[JKGUIMAIN_QUIT].rect.height = 48;
 #else
-        jkGuiMain_elements[6].rect.y = 420+5;
+        jkGuiMain_elements[JKGUIMAIN_SINGLEPLAYER].rect.y = 220+25;
+        jkGuiMain_elements[JKGUIMAIN_SINGLEPLAYER].rect.height = 60;
+        jkGuiMain_elements[JKGUIMAIN_QUIT].rect.y = 280+25;
+        jkGuiMain_elements[JKGUIMAIN_QUIT].rect.height = 60;
+#endif
+        jkGuiMain_elements[JKGUIMAIN_CHOOSEPLAYER].rect.y = 380+5;
+        jkGuiMain_elements[JKGUIMAIN_VIEWCUTSCENES].rect.y = 380+5;
+        jkGuiMain_elements[JKGUIMAIN_SETUP].rect.y = 380+5;
+#ifdef QOL_IMPROVEMENTS
+        jkGuiMain_elements[JKGUIMAIN_CREDITS].rect.y = 430;
+        jkGuiMain_elements[JKGUIMAIN_MODS].rect.y = 430;
+#else
+        jkGuiMain_elements[JKGUIMAIN_CREDITS].rect.y = 420+5;
 #endif
     }
 
 #ifdef JKGUI_SMOL_SCREEN
-    for (int i = 0; i < 11; i++) {
+    for (int i = 0; i < JKGUIMAIN_END + 1; i++) {
         jkGuiMain_elements[i].rect.y -= 60;
     }
     
-    jkGuiMain_elements[0].rect.y += 70; // Singleplayer
-    jkGuiMain_elements[7].rect.height += 15; // Expansions & Mods
-    jkGuiMain_elements[8].rect.height += 10; // Version
-    jkGuiMain_elements[9].rect.height += 10; // git hash
-    jkGuiMain_elements[8].rect.y += 20;
-    jkGuiMain_elements[9].rect.y += 40; // git hash
-    jkGuiMain_elements[9].rect.x -= 15;
+#ifdef TARGET_NO_MULTIPLAYER_MENUS
+    jkGuiMain_elements[JKGUIMAIN_SINGLEPLAYER].rect.y += 70; // Singleplayer
+#endif
+#ifdef QOL_IMPROVEMENTS
+    jkGuiMain_elements[JKGUIMAIN_MODS].rect.height += 15; // Expansions & Mods
+    jkGuiMain_elements[JKGUIMAIN_VERSION].rect.height += 10; // Version
+    jkGuiMain_elements[JKGUIMAIN_COMMIT].rect.height += 10; // git hash
+    jkGuiMain_elements[JKGUIMAIN_VERSION].rect.y += 20;
+    jkGuiMain_elements[JKGUIMAIN_COMMIT].rect.y += 40; // git hash
+    jkGuiMain_elements[JKGUIMAIN_COMMIT].rect.x -= 15;
+#endif
     jkGui_SmolScreenFixup(&jkGuiMain_menu, 0);
 #endif
 
+#ifdef QOL_IMPROVEMENTS
     // Added: OpenJKDF2 version
-    jkGuiMain_elements[8].wstr = openjkdf2_waReleaseVersion;
-    jkGuiMain_elements[9].wstr = openjkdf2_waReleaseCommitShort;
+    jkGuiMain_elements[JKGUIMAIN_VERSION].wstr = openjkdf2_waReleaseVersion;
+    jkGuiMain_elements[JKGUIMAIN_COMMIT].wstr = openjkdf2_waReleaseCommitShort;
+#endif
 
     // Added
     stdBitmap_EnsureData(jkGui_stdBitmaps[JKGUI_BM_BK_MAIN]);
@@ -155,17 +210,17 @@ void jkGuiMain_Show()
         )
     {
         if (Main_bMotsCompat) {
-            jkGuiMain_elements[4].bIsVisible = Main_bDevMode; // MOTS added
+            jkGuiMain_elements[JKGUIMAIN_VIEWCUTSCENES].bIsVisible = Main_bDevMode; // MOTS added
         }
         else {
-            jkGuiMain_elements[4].bIsVisible = 1;
+            jkGuiMain_elements[JKGUIMAIN_VIEWCUTSCENES].bIsVisible = 1;
         }
 
         do
         {
             if (g_should_exit) return; // Added
 
-            jkGuiRend_MenuSetEscapeKeyShortcutElement(&jkGuiMain_menu, &jkGuiMain_elements[2]);
+            jkGuiRend_MenuSetEscapeKeyShortcutElement(&jkGuiMain_menu, &jkGuiMain_elements[JKGUIMAIN_QUIT]);
             v1 = jkGuiRend_DisplayAndReturnClicked(&jkGuiMain_menu);
             switch ( v1 )
             {
@@ -173,6 +228,9 @@ void jkGuiMain_Show()
                     v1 = jkGuiSingleplayer_Show();
                     break;
 #ifndef TARGET_NO_MULTIPLAYER_MENUS
+                case 18:
+                    v1 = jkGuiCoop_Show();
+                    break;
                 case 11:
                     v1 = jkGuiMultiplayer_Show();
                     break;
@@ -305,6 +363,9 @@ void jkGuiMain_Startup()
     stdPlatform_Printf("OpenJKDF2: %s\n", __func__); // Added
     
     jkGui_InitMenu(&jkGuiMain_menu, jkGui_stdBitmaps[JKGUI_BM_BK_MAIN]);
+#ifndef TARGET_NO_MULTIPLAYER_MENUS
+    jkGuiCoop_Startup();
+#endif
 
     // Added: clean reset
 #ifdef QOL_IMPROVEMENTS
@@ -320,6 +381,9 @@ void jkGuiMain_Shutdown()
     stdPlatform_Printf("OpenJKDF2: %s\n", __func__); // Added
 
     // Added: clean reset
+#ifndef TARGET_NO_MULTIPLAYER_MENUS
+    jkGuiCoop_Shutdown();
+#endif
     jkGuiCutscenes_initted = 0;
 #ifdef QOL_IMPROVEMENTS
     jkGuiMain_keepProfileOnRestart = openjkdf2_restartMode == OPENJKDF2_RESTART_PATH;

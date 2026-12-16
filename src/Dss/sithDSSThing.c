@@ -384,8 +384,8 @@ void sithDSSThing_UpdateState(SithThing *pThing, int toID, int outstream)
 
     if ( pThing->pPuppetClass )
     {
-        NETMSG_PUSHS16(pThing->puppet->field_0);
-        NETMSG_PUSHS16(pThing->puppet->field_4);
+        NETMSG_PUSHS16(pThing->puppet ? pThing->puppet->field_0 : 0);
+        NETMSG_PUSHS16(pThing->puppet ? pThing->puppet->field_4 : 0);
     }
     NETMSG_PUSHF32(pThing->light); // Fixed: was PUSHS32, which cut it to a whole number; the receiver reads a float (tristamus, 0BSD)
     switch ( pThing->type )
@@ -529,8 +529,13 @@ int sithDSSThing_ProcessStateUpdate(SithMessage *pMsg)
     pThing->renderData.curGeoMode = (rdGeoMode_t)NETMSG_POPS32();
     if ( pAnimclass )
     {
-        sithPuppet_SetArmedMode(pThing, NETMSG_POPS16());
-        sithPuppet_SetMoveMode(pThing, NETMSG_POPS16());
+        int armedMode = NETMSG_POPS16();
+        int moveMode = NETMSG_POPS16();
+        if ( pThing->puppet )
+        {
+            sithPuppet_SetArmedMode(pThing, armedMode);
+            sithPuppet_SetMoveMode(pThing, moveMode);
+        }
     }
 
     flex_t receivedLight = NETMSG_POPF32();
@@ -1553,7 +1558,13 @@ int sithDSSThing_ProcessFullDescription(SithMessage *pMsg)
     if ( v11 )
         sithThing_SetSector(thing, v11, 1);
 
+    uint32_t prevFlags = thing->flags;
     thing->flags = NETMSG_POPU32();
+    if ( sithMulti_IsCoop() && !sithNet_isServer && thing != sithPlayer_g_pLocalPlayerThing )
+    {
+        if ( thing->type == SITH_THING_ACTOR || (thing->type != SITH_THING_PLAYER && (prevFlags & SITH_TF_INVULN) != 0) )
+            thing->flags |= SITH_TF_INVULN;
+    }
     thing->msecLifeLeft = NETMSG_POPS32();
     thing->timer = NETMSG_POPS32();
     thing->msecNextPulseTime = NETMSG_POPS32();
@@ -2041,7 +2052,15 @@ void sithDSSThing_CreateThing(SithThing *pTemplate, SithThing *pNewThing, SithTh
         NETMSG_PUSHS32(-1);
         NETMSG_PUSHS32(pSector->id);
         NETMSG_PUSHVEC3(*pos);
-        NETMSG_PUSHVEC3(*pyr);
+        // MotS CreateThingAtPos uses a look vector (lvec), not Euler PYR angles.
+        if ( Main_bMotsCompat && pNewThing )
+        {
+            NETMSG_PUSHVEC3(pNewThing->orient.lvec);
+        }
+        else
+        {
+            NETMSG_PUSHVEC3(*pyr);
+        }
     }
     NETMSG_PUSHS32(pNewThing->guid);
 
@@ -2079,8 +2098,23 @@ int sithDSSThing_ProcessCreateThing(SithMessage *pMsg)
                 return 1;
             if ( (((uint32_t)newGuid >> 16) - 1u) < (uint32_t)JKPLAYER_NUM_INFOS && sithThing_GetGuidThing(newGuid) )
                 return 0;
-            rdMatrix_BuildRotate34(&lookOrient, &rot);
-            pCreated = sithThing_CreateThingAtPos(pThing, &pos, &lookOrient, pSector, 0);
+            if ( Main_bMotsCompat )
+            {
+                rdVector3 zeroRot;
+                rdVector_Zero3(&zeroRot);
+                rdMatrix_BuildRotate34(&lookOrient, &zeroRot);
+                pCreated = sithThing_CreateThingAtPos(pThing, &pos, &lookOrient, pSector, 0);
+                if ( pCreated && !rdVector_IsZero3(&rot) )
+                {
+                    rdVector_Normalize3Acc(&rot);
+                    rdMatrix_BuildFromLook34(&pCreated->orient, &rot);
+                }
+            }
+            else
+            {
+                rdMatrix_BuildRotate34(&lookOrient, &rot);
+                pCreated = sithThing_CreateThingAtPos(pThing, &pos, &lookOrient, pSector, 0);
+            }
             if ( pCreated )
             {
                 pCreated->guid = newGuid;
@@ -2142,47 +2176,34 @@ void sithDSSThing_MoveToPos(SithThing *pThing, rdVector3 *pPos, SithSector *pSec
 {
     rdVector3 a1; // [esp+8h] [ebp-Ch] BYREF
 
-#ifdef QOL_IMPROVEMENTS
+    if ( !pThing || !pPos )
+        return;
+
     if ( pThing->moveType == SITH_MT_PHYSICS )
     {
         rdVector_Scale3(&a1, &pThing->physicsParams.vel, 0.25);
-    }
-    else if (pThing->moveType == SITH_MT_PATH) {
-        stdPlatform_Printf("OpenJKDDF2: attempted sithDSSThing_MoveToPos on track thing! This would corrupt state in the original game.\n");
-        //rdVector_Scale3(&a1, &pThing->trackParams.vel, 0.25); // TODO: idk if we want this?
-    }
-    else {
-        stdPlatform_Printf("OpenJKDDF2: attempted sithDSSThing_MoveToPos on non-physics thing!\n");
-    }
-#else
-    rdVector_Scale3(&a1, &pThing->physicsParams.vel, 0.25);
-#endif
-
-    rdVector_Add3Acc(&a1, pPos);
-    rdVector_Sub3Acc(&a1, &pThing->position);
-    flex_t v5 = rdVector_Len3(&a1);
-    if ( v5 == 0.0 || v5 >= 0.5 )
-    {
-        rdVector_Copy3(&pThing->position, pPos);
-        sithThing_SetSector(pThing, pSector, 0);
+        rdVector_Add3Acc(&a1, pPos);
+        rdVector_Sub3Acc(&a1, &pThing->position);
+        flex_t v5 = rdVector_Len3(&a1);
+        if ( v5 == 0.0 || v5 >= 0.5 )
+        {
+            rdVector_Copy3(&pThing->position, pPos);
+            if ( pSector )
+                sithThing_SetSector(pThing, pSector, 0);
+        }
+        else
+        {
+            rdVector_Scale3(&pThing->physicsParams.vel, &a1, 4.0);
+        }
     }
     else
     {
-#ifdef QOL_IMPROVEMENTS
-    if ( pThing->moveType == SITH_MT_PHYSICS )
-    {
-        rdVector_Scale3(&pThing->physicsParams.vel, &a1, 4.0);
-    }
-    else if (pThing->moveType == SITH_MT_PATH) {
-        stdPlatform_Printf("OpenJKDDF2: attempted sithDSSThing_MoveToPos on track thing! This would corrupt state in the original game.\n");
-        //rdVector_Scale3(&a1, &pThing->trackParams.vel, 4.0); // TODO: idk if we want this?
-    }
-    else {
-        stdPlatform_Printf("OpenJKDDF2: attempted sithDSSThing_MoveToPos on non-physics thing!\n");
-    }
-#else
-        rdVector_Scale3(&pThing->physicsParams.vel, &a1, 4.0);
-#endif
+        // Fixed (#334): initialize cleanly for SITH_MT_PATH (doors/elevators) and
+        // SITH_MT_NONE (static props) without aliasing physicsParams/trackParams.
+        rdVector_Zero3(&a1);
+        rdVector_Copy3(&pThing->position, pPos);
+        if ( pSector )
+            sithThing_SetSector(pThing, pSector, 0);
     }
 }
 

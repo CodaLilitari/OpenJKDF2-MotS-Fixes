@@ -2,6 +2,7 @@
 
 #include "Cog/sithCog.h"
 #include "Dss/sithMulti.h"
+#include "Gameplay/jkCoop.h"
 #include "Gameplay/jkSaber.h"
 #include "World/jkPlayer.h"
 #include "Gameplay/sithPlayer.h"
@@ -252,23 +253,38 @@ void jkDSS_Load()
 
 int jkDSS_wrap_SendSaberInfo_alt()
 {
+    char modelBuf[32];
+    char sndBuf[32];
+    char sideBuf[32];
+    char tipBuf[32];
+
+    const char* pModel = sithMulti_IsCoop() ? jkCoop_GetEffectivePlayerModel() : jkGuiMultiplayer_mpcInfo.model;
+    const char* pSnd = sithMulti_IsCoop() ? jkCoop_GetEffectivePlayerSoundClass() : jkGuiMultiplayer_mpcInfo.soundClass;
+    const char* pSide = jkGuiMultiplayer_mpcInfo.sideMat[0] ? jkGuiMultiplayer_mpcInfo.sideMat : "sabergreen1.mat";
+    const char* pTip = jkGuiMultiplayer_mpcInfo.tipMat[0] ? jkGuiMultiplayer_mpcInfo.tipMat : "sabergreen0.mat";
+
+    stdString_SafeStrCopy(modelBuf, pModel && pModel[0] ? pModel : "ky.3do", sizeof(modelBuf));
+    stdString_SafeStrCopy(sndBuf, pSnd && pSnd[0] ? pSnd : "ky.snd", sizeof(sndBuf));
+    stdString_SafeStrCopy(sideBuf, pSide, sizeof(sideBuf));
+    stdString_SafeStrCopy(tipBuf, pTip, sizeof(tipBuf));
+
 #ifdef JKM_PARAMS
     if (Main_bMotsCompat) {
         return jkDSS_SendSaberInfo_alt_Mots(
                sithPlayer_g_pLocalPlayerThing,
-               jkGuiMultiplayer_mpcInfo.model,
-               jkGuiMultiplayer_mpcInfo.soundClass,
-               jkGuiMultiplayer_mpcInfo.sideMat,
-               jkGuiMultiplayer_mpcInfo.tipMat,
+               modelBuf,
+               sndBuf,
+               sideBuf,
+               tipBuf,
                jkGuiMultiplayer_mpcInfo.personality);
     }
 #endif
     return jkDSS_SendSaberInfo_alt(
                sithPlayer_g_pLocalPlayerThing,
-               jkGuiMultiplayer_mpcInfo.model,
-               jkGuiMultiplayer_mpcInfo.soundClass,
-               jkGuiMultiplayer_mpcInfo.sideMat,
-               jkGuiMultiplayer_mpcInfo.tipMat);
+               modelBuf,
+               sndBuf,
+               sideBuf,
+               tipBuf);
 }
 
 // MOTS altered
@@ -367,6 +383,14 @@ int jkDSS_ProcessSetSaberInfoMots(SithMessage *msg)
 
     if ( msg->netMsg.cogMsgId == DSS_SABERINFO1 )
     {
+#ifdef QOL_IMPROVEMENTS
+        if ( sithMulti_IsCoop() && !jkCoop_IsCustomSkinsAllowed() )
+        {
+            stdString_SafeStrCopy(model_3do_fname, jkCoop_GetCampaignHeroModel(), 0x20);
+            stdString_SafeStrCopy(v14, jkCoop_GetEffectivePlayerSoundClass(), 0x20);
+        }
+        else
+#endif
         if ( (sithNet_MultiModeFlags & MULTIMODEFLAG_20) != 0 )
         {
             stdString_SafeStrCopy(model_3do_fname, "kk.3do", 0x20);
@@ -384,9 +408,19 @@ int jkDSS_ProcessSetSaberInfoMots(SithMessage *msg)
     }
     rdModel3* v5 = sithModel_Load(model_3do_fname, 1);
     if (!v5) {
-        stdString_SafeStrCopy(model_3do_fname, "kk.3do", 0x20);
-        stdString_SafeStrCopy(v14, "ky.snd", 0x20);
-        v5 = sithModel_Load(model_3do_fname, 1);
+#ifdef QOL_IMPROVEMENTS
+        if (sithMulti_IsCoop()) {
+            stdString_SafeStrCopy(model_3do_fname, jkCoop_GetCampaignHeroModel(), 0x20);
+            stdString_SafeStrCopy(v14, jkCoop_GetEffectivePlayerSoundClass(), 0x20);
+            v5 = sithModel_Load(model_3do_fname, 1);
+        }
+        if (!v5)
+#endif
+        {
+            stdString_SafeStrCopy(model_3do_fname, "kk.3do", 0x20);
+            stdString_SafeStrCopy(v14, "ky.snd", 0x20);
+            v5 = sithModel_Load(model_3do_fname, 1);
+        }
     }
     if (v5) // MOTS added
         sithThing_SetThingModel(v2, v5);
@@ -475,6 +509,14 @@ int jkDSS_ProcessSetSaberInfo(SithMessage *msg)
 
     if ( msg->netMsg.cogMsgId == DSS_SABERINFO1 )
     {
+#ifdef QOL_IMPROVEMENTS
+        if ( sithMulti_IsCoop() && !jkCoop_IsCustomSkinsAllowed() )
+        {
+            stdString_SafeStrCopy(model_3do_fname, jkCoop_GetCampaignHeroModel(), 0x20);
+            stdString_SafeStrCopy(v14, jkCoop_GetEffectivePlayerSoundClass(), 0x20);
+        }
+        else
+#endif
         if ( (sithNet_MultiModeFlags & MULTIMODEFLAG_20) != 0 )
             return 1;
         if ( (sithNet_MultiModeFlags & MULTIMODEFLAG_100) != 0 )
@@ -512,16 +554,28 @@ int jkDSS_ProcessSetSaberInfo(SithMessage *msg)
 
 void jkDSS_SendJKEnableSaber(SithThing *pPlayerThing)
 {
+    if ( !pPlayerThing || !pPlayerThing->playerInfo )
+        return;
+
     NETMSG_START;
 
     jkPlayerInfo* pPlayerInfo = pPlayerThing->playerInfo;
 
-    NETMSG_PUSHS16(pPlayerThing->idx);
+    if ( sithMulti_IsCoop() )
+    {
+        // Co-op: GUID-safe lookup so AI Dark Jedi bosses and dynamic actors work reliably.
+        NETMSG_PUSHS16(-2);
+        NETMSG_PUSHS32(pPlayerThing->guid);
+    }
+    else
+    {
+        NETMSG_PUSHS16(pPlayerThing->idx);
+    }
     NETMSG_PUSHF32(pPlayerInfo->saberCollideInfo.damage);
     NETMSG_PUSHF32(pPlayerInfo->saberCollideInfo.bladeLength);
     NETMSG_PUSHF32(pPlayerInfo->saberCollideInfo.stunDelay);
 #ifdef PLATFORM_JKZONE
-    if ( stdComm_JKZone_bActive )
+    if ( stdComm_JKZone_bActive && !sithMulti_IsCoop() )
     {
         // Added: on JK Zone, the swing's number, after what the original
         // sends, as the browser build's does (stdComm_JKZone_NewSwing).
@@ -538,18 +592,34 @@ void jkDSS_SendJKEnableSaber(SithThing *pPlayerThing)
 
     NETMSG_END(DSS_JKENABLESABER);
 
-    sithComm_SendMsgToPlayer(&sithComm_netMsgTmp, -1, 255, 0);
+    sithComm_SendMsgToPlayer(&sithComm_netMsgTmp, -1, 255, sithMulti_IsCoop() ? 1 : 0);
 }
 
 int jkDSS_ProcessJKEnableSaber(SithMessage *msg)
 {
     NETMSG_IN_START(msg);
 
-    SithThing* pThing = sithThing_GetThingByIndex(NETMSG_POPS16());
+    int16_t thingRef = NETMSG_POPS16();
+    SithThing* pThing = NULL;
+    if ( thingRef == -2 )
+    {
+        if ( NETMSG_IN_LEFT(msg) < 4 )
+            return 0;
+        pThing = sithThing_GetGuidThing(NETMSG_POPS32());
+    }
+    else
+    {
+        pThing = sithThing_GetThingByIndex(thingRef);
+    }
     if ( !pThing )
         return 0;
     if ( !pThing->playerInfo )
-        return 0;
+    {
+        if ( Main_bMotsCompat )
+            jkPlayer_FUN_00404fe0(pThing);
+        if ( !pThing->playerInfo )
+            return 0;
+    }
     int type = pThing->type;
     if ( type != SITH_THING_PLAYER && type != SITH_THING_ACTOR )
         return 0;
@@ -560,7 +630,7 @@ int jkDSS_ProcessJKEnableSaber(SithMessage *msg)
 
     jkSaber_Enable(pThing, arg1, arg2, arg3);
 #ifdef PLATFORM_JKZONE
-    if ( stdComm_JKZone_bActive )
+    if ( stdComm_JKZone_bActive && !sithMulti_IsCoop() )
     {
         // Added: the swing's number, which a message from an older build
         // doesn't have (0).
@@ -712,11 +782,18 @@ int jkDSS_ProcessSetSaberInfo2(SithMessage *msg)
     }
     else {
         if ( isNotPlayer ) {
-            playerInfo = &jkPlayer_otherThings[playerInfoIdx];
+            if ( playerInfoIdx >= 0 && playerInfoIdx < NUM_JKPLAYER_THINGS ) {
+                if ( (playerInfoIdx + 1) > jkPlayer_numOtherThings )
+                    jkPlayer_numOtherThings = playerInfoIdx + 1;
+                playerInfo = &jkPlayer_otherThings[playerInfoIdx];
+            }
         }
         else {
-            playerInfo = &playerThings[playerInfoIdx];
+            if ( playerInfoIdx >= 0 && playerInfoIdx < NUM_JKPLAYER_THINGS )
+                playerInfo = &playerThings[playerInfoIdx];
         }
+        if ( !playerInfo )
+            return 0;
     }
     
 
@@ -1148,14 +1225,36 @@ int jkDSS_ProcessJKPrintUniString(SithMessage *msg)
 
 void jkDSS_SendEndLevel()
 {
+    jkDSS_SendEndLevelEx(1);
+}
+
+void jkDSS_SendEndLevelEx(int bIsAPath)
+{
+    int pathVal = bIsAPath ? 1 : 0;
+    if ( sithMulti_IsCoop() )
+    {
+        jkCoop_SetPendingEndLevelPath(pathVal);
+    }
+
     NETMSG_START;
 
     NETMSG_PUSHS32(jkEpisode_GetCurrentEpisodeEntry(&jkEpisode_mLoad)->level);
+    if ( sithMulti_IsCoop() )
+    {
+        // Co-op end-level tail carrying bIsAPath (0=mission fail/retry, 1=success).
+        // Uses magic 'C','P','E','L' so it never collides with JKZone playlist version byte 1.
+        NETMSG_PUSHU8('C');
+        NETMSG_PUSHU8('P');
+        NETMSG_PUSHU8('E');
+        NETMSG_PUSHU8('L');
+        NETMSG_PUSHU8((uint8_t)pathVal);
+        NETMSG_PUSHU8(0);
+    }
 #ifdef PLATFORM_JKZONE
     // Added: in a JK Zone game, a host hosting a playlist names the next
     // level, episode and all, after the episode's level number (netcode 2;
     // jkzone_level.h has the layout, as tristamus' jkdf2mp build sends it).
-    if ( stdComm_JKZone_bActive && jkZoneLevel_HostPick() )
+    else if ( stdComm_JKZone_bActive && jkZoneLevel_HostPick() )
     {
         NETMSG_PUSHU8(1); // its version
         NETMSG_PUSHU8(jkZoneLevel_next.bEnd ? 1 : 0);
@@ -1174,7 +1273,7 @@ void jkDSS_SendEndLevel()
     sithComm_SendMsgToPlayer(&sithComm_netMsgTmp, -1, 255, 1);
     sithComm_SendMsgToPlayer(&sithComm_netMsgTmp, -1, 255, 1);
     sithComm_SendMsgToPlayer(&sithComm_netMsgTmp, -1, 255, 1);
-    sithMulti_QuitGame(sithTime_g_msecGameTime + 10000, 1);
+    sithMulti_QuitGame(sithTime_g_msecGameTime + (sithMulti_IsCoop() ? 1500 : 10000), 1);
 }
 
 int jkDSS_ProcessEndLevel(SithMessage *msg)
@@ -1185,38 +1284,52 @@ int jkDSS_ProcessEndLevel(SithMessage *msg)
     NETMSG_IN_START(msg);
     int arg0 = NETMSG_POPS32();
 
-#ifdef PLATFORM_JKZONE
-    // Added: the next level the host named, if it did (jkDSS_SendEndLevel).
-    // The message comes three times; the first names it.
-    if ( stdComm_JKZone_bActive && !jkZoneLevel_next.bNamed
-         && NETMSG_IN_LEFT(msg) >= 6 + JKZONE_LEVEL_GOB_LEN + JKZONE_LEVEL_JKL_LEN
-         && NETMSG_POPU8() == 1 )
+    if ( NETMSG_IN_LEFT(msg) >= 6 )
     {
-        jkZoneNextLevel next;
-        _memset(&next, 0, sizeof(next));
-        next.bEnd = NETMSG_POPU8();
-        next.idx = NETMSG_POPU8();
-        next.count = NETMSG_POPU8();
-        next.bLoop = NETMSG_POPU8();
-        NETMSG_POPU8();
-        NETMSG_POPSTR(next.gob, JKZONE_LEVEL_GOB_LEN);
-        NETMSG_POPSTR(next.jkl, JKZONE_LEVEL_JKL_LEN);
-        if ( NETMSG_IN_LEFT(msg) >= (intptr_t)(JKZONE_LEVEL_TITLE_LEN * sizeof(char16_t)) )
+        const uint8_t* pPeek = (const uint8_t*)_readingPacket;
+        if ( pPeek[0] == 'C' && pPeek[1] == 'P' && pPeek[2] == 'E' && pPeek[3] == 'L' )
         {
-            NETMSG_POPWSTR(next.title, JKZONE_LEVEL_TITLE_LEN);
+            NETMSG_POPU8();
+            NETMSG_POPU8();
+            NETMSG_POPU8();
+            NETMSG_POPU8();
+            uint8_t pathVal = NETMSG_POPU8();
+            NETMSG_POPU8();
+            jkCoop_SetPendingEndLevelPath(pathVal != 0 ? 1 : 0);
         }
-        if ( next.bEnd || (next.gob[0] && next.jkl[0]) )
+#ifdef PLATFORM_JKZONE
+        // Added: the next level the host named, if it did (jkDSS_SendEndLevel).
+        // The message comes three times; the first names it.
+        else if ( stdComm_JKZone_bActive && !jkZoneLevel_next.bNamed
+             && NETMSG_IN_LEFT(msg) >= 6 + JKZONE_LEVEL_GOB_LEN + JKZONE_LEVEL_JKL_LEN
+             && NETMSG_POPU8() == 1 )
         {
-            jkZoneLevel_Named(&next);
-            // Its GOB starts coming now, if this game may not have the host's.
-            if ( !next.bEnd )
-                stdComm_JKZone_NextLevelNamed(next.gob);
+            jkZoneNextLevel next;
+            _memset(&next, 0, sizeof(next));
+            next.bEnd = NETMSG_POPU8();
+            next.idx = NETMSG_POPU8();
+            next.count = NETMSG_POPU8();
+            next.bLoop = NETMSG_POPU8();
+            NETMSG_POPU8();
+            NETMSG_POPSTR(next.gob, JKZONE_LEVEL_GOB_LEN);
+            NETMSG_POPSTR(next.jkl, JKZONE_LEVEL_JKL_LEN);
+            if ( NETMSG_IN_LEFT(msg) >= (intptr_t)(JKZONE_LEVEL_TITLE_LEN * sizeof(char16_t)) )
+            {
+                NETMSG_POPWSTR(next.title, JKZONE_LEVEL_TITLE_LEN);
+            }
+            if ( next.bEnd || (next.gob[0] && next.jkl[0]) )
+            {
+                jkZoneLevel_Named(&next);
+                // Its GOB starts coming now, if this game may not have the host's.
+                if ( !next.bEnd )
+                    stdComm_JKZone_NextLevelNamed(next.gob);
+            }
         }
-    }
 #endif
+    }
 
     jkEpisode_EndLevel(&jkEpisode_mLoad, arg0);
-    sithMulti_QuitGame(sithTime_g_msecGameTime + 10000, 1);
+    sithMulti_QuitGame(sithTime_g_msecGameTime + (sithMulti_IsCoop() ? 1500 : 10000), 1);
     return 1;
 }
 

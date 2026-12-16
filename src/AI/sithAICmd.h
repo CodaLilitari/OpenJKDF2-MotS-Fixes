@@ -27,6 +27,10 @@
 #define sithAICmd_Talk_ADDR (0x0050BE20)
 
 void sithAICmd_Startup();
+SithThing* sithAICmd_NearestPlayer(SithAIControlBlock *actor);
+SithThing* sithAICmd_BestVisiblePlayer(SithAIControlBlock *actor, flex_t fov, flex_t maxDist, flex_t *pOutDist);
+int sithAICmd_IsAnyPlayerThing(const SithThing *pThing);
+void sithAICmd_OnDamagedByPlayer(SithAIControlBlock *actor, SithThing *pAttacker);
 MATH_FUNC int sithAICmd_Follow(SithAIControlBlock *actor, SithAIInstinct *aiclass, SithAIInstinctState *instinct, int flags, intptr_t otherFlags);
 MATH_FUNC int sithAICmd_CircleStrafe(SithAIControlBlock *pLocal, SithAIInstinct *pInstinct, SithAIInstinctState *pState, int event, intptr_t pThing);
 MATH_FUNC int sithAICmd_Crouch(SithAIControlBlock *actor, SithAIInstinct *aiclass, SithAIInstinctState *instinct, int flags, intptr_t otherFlags);

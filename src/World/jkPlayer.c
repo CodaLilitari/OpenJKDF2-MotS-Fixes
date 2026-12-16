@@ -13,6 +13,8 @@
 #include "General/util.h"
 #include "Engine/sithAnimClass.h"
 #include "Dss/sithGamesave.h"
+#include "Dss/sithMulti.h"
+#include "Gameplay/jkCoop.h"
 #include "Engine/rdPuppet.h"
 #include "Gameplay/sithTime.h"
 #include "Engine/sithCamera.h"
@@ -2043,6 +2045,12 @@ void jkPlayer_SetAccessiblePowers(int rank)
                     {
                         jkPlayer_playerInfos[playerThingIdx].aItems[SITHBIN_F_ABSORB].state |= SITHINVENTORY_ITEM_FOUND;
                         jkPlayer_playerInfos[playerThingIdx].aItems[SITHBIN_F_DESTRUCTION].state |= SITHINVENTORY_ITEM_FOUND;
+                        if ( sithMulti_IsCoop() )
+                        {
+                            // No Force-power alignment lock in Co-op: both ultimate powers remain freely accessible.
+                            jkPlayer_playerInfos[playerThingIdx].aItems[SITHBIN_F_PROTECTION].state |= SITHINVENTORY_ITEM_FOUND;
+                            jkPlayer_playerInfos[playerThingIdx].aItems[SITHBIN_F_DEADLYSIGHT].state |= SITHINVENTORY_ITEM_FOUND;
+                        }
                     }
                 }
             }
@@ -2136,6 +2144,10 @@ LABEL_8:
     }
 restoreControls:
     // Duplicate and full lists also pass through here after reading the profile.
+#ifdef QOL_IMPROVEMENTS
+    if ( sithMulti_IsCoop() )
+        jkPlayer_setDiff = jkCoop_GetDifficulty();
+#endif
     if ( wasOpen )
         sithControl_Open();
     return result;
@@ -2686,6 +2698,10 @@ int jkPlayer_SyncForcePowers(int rank,int bIsMulti)
     }
     else if (8 < rank) {
         rank = 8;
+    }
+
+    if (sithMulti_IsCoop()) {
+        bIsMulti = 0;
     }
 
     if (bIsMulti == 0) 

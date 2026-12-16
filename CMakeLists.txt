@@ -167,6 +167,14 @@ endif()
 # Establishes compile options, binary/library names, defines, etc
 plat_initialize()
 
+# Prevent Clang/GCC under -fshort-wchar from lowering 16-bit char16_t/wchar_t
+# loops into 32-bit libc wcslen/wcscpy/etc. calls on Linux/Android targets.
+if(NOT MSVC AND (TARGET_LINUX OR TARGET_ANDROID))
+    set(_OPENJKDF2_NO_WCS_BUILTINS "-fno-builtin-wcslen -fno-builtin-wcscpy -fno-builtin-wcsncpy -fno-builtin-wcscmp -fno-builtin-wcschr -fno-builtin-wmemchr -fno-builtin-wmemcmp")
+    set(CMAKE_C_FLAGS "${CMAKE_C_FLAGS} ${_OPENJKDF2_NO_WCS_BUILTINS}")
+    set(CMAKE_CXX_FLAGS "${CMAKE_CXX_FLAGS} ${_OPENJKDF2_NO_WCS_BUILTINS}")
+endif()
+
 if(OPENJKDF2_AGENT_HOOKS)
     if(NOT TARGET_LINUX OR NOT TARGET_USE_SDL2)
         message(FATAL_ERROR "OPENJKDF2_AGENT_HOOKS requires the Linux SDL target")
@@ -226,6 +234,11 @@ file(GLOB ENGINE_SOURCE_FILES ${PROJECT_SOURCE_DIR}/src/*.c
                        ${PROJECT_SOURCE_DIR}/src/Dw/*.cpp
                        ${PROJECT_SOURCE_DIR}/src/Platform/Common/*.c
                        ${PROJECT_SOURCE_DIR}/src/Platform/Common/*.cpp)
+list(APPEND ENGINE_SOURCE_FILES
+    ${PROJECT_SOURCE_DIR}/src/Gameplay/jkCoop.c
+    ${PROJECT_SOURCE_DIR}/src/Gui/jkGUICoop.c
+)
+list(REMOVE_DUPLICATES ENGINE_SOURCE_FILES)
 
 # Game main
 file(GLOB GAME_MAIN_SOURCE_FILES ${PROJECT_SOURCE_DIR}/src/main.c)
@@ -268,6 +281,7 @@ file(GLOB MULTIPLAYER_MENU_SRCS
     ${PROJECT_SOURCE_DIR}/src/Gui/jkGUIMultTally.c
 #   ${PROJECT_SOURCE_DIR}/src/Gui/jkGUINetHost.c
     ${PROJECT_SOURCE_DIR}/src/Gui/jkGUIBuildMulti.c
+    ${PROJECT_SOURCE_DIR}/src/Gui/jkGUICoop.c
 )
 if (TARGET_NO_MULTIPLAYER_MENUS)
     list(REMOVE_ITEM ENGINE_SOURCE_FILES ${MULTIPLAYER_MENU_SRCS})

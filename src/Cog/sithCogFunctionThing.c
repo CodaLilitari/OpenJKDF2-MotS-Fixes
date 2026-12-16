@@ -20,6 +20,8 @@
 //#include "Engine/rdSurface.h"
 #include "Dss/sithDSSThing.h"
 #include "Dss/sithDSSCog.h"
+#include "Dss/sithMulti.h"
+#include "Gameplay/jkCoop.h"
 #include "General/stdConffile.h"
 #include "stdPlatform.h"
 #include "Devices/sithConsole.h"
@@ -38,6 +40,16 @@ void sithCogFunctionThing_GetThingType(sithCog *pCog)
         sithCogExec_PushInt(pCog, -1);
 }
 
+// Added: In Co-op, non-local level COGs run SITH_MESSAGE_STARTUP on clients too
+// (e.g. 00_replaceenemy.cog); suppress duplicate client-local AI actor spawns
+// because the host authoritatively spawns and syncs them.
+static int sithCogFunctionThing_ShouldSkipCoopClientActorCreate(const sithCog *pCog, const SithThing *pTemplate)
+{
+    return sithMulti_IsCoop() && !sithNet_isServer
+        && pCog && !(pCog->flags & SITH_COG_LOCAL)
+        && pTemplate && pTemplate->type == SITH_THING_ACTOR;
+}
+
 void sithCogFunctionThing_CreateThing(sithCog *pCog)
 {
     SithThing *v1; // esi
@@ -46,6 +58,11 @@ void sithCogFunctionThing_CreateThing(sithCog *pCog)
 
     v1 = sithCogExec_PopThing(pCog);
     v2 = sithCogExec_PopTemplate(pCog);
+    if ( sithCogFunctionThing_ShouldSkipCoopClientActorCreate(pCog, v2) )
+    {
+        sithCogExec_PushInt(pCog, -1);
+        return;
+    }
     if ( v1 && v1->type && v1->sector && v2 && (v3 = sithThing_CreateThing(v2, v1)) != 0 )
     {
         if ( COG_SHOULD_SYNC(pCog) )
@@ -69,6 +86,11 @@ void sithCogFunctionThing_CreateThingNr(sithCog *pCog)
 
     v1 = sithCogExec_PopThing(pCog);
     v2 = sithCogExec_PopTemplate(pCog);
+    if ( sithCogFunctionThing_ShouldSkipCoopClientActorCreate(pCog, v2) )
+    {
+        sithCogExec_PushInt(pCog, -1);
+        return;
+    }
     if ( v1 && v1->type && v1->sector && v2 && (v3 = sithThing_CreateThing(v2, v1)) != 0 )
     {
         if ( COG_SHOULD_SYNC(pCog) )
@@ -94,6 +116,11 @@ void sithCogFunctionThing_createThingUnused(sithCog *pCog)
 
     v1 = sithCogExec_PopThing(pCog);
     v2 = sithCogExec_PopTemplate(pCog);
+    if ( sithCogFunctionThing_ShouldSkipCoopClientActorCreate(pCog, v2) )
+    {
+        sithCogExec_PushInt(pCog, -1);
+        return;
+    }
     if ( v1 && v1->type && v1->sector && v2 && (v3 = sithThing_CreateThing(v2, v1)) != 0 )
     {
         if ( COG_SHOULD_SYNC(pCog) )
@@ -162,7 +189,7 @@ void sithCogFunctionThing_createThingAtPos_nr_Mots(sithCog *pCog, int idk, SithT
     sithCogExec_PopVector(pCog, &pos);
     popSector = sithCogExec_PopSector(pCog);
     popTemplate = sithCogExec_PopTemplate(pCog);
-    if ( !popTemplate || !popSector )
+    if ( !popTemplate || !popSector || sithCogFunctionThing_ShouldSkipCoopClientActorCreate(pCog, popTemplate) )
     {
         sithCogExec_PushInt(pCog, -1);
         return;
@@ -237,7 +264,7 @@ void sithCogFunctionThing_createThingAtPos_nr(sithCog *pCog, int idk)
     sithCogExec_PopVector(pCog, &pos);
     popSector = sithCogExec_PopSector(pCog);
     popTemplate = sithCogExec_PopTemplate(pCog);
-    if ( !popTemplate || !popSector )
+    if ( !popTemplate || !popSector || sithCogFunctionThing_ShouldSkipCoopClientActorCreate(pCog, popTemplate) )
     {
         sithCogExec_PushInt(pCog, -1);
         return;
@@ -313,7 +340,22 @@ void sithCogFunctionThing_GetHealth(sithCog *pCog)
     SithThing* pThing = sithCogExec_PopThing(pCog);
 
     if ( pThing && (pThing->type == SITH_THING_ACTOR || pThing->type == SITH_THING_PLAYER) )
-        sithCogExec_PushFlex(pCog, pThing->actorParams.health);
+    {
+        flex_t health = pThing->actorParams.health;
+        // Added: Co-op boss/endlevel softlock guard — in server non-local SP level COGs,
+        // if GetThingHealth queries host while host is dead and a teammate is alive,
+        // return the living teammate's health so killing a boss never softlocks.
+        if ( sithMulti_IsCoop() && sithNet_isServer
+            && pCog && !(pCog->flags & SITH_COG_LOCAL)
+            && pThing == sithPlayer_g_pLocalPlayerThing
+            && (health <= 0.0 || (pThing->flags & (SITH_TF_DEAD | SITH_TF_DESTROYED))) )
+        {
+            flex_t fallback = jkCoop_GetPartyAliveHealthFallback(pThing);
+            if ( fallback > 0.0 )
+                health = fallback;
+        }
+        sithCogExec_PushFlex(pCog, health);
+    }
     else
         sithCogExec_PushFlex(pCog, -1.0);
 }
@@ -360,6 +402,11 @@ void sithCogFunctionThing_JumpToFrame(sithCog *pCog)
 
         if ( !pThing->sector )
             sithThing_EnterSector(pThing, sector, 1, 0);
+
+        if ( COG_SHOULD_SYNC(pCog) && sithMulti_IsCoop() && sithNet_isServer )
+        {
+            jkCoop_SendLevelVerbThing(JK_COOP_VERB_JUMP_TO_FRAME, pThing, (int)frame, (int)sector->id, 0.0f, 0.0f, NULL);
+        }
     }
 }
 
@@ -422,6 +469,11 @@ void sithCogFunctionThing_RotatePivot(sithCog *pCog)
         {
             sithTrackThing_RotatePivot(pThing, pos, rot, speed);
         }
+
+        if ( COG_SHOULD_SYNC(pCog) && sithMulti_IsCoop() && sithNet_isServer )
+        {
+            jkCoop_SendLevelVerbThing(JK_COOP_VERB_ROTATE_PIVOT, pThing, (int)frame, 0, speed, 0.0f, NULL);
+        }
     }
 }
 
@@ -435,7 +487,13 @@ void sithCogFunctionThing_Rotate(sithCog *pCog)
     if (pThing)
     {
         if ( pThing->moveType == SITH_MT_PATH )
+        {
             sithTrackThing_Rotate(pThing, &rot);
+            if ( COG_SHOULD_SYNC(pCog) && sithMulti_IsCoop() && sithNet_isServer )
+            {
+                jkCoop_SendLevelVerbThing(JK_COOP_VERB_ROTATE, pThing, 0, 0, 0.0f, 0.0f, &rot);
+            }
+        }
     }
 }
 
@@ -471,6 +529,10 @@ void sithCogFunctionThing_ThingLight(sithCog *pCog)
         {
             sithSurface_SetThingLight(pThing, light, idk, 0);
         }
+        if ( COG_SHOULD_SYNC(pCog) && sithMulti_IsCoop() && sithNet_isServer )
+        {
+            jkCoop_SendLevelVerbThing(JK_COOP_VERB_THING_LIGHT, pThing, 0, 0, light, idk, NULL);
+        }
     }
 }
 
@@ -488,6 +550,11 @@ void sithCogFunctionThing_ThingLightAnim(sithCog *pCog)
       && idk > 0.0
       && (idk_ = idk * 0.5, pThing->light = light, (surface = sithSurface_SetThingLight(pThing, light2, idk_, 1)) != 0) )
     {
+        if ( COG_SHOULD_SYNC(pCog) && sithMulti_IsCoop() && sithNet_isServer )
+        {
+            rdVector3 startVec = { light, 0.0f, 0.0f };
+            jkCoop_SendLevelVerbThing(JK_COOP_VERB_THING_LIGHT, pThing, 1, 0, light2, idk_, &startVec);
+        }
         sithCogExec_PushInt(pCog, surface->index);
     }
     else
@@ -712,6 +779,18 @@ void sithCogFunctionThing_SetThingPos(sithCog *pCog)
         if (COG_SHOULD_SYNC(pCog))
         {
             sithDSSThing_Pos(pThing, -1, 1);
+            // Added: Co-op party teleport fan-out when server level COG warps host.
+            if ( sithMulti_IsCoop() && sithNet_isServer
+                && pCog && !(pCog->flags & SITH_COG_LOCAL)
+                && pThing == sithPlayer_g_pLocalPlayerThing )
+            {
+                rdVector3 pyr;
+                SithSector* pDestSector = sithSector_FindSectorAtPos(sithWorld_g_pCurrentWorld, &pThing->position);
+                if (!pDestSector)
+                    pDestSector = pThing->sector;
+                rdMatrix_ExtractAngles34(&pThing->orient, &pyr);
+                jkCoop_BroadcastPartyTeleport(pDestSector, &pThing->position, &pyr);
+            }
         }
         sithCogExec_PushInt(pCog, 1);
     }
@@ -745,6 +824,15 @@ void sithCogFunctionThing_SetThingPosEx(sithCog *pCog)
         if (COG_SHOULD_SYNC(pCog))
         {
             sithDSSThing_Pos(pThing, -1, 1);
+            // Added: Co-op party teleport fan-out when server level COG warps host.
+            if ( sithMulti_IsCoop() && sithNet_isServer
+                && pCog && !(pCog->flags & SITH_COG_LOCAL)
+                && pThing == sithPlayer_g_pLocalPlayerThing )
+            {
+                rdVector3 pyr;
+                rdMatrix_ExtractAngles34(&pThing->orient, &pyr);
+                jkCoop_BroadcastPartyTeleport(pThing->sector, &pThing->position, &pyr);
+            }
         }
         sithCogExec_PushInt(pCog, 1);
     }
@@ -771,7 +859,21 @@ void sithCogFunctionThing_GetInventory(sithCog *pCog)
          && pLocalPlayer->actorParams.pPlayer 
          && binIdx < SITHBIN_NUMBINS )
     {
-        sithCogExec_PushFlex(pCog, sithInventory_GetInventory(pLocalPlayer, binIdx));
+        flex_t val = sithInventory_GetInventory(pLocalPlayer, binIdx);
+        if ( sithMulti_IsCoop() && val == 0.0 && (binIdx == SITHBIN_STRINGOFFS || jkCoop_IsSharedQuestBin((int)binIdx)) )
+        {
+            int maxPlayers = jkPlayer_maxPlayers < JKPLAYER_NUM_INFOS ? jkPlayer_maxPlayers : JKPLAYER_NUM_INFOS;
+            for (int i = 0; i < maxPlayers; i++)
+            {
+                if ( (jkPlayer_playerInfos[i].flags & 1) && jkPlayer_playerInfos[i].pLocalPlayer )
+                {
+                    flex_t otherVal = sithInventory_GetInventory(jkPlayer_playerInfos[i].pLocalPlayer, binIdx);
+                    if ( otherVal > val )
+                        val = otherVal;
+                }
+            }
+        }
+        sithCogExec_PushFlex(pCog, val);
     }
     else
     {
@@ -793,7 +895,25 @@ void sithCogFunctionThing_SetInventory(sithCog *pCog)
          && pLocalPlayer->type == SITH_THING_PLAYER 
          && pLocalPlayer->actorParams.pPlayer 
          && binIdx < SITHBIN_NUMBINS )
+    {
         sithInventory_SetInventory(pLocalPlayer, binIdx, amt);
+        if ( sithMulti_IsCoop() )
+        {
+            if ( binIdx == SITHBIN_STRINGOFFS )
+            {
+                if ( sithNet_isServer )
+                    jkCoop_SyncGoalBase((int)amt, -1);
+            }
+            else if ( jkCoop_IsSharedQuestBin((int)binIdx) )
+            {
+                flex_t newAmt = sithInventory_GetInventory(pLocalPlayer, binIdx);
+                if ( sithNet_isServer )
+                    jkCoop_SyncSharedInv((int)binIdx, newAmt, 1, -1, -1);
+                else if ( pLocalPlayer == sithPlayer_g_pLocalPlayerThing )
+                    jkCoop_SyncSharedInv((int)binIdx, newAmt, 1, -1, sithNet_serverNetId);
+            }
+        }
+    }
 }
 
 void sithCogFunctionThing_ChangeInventory(sithCog *pCog)
@@ -811,7 +931,23 @@ void sithCogFunctionThing_ChangeInventory(sithCog *pCog)
          && pLocalPlayer->actorParams.pPlayer 
          && binIdx < SITHBIN_NUMBINS )
     {
-        sithCogExec_PushFlex(pCog, sithInventory_ChangeInventory(pLocalPlayer, binIdx, amt));
+        flex_t newAmt = sithInventory_ChangeInventory(pLocalPlayer, binIdx, amt);
+        if ( sithMulti_IsCoop() )
+        {
+            if ( binIdx == SITHBIN_STRINGOFFS )
+            {
+                if ( sithNet_isServer )
+                    jkCoop_SyncGoalBase((int)newAmt, -1);
+            }
+            else if ( jkCoop_IsSharedQuestBin((int)binIdx) )
+            {
+                if ( sithNet_isServer )
+                    jkCoop_SyncSharedInv((int)binIdx, newAmt, 1, -1, -1);
+                else if ( pLocalPlayer == sithPlayer_g_pLocalPlayerThing )
+                    jkCoop_SyncSharedInv((int)binIdx, newAmt, 1, -1, sithNet_serverNetId);
+            }
+        }
+        sithCogExec_PushFlex(pCog, newAmt);
     }
     else
     {
@@ -1388,6 +1524,15 @@ void sithCogFunctionThing_TeleportThing(sithCog *pCog)
         if (COG_SHOULD_SYNC(pCog))
         {
             sithDSSThing_Pos(pThing, -1, 1);
+            // Added: Co-op party teleport fan-out when server level COG warps host.
+            if ( sithMulti_IsCoop() && sithNet_isServer
+                && pCog && !(pCog->flags & SITH_COG_LOCAL)
+                && pThing == sithPlayer_g_pLocalPlayerThing )
+            {
+                rdVector3 pyr;
+                rdMatrix_ExtractAngles34(&pThing->orient, &pyr);
+                jkCoop_BroadcastPartyTeleport(pThing->sector, &pThing->position, &pyr);
+            }
         }
     }
 }
@@ -1550,7 +1695,13 @@ void sithCogFunctionThing_PathMovePause(sithCog *pCog)
         ret = sithTrackThing_PathMovePause(pThing);
 
     if ( ret == 1 )
+    {
+        if ( COG_SHOULD_SYNC(pCog) && sithMulti_IsCoop() && sithNet_isServer )
+        {
+            jkCoop_SendLevelVerbThing(JK_COOP_VERB_PATH_PAUSE, pThing, 0, 0, 0.0f, 0.0f, NULL);
+        }
         sithCogExec_PushInt(pCog, pThing->idx);
+    }
     else
         sithCogExec_PushInt(pCog, -1);
 }
@@ -1597,10 +1748,16 @@ void sithCogFunctionThing_PathMoveResume(sithCog *pCog)
     int ret = 0;
     SithThing* pThing = sithCogExec_PopThing(pCog);
 
-    if ( pThing && pThing->moveType == SITH_THING_ACTOR )
+    if ( pThing && pThing->moveType == SITH_MT_PATH )
         ret = sithTrackThing_PathMoveResume(pThing);
     if ( ret == 1 )
+    {
+        if ( COG_SHOULD_SYNC(pCog) && sithMulti_IsCoop() && sithNet_isServer )
+        {
+            jkCoop_SendLevelVerbThing(JK_COOP_VERB_PATH_RESUME, pThing, 0, 0, 0.0f, 0.0f, NULL);
+        }
         sithCogExec_PushInt(pCog, pThing->idx);
+    }
     else
         sithCogExec_PushInt(pCog, -1);
 }
@@ -1831,7 +1988,13 @@ void sithCogFunctionThing_AmputateJoint(sithCog *pCog)
                 if ( jointIdx >= 0 ) {
                     // Added: prevent oob
                     if (renderData->model3 && jointIdx < renderData->model3->numHNodes)
+                    {
                         renderData->paJointAmputationFlags[jointIdx] = 1;
+                        if ( COG_SHOULD_SYNC(pCog) && sithMulti_IsCoop() && sithNet_isServer )
+                        {
+                            jkCoop_SendLevelVerbThing(JK_COOP_VERB_AMPUTATE_JOINT, pThing, (int)idx, 0, 0.0f, 0.0f, NULL);
+                        }
+                    }
                 }
             }
         }
@@ -1960,7 +2123,17 @@ void sithCogFunctionThing_ClearPhysicsFlags(sithCog *pCog)
     SithThing* pThing = sithCogExec_PopThing(pCog);
 
     if (pThing && flags && pThing->moveType == SITH_MT_PHYSICS)
+    {
         pThing->physicsParams.flags &= ~flags;
+        if (COG_SHOULD_SYNC(pCog))
+        {
+            sithThing_SyncThing(pThing, SITHTHING_SYNC_STATE);
+            if (sithMulti_IsCoop() && sithNet_isServer)
+            {
+                jkCoop_SendLevelVerbThing(JK_COOP_VERB_CLEAR_PHYS_FLAGS, pThing, flags, 0, 0.0f, 0.0f, NULL);
+            }
+        }
+    }
 }
 
 void sithCogFunctionThing_SkillTarget(sithCog *pCog)
@@ -1989,6 +2162,12 @@ void sithCogFunctionThing_SkillTarget(sithCog *pCog)
                 0.0,
                 0.0,
                 pThing->actorParams.pPlayer->playerNetId);
+            sithCogExec_PushFlex(pCog, 0.0);
+        }
+        else if ( sithMulti_IsCoop() && !sithNet_isServer && pThing->type == SITH_THING_ACTOR )
+        {
+            // Added: Co-op route client Force powers on AI actors to authoritative server.
+            jkCoop_SendSkillTarget(pThing, otherThing, (int)param0, param1);
             sithCogExec_PushFlex(pCog, 0.0);
         }
         else
@@ -2029,6 +2208,10 @@ void sithCogFunctionThing_ParseArg(sithCog *pCog)
         {
             StdConffileArg* arg = &stdConffile_g_entry.aArgs[i];
             sithThing_ParseArg(arg, pThing);
+        }
+        if ( COG_SHOULD_SYNC(pCog) && sithMulti_IsCoop() && sithNet_isServer && str[0] )
+        {
+            jkCoop_SendLevelVerbParseArg(pThing, str);
         }
     }
 }
@@ -2324,6 +2507,14 @@ void sithCogFunctionThing_SetTypeFlags(sithCog *pCog)
         if (COG_SHOULD_SYNC(pCog))
         {
             sithThing_SyncThing(pThing, SITHTHING_SYNC_STATE);
+            const uint32_t coopLockMask = 0x40000u | 0x200000u | 0x800000u | 0x8000000u;
+            if ( sithMulti_IsCoop() && sithNet_isServer && jkCoop_IsCutsceneSyncEnabled()
+                && pCog && !(pCog->flags & SITH_COG_LOCAL)
+                && pThing == sithPlayer_g_pLocalPlayerThing
+                && ((uint32_t)flags & coopLockMask) != 0 )
+            {
+                jkCoop_BroadcastActorLockFlags((uint32_t)flags & coopLockMask, 0);
+            }
         }
     }
 }
@@ -2352,6 +2543,14 @@ void sithCogFunctionThing_ClearTypeFlags(sithCog *pCog)
         if (COG_SHOULD_SYNC(pCog))
         {
             sithThing_SyncThing(pThing, SITHTHING_SYNC_STATE);
+            const uint32_t coopLockMask = 0x40000u | 0x200000u | 0x800000u | 0x8000000u;
+            if ( sithMulti_IsCoop() && sithNet_isServer && jkCoop_IsCutsceneSyncEnabled()
+                && pCog && !(pCog->flags & SITH_COG_LOCAL)
+                && pThing == sithPlayer_g_pLocalPlayerThing
+                && ((uint32_t)flags & coopLockMask) != 0 )
+            {
+                jkCoop_BroadcastActorLockFlags((uint32_t)flags & coopLockMask, 1);
+            }
         }
     }
 }

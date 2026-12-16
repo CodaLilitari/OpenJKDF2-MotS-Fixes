@@ -6,6 +6,7 @@
 #include "World/sithWeapon.h"
 #include "World/sithActor.h"
 #include "Gameplay/sithInventory.h"
+#include "Gameplay/jkCoop.h"
 
 void sithCogFunctionPlayer_SetInvActivated(sithCog *pCog)
 {
@@ -28,12 +29,22 @@ void sithCogFunctionPlayer_SetInvAvailable(sithCog *pCog)
     int binIdx = sithCogExec_PopInt(pCog);
     SithThing* player = sithCogExec_PopThing(pCog);
 
-    if (player && player->type == SITH_THING_PLAYER && player->actorParams.pPlayer && binIdx < SITHBIN_NUMBINS)
+    if (player && player->type == SITH_THING_PLAYER && player->actorParams.pPlayer && binIdx >= 0 && binIdx < SITHBIN_NUMBINS)
     {
-        if (bAvailable)
-            sithInventory_SetInventoryAvailable(player, binIdx, 1);
-        else
-            sithInventory_SetInventoryAvailable(player, binIdx, 0);
+        int bAvailNorm = bAvailable ? 1 : 0;
+        sithInventory_SetInventoryAvailable(player, binIdx, bAvailNorm);
+        if (sithMulti_IsCoop() && jkCoop_IsSharedQuestBin(binIdx))
+        {
+            flex_t curAmt = sithInventory_GetInventory(player, binIdx);
+            if (sithNet_isServer)
+            {
+                jkCoop_SyncSharedInv(binIdx, curAmt, 2, bAvailNorm, -1);
+            }
+            else if (player == sithPlayer_g_pLocalPlayerThing)
+            {
+                jkCoop_SyncSharedInv(binIdx, curAmt, 2, bAvailNorm, sithNet_serverNetId);
+            }
+        }
     }
 }
 
@@ -62,12 +73,23 @@ void sithCogFunctionPlayer_IsInvAvailable(sithCog *pCog)
     int binIdx = sithCogExec_PopInt(pCog);
     SithThing* player = sithCogExec_PopThing(pCog);
 
-    if (player && player->type == SITH_THING_PLAYER && player->actorParams.pPlayer && binIdx < SITHBIN_NUMBINS)
+    if (player && player->type == SITH_THING_PLAYER && player->actorParams.pPlayer && binIdx >= 0 && binIdx < SITHBIN_NUMBINS)
     {
-        if ( sithInventory_IsInventoryAvailable(player, binIdx) )
-            sithCogExec_PushInt(pCog, 1);
-        else
-            sithCogExec_PushInt(pCog, 0);
+        int bAvail = sithInventory_IsInventoryAvailable(player, binIdx);
+        if (!bAvail && sithMulti_IsCoop() && jkCoop_IsSharedQuestBin(binIdx))
+        {
+            int maxPlayers = jkPlayer_maxPlayers < JKPLAYER_NUM_INFOS ? jkPlayer_maxPlayers : JKPLAYER_NUM_INFOS;
+            for (int i = 0; i < maxPlayers; i++)
+            {
+                if ((jkPlayer_playerInfos[i].flags & 1) && jkPlayer_playerInfos[i].pLocalPlayer
+                    && sithInventory_IsInventoryAvailable(jkPlayer_playerInfos[i].pLocalPlayer, binIdx))
+                {
+                    bAvail = 1;
+                    break;
+                }
+            }
+        }
+        sithCogExec_PushInt(pCog, bAvail ? 1 : 0);
         return;
     }
 
@@ -78,24 +100,34 @@ void sithCogFunctionPlayer_IsInvAvailable(sithCog *pCog)
 void sithCogFunctionPlayer_SetGoalFlags(sithCog *pCog)
 {
     int flags = sithCogExec_PopInt(pCog);
-    int binIdx = sithCogExec_PopInt(pCog) + SITHBIN_GOAL00;
+    int goalIdx = sithCogExec_PopInt(pCog);
+    int binIdx = goalIdx + SITHBIN_GOAL00;
     SithThing* player = sithCogExec_PopThing(pCog);
-    if (player && player->type == SITH_THING_PLAYER && player->actorParams.pPlayer && binIdx < SITHBIN_NUMBINS)
+    if (player && player->type == SITH_THING_PLAYER && player->actorParams.pPlayer && goalIdx >= 0 && binIdx < SITHBIN_NUMBINS)
     {
         cog_flex_t amt = (cog_flex_t)((int)sithInventory_GetInventory(player, binIdx) | flags); // FLEXTODO
         sithInventory_SetInventory(player, binIdx, amt);
+        if (sithMulti_IsCoop() && sithNet_isServer && pCog && !(pCog->flags & SITH_COG_LOCAL))
+        {
+            jkCoop_SyncGoalFlags(goalIdx, flags, 0, -1);
+        }
     }
 }
 
 void sithCogFunctionPlayer_ClearGoalFlags(sithCog *pCog)
 {
     int flags = sithCogExec_PopInt(pCog);
-    int binIdx = sithCogExec_PopInt(pCog) + SITHBIN_GOAL00;
+    int goalIdx = sithCogExec_PopInt(pCog);
+    int binIdx = goalIdx + SITHBIN_GOAL00;
     SithThing* player = sithCogExec_PopThing(pCog);
-    if (player && player->type == SITH_THING_PLAYER && player->actorParams.pPlayer && binIdx < SITHBIN_NUMBINS)
+    if (player && player->type == SITH_THING_PLAYER && player->actorParams.pPlayer && goalIdx >= 0 && binIdx < SITHBIN_NUMBINS)
     {
         cog_flex_t amt = (cog_flex_t)((int)sithInventory_GetInventory(player, binIdx) & ~flags); // FLEXTODO
         sithInventory_SetInventory(player, binIdx, amt);
+        if (sithMulti_IsCoop() && sithNet_isServer && pCog && !(pCog->flags & SITH_COG_LOCAL))
+        {
+            jkCoop_SyncGoalFlags(goalIdx, flags, 1, -1);
+        }
     }
 }
 

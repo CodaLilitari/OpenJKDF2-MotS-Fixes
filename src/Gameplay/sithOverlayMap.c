@@ -338,7 +338,7 @@ LABEL_30:
         }
     }
 
-    if ( (g_mapModeFlags & (SITHMAPMODE_SHOWALLTHINGS | SITHMAPMODE_SHOWACTORS | SITHMAPMODE_SHOWPLAYERS)) != 0 )
+    if ( sithMulti_IsCoop() || (g_mapModeFlags & (SITHMAPMODE_SHOWALLTHINGS | SITHMAPMODE_SHOWACTORS | SITHMAPMODE_SHOWPLAYERS)) != 0 )
     {
         for ( i = v2->pFirstThingInSector; i; i = i->pNextThingInSector )
         {
@@ -348,11 +348,17 @@ LABEL_30:
                 v28 = i->type;
                 if ( v28 == SITH_THING_PLAYER )
                 {
-                    if (g_mapModeFlags & (SITHMAPMODE_SHOWACTORS | SITHMAPMODE_SHOWPLAYERS))
+                    if ( sithMulti_IsCoop() || (g_mapModeFlags & (SITHMAPMODE_SHOWACTORS | SITHMAPMODE_SHOWPLAYERS)) )
                         v27 = 1;
                     if ( sithNet_isMulti && (sithNet_MultiModeFlags & MULTIMODEFLAG_TEAMS) != 0 )
                     {
                         circleColor = sithOverlayMap_inst.config.aTeamColors[i->actorParams.pPlayer->teamNum];
+                        a6_ = circleColor;
+                    }
+                    else if ( sithMulti_IsCoop() && i->actorParams.pPlayer )
+                    {
+                        int slot = (int)(i->actorParams.pPlayer - jkPlayer_playerInfos);
+                        circleColor = sithOverlayMap_inst.config.aTeamColors[(slot >= 0 ? (slot % 4) + 1 : 3)];
                         a6_ = circleColor;
                     }
                     else

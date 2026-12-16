@@ -39,6 +39,10 @@ extern "C" {
 // stdComm_Open: the engine restarts into the host's mod first (g_should_exit
 // is set), then the player joins again.
 #define STDCOMM_JKZONE_RESTART (0x4A4B5752)
+// stdComm_Open: the Co-op room advertises an incompatible "JKCP" protocol version.
+#define STDCOMM_JKZONE_COOP_VERSION (0x4A4B4356)
+
+struct jkCoopSessionConfig;
 
 extern int stdComm_JKZone_bActive;
 
@@ -67,6 +71,15 @@ void stdComm_JKZone_ResetClients();
 // "jediknight.zone" by default; OPENJKDF2_JKZONE overrides it.
 void stdComm_JKZone_SetLobby(const char16_t* pwUrl);
 void stdComm_JKZone_GetLobby(char16_t* pwOut, int maxChars);
+
+// Co-op mode isolation & configurable self-hosted Co-op relay URL
+// ("jkzoneCoopLobby" in registry.json; OPENJKDF2_COOP_RELAY overrides it).
+void stdComm_JKZone_SetCoopMode(int bCoop);
+int stdComm_JKZone_IsCoopMode(void);
+void stdComm_JKZone_SetCoopLobby(const char16_t* pwUrl);
+void stdComm_JKZone_GetCoopLobby(char16_t* pwOut, int maxChars);
+int stdComm_JKZone_GetEntryCoopMeta(int idx, struct jkCoopSessionConfig* pOut);
+int stdComm_JKZone_GetJoinedCoopMeta(struct jkCoopSessionConfig* pOut);
 
 // Whether the lobby checks the password of listed game idx when we join it:
 // its list then carries no password to check the one typed against, and

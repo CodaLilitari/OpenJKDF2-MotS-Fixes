@@ -17,6 +17,7 @@
 #include "Gameplay/sithEvent.h"
 #include "Gameplay/sithTime.h"
 #include "Gameplay/jkRoleplay.h"
+#include "Gameplay/jkCoop.h"
 #include "Engine/sithAnimClass.h"
 #include "General/sithStrTable.h"
 #include "General/stdPalEffects.h"
@@ -171,6 +172,7 @@ int sithGamesave_RestoreFile(char *fpath)
 
     int bIsOutdatedSave = 0;
     int bIsBinOnly = 0; // Added
+    int bCoopHostReload = sithMulti_IsCoop() && sithNet_isServer;
 #ifdef TARGET_DREAMCAST
     // Added: slim saves omit per-thing state, so they load like an outdated save
     // -- restore inventory and restart the level. Detected by the fixed slim
@@ -280,6 +282,8 @@ LABEL_11:
     // Added: split this apart, g_sithMode is a struct...
     stdConffile_Read((char*)&g_sithMode, sizeof(int32_t));
     stdConffile_Read((char*)&g_submodeFlags, sizeof(int32_t));
+    if ( bCoopHostReload )
+        g_submodeFlags |= 1u;
     stdConffile_Read((char*)&sithSurface_byte_8EE668, sizeof(int32_t));
     stdConffile_Read((char*)&g_debugmodeFlags, sizeof(int32_t));
     stdConffile_Read((char*)&jkPlayer_setDiff, sizeof(int32_t));
@@ -344,7 +348,13 @@ skip_free_things:
             continue;
         }
         
-        if (!sithMessage_Process(&sithComm_netMsgTmp))
+        int bMsgOk = 1;
+        if ( sithComm_netMsgTmp.netMsg.cogMsgId >= DSS_COOP_MIN && sithComm_netMsgTmp.netMsg.cogMsgId <= DSS_COOP_MAX )
+            bMsgOk = jkCoop_ProcessMessage(&sithComm_netMsgTmp);
+        else
+            bMsgOk = sithMessage_Process(&sithComm_netMsgTmp);
+
+        if ( !bMsgOk )
         {
             stdPlatform_Printf("OpenJKDF2: Save load failed to invoke msg %u\n", sithComm_netMsgTmp.netMsg.cogMsgId);
 #ifndef SDL2_RENDER
@@ -395,6 +405,13 @@ skip_free_things:
 skip_dss:
     sithTime_SetGameTime(curMs);
     sithCamera_SetCurrentCamera(sithCamera_g_pCurCamera);
+    if ( bCoopHostReload )
+    {
+        sithComm_version = Main_bMotsCompat ? 0x7D6 : 6;
+        sithMulti_SetCoopMode(1);
+        jkCoop_SyncAllSharedStateTo(-1);
+        sithNet_bSyncScores = 1;
+    }
     return 1;
 
 load_fail:
@@ -503,6 +520,8 @@ int sithGamesave_SaveCurrentWorld(int mpFlags)
     sithDSS_SyncCameras(0, mpFlags);
     sithSoundMixer_SyncSounds();
     sithDSS_SyncGameState(0, mpFlags);
+    if ( sithMulti_IsCoop() )
+        jkCoop_SaveState();
 
     return 1;
 }
@@ -516,7 +535,7 @@ int sithGamesave_Save(char *saveFname, int a2, int a3, char16_t *saveName)
     char PathName[128]; // [esp+2Ch] [ebp-280h] BYREF
     char16_t v13[256]; // [esp+ACh] [ebp-200h] BYREF
 
-    if ( (g_submodeFlags & 1) != 0 )
+    if ( (g_submodeFlags & 1) != 0 && !(sithMulti_IsCoop() && sithNet_isServer) )
         return 0;
     if ( (sithPlayer_g_pLocalPlayerThing->flags & SITH_TF_DEAD) != 0 )
         return 0;

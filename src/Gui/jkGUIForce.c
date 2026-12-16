@@ -13,6 +13,7 @@
 #include "World/jkPlayer.h"
 #include "Gameplay/sithInventory.h"
 #include "Gameplay/sithPlayer.h"
+#include "Gameplay/jkCoop.h"
 #include "Win95/stdDisplay.h"
 #include "Win95/Windows.h"
 #include "Main/jkStrings.h"
@@ -216,11 +217,18 @@ static jkGuiElement jkGuiForce_buttons[25] = {
           0, {0},                 0, 0,  NULL,           0,  0,                             0, {0},  0}
 };
 
+static void jkGuiForce_MotsIdle(jkGuiMenu *menu)
+{
+    (void)menu;
+    if ( jkCoop_IsActive() )
+        jkCoop_PumpNetwork();
+}
+
 static jkGuiMenu jkGuiForce_menu =
 { jkGuiForce_buttons, 0, 0xe1, 0xff, 0x0f, 0, 0, jkGuiForce_aBitmaps, jkGui_stdFonts, 0, jkGuiForce_ChoiceRemoveStars, "thermloop01.wav", "thrmlpu2.wav", 0, 0, 0, 0, 0, 0};
 
 static jkGuiMenu jkGuiForce_menuMots =
-{ jkGuiForce_buttonsMots, 0, 0xe1, 0xff, 0x0f, 0, 0, jkGuiForce_aBitmaps, jkGui_stdFonts, 0, 0, "thermloop01.wav", "thrmlpu2.wav", 0, 0, 0, 0, 0, 0};
+{ jkGuiForce_buttonsMots, 0, 0xe1, 0xff, 0x0f, 0, 0, jkGuiForce_aBitmaps, jkGui_stdFonts, 0, jkGuiForce_MotsIdle, "thermloop01.wav", "thrmlpu2.wav", 0, 0, 0, 0, 0, 0};
 
 
 static jkGuiElement* jkGuiForce_pElements = jkGuiForce_buttons;
@@ -251,6 +259,15 @@ void jkGuiForce_ChoiceRemoveStar(jkGuiMenu *menu, int fpIdx, int amount)
 
 void jkGuiForce_ChoiceRemoveStars(jkGuiMenu *menu)
 {
+    if ( jkCoop_IsActive() )
+        jkCoop_PumpNetwork();
+
+    if ( !jkCoop_IsForceAlignmentLocked() )
+    {
+        jkGuiForce_alignment = 0;
+        return;
+    }
+
     if ( jkGuiForce_alignment && (flex_d_t)(unsigned int)stdPlatform_GetTimeMsec() > jkGuiForce_flt_556674 )
     {
         jkGuiForce_flt_556674 = (flex_d_t)(unsigned int)stdPlatform_GetTimeMsec() - -1000.0;
@@ -594,7 +611,18 @@ int jkGuiForce_Show(int bCanSpendStars, int isMulti, int a4, char16_t* a5, int *
 
         if ( a4 != 0 )
         {
-            if ( darklight_float >= 0.0 )
+            if ( !jkCoop_IsForceAlignmentLocked() )
+            {
+                // Co-op: story branch does not lock Light/Dark Force powers.
+                jkGuiForce_alignment = 0;
+                isLight = (darklight_float >= 0.0) ? 1 : 0;
+                for (int bin = SITHBIN_F_HEALING; bin <= SITHBIN_F_DESTRUCTION; bin++)
+                {
+                    if ( (jkPlayer_playerInfos[playerThingIdx].aItems[bin].state & SITHINVENTORY_ITEM_FOUND) != 0 )
+                        sithPlayer_SetInvItemAvailable(bin, 1);
+                }
+            }
+            else if ( darklight_float >= 0.0 )
             {
                 jkGuiForce_pElements[EIDX_FLAVORTEXT].wstr = jkStrings_GetUniStringWithFallback("GUI_PATH_LIGHT");
                 if ( jkPlayer_GetAlignment() == 1 )
@@ -811,7 +839,7 @@ void jkGuiForce_UpdateViewForRank()
     }
 
     jkPlayer_SetProtectionDeadlysight();
-    if ( jkPlayer_GetJediRank() >= 7 )
+    if ( jkPlayer_GetJediRank() >= 7 && jkCoop_IsForceAlignmentLocked() )
         jkPlayer_DisallowOtherSide(jkPlayer_GetJediRank());
     for (int i = EIDX_START_FP; i < EIDX_END_FP; i++)
     {

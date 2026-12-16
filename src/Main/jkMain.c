@@ -12,6 +12,7 @@
 #include "Engine/sithCamera.h"
 #include "Gameplay/sithTime.h"
 #include "Gameplay/jkRoleplay.h"
+#include "Gameplay/jkCoop.h"
 #include "Main/jkSmack.h"
 #include "Main/jkGame.h"
 #include "Main/jkCredits.h"
@@ -101,11 +102,13 @@ void jkMain_Startup()
 {
     jkPlayer_Startup();
     jkPlayer_InitForceBins();
+    jkCoop_Startup();
     jkMain_bInit = 1;
 }
 
 void jkMain_Shutdown()
 {
+    jkCoop_Shutdown();
     jkPlayer_Shutdown();
     sithClose();
 
@@ -272,7 +275,7 @@ void jkMain_GuiAdvance()
                     sithMain_bEndLevel = 0;
                     if (Main_bMotsCompat)
                         jkPlayer_idkEndLevel(); // MOTS added
-                    jkMain_EndLevel(1);
+                    jkMain_EndLevel(sithMulti_IsCoop() ? jkCoop_GetPendingEndLevelPath() : 1);
                 }
                 jkPlayer_nullsub_1(&playerThings[playerThingIdx]);
                 jkGame_dword_552B5C += stdPlatform_GetTimeMsec() - v1;
@@ -397,7 +400,7 @@ void jkMain_EscapeMenuTick(int a2)
             sithMain_bEndLevel = 0;
             if (Main_bMotsCompat)
                 jkPlayer_idkEndLevel(); // MOTS added
-            jkMain_EndLevel(1);
+            jkMain_EndLevel(sithMulti_IsCoop() ? jkCoop_GetPendingEndLevelPath() : 1);
         }
         jkPlayer_nullsub_1(&playerThings[playerThingIdx]);
         jkGame_dword_552B5C += stdPlatform_GetTimeMsec() - v1;
@@ -457,16 +460,19 @@ void jkMain_EscapeMenuLeave(int a2, int a3)
             }
             if ( sithNet_isServer )
                 DirectPlay_SetSessionFlagidk(0);
-            jkMain_bInModalGui = 1;
-            v3 = jkGuiMultiTally_Show(sithNet_isMulti);
-            jkMain_bInModalGui = 0;
-            if ( v3 == -1 )
+            if ( !sithMulti_IsCoop() || a3 == JK_GAMEMODE_MAIN )
             {
-                sithMulti_Shutdown();
-                if ( jkGuiRend_menuNestDepth )
-                    jkGuiRend_bStateChangePending = 1;
-                jkSmack_stopTick = 1;
-                jkSmack_nextGuiState = JK_GAMEMODE_MAIN;
+                jkMain_bInModalGui = 1;
+                v3 = jkGuiMultiTally_Show(sithNet_isMulti);
+                jkMain_bInModalGui = 0;
+                if ( v3 == -1 )
+                {
+                    sithMulti_Shutdown();
+                    if ( jkGuiRend_menuNestDepth )
+                        jkGuiRend_bStateChangePending = 1;
+                    jkSmack_stopTick = 1;
+                    jkSmack_nextGuiState = JK_GAMEMODE_MAIN;
+                }
             }
         }
     }
@@ -477,6 +483,45 @@ void jkMain_EscapeMenuLeave(int a2, int a3)
 void jkMain_EndLevelScreenShow(int a1, int a2)
 {
     stdControl_SetActivation(0); // Added
+
+    if ( sithMulti_IsCoop() )
+    {
+        jkCoop_IntermissionBegin(JK_COOP_STAGE_TALLY);
+        int tallyRet = Main_bHeadless ? 1 : jkGuiSingleTally_Show();
+        if ( tallyRet != -1 )
+        {
+            if ( sithPlayer_GetInvItemAmount(SITHBIN_NEW_STARS) > 0.0 || sithPlayer_GetInvItemAmount(SITHBIN_SPEND_STARS) > 0.0 )
+            {
+                jkCoop_SetLocalReady(0, JK_COOP_STAGE_FORCE);
+                if ( Main_bMotsCompat )
+                    jkPlayer_idkEndLevel();
+                if ( !Main_bHeadless && jkGuiForce_Show(1, 0.0, jkMain_dword_552B98, 0, 0, 1) == -1 )
+                {
+                    jkCoop_IntermissionEnd();
+                    sithMulti_Shutdown();
+                    if ( jkGuiRend_menuNestDepth )
+                        jkGuiRend_bStateChangePending = 1;
+                    jkSmack_stopTick = 1;
+                    jkSmack_nextGuiState = JK_GAMEMODE_MAIN;
+                    return;
+                }
+            }
+            jkCoop_SnapshotCarryoverLoadout();
+            if ( jkCoop_RunIntermissionReady() )
+            {
+                jkCoop_IntermissionEnd();
+                jkMain_StartNextLevelInEpisode(0, 1);
+                return;
+            }
+        }
+        jkCoop_IntermissionEnd();
+        sithMulti_Shutdown();
+        if ( jkGuiRend_menuNestDepth )
+            jkGuiRend_bStateChangePending = 1;
+        jkSmack_stopTick = 1;
+        jkSmack_nextGuiState = JK_GAMEMODE_MAIN;
+        return;
+    }
 
     if (!Main_bMotsCompat) {
         if ( jkEpisode_mLoad.type != JK_EPISODE_SINGLEPLAYER && jkSmack_gameMode == 2
@@ -592,8 +637,14 @@ void jkMain_GameplayShow(int a1, int a2)
         }
         else if ( jkSmack_gameMode == 2 )
         {
+            if ( sithMulti_IsCoop() )
+            {
+                jkPlayer_setDiff = jkCoop_GetDifficulty();
+                if ( !sithInventory_g_bInitInventory )
+                    jkCoop_SnapshotCarryoverLoadout();
+            }
 #ifdef JKM_DSS
-            jkPlayer_SetAmmoMaximums(jkPlayer_personality);
+            jkPlayer_SetAmmoMaximums(sithMulti_IsCoop() ? 0 : jkPlayer_personality);
 #endif
 #if defined(QOL_IMPROVEMENTS) && defined(PLATFORM_JKZONE)
             // Added: not the level by that name in the episode we still have
@@ -659,8 +710,24 @@ void jkMain_GameplayShow(int a1, int a2)
         else if ( sithNet_isServer )
         {
 LABEL_28:
-            sithInventory_InitInventory(sithPlayer_g_pLocalPlayerThing);
-            jkPlayer_MpcInitBins(sithPlayer_g_pLocalPlayer);
+            if ( sithMulti_IsCoop() )
+            {
+                // Preserve SP weapons, ammo, Force stars and campaign character across Co-op levels.
+                if ( sithInventory_g_bInitInventory )
+                {
+                    sithInventory_InitInventory(sithPlayer_g_pLocalPlayerThing);
+                    sithInventory_g_bInitInventory = 0;
+                }
+                else if ( jkCoop_HasCarryoverLoadout() )
+                {
+                    jkCoop_RestoreCarryoverLoadout(sithPlayer_g_pLocalPlayerThing);
+                }
+            }
+            else
+            {
+                sithInventory_InitInventory(sithPlayer_g_pLocalPlayerThing);
+                jkPlayer_MpcInitBins(sithPlayer_g_pLocalPlayer);
+            }
             
             jkPlayer_Startup();
             jkPlayer_InitForceBins();
@@ -675,6 +742,11 @@ LABEL_28:
             {
                 if ( sithNet_isServer )
                 {
+                    if ( sithMulti_IsCoop() )
+                    {
+                        jkCoop_CaptureLevelBaselineLoadout(sithPlayer_g_pLocalPlayerThing);
+                        jkCoop_SendSessionConfig(-1);
+                    }
                     DirectPlay_SetSessionFlagidk(1);
                     v5 = idx_13b4_related;
                     if ( idx_13b4_related >= (unsigned int)jkPlayer_maxPlayers )
@@ -802,7 +874,7 @@ void jkMain_GameplayTick(int a2)
             sithMain_bEndLevel = 0;
             if (Main_bMotsCompat)
                 jkPlayer_idkEndLevel(); // MOTS added
-            jkMain_EndLevel(1);
+            jkMain_EndLevel(sithMulti_IsCoop() ? jkCoop_GetPendingEndLevelPath() : 1);
         }
         jkPlayer_nullsub_1(&playerThings[playerThingIdx]);
         jkGame_dword_552B5C += stdPlatform_GetTimeMsec() - v1;
@@ -839,6 +911,8 @@ void jkMain_GameplayLeave(int a2, int a3)
     }
     if ( a3 != 6 && jkMain_bInit )
     {
+        if ( sithMulti_IsCoop() && a3 != JK_GAMEMODE_MAIN )
+            jkCoop_SnapshotCarryoverLoadout();
         jkRoleplay_OnLevelReset();
         jkPlayer_Shutdown();
         sithClose();
@@ -860,16 +934,19 @@ void jkMain_GameplayLeave(int a2, int a3)
         }
         if ( sithNet_isServer )
             DirectPlay_SetSessionFlagidk(0);
-        jkMain_bInModalGui = 1;
-        v3 = jkGuiMultiTally_Show(sithNet_isMulti);
-        jkMain_bInModalGui = 0;
-        if ( v3 == -1 )
+        if ( !sithMulti_IsCoop() || a3 == JK_GAMEMODE_MAIN )
         {
-            sithMulti_Shutdown();
-            if ( jkGuiRend_menuNestDepth )
-                jkGuiRend_bStateChangePending = 1;
-            jkSmack_stopTick = 1;
-            jkSmack_nextGuiState = JK_GAMEMODE_MAIN;
+            jkMain_bInModalGui = 1;
+            v3 = jkGuiMultiTally_Show(sithNet_isMulti);
+            jkMain_bInModalGui = 0;
+            if ( v3 == -1 )
+            {
+                sithMulti_Shutdown();
+                if ( jkGuiRend_menuNestDepth )
+                    jkGuiRend_bStateChangePending = 1;
+                jkSmack_stopTick = 1;
+                jkSmack_nextGuiState = JK_GAMEMODE_MAIN;
+            }
         }
     }
 }
@@ -915,6 +992,26 @@ void jkMain_MainLeave(int a1, int a2)
 void jkMain_ChoiceShow(int a1, int a2)
 {
     int v1; // [esp+0h] [ebp-4h] BYREF
+
+    if ( sithMulti_IsCoop() )
+    {
+        // Story-Only Party Vote (JK1 Level 14 DECIDE): selects gotoA (Light) vs gotoB (Dark)
+        // for the campaign branch without locking any player's Force powers.
+        int winner = jkCoop_RunStoryVote();
+        if ( winner == JK_COOP_VOTE_NONE )
+        {
+            sithMulti_Shutdown();
+            if ( jkGuiRend_menuNestDepth )
+                jkGuiRend_bStateChangePending = 1;
+            jkSmack_stopTick = 1;
+            jkSmack_nextGuiState = JK_GAMEMODE_MAIN;
+        }
+        else
+        {
+            jkMain_StartNextLevelInEpisode(0, winner == JK_COOP_VOTE_LIGHT ? 1 : 0);
+        }
+        return;
+    }
 
     if ( jkGuiForce_Show(0, 0.0, 1, 0, &v1, 1) == -1 )
     {
@@ -974,6 +1071,8 @@ int jkMain_sub_403470(char *a1)
 {
     int result; // eax
 
+    sithMulti_ClearCoopFlags();
+    jkCoop_ResetSession();
     sithInventory_g_bInitInventory = 1;
     _strncpy(jkMain_aLevelJklFname, a1, 0x7Fu);
     result = 0;
@@ -988,6 +1087,8 @@ int jkMain_sub_403470(char *a1)
 
 int jkMain_LoadFile(char *a1)
 {
+    sithMulti_ClearCoopFlags();
+    jkCoop_ResetSession();
     if (jkRes_LoadCD(1))
     {
         sithInventory_g_bInitInventory = 1;
@@ -1068,6 +1169,8 @@ int jkMain_LoadLevelSingleplayer(char *pGobPath, char *pEpisodeName)
     BOOL v2; // esi
     int result; // eax
 
+    sithMulti_ClearCoopFlags();
+    jkCoop_ResetSession();
     _strncpy(jkMain_aLevelJklFname, pEpisodeName, 0x7Fu);
     jkMain_aLevelJklFname[127] = 0;
     jkSmack_gameMode = 0;
@@ -1263,6 +1366,17 @@ int jkMain_StartNextLevelInEpisode(int a1, int bIsAPath)
     if ( jkPlayer_bLoadingSomething )
     {
         jkMain_pEpisodeEnt = jkEpisode_GetCurrentEpisodeEntry(&jkEpisode_mLoad);
+        v3 = jkMain_pEpisodeEnt;
+        if ( sithMulti_IsCoop() && !bIsAPath && v3 && v3->type == 0 && v3->gotoB == -1 )
+        {
+            // Mission fail / Classic Wipe retry in Co-op: reload the current mission
+            // instead of dropping the party back to the main menu.
+            v2 = v3;
+            jkMain_pEpisodeEnt2 = v3;
+            jkPlayer_bLoadingSomething = 1;
+            jkMain_cd_swap_reverify(v3);
+            return 1;
+        }
         v2 = jkEpisode_GetNextEntryInDecisionPath(&jkEpisode_mLoad, bIsAPath);
         v3 = jkMain_pEpisodeEnt;
         jkMain_pEpisodeEnt2 = v2;
@@ -1417,7 +1531,8 @@ int jkMain_cd_swap_reverify(jkEpisodeEntry *ent)
         // Added: Load a cinematic JKL using the normal level-loading state.
         stdString_SafeStrCopy(jkMain_aLevelJklFname, ent->fileName, 128);
 
-        jkSmack_gameMode = 0;
+        // Keep multiplayer/Co-op game mode active across MotS CUT .jkl entries.
+        jkSmack_gameMode = sithNet_isMulti != 0 ? 2 : 0;
 
         if (jkGuiRend_menuNestDepth)
             jkGuiRend_bStateChangePending = 1;
@@ -1537,12 +1652,12 @@ int jkMain_EndLevel(int bIsAPath)
         {
             if ( pEpisodeEnt->lightpow )
             {
-                if ( pEpisodeEnt->lightpow >= SITHBIN_FP_START && pEpisodeEnt->lightpow <= SITHBIN_FP_END && jkPlayer_GetChoice() != 2 )
+                if ( pEpisodeEnt->lightpow >= SITHBIN_FP_START && pEpisodeEnt->lightpow <= SITHBIN_FP_END && (!jkCoop_IsForceAlignmentLocked() || jkPlayer_GetChoice() != 2) )
                     sithInventory_SetCarries(playerThings[playerThingIdx].actorThing, pEpisodeEnt->lightpow, 1);
             }
             if ( pEpisodeEnt->darkpow )
             {
-                if ( pEpisodeEnt->darkpow >= SITHBIN_FP_START && pEpisodeEnt->darkpow <= SITHBIN_FP_END && jkPlayer_GetChoice() != 1 )
+                if ( pEpisodeEnt->darkpow >= SITHBIN_FP_START && pEpisodeEnt->darkpow <= SITHBIN_FP_END && (!jkCoop_IsForceAlignmentLocked() || jkPlayer_GetChoice() != 1) )
                     sithInventory_SetCarries(playerThings[playerThingIdx].actorThing, pEpisodeEnt->darkpow, 1);
             }
         }
@@ -1568,6 +1683,11 @@ void jkMain_VideoShow(int a1, int a2)
     // Added: Fix a bug with the door on Level 10?
     //if (Main_bMotsCompat && !sithNet_isMulti )
     //    sithTime_Pause();
+
+    if ( sithMulti_IsCoop() && (a1 == JK_GAMEMODE_VIDEO3 || a1 == JK_GAMEMODE_VIDEO4 || a1 == JK_GAMEMODE_MOTS_CUTSCENE) )
+    {
+        jkCoop_IntermissionBegin(JK_COOP_STAGE_CUTSCENE);
+    }
 
     result = jkCutscene_sub_421310(jkMain_aLevelJklFname);
     if ( !result )
@@ -1626,7 +1746,23 @@ void jkMain_VideoTick(int a2)
 {
     signed int result; // eax
 
+    if ( sithMulti_IsCoop() )
+    {
+        jkCoop_PumpNetwork();
+        if ( jkCoop_IsCutsceneSyncEnabled() && jkCoop_IsCutsceneSkipped() )
+        {
+            result = 1;
+            goto video_done;
+        }
+    }
+
     result = jkCutscene_smack_related_loops();
+    if ( result && sithMulti_IsCoop() && jkCoop_IsCutsceneSyncEnabled() )
+    {
+        jkCoop_RequestCutsceneSkip();
+    }
+
+video_done:
     if ( result )
     {
         result = a2 - 1;
@@ -1682,7 +1818,18 @@ void jkMain_VideoLeave(int a1, int a2)
 
     jkCutscene_sub_421410();
     if ( a1 == JK_GAMEMODE_VIDEO3 || a1 == JK_GAMEMODE_VIDEO4 )
+    {
+        if ( sithMulti_IsCoop() )
+        {
+            jkCoop_RunIntermissionReady();
+            jkCoop_IntermissionEnd();
+        }
         jkMain_StartNextLevelInEpisode(0, 1);
+    }
+    else if ( sithMulti_IsCoop() && a1 == JK_GAMEMODE_MOTS_CUTSCENE )
+    {
+        jkCoop_IntermissionEnd();
+    }
 }
 
 void jkMain_CreditsShow(int a1, int a2)

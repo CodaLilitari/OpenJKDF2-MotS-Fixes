@@ -32,6 +32,8 @@
 #include "General/stdPalEffects.h"
 #include "Dss/sithDSS.h"
 #include "Dss/sithDSSCog.h"
+#include "Dss/sithMulti.h"
+#include "Gameplay/jkCoop.h"
 #include "Engine/sithRender.h"
 
 #include <time.h>
@@ -175,7 +177,13 @@ void sithCogFunction_SurfaceAnim(sithCog *pCog)
 
     v4 = sithSurface_SurfaceAnim(surface, popFlex, popInt);
     if ( v4 )
+    {
+        if ( sithMulti_IsCoop() && sithNet_isServer && COG_SHOULD_SYNC(ctx_) )
+        {
+            jkCoop_SendLevelVerbSurface(JK_COOP_VERB_SURFACE_ANIM, surface, popInt, 0, popFlex, 0.0f, NULL);
+        }
         sithCogExec_PushInt(ctx_, v4->index);
+    }
     else
         sithCogExec_PushInt(ctx_, -1);
 }
@@ -204,7 +212,13 @@ void sithCogFunction_MaterialAnim(sithCog *pCog)
         popFlex = 15.0;
     v4 = sithSurface_MaterialAnim(material, popFlex, popInt);
     if ( v4 )
+    {
+        if ( sithMulti_IsCoop() && sithNet_isServer && COG_SHOULD_SYNC(ctx_) )
+        {
+            sithDSS_AnimStatus(v4, -1, 255);
+        }
         sithCogExec_PushInt(ctx_, v4->index);
+    }
     else
         sithCogExec_PushInt(ctx_, -1);
 }
@@ -688,6 +702,10 @@ void sithCogFunction_GetGravity(sithCog *pCog)
 void sithCogFunction_SetGravity(sithCog *pCog)
 {
     sithWorld_g_pCurrentWorld->gravity = sithCogExec_PopFlex(pCog);
+    if ( sithMulti_IsCoop() && sithNet_isServer && COG_SHOULD_SYNC(pCog) )
+    {
+        jkCoop_SendLevelVerbGravity(sithWorld_g_pCurrentWorld->gravity);
+    }
 }
 
 void sithCogFunction_ReturnEx(sithCog *pCog)
@@ -829,7 +847,14 @@ void sithCogFunction_SetCameraFocus(sithCog *pCog)
     if ( camIdx > -1 && camIdx < 7 )
     {
         if ( focusThing )
+        {
             sithCamera_SetCameraFocus(&sithCamera_g_aCameras[camIdx], focusThing, 0);
+            if ( sithMulti_IsCoop() && sithNet_isServer && jkCoop_IsCutsceneSyncEnabled()
+                && pCog && !(pCog->flags & SITH_COG_LOCAL) && COG_SHOULD_SYNC(pCog) )
+            {
+                jkCoop_BroadcastCameraFocus(camIdx, focusThing);
+            }
+        }
     }
 }
 
@@ -880,7 +905,14 @@ void sithCogFunction_SetCameraMode(sithCog *pCog)
     // DroidWorks added: cam indices
     int camMax = Main_bDwCompat ? 8 : 7;
     if ( camIdx > -1 && camIdx < camMax )
+    {
         sithCamera_SetCurrentCamera(&sithCamera_g_aCameras[camIdx]);
+        if ( sithMulti_IsCoop() && sithNet_isServer && jkCoop_IsCutsceneSyncEnabled()
+            && pCog && !(pCog->flags & SITH_COG_LOCAL) && COG_SHOULD_SYNC(pCog) )
+        {
+            jkCoop_BroadcastCurrentCamera(camIdx);
+        }
+    }
 }
 
 void sithCogFunction_GetCameraMode(sithCog *pCog)

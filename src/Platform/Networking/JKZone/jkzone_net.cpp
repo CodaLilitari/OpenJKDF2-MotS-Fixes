@@ -58,6 +58,7 @@ struct Net::Impl
     // settings
     std::string url = "wss://jediknight.zone/relay";
     int netcode = 2;
+    bool coopChannel = false;
     std::string userAgent = "OpenJKDF2-MotS-Fixes (JK Zone)";
     std::string caBundle;
     bool verbose = false;
@@ -140,6 +141,18 @@ void Net::SetNetcode(int netcode)
 {
     std::lock_guard<std::mutex> g(m->lock);
     m->netcode = netcode;
+}
+
+void Net::SetCoopChannel(bool on)
+{
+    std::lock_guard<std::mutex> g(m->lock);
+    m->coopChannel = on;
+}
+
+bool Net::CoopChannel()
+{
+    std::lock_guard<std::mutex> g(m->lock);
+    return m->coopChannel;
 }
 
 void Net::SetUserAgent(const std::string& ua)
@@ -816,6 +829,8 @@ static std::string GameUrl(Net::Impl* m)
     // with join (pw=1), as the browser build's address says.
     url += (url.find('?') == std::string::npos ? "?" : "&");
     url += "net=" + std::to_string(m->netcode) + "&pw=1";
+    if (m->coopChannel)
+        url += "&coop=1";
     return url;
 }
 
@@ -828,6 +843,8 @@ static std::string PageUrl(Net::Impl* m)
     // A page connects with the same netcode, so its lists are ours.
     url += (url.find('?') == std::string::npos ? "?" : "&");
     url += "net=" + std::to_string(m->netcode);
+    if (m->coopChannel)
+        url += "&coop=1";
     return url;
 }
 

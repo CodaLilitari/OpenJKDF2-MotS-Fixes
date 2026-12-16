@@ -22,6 +22,7 @@
 #include "General/stdMath.h"
 #include "Dss/sithDSSThing.h"
 #include "Gameplay/jkRoleplay.h"
+#include "Gameplay/jkCoop.h"
 #include "Devices/sithComm.h" // Added: sithComm_ForgetSender
 #include "jk.h"
 
@@ -345,6 +346,11 @@ int sithPlayer_sub_4C9060(SithThing *thing1, SithThing *thing2)
     int v4; // ecx
     int v5; // eax
 
+    if ( sithMulti_IsCoop() && !jkCoop_IsFriendlyFireAllowed() && thing1 && thing2 && thing1 != thing2 && thing1->type == SITH_THING_PLAYER && thing2->type == SITH_THING_PLAYER )
+    {
+        return 1;
+    }
+
     if ( (sithNet_MultiModeFlags & MULTIMODEFLAG_TEAMS) != 0 && thing1 != thing2 && thing1->type == SITH_THING_PLAYER && thing2->type == SITH_THING_PLAYER )
     {
         // Yes, these are assigns not ==
@@ -538,19 +544,57 @@ void sithPlayer_NewPlayer(SithThing *pPlayer)
         pPlayer->flags &= ~(SITH_TF_DEAD|SITH_TF_DESTROYED);
         pPlayer->actorParams.flags &= ~SITH_AF_FALLKILLED;
         pPlayer->msecLifeLeft = 0;
+        if ( sithMulti_IsCoop() && pPlayer->moveType == SITH_MT_PHYSICS )
+        {
+            // Clear crouch/thrust/stuck physics flags cleanly on Co-op respawn.
+            pPlayer->physicsParams.flags &= ~(SITH_PF_CROUCHING | SITH_PF_NOTHRUST | SITH_PF_800 | SITH_PF_100);
+            pPlayer->physicsParams.flags |= (SITH_PF_USEGRAVITY | SITH_PF_USETHRUST);
+        }
         if ( !sithNet_isMulti || pPlayer == sithPlayer_g_pLocalPlayerThing )
         {
-            v9 = sithMulti_GetSpawnIdx(pPlayer);
-            sithThing_ExitSector(pPlayer);
-            sithThing_SetPositionAndOrient(
-                pPlayer,
-                &jkPlayer_playerInfos[v9].orient.scale,
-                &jkPlayer_playerInfos[v9].orient);
-            sithThing_EnterSector(pPlayer, jkPlayer_playerInfos[v9].pInSector, 1, 0);
+            SithSector* pSpawnSec = NULL;
+            rdVector3 spawnPos;
+            rdMatrix34 spawnOrient;
+            int bUseCoopSpot = 0;
+
+            if ( sithMulti_IsCoop() )
+            {
+                rdVector3 spawnPyr;
+                if ( jkCoop_FindSafeRespawnSpot(pPlayer, &pSpawnSec, &spawnPos, &spawnPyr) && pSpawnSec )
+                {
+                    rdMatrix_BuildRotate34(&spawnOrient, &spawnPyr);
+                    bUseCoopSpot = 1;
+                }
+            }
+
+            if ( bUseCoopSpot )
+            {
+                sithThing_ExitSector(pPlayer);
+                sithThing_SetPositionAndOrient(pPlayer, &spawnPos, &spawnOrient);
+                sithThing_EnterSector(pPlayer, pSpawnSec, 1, 0);
+            }
+            else
+            {
+                v9 = sithMulti_GetSpawnIdx(pPlayer);
+                sithThing_ExitSector(pPlayer);
+                sithThing_SetPositionAndOrient(
+                    pPlayer,
+                    &jkPlayer_playerInfos[v9].orient.scale,
+                    &jkPlayer_playerInfos[v9].orient);
+                sithThing_EnterSector(pPlayer, jkPlayer_playerInfos[v9].pInSector, 1, 0);
+            }
             sithCamera_Update(sithCamera_g_pCurCamera);
             sithPhysics_ResetThingMovement(pPlayer);
             sithWeapon_SyncPuppet(pPlayer);
+            jkCoop_GuardNewPlayerBegin(pPlayer);
             sithCog_BroadcastMessage(SITH_MESSAGE_NEWPLAYER, SENDERTYPE_THING, pPlayer->idx, SENDERTYPE_THING, pPlayer->idx);
+            jkCoop_GuardNewPlayerEnd(pPlayer);
+            if ( sithMulti_IsCoop() && sithNet_isServer )
+            {
+                jkCoopCheckpoint ck;
+                if ( !jkCoop_GetLatestCheckpoint(&ck) )
+                    jkCoop_RecordCheckpointFromThing(pPlayer);
+            }
             if ( sithMessage_g_outputstream )
                 sithDSSThing_UpdateState(pPlayer, -1, 255);
         }

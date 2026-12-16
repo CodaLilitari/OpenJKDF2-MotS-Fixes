@@ -82,6 +82,7 @@ void jkDSS_SendJKPrintUniString(int a1, uint32_t a2);
 int jkDSS_ProcessJKPrintUniString(SithMessage *msg);
 
 void jkDSS_SendEndLevel();
+void jkDSS_SendEndLevelEx(int bIsAPath);
 int jkDSS_ProcessEndLevel(SithMessage *msg);
 
 void jkDSS_SendSetTeam(int16_t teamNum);

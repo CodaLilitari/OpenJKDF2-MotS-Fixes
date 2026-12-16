@@ -8,6 +8,7 @@
 #ifdef PLATFORM_JKZONE
 
 #include "jkzone_lobby.h"
+#include "stdComm_JKZone.h"
 
 #include "Gui/jkGUI.h"
 #include "Gui/jkGUIRend.h"
@@ -244,6 +245,8 @@ static void jkGuiJKZone_PrepareMenu(void)
 void jkGuiJKZone_ShowLobby(void)
 {
     jkGuiJKZone_PrepareMenu();
+    if (stdComm_JKZone_IsCoopMode())
+        jkGuiJKZone_aElements[JKZG_TITLE].wstr = u"JK Zone (Co-op)";
     jkGuiJKZone_menu.idkFunc = jkGuiJKZone_Idle;
 
     jkZoneLobby_SetOnlineWrap(JKZONEGUI_ONLINE_COLS);

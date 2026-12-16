@@ -12,6 +12,7 @@
 #include "Gui/jkGUI.h"
 #include "Gui/jkGUIDialog.h"
 #include "Gameplay/sithPlayer.h"
+#include "Gameplay/jkCoop.h"
 #include "World/jkPlayer.h"
 #include "Main/jkStrings.h"
 #include "Win95/stdDisplay.h"
@@ -28,7 +29,14 @@ static jkGuiElement jkGuiSingleTally_buttons[8] = {
 {ELEMENT_END, 0, 0, 0, 0, {0}, 0, 0, 0, 0, 0, 0, {0}, 0}
 };
 
-static jkGuiMenu jkGuiSingleTally_menu = {jkGuiSingleTally_buttons, -1, 0xFFFF, 0xFFFF, 0xF, 0, 0, jkGui_stdBitmaps, jkGui_stdFonts, 0, 0, "thermloop01.wav", "thrmlpu2.wav", 0, 0, 0, 0, 0, 0};
+static void jkGuiSingleTally_Idle(jkGuiMenu *pMenu)
+{
+    (void)pMenu;
+    if ( jkCoop_IsActive() )
+        jkCoop_PumpNetwork();
+}
+
+static jkGuiMenu jkGuiSingleTally_menu = {jkGuiSingleTally_buttons, -1, 0xFFFF, 0xFFFF, 0xF, 0, 0, jkGui_stdBitmaps, jkGui_stdFonts, 0, jkGuiSingleTally_Idle, "thermloop01.wav", "thrmlpu2.wav", 0, 0, 0, 0, 0, 0};
 
 
 int jkGuiSingleTally_Show()

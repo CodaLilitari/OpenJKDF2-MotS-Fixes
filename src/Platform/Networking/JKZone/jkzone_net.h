@@ -74,6 +74,8 @@ public:
     void SetUrl(const std::string& lobbyUrl);  // wss://host/relay, ws://..., or a bare host
     std::string Url();
     void SetNetcode(int netcode);
+    void SetCoopChannel(bool on);
+    bool CoopChannel();
     void SetUserAgent(const std::string& ua);
     void SetCaBundle(const std::string& pem);  // empty: the system's
     void SetVerbose(bool on);

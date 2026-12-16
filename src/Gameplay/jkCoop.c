@@ -1,0 +1,2662 @@
+#include "jkCoop.h"
+
+#include "Devices/sithComm.h"
+#include "Devices/sithConsole.h"
+#include "Dss/jkDSS.h"
+#include "Dss/sithMulti.h"
+#include "Dss/sithDSSThing.h"
+#include "Engine/sithCamera.h"
+#include "Engine/sithCollision.h"
+#include "Engine/sithPhysics.h"
+#include "Gameplay/sithInventory.h"
+#include "Gameplay/sithPlayer.h"
+#include "Gameplay/sithTime.h"
+#include "General/stdConffile.h"
+#include "General/stdMath.h"
+#include "General/stdString.h"
+#include "Main/jkCutscene.h"
+#include "Main/jkDev.h"
+#include "Main/jkEpisode.h"
+#include "Main/jkMain.h"
+#include "Main/Main.h"
+#include "Win95/stdComm.h"
+#include "World/jkPlayer.h"
+#include "World/sithSector.h"
+#include "World/sithSoundClass.h"
+#include "World/sithSurface.h"
+#include "World/sithThing.h"
+#include "World/sithTrackThing.h"
+#include "World/sithWeapon.h"
+#include "World/sithWorld.h"
+#include "Cog/sithCog.h"
+#include "stdPlatform.h"
+#include "jk.h"
+
+#include <ctype.h>
+#include <math.h>
+#include <string.h>
+#ifdef SDL2_RENDER
+#include "SDL2_helper.h"
+#elif defined(_WIN32)
+#include <windows.h>
+#elif defined(PLATFORM_POSIX)
+#include <unistd.h>
+#endif
+
+static void jkCoop_SleepMs(uint32_t ms)
+{
+#ifdef SDL2_RENDER
+    SDL_Delay(ms);
+#elif defined(_WIN32)
+    Sleep(ms);
+#elif defined(PLATFORM_POSIX)
+    usleep(ms * 1000u);
+#else
+    (void)ms;
+#endif
+}
+
+#define JK_COOP_INV_FLAG_SET_AMT    (0x01)
+#define JK_COOP_INV_FLAG_SET_AVAIL  (0x02)
+#define JK_COOP_INV_FLAG_BASELINE   (0x80)
+
+#define JK_COOP_ACTOR_LOCK_MASK \
+    (SITH_AF_IMMOBILE | SITH_AF_CONTROLSDISABLED | SITH_AF_NOIDLECAMERA | SITH_AF_FREEZE_MOVEMENT)
+
+#define JK_COOP_WIPE_DELAY_MS       (2500u)
+#define JK_COOP_CHECKPOINT_MIN_MS   (5000u)
+
+typedef struct jkCoopSharedBinEntry
+{
+    uint8_t valid;
+    uint8_t available;
+    flex32_t amount;
+} jkCoopSharedBinEntry;
+
+typedef struct jkCoopLoadoutSnapshot
+{
+    int valid;
+    int32_t curWeaponID;
+    int32_t curItemID;
+    int32_t curPower;
+    SithInventoryItem items[SITHBIN_NUMBINS];
+} jkCoopLoadoutSnapshot;
+
+static jkCoopSessionConfig s_cfg;
+static int s_cfgInitialized = 0;
+
+static int s_useCampaignDefaultSkin = 1;
+static char s_selectedSkinModel[32] = "ky.3do";
+static char s_selectedSkinSnd[32] = "ky.snd";
+
+static jkCoopCheckpoint s_checkpoint;
+static uint32_t s_lastAutoCheckpointMs = 0;
+static uint32_t s_wipeDetectedAtMs = 0;
+static int s_wipeReloadSent = 0;
+
+static int s_endLevelAccepted = 0;
+static int s_pendingEndLevelPath = 1;
+
+static jkCoopSharedBinEntry s_sharedBins[SITHBIN_NUMBINS];
+
+static jkCoopLoadoutSnapshot s_carryoverLoadout;
+static jkCoopLoadoutSnapshot s_baselineLoadout;
+static jkCoopLoadoutSnapshot s_newPlayerGuard;
+static int s_newPlayerGuardActive = 0;
+
+static jkCoopReadyState s_ready;
+static jkCoopVoteState s_vote;
+static uint32_t s_lastPumpKeepaliveMs = 0;
+
+static void (*s_fnRescaleActors)(int numPlayers) = NULL;
+static int (*s_fnUiIntermissionReady)(int bIsHost) = NULL;
+static int (*s_fnUiStoryVote)(void) = NULL;
+
+static void jkCoop_EnsureInit(void)
+{
+    if (!s_cfgInitialized)
+    {
+        jkCoop_InitDefaultConfig(&s_cfg);
+        s_cfgInitialized = 1;
+    }
+}
+
+static uint16_t jkCoop_ReadLe16(const uint8_t* p)
+{
+    return (uint16_t)((uint16_t)p[0] | ((uint16_t)p[1] << 8));
+}
+
+static uint32_t jkCoop_ReadLe32(const uint8_t* p)
+{
+    return (uint32_t)p[0]
+        | ((uint32_t)p[1] << 8)
+        | ((uint32_t)p[2] << 16)
+        | ((uint32_t)p[3] << 24);
+}
+
+static void jkCoop_WriteLe16(uint8_t* p, uint16_t v)
+{
+    p[0] = (uint8_t)(v & 0xFFu);
+    p[1] = (uint8_t)((v >> 8) & 0xFFu);
+}
+
+static void jkCoop_WriteLe32(uint8_t* p, uint32_t v)
+{
+    p[0] = (uint8_t)(v & 0xFFu);
+    p[1] = (uint8_t)((v >> 8) & 0xFFu);
+    p[2] = (uint8_t)((v >> 16) & 0xFFu);
+    p[3] = (uint8_t)((v >> 24) & 0xFFu);
+}
+
+static int jkCoop_HexVal(char c)
+{
+    if (c >= '0' && c <= '9') return c - '0';
+    if (c >= 'a' && c <= 'f') return 10 + (c - 'a');
+    if (c >= 'A' && c <= 'F') return 10 + (c - 'A');
+    return -1;
+}
+
+void jkCoop_InitDefaultConfig(jkCoopSessionConfig* pOut)
+{
+    if (!pOut)
+        return;
+    _memset(pOut, 0, sizeof(*pOut));
+    pOut->protocolVersion = JK_COOP_PROTOCOL_VERSION;
+    pOut->difficulty = (uint8_t)((jkPlayer_setDiff >= 0 && jkPlayer_setDiff <= 2) ? jkPlayer_setDiff : 1);
+    pOut->metaFlags = Main_bMotsCompat ? JK_COOP_METAFLAG_MOTS : 0;
+    pOut->rules = JK_COOP_RULES_DEFAULT;
+    pOut->reserved = 0;
+}
+
+void jkCoop_Startup(void)
+{
+    jkCoop_EnsureInit();
+    jkCoop_ResetSession();
+}
+
+void jkCoop_Shutdown(void)
+{
+    jkCoop_ResetSession();
+}
+
+void jkCoop_ResetLevelState(void)
+{
+    _memset(&s_checkpoint, 0, sizeof(s_checkpoint));
+    s_checkpoint.sectorIdx = -1;
+    s_lastAutoCheckpointMs = 0;
+    s_wipeDetectedAtMs = 0;
+    s_wipeReloadSent = 0;
+    s_endLevelAccepted = 0;
+    s_pendingEndLevelPath = 1;
+    _memset(s_sharedBins, 0, sizeof(s_sharedBins));
+    _memset(&s_baselineLoadout, 0, sizeof(s_baselineLoadout));
+    _memset(&s_newPlayerGuard, 0, sizeof(s_newPlayerGuard));
+    s_newPlayerGuardActive = 0;
+}
+
+void jkCoop_ResetSession(void)
+{
+    jkCoop_EnsureInit();
+    jkCoop_ResetLevelState();
+    _memset(&s_carryoverLoadout, 0, sizeof(s_carryoverLoadout));
+    _memset(&s_ready, 0, sizeof(s_ready));
+    _memset(&s_vote, 0, sizeof(s_vote));
+    s_lastPumpKeepaliveMs = 0;
+}
+
+void jkCoop_GetSessionConfig(jkCoopSessionConfig* pOut)
+{
+    jkCoop_EnsureInit();
+    if (!pOut)
+        return;
+    *pOut = s_cfg;
+    pOut->protocolVersion = JK_COOP_PROTOCOL_VERSION;
+    if (Main_bMotsCompat)
+        pOut->metaFlags |= JK_COOP_METAFLAG_MOTS;
+    else
+        pOut->metaFlags &= (uint16_t)~JK_COOP_METAFLAG_MOTS;
+}
+
+void jkCoop_SetSessionConfig(const jkCoopSessionConfig* pCfg)
+{
+    jkCoop_EnsureInit();
+    if (!pCfg)
+        return;
+    s_cfg = *pCfg;
+    if (s_cfg.protocolVersion == 0)
+        s_cfg.protocolVersion = JK_COOP_PROTOCOL_VERSION;
+    if (s_cfg.difficulty > 2)
+        s_cfg.difficulty = 1;
+}
+
+void jkCoop_ApplySessionConfig(const jkCoopSessionConfig* pCfg)
+{
+    if (!pCfg)
+        return;
+    jkCoop_SetSessionConfig(pCfg);
+    jkPlayer_setDiff = (int)s_cfg.difficulty;
+}
+
+uint32_t jkCoop_GetRules(void)
+{
+    jkCoop_EnsureInit();
+    return s_cfg.rules;
+}
+
+void jkCoop_SetRules(uint32_t rules)
+{
+    jkCoop_EnsureInit();
+    s_cfg.rules = rules;
+}
+
+int jkCoop_HasRule(uint32_t ruleFlag)
+{
+    jkCoop_EnsureInit();
+    return (s_cfg.rules & ruleFlag) != 0;
+}
+
+int jkCoop_GetDifficulty(void)
+{
+    jkCoop_EnsureInit();
+    return (int)s_cfg.difficulty;
+}
+
+void jkCoop_SetDifficulty(int diff)
+{
+    jkCoop_EnsureInit();
+    if (diff < 0) diff = 0;
+    if (diff > 2) diff = 2;
+    s_cfg.difficulty = (uint8_t)diff;
+    jkPlayer_setDiff = diff;
+}
+
+// ---------------------------------------------------------------------------
+// "JKCP" wire metadata encode/decode
+
+size_t jkCoop_EncodeMeta(const jkCoopSessionConfig* pCfg, uint8_t* pOut, size_t outCap)
+{
+    jkCoopSessionConfig cfg;
+    if (!pOut || outCap < JK_COOP_META_WIRE_SIZE)
+        return 0;
+
+    if (pCfg)
+        cfg = *pCfg;
+    else
+        jkCoop_GetSessionConfig(&cfg);
+
+    if (cfg.protocolVersion == 0)
+        cfg.protocolVersion = JK_COOP_PROTOCOL_VERSION;
+    if (cfg.difficulty > 2)
+        cfg.difficulty = 1;
+
+    pOut[0] = (uint8_t)JK_COOP_MAGIC_0;
+    pOut[1] = (uint8_t)JK_COOP_MAGIC_1;
+    pOut[2] = (uint8_t)JK_COOP_MAGIC_2;
+    pOut[3] = (uint8_t)JK_COOP_MAGIC_3;
+    pOut[4] = cfg.protocolVersion;
+    pOut[5] = cfg.difficulty;
+    jkCoop_WriteLe16(pOut + 6, cfg.metaFlags);
+    jkCoop_WriteLe32(pOut + 8, cfg.rules);
+    jkCoop_WriteLe32(pOut + 12, cfg.reserved);
+    return JK_COOP_META_WIRE_SIZE;
+}
+
+int jkCoop_DecodeMeta(const uint8_t* pBuf, size_t len, jkCoopSessionConfig* pOut)
+{
+    if (!pBuf || !pOut || len < JK_COOP_META_WIRE_SIZE)
+        return 0;
+
+    if (pBuf[0] != (uint8_t)JK_COOP_MAGIC_0 ||
+        pBuf[1] != (uint8_t)JK_COOP_MAGIC_1 ||
+        pBuf[2] != (uint8_t)JK_COOP_MAGIC_2 ||
+        pBuf[3] != (uint8_t)JK_COOP_MAGIC_3)
+        return 0;
+
+    uint8_t proto = pBuf[4];
+    uint8_t diff = pBuf[5];
+    if (proto == 0 || proto > JK_COOP_PROTOCOL_VERSION)
+        return 0;
+    if (diff > 2)
+        return 0;
+
+    pOut->protocolVersion = proto;
+    pOut->difficulty = diff;
+    pOut->metaFlags = jkCoop_ReadLe16(pBuf + 6);
+    pOut->rules = jkCoop_ReadLe32(pBuf + 8);
+    pOut->reserved = jkCoop_ReadLe32(pBuf + 12);
+    return 1;
+}
+
+int jkCoop_FindAndDecodeMeta(const uint8_t* pBuf, size_t len, jkCoopSessionConfig* pOut)
+{
+    if (!pBuf || !pOut || len < JK_COOP_META_WIRE_SIZE)
+        return 0;
+
+    for (size_t i = 0; i + JK_COOP_META_WIRE_SIZE <= len; ++i)
+    {
+        if (pBuf[i] == (uint8_t)JK_COOP_MAGIC_0 &&
+            pBuf[i + 1] == (uint8_t)JK_COOP_MAGIC_1 &&
+            pBuf[i + 2] == (uint8_t)JK_COOP_MAGIC_2 &&
+            pBuf[i + 3] == (uint8_t)JK_COOP_MAGIC_3)
+        {
+            if (jkCoop_DecodeMeta(pBuf + i, len - i, pOut))
+                return 1;
+        }
+    }
+    return 0;
+}
+
+size_t jkCoop_EncodeMetaHex(const jkCoopSessionConfig* pCfg, char* pOutHex, size_t outCap)
+{
+    static const char kHex[] = "0123456789abcdef";
+    uint8_t raw[JK_COOP_META_WIRE_SIZE];
+    if (!pOutHex || outCap < JK_COOP_META_HEX_SIZE + 1)
+        return 0;
+
+    if (jkCoop_EncodeMeta(pCfg, raw, sizeof(raw)) != JK_COOP_META_WIRE_SIZE)
+        return 0;
+
+    for (size_t i = 0; i < JK_COOP_META_WIRE_SIZE; ++i)
+    {
+        pOutHex[i * 2] = kHex[(raw[i] >> 4) & 0xFu];
+        pOutHex[i * 2 + 1] = kHex[raw[i] & 0xFu];
+    }
+    pOutHex[JK_COOP_META_HEX_SIZE] = '\0';
+    return JK_COOP_META_HEX_SIZE;
+}
+
+int jkCoop_DecodeMetaFromTailHex(const char* pTailHex, jkCoopSessionConfig* pOut)
+{
+    if (!pTailHex || !pOut)
+        return 0;
+
+    size_t hexLen = strlen(pTailHex);
+    if (hexLen < JK_COOP_META_HEX_SIZE || (hexLen & 1u) != 0)
+        return 0;
+
+    for (size_t pos = 0; pos + JK_COOP_META_HEX_SIZE <= hexLen; pos += 2)
+    {
+        int b0h = jkCoop_HexVal(pTailHex[pos]);
+        int b0l = jkCoop_HexVal(pTailHex[pos + 1]);
+        if (b0h < 0 || b0l < 0)
+            return 0;
+        if (((b0h << 4) | b0l) != (int)JK_COOP_MAGIC_0)
+            continue;
+
+        uint8_t raw[JK_COOP_META_WIRE_SIZE];
+        int ok = 1;
+        for (size_t i = 0; i < JK_COOP_META_WIRE_SIZE; ++i)
+        {
+            int hi = jkCoop_HexVal(pTailHex[pos + i * 2]);
+            int lo = jkCoop_HexVal(pTailHex[pos + i * 2 + 1]);
+            if (hi < 0 || lo < 0)
+            {
+                ok = 0;
+                break;
+            }
+            raw[i] = (uint8_t)((hi << 4) | lo);
+        }
+        if (ok && jkCoop_DecodeMeta(raw, sizeof(raw), pOut))
+            return 1;
+    }
+    return 0;
+}
+
+// ---------------------------------------------------------------------------
+// Co-op mode, rule & skin queries
+
+int jkCoop_IsActive(void)
+{
+    return sithMulti_IsCoop();
+}
+
+int jkCoop_IsFriendlyFireAllowed(void)
+{
+    if (!jkCoop_IsActive())
+        return 1;
+    return jkCoop_HasRule(JK_COOP_RULE_FRIENDLY_FIRE);
+}
+
+int jkCoop_IsClassicWipeEnabled(void)
+{
+    return jkCoop_IsActive() && jkCoop_HasRule(JK_COOP_RULE_CLASSIC_WIPE);
+}
+
+int jkCoop_IsEnemyScalingEnabled(void)
+{
+    return jkCoop_IsActive() && jkCoop_HasRule(JK_COOP_RULE_ENEMY_SCALING);
+}
+
+int jkCoop_IsCustomSkinsAllowed(void)
+{
+    return !jkCoop_IsActive() || jkCoop_HasRule(JK_COOP_RULE_ALLOW_CUSTOM_SKINS);
+}
+
+int jkCoop_IsCutsceneSyncEnabled(void)
+{
+    return jkCoop_IsActive() && jkCoop_HasRule(JK_COOP_RULE_SYNC_CUTSCENES);
+}
+
+int jkCoop_IsHostCheatsAllowed(void)
+{
+    return jkCoop_IsActive() && jkCoop_HasRule(JK_COOP_RULE_HOST_CHEATS);
+}
+
+int jkCoop_IsForceAlignmentLocked(void)
+{
+    // Locked-in design decision: NO Force-power alignment lock in Co-op.
+    // Every player spends earned Force stars freely across Light/Dark/Neutral.
+    if (jkCoop_IsActive())
+        return 0;
+    return 1;
+}
+
+int jkCoop_GetActivePlayerCount(void)
+{
+    int count = 0;
+    uint32_t limit = jkPlayer_maxPlayers;
+    if (limit > 32)
+        limit = 32;
+    for (uint32_t i = 0; i < limit; ++i)
+    {
+        if (i == 0 && jkGuiNetHost_bIsDedicated)
+            continue;
+        if ((jkPlayer_playerInfos[i].flags & 1) != 0)
+            ++count;
+    }
+    return count > 0 ? count : 1;
+}
+
+int jkCoop_GetUseCampaignDefaultSkin(void)
+{
+    return s_useCampaignDefaultSkin;
+}
+
+void jkCoop_SetUseCampaignDefaultSkin(int bDefault)
+{
+    s_useCampaignDefaultSkin = bDefault ? 1 : 0;
+}
+
+const char* jkCoop_GetSelectedSkinModel(void)
+{
+    return s_selectedSkinModel;
+}
+
+const char* jkCoop_GetSelectedSkinSoundClass(void)
+{
+    return s_selectedSkinSnd;
+}
+
+void jkCoop_SetSelectedSkinModel(const char* pModel3do, const char* pSndClass)
+{
+    if (pModel3do && pModel3do[0])
+        stdString_SafeStrCopy(s_selectedSkinModel, pModel3do, sizeof(s_selectedSkinModel));
+    if (pSndClass && pSndClass[0])
+        stdString_SafeStrCopy(s_selectedSkinSnd, pSndClass, sizeof(s_selectedSkinSnd));
+}
+
+const char* jkCoop_GetCampaignHeroModel(void)
+{
+    // Prefer Start 0's template model so JK1 (Kyle), MotS M1-M4 (Kyle),
+    // MotS M5-M14 (Mara), and custom SP episodes all follow canonical hero.
+    if (jkPlayer_playerInfos[0].pLocalPlayer &&
+        jkPlayer_playerInfos[0].pLocalPlayer->pTemplate &&
+        jkPlayer_playerInfos[0].pLocalPlayer->pTemplate->renderData.model3 &&
+        jkPlayer_playerInfos[0].pLocalPlayer->pTemplate->renderData.model3->filename[0])
+    {
+        return jkPlayer_playerInfos[0].pLocalPlayer->pTemplate->renderData.model3->filename;
+    }
+    if (Main_bMotsCompat)
+    {
+        const char* pMap = (sithWorld_g_pCurrentWorld && sithWorld_g_pCurrentWorld->map_jkl_fname[0])
+            ? sithWorld_g_pCurrentWorld->map_jkl_fname
+            : jkMain_aLevelJklFname;
+        if (pMap && (pMap[0] == 's' || pMap[0] == 'S') && pMap[1] >= '2' && pMap[1] <= '5')
+            return "mj.3do";
+    }
+    return "ky.3do";
+}
+
+const char* jkCoop_GetEffectivePlayerModel(void)
+{
+    if (!jkCoop_IsActive())
+        return jkGuiMultiplayer_mpcInfo.model;
+    if (s_useCampaignDefaultSkin || !jkCoop_IsCustomSkinsAllowed() || !s_selectedSkinModel[0])
+        return jkCoop_GetCampaignHeroModel();
+    return s_selectedSkinModel;
+}
+
+const char* jkCoop_GetEffectivePlayerSoundClass(void)
+{
+    if (!jkCoop_IsActive())
+        return jkGuiMultiplayer_mpcInfo.soundClass;
+    if (s_useCampaignDefaultSkin || !jkCoop_IsCustomSkinsAllowed() || !s_selectedSkinSnd[0])
+    {
+#ifdef SITH_DEBUG_STRUCT_NAMES
+        if (jkPlayer_playerInfos[0].pLocalPlayer &&
+            jkPlayer_playerInfos[0].pLocalPlayer->pTemplate &&
+            jkPlayer_playerInfos[0].pLocalPlayer->pTemplate->pSoundClass &&
+            jkPlayer_playerInfos[0].pLocalPlayer->pTemplate->pSoundClass->aName[0])
+        {
+            return jkPlayer_playerInfos[0].pLocalPlayer->pTemplate->pSoundClass->aName;
+        }
+#endif
+        if (Main_bMotsCompat)
+        {
+            const char* pMap = (sithWorld_g_pCurrentWorld && sithWorld_g_pCurrentWorld->map_jkl_fname[0])
+                ? sithWorld_g_pCurrentWorld->map_jkl_fname
+                : jkMain_aLevelJklFname;
+            if (pMap && (pMap[0] == 's' || pMap[0] == 'S') && pMap[1] >= '2' && pMap[1] <= '5')
+                return "mj.snd";
+        }
+        return "ky.snd";
+    }
+    return s_selectedSkinSnd;
+}
+
+// ---------------------------------------------------------------------------
+// Enemy/boss HP scaling, Co-op enemy-kill scoreboard & living-party helpers
+
+int jkCoop_IsBossActor(const SithThing* pThing)
+{
+    if (!pThing || (pThing->type != SITH_THING_ACTOR && pThing->type != SITH_THING_CORPSE))
+        return 0;
+    if ((pThing->actorParams.flags & SITH_AF_BOSS) != 0)
+        return 1;
+    if (pThing->playerInfo != NULL)
+        return 1;
+    if (pThing->pTemplate && (pThing->pTemplate->actorParams.flags & SITH_AF_BOSS) != 0)
+        return 1;
+    return 0;
+}
+
+flex_t jkCoop_ComputeEnemyHealthScale(int numPlayers, int bIsBoss)
+{
+    if (numPlayers <= 1)
+        return (flex_t)1.0;
+    if (numPlayers > 32)
+        numPlayers = 32;
+    if (bIsBoss)
+        return (flex_t)(1.0 + 0.50 * (double)(numPlayers - 1));
+    return (flex_t)(1.0 + 0.20 * (double)(numPlayers - 1));
+}
+
+int jkCoop_ComputeActorKillScoreDelta(const SithThing* pVictim)
+{
+    if (!pVictim || (pVictim->type != SITH_THING_ACTOR && pVictim->type != SITH_THING_CORPSE))
+        return 0;
+
+    const SithAIClass* pClass = pVictim->pClass;
+    if (!pClass && pVictim->actor)
+        pClass = pVictim->actor->pClass;
+    if (!pClass && pVictim->pTemplate)
+        pClass = pVictim->pTemplate->pClass;
+
+    if (pClass)
+    {
+        if (pClass->alignment > (flex_t)0.0)
+            return -1; // Friendly NPC / civilian penalty
+        if (pClass->alignment < (flex_t)0.0)
+            return 1;  // Hostile enemy kill
+    }
+
+    if (jkCoop_IsBossActor(pVictim))
+        return 1;
+
+    if ((pVictim->actorParams.flags & SITH_AF_NOTARGET) != 0)
+        return -1;
+
+    return 0;
+}
+
+static SithThing* jkCoop_ResolvePlayerKiller(SithThing* pKiller)
+{
+    int depth = 0;
+    while (pKiller && depth < 4)
+    {
+        if (pKiller->type == SITH_THING_PLAYER)
+            return pKiller;
+        if (!pKiller->pParent || pKiller->pParent == pKiller)
+            break;
+        if (pKiller->pParent->signature != pKiller->parentSignature)
+            break;
+        pKiller = pKiller->pParent;
+        ++depth;
+    }
+    return NULL;
+}
+
+void jkCoop_OnActorKilled(SithThing* pVictim, SithThing* pKiller)
+{
+    if (!jkCoop_IsActive() || !sithNet_isServer || !pVictim)
+        return;
+
+    SithThing* pKillerPlayer = jkCoop_ResolvePlayerKiller(pKiller);
+    if (pKillerPlayer && pKillerPlayer->actorParams.pPlayer)
+    {
+        int delta = jkCoop_ComputeActorKillScoreDelta(pVictim);
+        if (delta != 0)
+        {
+            SithPlayer* pInfo = pKillerPlayer->actorParams.pPlayer;
+            if (delta > 0)
+                pInfo->numKills += delta;
+            pInfo->score += delta;
+            sithNet_bSyncScores = 1;
+        }
+    }
+
+    if (jkCoop_IsBossActor(pVictim))
+    {
+        SithThing* pAlive = jkCoop_GetAnyLivingPlayerThing();
+        if (pAlive)
+            jkCoop_RecordCheckpointFromThing(pAlive);
+    }
+}
+
+void jkCoop_SetRescaleCallback(void (*fnRescale)(int numPlayers))
+{
+    s_fnRescaleActors = fnRescale;
+}
+
+void jkCoop_NotifyPlayerCountChanged(void)
+{
+    if (!jkCoop_IsActive() || !sithNet_isServer)
+        return;
+    if (jkCoop_IsEnemyScalingEnabled() && s_fnRescaleActors)
+        s_fnRescaleActors(jkCoop_GetActivePlayerCount());
+}
+
+static int jkCoop_IsThingAlivePlayer(const SithThing* pThing)
+{
+    if (!pThing || pThing->type != SITH_THING_PLAYER)
+        return 0;
+    if ((pThing->flags & (SITH_TF_DEAD | SITH_TF_DESTROYED | SITH_TF_DISABLED)) != 0)
+        return 0;
+    if ((pThing->actorParams.flags & SITH_AF_FALLKILLED) != 0)
+        return 0;
+    if ((pThing->flags & SITH_TF_INVULN) == 0 && pThing->actorParams.health <= (flex_t)0.0)
+        return 0;
+    return 1;
+}
+
+int jkCoop_HasAnyLivingPlayer(void)
+{
+    return jkCoop_GetAnyLivingPlayerThing() != NULL;
+}
+
+SithThing* jkCoop_GetAnyLivingPlayerThing(void)
+{
+    if (sithPlayer_g_pLocalPlayerThing && jkCoop_IsThingAlivePlayer(sithPlayer_g_pLocalPlayerThing))
+        return sithPlayer_g_pLocalPlayerThing;
+
+    uint32_t limit = jkPlayer_maxPlayers;
+    if (limit > 32)
+        limit = 32;
+    for (uint32_t i = 0; i < limit; ++i)
+    {
+        if (i == 0 && jkGuiNetHost_bIsDedicated)
+            continue;
+        if ((jkPlayer_playerInfos[i].flags & 1) == 0)
+            continue;
+        SithThing* pThing = jkPlayer_playerInfos[i].pLocalPlayer;
+        if (jkCoop_IsThingAlivePlayer(pThing))
+            return pThing;
+    }
+    return NULL;
+}
+
+flex_t jkCoop_GetPartyAliveHealthFallback(const SithThing* pQueriedThing)
+{
+    if (!pQueriedThing)
+        return (flex_t)0.0;
+    if (!jkCoop_IsActive())
+        return pQueriedThing->actorParams.health;
+
+    if (pQueriedThing == sithPlayer_g_pLocalPlayerThing &&
+        (pQueriedThing->actorParams.health <= (flex_t)0.0 || (pQueriedThing->flags & SITH_TF_DEAD) != 0))
+    {
+        SithThing* pAlive = jkCoop_GetAnyLivingPlayerThing();
+        if (pAlive)
+            return (pAlive->actorParams.health > (flex_t)0.0) ? pAlive->actorParams.health : (flex_t)100.0;
+    }
+    return pQueriedThing->actorParams.health;
+}
+
+// ---------------------------------------------------------------------------
+// Shared quest inventory & objectives
+
+int jkCoop_IsSharedQuestBin(int binIdx)
+{
+    if (binIdx >= SITHBIN_KEYIMPERIAL && binIdx <= SITHBIN_PRYBAR) // 43..56
+        return 1;
+    if (binIdx == SITHBIN_SECRETS || binIdx == SITHBIN_MAXSECRETS) // 70..71
+        return 1;
+    if (binIdx == SITHBIN_STRINGOFFS) // 99
+        return 1;
+    if (binIdx >= SITHBIN_GOAL00 && binIdx <= 149)
+    {
+        // In MotS, bins 120..140 are weapons (SITHBIN_MOTS_NONE..CARBO_GUN).
+        if (Main_bMotsCompat && binIdx >= SITHBIN_MOTS_NONE && binIdx <= SITHBIN_MOTS_CARBO_GUN)
+            return 0;
+        return 1;
+    }
+    return 0;
+}
+
+static void jkCoop_ApplySharedBinLocally(int binIdx, flex_t amt, int flags, int bAvailable)
+{
+    if (binIdx < 0 || binIdx >= SITHBIN_NUMBINS)
+        return;
+
+    int doAmt = (flags == 0) || ((flags & JK_COOP_INV_FLAG_SET_AMT) != 0);
+    int doAvail = ((flags & JK_COOP_INV_FLAG_SET_AVAIL) != 0) || (flags == 0 && bAvailable >= 0);
+
+    if (jkCoop_IsSharedQuestBin(binIdx))
+    {
+        s_sharedBins[binIdx].valid = 1;
+        if (doAmt)
+            s_sharedBins[binIdx].amount = (flex32_t)amt;
+        if (doAvail && bAvailable >= 0)
+            s_sharedBins[binIdx].available = bAvailable ? 1 : 0;
+    }
+
+    uint32_t limit = jkPlayer_maxPlayers;
+    if (limit > 32)
+        limit = 32;
+    for (uint32_t i = 0; i < limit; ++i)
+    {
+        SithPlayer* pPlr = &jkPlayer_playerInfos[i];
+        if (!pPlr->pLocalPlayer)
+            continue;
+        if (doAmt)
+            pPlr->aItems[binIdx].amount = amt;
+        if (doAvail && bAvailable >= 0)
+        {
+            if (bAvailable)
+                pPlr->aItems[binIdx].state |= SITHINVENTORY_ITEM_AVAILABLE;
+            else
+                pPlr->aItems[binIdx].state &= ~SITHINVENTORY_ITEM_AVAILABLE;
+        }
+    }
+}
+
+void jkCoop_SyncSharedInv(int binIdx, flex_t amt, int flags, int bAvailable, int idTo)
+{
+    if (binIdx < 0 || binIdx >= SITHBIN_NUMBINS)
+        return;
+
+    jkCoop_ApplySharedBinLocally(binIdx, amt, flags, bAvailable);
+
+    if (!jkCoop_IsActive() || !(sithMessage_g_outputstream & 5))
+        return;
+
+    // Auto-record checkpoint when the party obtains a quest key/wrench/item.
+    if (sithNet_isServer && idTo == -1 && binIdx >= SITHBIN_KEYIMPERIAL && binIdx <= SITHBIN_PRYBAR && amt > (flex_t)0.0)
+    {
+        SithThing* pAlive = jkCoop_GetAnyLivingPlayerThing();
+        if (pAlive)
+            jkCoop_RecordCheckpointFromThing(pAlive);
+    }
+
+    NETMSG_START;
+    NETMSG_PUSHS16((int16_t)binIdx);
+    NETMSG_PUSHU8((uint8_t)(flags & 0xFF));
+    NETMSG_PUSHS16((int16_t)bAvailable);
+    NETMSG_PUSHF32((flex32_t)amt);
+    NETMSG_END(DSS_COOP_SHARED_INV);
+    sithComm_SendMsgToPlayer(&sithComm_netMsgTmp, idTo, 5, 1);
+}
+
+void jkCoop_SyncGoalFlags(int goalIdx, int flags, int bClear, int idTo)
+{
+    int binIdx = SITHBIN_GOAL00 + goalIdx;
+    if (goalIdx < 0 || binIdx >= SITHBIN_NUMBINS)
+        return;
+    if (Main_bMotsCompat && binIdx >= SITHBIN_MOTS_NONE && binIdx <= SITHBIN_MOTS_CARBO_GUN)
+        return;
+
+    uint32_t limit = jkPlayer_maxPlayers;
+    if (limit > 32)
+        limit = 32;
+    int curVal = 0;
+    if (sithPlayer_g_pLocalPlayer)
+        curVal = (int)sithPlayer_g_pLocalPlayer->aItems[binIdx].amount;
+    else if (s_sharedBins[binIdx].valid)
+        curVal = (int)s_sharedBins[binIdx].amount;
+
+    int newVal = bClear ? (curVal & ~flags) : (curVal | flags);
+    s_sharedBins[binIdx].valid = 1;
+    s_sharedBins[binIdx].amount = (flex32_t)newVal;
+
+    for (uint32_t i = 0; i < limit; ++i)
+    {
+        if (jkPlayer_playerInfos[i].pLocalPlayer)
+            jkPlayer_playerInfos[i].aItems[binIdx].amount = (flex_t)newVal;
+    }
+
+    if (sithNet_isServer && idTo == -1 && !bClear && (flags & GOAL_COMPLETE) != 0)
+    {
+        SithThing* pAlive = jkCoop_GetAnyLivingPlayerThing();
+        if (pAlive)
+            jkCoop_RecordCheckpointFromThing(pAlive);
+    }
+
+    if (!jkCoop_IsActive() || !(sithMessage_g_outputstream & 5))
+        return;
+
+    NETMSG_START;
+    NETMSG_PUSHS16((int16_t)goalIdx);
+    NETMSG_PUSHU32((uint32_t)flags);
+    NETMSG_PUSHU8((uint8_t)(bClear ? 1 : 0));
+    NETMSG_PUSHS32(newVal);
+    NETMSG_END(DSS_COOP_GOAL);
+    sithComm_SendMsgToPlayer(&sithComm_netMsgTmp, idTo, 5, 1);
+}
+
+void jkCoop_SyncGoalBase(int goalBase, int idTo)
+{
+    jkCoop_SyncSharedInv(SITHBIN_STRINGOFFS, (flex_t)goalBase, JK_COOP_INV_FLAG_SET_AMT, -1, idTo);
+}
+
+void jkCoop_SendSessionConfig(int idTo)
+{
+    if (!jkCoop_IsActive() || !(sithMessage_g_outputstream & 5))
+        return;
+
+    jkCoopSessionConfig cfg;
+    jkCoop_GetSessionConfig(&cfg);
+    uint8_t meta[JK_COOP_META_WIRE_SIZE];
+    jkCoop_EncodeMeta(&cfg, meta, sizeof(meta));
+
+    NETMSG_START;
+    for (size_t i = 0; i < JK_COOP_META_WIRE_SIZE; ++i)
+        NETMSG_PUSHU8(meta[i]);
+    NETMSG_END(DSS_COOP_CONFIG);
+    sithComm_SendMsgToPlayer(&sithComm_netMsgTmp, idTo, 5, 1);
+}
+
+void jkCoop_SyncAllSharedStateTo(int idTo)
+{
+    if (!jkCoop_IsActive())
+        return;
+
+    jkCoop_SendSessionConfig(idTo);
+
+    for (int i = 0; i < SITHBIN_NUMBINS; ++i)
+    {
+        if (!jkCoop_IsSharedQuestBin(i))
+            continue;
+        flex_t amt = (flex_t)0.0;
+        int avail = -1;
+        if (s_sharedBins[i].valid)
+        {
+            amt = s_sharedBins[i].amount;
+            avail = s_sharedBins[i].available ? 1 : 0;
+        }
+        else if (sithPlayer_g_pLocalPlayer)
+        {
+            amt = sithPlayer_g_pLocalPlayer->aItems[i].amount;
+            avail = (sithPlayer_g_pLocalPlayer->aItems[i].state & SITHINVENTORY_ITEM_AVAILABLE) ? 1 : 0;
+        }
+        if (amt != (flex_t)0.0 || avail == 1 || s_sharedBins[i].valid)
+        {
+            NETMSG_START;
+            NETMSG_PUSHS16((int16_t)i);
+            NETMSG_PUSHU8((uint8_t)(JK_COOP_INV_FLAG_SET_AMT | (avail >= 0 ? JK_COOP_INV_FLAG_SET_AVAIL : 0)));
+            NETMSG_PUSHS16((int16_t)avail);
+            NETMSG_PUSHF32((flex32_t)amt);
+            NETMSG_END(DSS_COOP_SHARED_INV);
+            sithComm_SendMsgToPlayer(&sithComm_netMsgTmp, idTo, 5, 1);
+        }
+    }
+
+    if (s_checkpoint.valid)
+    {
+        NETMSG_START;
+        NETMSG_PUSHU8(0); // checkpoint sync
+        NETMSG_PUSHS32(s_checkpoint.sectorIdx);
+        NETMSG_PUSHVEC3(s_checkpoint.pos);
+        NETMSG_PUSHVEC3(s_checkpoint.pyr);
+        NETMSG_PUSHU32(s_checkpoint.seq);
+        NETMSG_END(DSS_COOP_CHECKPOINT);
+        sithComm_SendMsgToPlayer(&sithComm_netMsgTmp, idTo, 5, 1);
+    }
+
+    jkCoop_SyncLevelBaselineTo(idTo);
+}
+
+// ---------------------------------------------------------------------------
+// SP campaign loadout persistence & kyle/mara init_multi_* guard
+
+void jkCoop_SnapshotCarryoverLoadout(void)
+{
+    if (!jkCoop_IsActive())
+        return;
+
+    SithPlayer* pPlr = sithPlayer_g_pLocalPlayer;
+    if (!pPlr && playerThingIdx >= 0 && playerThingIdx < 32)
+        pPlr = &jkPlayer_playerInfos[playerThingIdx];
+    if (!pPlr)
+        return;
+
+    s_carryoverLoadout.valid = 1;
+    s_carryoverLoadout.curWeaponID = pPlr->curWeaponID;
+    s_carryoverLoadout.curItemID = pPlr->curItemID;
+    s_carryoverLoadout.curPower = pPlr->curPower;
+    _memcpy(s_carryoverLoadout.items, pPlr->aItems, sizeof(s_carryoverLoadout.items));
+}
+
+int jkCoop_HasCarryoverLoadout(void)
+{
+    return s_carryoverLoadout.valid != 0;
+}
+
+void jkCoop_RestoreCarryoverLoadout(SithThing* pPlayerThing)
+{
+    if (!jkCoop_IsActive() || !s_carryoverLoadout.valid || !pPlayerThing || !pPlayerThing->actorParams.pPlayer)
+        return;
+
+    SithPlayer* pPlr = pPlayerThing->actorParams.pPlayer;
+    for (int i = 0; i < SITHBIN_NUMBINS; ++i)
+    {
+        if (jkCoop_IsSharedQuestBin(i))
+            continue;
+        if ((sithInventory_g_aTypes[i].flags & SITHINVENTORY_TYPE_NOT_CARRIED_BETWEEN_LEVELS) != 0)
+            continue;
+        pPlr->aItems[i] = s_carryoverLoadout.items[i];
+    }
+    pPlr->curWeaponID = s_carryoverLoadout.curWeaponID;
+    pPlr->curItemID = s_carryoverLoadout.curItemID;
+    pPlr->curPower = s_carryoverLoadout.curPower;
+}
+
+void jkCoop_CaptureLevelBaselineLoadout(SithThing* pPlayerThing)
+{
+    if (!jkCoop_IsActive() || !sithNet_isServer || !pPlayerThing || !pPlayerThing->actorParams.pPlayer)
+        return;
+
+    SithPlayer* pPlr = pPlayerThing->actorParams.pPlayer;
+    s_baselineLoadout.valid = 1;
+    s_baselineLoadout.curWeaponID = pPlr->curWeaponID;
+    s_baselineLoadout.curItemID = pPlr->curItemID;
+    s_baselineLoadout.curPower = pPlr->curPower;
+    _memcpy(s_baselineLoadout.items, pPlr->aItems, sizeof(s_baselineLoadout.items));
+}
+
+static int jkCoop_IsBaselineRelevantBin(int binIdx)
+{
+    if (binIdx >= SITHBIN_FISTS && binIdx <= SITHBIN_RAILCHARGES)
+        return 1;
+    if (binIdx >= SITHBIN_FP_START && binIdx <= SITHBIN_FP_END)
+        return 1;
+    if (binIdx >= SITHBIN_BACTATANK && binIdx <= SITHBIN_FIELDLIGHT)
+        return 1;
+    if (binIdx == SITHBIN_SHIELDS || binIdx == SITHBIN_MAXMANA)
+        return 1;
+    if (Main_bMotsCompat && ((binIdx >= SITHBIN_CARBPELLETS && binIdx <= SITHBIN_EWEB_ROUNDS) ||
+                             (binIdx >= SITHBIN_MOTS_FISTS && binIdx <= SITHBIN_MOTS_CARBO_GUN)))
+        return 1;
+    return 0;
+}
+
+void jkCoop_SyncLevelBaselineTo(int idTo)
+{
+    if (!jkCoop_IsActive() || !sithNet_isServer || !s_baselineLoadout.valid)
+        return;
+    if (!(sithMessage_g_outputstream & 1))
+        return;
+
+    for (int i = 0; i < SITHBIN_NUMBINS; ++i)
+    {
+        if (!jkCoop_IsBaselineRelevantBin(i))
+            continue;
+        flex_t amt = s_baselineLoadout.items[i].amount;
+        int avail = (s_baselineLoadout.items[i].state & SITHINVENTORY_ITEM_AVAILABLE) ? 1 : 0;
+        if (amt <= (flex_t)0.0 && !avail)
+            continue;
+
+        NETMSG_START;
+        NETMSG_PUSHS16((int16_t)i);
+        NETMSG_PUSHU8((uint8_t)(JK_COOP_INV_FLAG_SET_AMT | JK_COOP_INV_FLAG_SET_AVAIL | JK_COOP_INV_FLAG_BASELINE));
+        NETMSG_PUSHS16((int16_t)avail);
+        NETMSG_PUSHF32((flex32_t)amt);
+        NETMSG_END(DSS_COOP_SHARED_INV);
+        sithComm_SendMsgToPlayer(&sithComm_netMsgTmp, idTo, 1, 1);
+    }
+}
+
+void jkCoop_GuardNewPlayerBegin(SithThing* pPlayerThing)
+{
+    s_newPlayerGuardActive = 0;
+    if (!jkCoop_IsActive() || !pPlayerThing || pPlayerThing != sithPlayer_g_pLocalPlayerThing || !pPlayerThing->actorParams.pPlayer)
+        return;
+
+    SithPlayer* pPlr = pPlayerThing->actorParams.pPlayer;
+    int hasAnyBin = 0;
+    for (int i = 0; i < SITHBIN_NUMBINS; ++i)
+    {
+        if (pPlr->aItems[i].amount > (flex_t)0.0)
+        {
+            hasAnyBin = 1;
+            break;
+        }
+    }
+    if (!hasAnyBin && !s_carryoverLoadout.valid)
+        return;
+
+    s_newPlayerGuard.valid = 1;
+    s_newPlayerGuard.curWeaponID = pPlr->curWeaponID;
+    s_newPlayerGuard.curItemID = pPlr->curItemID;
+    s_newPlayerGuard.curPower = pPlr->curPower;
+    _memcpy(s_newPlayerGuard.items, pPlr->aItems, sizeof(s_newPlayerGuard.items));
+    s_newPlayerGuardActive = 1;
+}
+
+void jkCoop_GuardNewPlayerEnd(SithThing* pPlayerThing)
+{
+    if (!s_newPlayerGuardActive || !pPlayerThing || !pPlayerThing->actorParams.pPlayer)
+    {
+        s_newPlayerGuardActive = 0;
+        return;
+    }
+
+    SithPlayer* pPlr = pPlayerThing->actorParams.pPlayer;
+    _memcpy(pPlr->aItems, s_newPlayerGuard.items, sizeof(pPlr->aItems));
+    pPlr->curWeaponID = s_newPlayerGuard.curWeaponID;
+    pPlr->curItemID = s_newPlayerGuard.curItemID;
+    pPlr->curPower = s_newPlayerGuard.curPower;
+    s_newPlayerGuardActive = 0;
+
+    // Ensure at least fists exist and an owned weapon is selected.
+    int fistsBin = Main_bMotsCompat ? SITHBIN_MOTS_FISTS : SITHBIN_FISTS;
+    if (pPlr->aItems[fistsBin].amount <= (flex_t)0.0)
+    {
+        pPlr->aItems[fistsBin].amount = (flex_t)1.0;
+        pPlr->aItems[fistsBin].state |= SITHINVENTORY_ITEM_AVAILABLE;
+    }
+    int curWeap = pPlr->curWeaponID;
+    if (curWeap <= 0 || curWeap >= SITHBIN_NUMBINS || pPlr->aItems[curWeap].amount <= (flex_t)0.0)
+    {
+        int fallbackWeap = fistsBin;
+        int bryarBin = Main_bMotsCompat ? SITHBIN_MOTS_BRYARPISTOL : SITHBIN_BRYARPISTOL;
+        if (pPlr->aItems[bryarBin].amount > (flex_t)0.0)
+            fallbackWeap = bryarBin;
+        sithWeapon_SelectWeapon(pPlayerThing, fallbackWeap, 0);
+    }
+    else
+    {
+        sithWeapon_SelectWeapon(pPlayerThing, curWeap, 0);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Cutscene, camera, party teleport, level-verb & AI SkillTarget fan-out
+
+void jkCoop_BroadcastCameraFocus(int cameraIdx, SithThing* pFocusThing)
+{
+    if (!jkCoop_IsActive() || !sithNet_isServer || !jkCoop_IsCutsceneSyncEnabled())
+        return;
+
+    int32_t focusGuid = pFocusThing ? (int32_t)pFocusThing->guid : -1;
+    int bIsHostPlayer = (pFocusThing != NULL && pFocusThing == sithPlayer_g_pLocalPlayerThing) ? 1 : 0;
+
+    NETMSG_START;
+    NETMSG_PUSHU8((uint8_t)JK_COOP_CUT_CAMERA_FOCUS);
+    NETMSG_PUSHS32(cameraIdx);
+    NETMSG_PUSHS32(focusGuid);
+    NETMSG_PUSHU8((uint8_t)bIsHostPlayer);
+    NETMSG_END(DSS_COOP_CUTSCENE);
+    sithComm_SendMsgToPlayer(&sithComm_netMsgTmp, -1, 1, 1);
+}
+
+void jkCoop_BroadcastCurrentCamera(int cameraIdx)
+{
+    if (!jkCoop_IsActive() || !sithNet_isServer || !jkCoop_IsCutsceneSyncEnabled())
+        return;
+
+    NETMSG_START;
+    NETMSG_PUSHU8((uint8_t)JK_COOP_CUT_CURRENT_CAMERA);
+    NETMSG_PUSHS32(cameraIdx);
+    NETMSG_END(DSS_COOP_CUTSCENE);
+    sithComm_SendMsgToPlayer(&sithComm_netMsgTmp, -1, 1, 1);
+}
+
+static void jkCoop_ApplyActorLockFlagsLocally(uint32_t lockFlags, int bClear)
+{
+    uint32_t masked = lockFlags & JK_COOP_ACTOR_LOCK_MASK;
+    if (!masked)
+        return;
+
+    uint32_t limit = jkPlayer_maxPlayers;
+    if (limit > 32)
+        limit = 32;
+    for (uint32_t i = 0; i < limit; ++i)
+    {
+        SithThing* pPlr = jkPlayer_playerInfos[i].pLocalPlayer;
+        if (!pPlr)
+            continue;
+        if (bClear)
+            pPlr->actorParams.flags &= ~masked;
+        else
+            pPlr->actorParams.flags |= masked;
+    }
+    if (sithPlayer_g_pLocalPlayerThing)
+    {
+        if (bClear)
+            sithPlayer_g_pLocalPlayerThing->actorParams.flags &= ~masked;
+        else
+            sithPlayer_g_pLocalPlayerThing->actorParams.flags |= masked;
+    }
+}
+
+void jkCoop_BroadcastActorLockFlags(uint32_t lockFlags, int bClear)
+{
+    uint32_t masked = lockFlags & JK_COOP_ACTOR_LOCK_MASK;
+    if (!jkCoop_IsActive() || !sithNet_isServer || !masked)
+        return;
+
+    jkCoop_ApplyActorLockFlagsLocally(masked, bClear);
+
+    NETMSG_START;
+    NETMSG_PUSHU8((uint8_t)JK_COOP_CUT_ACTOR_LOCK);
+    NETMSG_PUSHU32(masked);
+    NETMSG_PUSHU8((uint8_t)(bClear ? 1 : 0));
+    NETMSG_END(DSS_COOP_CUTSCENE);
+    sithComm_SendMsgToPlayer(&sithComm_netMsgTmp, -1, 1, 1);
+}
+
+void jkCoop_BroadcastPartyTeleport(SithSector* pSector, const rdVector3* pPos, const rdVector3* pPyr)
+{
+    if (!jkCoop_IsActive() || !sithNet_isServer || !pSector || !pPos)
+        return;
+
+    rdVector3 pyr;
+    if (pPyr)
+        pyr = *pPyr;
+    else
+        rdVector_Zero3(&pyr);
+
+    jkCoop_RecordCheckpoint(pSector, pPos, &pyr);
+
+    NETMSG_START;
+    NETMSG_PUSHU8((uint8_t)JK_COOP_CUT_PARTY_TELEPORT);
+    NETMSG_PUSHS32(pSector->id);
+    NETMSG_PUSHVEC3(*pPos);
+    NETMSG_PUSHVEC3(pyr);
+    NETMSG_END(DSS_COOP_CUTSCENE);
+    sithComm_SendMsgToPlayer(&sithComm_netMsgTmp, -1, 1, 1);
+}
+
+void jkCoop_BroadcastMotsCutscene(int bBegin, int bStartup)
+{
+    if (!jkCoop_IsActive() || !sithNet_isServer || !jkCoop_IsCutsceneSyncEnabled())
+        return;
+
+    NETMSG_START;
+    NETMSG_PUSHU8((uint8_t)(bBegin ? JK_COOP_CUT_MOTS_BEGIN : JK_COOP_CUT_MOTS_END));
+    NETMSG_PUSHU8((uint8_t)(bStartup ? 1 : 0));
+    NETMSG_END(DSS_COOP_CUTSCENE);
+    sithComm_SendMsgToPlayer(&sithComm_netMsgTmp, -1, 1, 1);
+}
+
+void jkCoop_SendLevelVerbThing(int op, SithThing* pThing, int i0, int i1, flex_t f0, flex_t f1, const rdVector3* pVec)
+{
+    if (!jkCoop_IsActive() || !sithNet_isServer || !pThing)
+        return;
+
+    rdVector3 vec;
+    if (pVec)
+        vec = *pVec;
+    else
+        rdVector_Zero3(&vec);
+
+    NETMSG_START;
+    NETMSG_PUSHU8((uint8_t)op);
+    NETMSG_PUSHS32((int32_t)pThing->guid);
+    NETMSG_PUSHS32(i0);
+    NETMSG_PUSHS32(i1);
+    NETMSG_PUSHF32((flex32_t)f0);
+    NETMSG_PUSHF32((flex32_t)f1);
+    NETMSG_PUSHVEC3(vec);
+    NETMSG_END(DSS_COOP_LEVEL_VERB);
+    sithComm_SendMsgToPlayer(&sithComm_netMsgTmp, -1, 1, 1);
+}
+
+void jkCoop_SendLevelVerbSurface(int op, SithSurface* pSurf, int i0, int i1, flex_t f0, flex_t f1, const rdVector3* pVec)
+{
+    if (!jkCoop_IsActive() || !sithNet_isServer || !pSurf)
+        return;
+
+    rdVector3 vec;
+    if (pVec)
+        vec = *pVec;
+    else
+        rdVector_Zero3(&vec);
+
+    NETMSG_START;
+    NETMSG_PUSHU8((uint8_t)op);
+    NETMSG_PUSHS32((int32_t)pSurf->index);
+    NETMSG_PUSHS32(i0);
+    NETMSG_PUSHS32(i1);
+    NETMSG_PUSHF32((flex32_t)f0);
+    NETMSG_PUSHF32((flex32_t)f1);
+    NETMSG_PUSHVEC3(vec);
+    NETMSG_END(DSS_COOP_LEVEL_VERB);
+    sithComm_SendMsgToPlayer(&sithComm_netMsgTmp, -1, 1, 1);
+}
+
+void jkCoop_SendLevelVerbParseArg(SithThing* pThing, const char* pArgs)
+{
+    if (!jkCoop_IsActive() || !sithNet_isServer || !pThing || !pArgs || !pArgs[0])
+        return;
+
+    size_t len = strlen(pArgs) + 1;
+    if (len > 256)
+        len = 256;
+
+    NETMSG_START;
+    NETMSG_PUSHU8((uint8_t)JK_COOP_VERB_PARSE_ARG);
+    NETMSG_PUSHS32((int32_t)pThing->guid);
+    NETMSG_PUSHU16((uint16_t)len);
+    NETMSG_PUSHSTR(pArgs, len);
+    NETMSG_END(DSS_COOP_LEVEL_VERB);
+    sithComm_SendMsgToPlayer(&sithComm_netMsgTmp, -1, 1, 1);
+}
+
+void jkCoop_SendLevelVerbGravity(flex_t gravity)
+{
+    if (!jkCoop_IsActive() || !sithNet_isServer)
+        return;
+
+    NETMSG_START;
+    NETMSG_PUSHU8((uint8_t)JK_COOP_VERB_SET_GRAVITY);
+    NETMSG_PUSHF32((flex32_t)gravity);
+    NETMSG_END(DSS_COOP_LEVEL_VERB);
+    sithComm_SendMsgToPlayer(&sithComm_netMsgTmp, -1, 1, 1);
+}
+
+void jkCoop_SendSkillTarget(SithThing* pTarget, SithThing* pSender, int skillId, flex_t param)
+{
+    if (!jkCoop_IsActive() || !pTarget || !pSender)
+        return;
+
+    if (sithNet_isServer)
+    {
+        if (pTarget->pCog)
+        {
+            sithCog_SendMessageEx(
+                pTarget->pCog,
+                SITH_MESSAGE_SKILL,
+                SENDERTYPE_THING,
+                pTarget->idx,
+                SENDERTYPE_THING,
+                pSender->idx,
+                0,
+                (flex_t)skillId,
+                param,
+                0.0,
+                0.0);
+        }
+        return;
+    }
+
+    NETMSG_START;
+    NETMSG_PUSHS32((int32_t)pTarget->guid);
+    NETMSG_PUSHS32((int32_t)pSender->guid);
+    NETMSG_PUSHS32(skillId);
+    NETMSG_PUSHF32((flex32_t)param);
+    NETMSG_END(DSS_COOP_SKILL_TARGET);
+    sithComm_SendMsgToPlayer(&sithComm_netMsgTmp, sithNet_serverNetId, 1, 1);
+}
+
+// ---------------------------------------------------------------------------
+// Checkpoints, teammate-safe respawn, Classic Wipe & /warp
+
+static int jkCoop_IsGroundedSafeThing(const SithThing* pThing)
+{
+    if (!jkCoop_IsThingAlivePlayer(pThing))
+        return 0;
+    if (!pThing->sector)
+        return 0;
+    if ((pThing->sector->flags & SITH_SECTOR_FALLDEATH) != 0)
+        return 0;
+    if (pThing->moveType == SITH_MT_PHYSICS)
+    {
+        if (!pThing->attach_flags && fabs((double)pThing->physicsParams.vel.z) > 0.75)
+            return 0;
+    }
+    return 1;
+}
+
+static int jkCoop_FindOffsetAroundSpot(SithThing* pMover, SithSector* pBaseSector, const rdVector3* pBasePos, rdVector3* pOutPos, SithSector** ppOutSector)
+{
+    static const flex_t kRingOffsets[8][2] = {
+        {  0.22f,  0.00f },
+        { -0.22f,  0.00f },
+        {  0.00f,  0.22f },
+        {  0.00f, -0.22f },
+        {  0.16f,  0.16f },
+        { -0.16f,  0.16f },
+        {  0.16f, -0.16f },
+        { -0.16f, -0.16f },
+    };
+
+    if (!pBaseSector || !pBasePos || !pOutPos || !ppOutSector)
+        return 0;
+
+    flex_t radius = (pMover && pMover->moveSize > (flex_t)0.01) ? pMover->moveSize : (flex_t)0.05;
+    rdVector3 basePosCopy = *pBasePos;
+
+    for (int i = 0; i < 8; ++i)
+    {
+        rdVector3 dir;
+        dir.x = kRingOffsets[i][0];
+        dir.y = kRingOffsets[i][1];
+        dir.z = (flex_t)0.0;
+        flex_t dist = rdVector_Len3(&dir);
+        if (dist <= (flex_t)0.0001)
+            continue;
+        rdVector3 normDir;
+        rdVector_Scale3(&normDir, &dir, (flex_t)(1.0 / (double)dist));
+
+        int rayFlags = RAYCAST_400 | RAYCAST_10 | RAYCAST_2;
+        if (!pMover)
+            rayFlags |= RAYCAST_1;
+
+        sithCollision_SearchForCollisions(
+            pBaseSector,
+            pMover,
+            &basePosCopy,
+            &normDir,
+            dist,
+            radius,
+            rayFlags);
+
+        int blocked = 0;
+        for (SithCollision* pHit = sithCollision_PopStack(); pHit; pHit = sithCollision_PopStack())
+        {
+            if ((pHit->type & SITHCOLLISION_WORLD) != 0)
+            {
+                blocked = 1;
+                break;
+            }
+            if ((pHit->type & SITHCOLLISION_THING) != 0 && pHit->pThingCollided && pHit->pThingCollided != pMover)
+            {
+                if (pHit->pThingCollided->type == SITH_THING_PLAYER || pHit->pThingCollided->type == SITH_THING_ACTOR)
+                {
+                    blocked = 1;
+                    break;
+                }
+            }
+        }
+        sithCollision_DecreaseStackLevel();
+
+        if (!blocked)
+        {
+            rdVector3 cand;
+            rdVector_Add3(&cand, &basePosCopy, &dir);
+            SithSector* pCandSec = sithWorld_g_pCurrentWorld
+                ? sithSector_FindSectorAtPos(sithWorld_g_pCurrentWorld, &cand)
+                : pBaseSector;
+            if (!pCandSec)
+                pCandSec = pBaseSector;
+            if ((pCandSec->flags & SITH_SECTOR_FALLDEATH) == 0)
+            {
+                *pOutPos = cand;
+                *ppOutSector = pCandSec;
+                return 1;
+            }
+        }
+    }
+
+    *pOutPos = *pBasePos;
+    *ppOutSector = pBaseSector;
+    return 1;
+}
+
+void jkCoop_RecordCheckpoint(SithSector* pSector, const rdVector3* pPos, const rdVector3* pPyr)
+{
+    if (!pSector || !pPos)
+        return;
+    if ((pSector->flags & SITH_SECTOR_FALLDEATH) != 0)
+        return;
+
+    s_checkpoint.valid = 1;
+    s_checkpoint.sectorIdx = pSector->id;
+    s_checkpoint.pos = *pPos;
+    if (pPyr)
+        s_checkpoint.pyr = *pPyr;
+    else
+        rdVector_Zero3(&s_checkpoint.pyr);
+    s_checkpoint.seq++;
+
+    if (jkCoop_IsActive() && sithNet_isServer && (sithMessage_g_outputstream & 5))
+    {
+        NETMSG_START;
+        NETMSG_PUSHU8(0); // checkpoint sync
+        NETMSG_PUSHS32(s_checkpoint.sectorIdx);
+        NETMSG_PUSHVEC3(s_checkpoint.pos);
+        NETMSG_PUSHVEC3(s_checkpoint.pyr);
+        NETMSG_PUSHU32(s_checkpoint.seq);
+        NETMSG_END(DSS_COOP_CHECKPOINT);
+        sithComm_SendMsgToPlayer(&sithComm_netMsgTmp, -1, 5, 1);
+    }
+}
+
+void jkCoop_RecordCheckpointFromThing(SithThing* pThing)
+{
+    if (!jkCoop_IsGroundedSafeThing(pThing))
+        return;
+    rdVector3 pyr;
+    rdMatrix_ExtractAngles34(&pThing->orient, &pyr);
+    jkCoop_RecordCheckpoint(pThing->sector, &pThing->position, &pyr);
+}
+
+int jkCoop_GetLatestCheckpoint(jkCoopCheckpoint* pOut)
+{
+    if (!pOut)
+        return 0;
+    *pOut = s_checkpoint;
+    return s_checkpoint.valid != 0;
+}
+
+int jkCoop_FindSafeRespawnSpot(SithThing* pDeadPlayer, SithSector** ppOutSector, rdVector3* pOutPos, rdVector3* pOutPyr)
+{
+    if (!ppOutSector || !pOutPos || !pOutPyr)
+        return 0;
+
+    // 1. Prefer a validated safe spot near a living, grounded teammate.
+    uint32_t limit = jkPlayer_maxPlayers;
+    if (limit > 32)
+        limit = 32;
+    SithThing* pFallbackAlive = NULL;
+    for (uint32_t i = 0; i < limit; ++i)
+    {
+        if (i == 0 && jkGuiNetHost_bIsDedicated)
+            continue;
+        if ((jkPlayer_playerInfos[i].flags & 1) == 0)
+            continue;
+        SithThing* pMate = jkPlayer_playerInfos[i].pLocalPlayer;
+        if (!pMate || pMate == pDeadPlayer)
+            continue;
+        if (jkCoop_IsGroundedSafeThing(pMate))
+        {
+            if (jkCoop_FindOffsetAroundSpot(pDeadPlayer, pMate->sector, &pMate->position, pOutPos, ppOutSector))
+            {
+                rdMatrix_ExtractAngles34(&pMate->orient, pOutPyr);
+                return 1;
+            }
+        }
+        else if (!pFallbackAlive && jkCoop_IsThingAlivePlayer(pMate) && pMate->sector && (pMate->sector->flags & SITH_SECTOR_FALLDEATH) == 0)
+        {
+            pFallbackAlive = pMate;
+        }
+    }
+    if (pFallbackAlive)
+    {
+        if (jkCoop_FindOffsetAroundSpot(pDeadPlayer, pFallbackAlive->sector, &pFallbackAlive->position, pOutPos, ppOutSector))
+        {
+            rdMatrix_ExtractAngles34(&pFallbackAlive->orient, pOutPyr);
+            return 1;
+        }
+    }
+
+    // 2. Latest validated Co-op checkpoint.
+    if (s_checkpoint.valid && sithWorld_g_pCurrentWorld)
+    {
+        SithSector* pCkSec = sithSector_GetPtrFromIdx(s_checkpoint.sectorIdx);
+        if (pCkSec && (pCkSec->flags & SITH_SECTOR_FALLDEATH) == 0)
+        {
+            *ppOutSector = pCkSec;
+            *pOutPos = s_checkpoint.pos;
+            *pOutPyr = s_checkpoint.pyr;
+            return 1;
+        }
+    }
+
+    // 3. Start 0 (the real level entrance).
+    if (jkPlayer_playerInfos[0].pInSector)
+    {
+        *ppOutSector = jkPlayer_playerInfos[0].pInSector;
+        *pOutPos = jkPlayer_playerInfos[0].orient.scale;
+        rdMatrix_ExtractAngles34(&jkPlayer_playerInfos[0].orient, pOutPyr);
+        return 1;
+    }
+
+    return 0;
+}
+
+static void jkCoop_TeleportLocalPlayerTo(SithSector* pSector, const rdVector3* pPos, const rdVector3* pPyr)
+{
+    SithThing* pPlr = sithPlayer_g_pLocalPlayerThing;
+    if (!pPlr || !pSector || !pPos)
+        return;
+
+    rdVector3 posCopy = *pPos;
+    rdMatrix34 orient;
+    if (pPyr)
+    {
+        rdVector3 pyrCopy = *pPyr;
+        rdMatrix_BuildRotate34(&orient, &pyrCopy);
+    }
+    else
+        orient = pPlr->orient;
+
+    sithThing_ExitSector(pPlr);
+    sithThing_SetPositionAndOrient(pPlr, &posCopy, &orient);
+    sithThing_EnterSector(pPlr, pSector, 1, 0);
+    if (pPlr->moveType == SITH_MT_PHYSICS)
+    {
+        pPlr->physicsParams.flags &= ~(SITH_PF_CROUCHING | SITH_PF_NOTHRUST | SITH_PF_800 | SITH_PF_100);
+        pPlr->physicsParams.flags |= (SITH_PF_USEGRAVITY | SITH_PF_USETHRUST);
+        sithPhysics_ResetThingMovement(pPlr);
+    }
+    if (sithMessage_g_outputstream)
+        sithDSSThing_Pos(pPlr, -1, 1);
+}
+
+int jkCoop_WarpToHostOrTeammate(SithThing* pPlayer)
+{
+    if (!jkCoop_IsActive() || !pPlayer)
+        return 0;
+
+    SithSector* pSec = NULL;
+    rdVector3 pos, pyr;
+    // Prefer host (slot 0) if alive and not self, else any living teammate / checkpoint.
+    if (jkPlayer_playerInfos[0].pLocalPlayer &&
+        jkPlayer_playerInfos[0].pLocalPlayer != pPlayer &&
+        jkCoop_IsThingAlivePlayer(jkPlayer_playerInfos[0].pLocalPlayer) &&
+        jkPlayer_playerInfos[0].pLocalPlayer->sector &&
+        (jkPlayer_playerInfos[0].pLocalPlayer->sector->flags & SITH_SECTOR_FALLDEATH) == 0)
+    {
+        SithThing* pHost = jkPlayer_playerInfos[0].pLocalPlayer;
+        jkCoop_FindOffsetAroundSpot(pPlayer, pHost->sector, &pHost->position, &pos, &pSec);
+        rdMatrix_ExtractAngles34(&pHost->orient, &pyr);
+    }
+    else if (!jkCoop_FindSafeRespawnSpot(pPlayer, &pSec, &pos, &pyr))
+    {
+        return 0;
+    }
+
+    if (pPlayer == sithPlayer_g_pLocalPlayerThing)
+    {
+        jkCoop_TeleportLocalPlayerTo(pSec, &pos, &pyr);
+        sithConsole_PrintString("Warped to teammate / checkpoint.");
+        return 1;
+    }
+    return 0;
+}
+
+void jkCoop_RequestWarpToHost(void)
+{
+    if (!jkCoop_IsActive() || !sithPlayer_g_pLocalPlayerThing)
+        return;
+
+    if (jkCoop_WarpToHostOrTeammate(sithPlayer_g_pLocalPlayerThing))
+        return;
+
+    if (!sithNet_isServer && (sithMessage_g_outputstream & 1))
+    {
+        NETMSG_START;
+        NETMSG_PUSHU8(1); // client warp request
+        NETMSG_PUSHS32(playerThingIdx);
+        NETMSG_END(DSS_COOP_CHECKPOINT);
+        sithComm_SendMsgToPlayer(&sithComm_netMsgTmp, sithNet_serverNetId, 1, 1);
+    }
+}
+
+void jkCoop_CheckPartyWipe(void)
+{
+    if (!jkCoop_IsClassicWipeEnabled() || !sithNet_isServer || !sithWorld_g_pCurrentWorld)
+        return;
+    if (sithMulti_quitGameState || s_wipeReloadSent)
+        return;
+
+    int activeCount = 0;
+    int aliveCount = 0;
+    uint32_t limit = jkPlayer_maxPlayers;
+    if (limit > 32)
+        limit = 32;
+
+    for (uint32_t i = 0; i < limit; ++i)
+    {
+        if (i == 0 && jkGuiNetHost_bIsDedicated)
+            continue;
+        if ((jkPlayer_playerInfos[i].flags & 1) == 0)
+            continue;
+        ++activeCount;
+        if (jkCoop_IsThingAlivePlayer(jkPlayer_playerInfos[i].pLocalPlayer))
+            ++aliveCount;
+    }
+
+    if (activeCount > 0 && aliveCount == 0)
+    {
+        if (!s_wipeDetectedAtMs)
+        {
+            s_wipeDetectedAtMs = sithTime_g_msecGameTime;
+            sithMulti_SendChat("Party wiped! Reloading mission...", -1, -1);
+            sithConsole_PrintString("Party wiped! Reloading mission...");
+        }
+        else if (sithTime_g_msecGameTime >= s_wipeDetectedAtMs + JK_COOP_WIPE_DELAY_MS)
+        {
+            s_wipeReloadSent = 1;
+            jkCoop_OnEndLevel(0);
+        }
+    }
+    else
+    {
+        s_wipeDetectedAtMs = 0;
+    }
+}
+
+void jkCoop_Tick(void)
+{
+    if (!jkCoop_IsActive() || !sithWorld_g_pCurrentWorld)
+        return;
+
+    if (sithNet_isServer)
+    {
+        // Periodically refresh grounded checkpoint as party explores sectors.
+        if (sithTime_g_msecGameTime >= s_lastAutoCheckpointMs + JK_COOP_CHECKPOINT_MIN_MS)
+        {
+            SithThing* pLead = jkCoop_GetAnyLivingPlayerThing();
+            if (pLead && jkCoop_IsGroundedSafeThing(pLead))
+            {
+                if (!s_checkpoint.valid || s_checkpoint.sectorIdx != (int32_t)pLead->sector->id)
+                {
+                    s_lastAutoCheckpointMs = sithTime_g_msecGameTime;
+                    jkCoop_RecordCheckpointFromThing(pLead);
+                }
+            }
+        }
+        jkCoop_CheckPartyWipe();
+    }
+}
+
+// ---------------------------------------------------------------------------
+// End-level debounce & bIsAPath
+
+int jkCoop_ShouldAcceptEndLevel(int bIsAPath)
+{
+    (void)bIsAPath;
+    if (!jkCoop_IsActive())
+        return 1;
+    if (s_endLevelAccepted)
+        return 0;
+    s_endLevelAccepted = 1;
+    return 1;
+}
+
+int jkCoop_GetPendingEndLevelPath(void)
+{
+    return s_pendingEndLevelPath;
+}
+
+void jkCoop_SetPendingEndLevelPath(int bIsAPath)
+{
+    s_pendingEndLevelPath = bIsAPath ? 1 : 0;
+}
+
+void jkCoop_OnEndLevel(int bIsAPath)
+{
+    int pathVal = bIsAPath ? 1 : 0;
+    if (jkCoop_IsActive())
+    {
+        if (!jkCoop_ShouldAcceptEndLevel(pathVal))
+            return;
+        s_pendingEndLevelPath = pathVal;
+        if (sithNet_isServer)
+            jkDSS_SendEndLevelEx(pathVal);
+    }
+    else if (sithNet_isMulti)
+    {
+        if (sithNet_isServer)
+            jkDSS_SendEndLevelEx(pathVal);
+    }
+    else
+    {
+        jkMain_EndLevel(pathVal);
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Inter-level network-pumped Ready Barrier & Story-Only Party Vote
+
+static uint32_t jkCoop_ComputeConnectedMask(void)
+{
+    uint32_t mask = 0;
+    uint32_t limit = jkPlayer_maxPlayers;
+    if (limit > 32)
+        limit = 32;
+    for (uint32_t i = 0; i < limit; ++i)
+    {
+        if (i == 0 && jkGuiNetHost_bIsDedicated)
+            continue;
+        if ((jkPlayer_playerInfos[i].flags & 1) != 0)
+            mask |= (1u << i);
+    }
+    if (!mask && playerThingIdx >= 0 && playerThingIdx < 32)
+        mask = (1u << playerThingIdx);
+    return mask;
+}
+
+static void jkCoop_SendReadyPacket(int idTo, uint8_t subOp)
+{
+    if (!jkCoop_IsActive())
+        return;
+
+    uint32_t savedOut = sithMessage_g_outputstream;
+    sithMessage_g_outputstream |= 1u;
+
+    NETMSG_START;
+    NETMSG_PUSHU8(subOp); // 0=state broadcast, 1=client ready update, 2=cutscene skip, 3=keepalive
+    NETMSG_PUSHU8((uint8_t)(playerThingIdx >= 0 && playerThingIdx < 32 ? playerThingIdx : 0));
+    NETMSG_PUSHU8((uint8_t)s_ready.playerStages[playerThingIdx >= 0 && playerThingIdx < 32 ? playerThingIdx : 0]);
+    NETMSG_PUSHU8((uint8_t)(s_ready.released ? 1 : 0));
+    NETMSG_PUSHU8((uint8_t)(s_ready.cutsceneSkipRequested ? 1 : 0));
+    NETMSG_PUSHU32(s_ready.readyMask);
+    NETMSG_PUSHU32(s_ready.connectedMask);
+    NETMSG_END(DSS_COOP_READY);
+
+    sithComm_SendMsgToPlayer(&sithComm_netMsgTmp, idTo, 1, subOp == 3 ? 0 : 1);
+    sithMessage_g_outputstream = savedOut;
+}
+
+void jkCoop_PumpNetwork(void)
+{
+    if (!jkCoop_IsActive())
+        return;
+
+    uint32_t savedIn = sithMessage_g_inputstream;
+    uint32_t savedOut = sithMessage_g_outputstream;
+    sithMessage_g_inputstream |= 1u;
+    sithMessage_g_outputstream |= 1u;
+
+    stdComm_DoReceive();
+    sithMessage_ProcessMessages();
+
+    // Refresh peer communication timestamps while in intermission so peers
+    // spending Force stars or watching cutscenes never time out.
+    uint32_t limit = jkPlayer_maxPlayers;
+    if (limit > 32)
+        limit = 32;
+    for (uint32_t i = 0; i < limit; ++i)
+    {
+        if ((jkPlayer_playerInfos[i].flags & 1) != 0)
+            jkPlayer_playerInfos[i].msecLastCommTime = sithTime_g_msecGameTime;
+    }
+
+    uint32_t nowMs = stdPlatform_GetTimeMsec();
+    if (nowMs >= s_lastPumpKeepaliveMs + 1000u)
+    {
+        s_lastPumpKeepaliveMs = nowMs;
+        if (sithNet_isServer)
+            jkCoop_SendReadyPacket(-1, 3);
+        else if (sithNet_serverNetId)
+            jkCoop_SendReadyPacket(sithNet_serverNetId, 3);
+    }
+
+    sithMessage_g_inputstream = savedIn;
+    sithMessage_g_outputstream = savedOut;
+}
+
+void jkCoop_SetIntermissionUiHooks(int (*fnReady)(int bIsHost), int (*fnStoryVote)(void))
+{
+    s_fnUiIntermissionReady = fnReady;
+    s_fnUiStoryVote = fnStoryVote;
+}
+
+void jkCoop_IntermissionBegin(int stage)
+{
+    _memset(&s_ready, 0, sizeof(s_ready));
+    s_ready.active = 1;
+    s_ready.connectedMask = jkCoop_ComputeConnectedMask();
+    if (playerThingIdx >= 0 && playerThingIdx < 32)
+        s_ready.playerStages[playerThingIdx] = (uint8_t)stage;
+    if (jkCoop_IsActive())
+    {
+        if (sithNet_isServer)
+            jkCoop_SendReadyPacket(-1, 0);
+        else if (sithNet_serverNetId)
+            jkCoop_SendReadyPacket(sithNet_serverNetId, 1);
+    }
+}
+
+void jkCoop_IntermissionEnd(void)
+{
+    s_ready.active = 0;
+    s_ready.released = 0;
+    s_ready.cutsceneSkipRequested = 0;
+    s_ready.readyMask = 0;
+}
+
+void jkCoop_SetLocalReady(int bReady, int stage)
+{
+    int idx = (playerThingIdx >= 0 && playerThingIdx < 32) ? playerThingIdx : 0;
+    s_ready.active = 1;
+    s_ready.connectedMask = jkCoop_ComputeConnectedMask();
+    s_ready.playerStages[idx] = (uint8_t)stage;
+    if (bReady)
+        s_ready.readyMask |= (1u << idx);
+    else
+        s_ready.readyMask &= ~(1u << idx);
+
+    if (sithNet_isServer)
+    {
+        if (jkCoop_AreAllPlayersReady())
+            s_ready.released = 1;
+        jkCoop_SendReadyPacket(-1, 0);
+    }
+    else if (sithNet_serverNetId)
+    {
+        jkCoop_SendReadyPacket(sithNet_serverNetId, 1);
+    }
+}
+
+void jkCoop_RequestCutsceneSkip(void)
+{
+    s_ready.cutsceneSkipRequested = 1;
+    if (jkCoop_IsCutsceneSyncEnabled())
+    {
+        if (sithNet_isServer)
+            jkCoop_SendReadyPacket(-1, 2);
+        else if (sithNet_serverNetId)
+            jkCoop_SendReadyPacket(sithNet_serverNetId, 2);
+    }
+}
+
+int jkCoop_IsCutsceneSkipped(void)
+{
+    return s_ready.cutsceneSkipRequested != 0;
+}
+
+int jkCoop_AreAllPlayersReady(void)
+{
+    uint32_t connected = s_ready.connectedMask ? s_ready.connectedMask : jkCoop_ComputeConnectedMask();
+    if (!connected)
+        return 1;
+    return (s_ready.readyMask & connected) == connected;
+}
+
+void jkCoop_GetReadyState(jkCoopReadyState* pOut)
+{
+    if (!pOut)
+        return;
+    *pOut = s_ready;
+}
+
+void jkCoop_HostReleaseBarrier(void)
+{
+    if (!sithNet_isServer)
+        return;
+    s_ready.released = 1;
+    jkCoop_SendReadyPacket(-1, 0);
+}
+
+int jkCoop_IsBarrierReleased(void)
+{
+    return s_ready.released != 0;
+}
+
+int jkCoop_RunIntermissionReady(void)
+{
+    if (!jkCoop_IsActive())
+        return 1;
+
+    if (s_fnUiIntermissionReady && !Main_bHeadless)
+        return s_fnUiIntermissionReady(sithNet_isServer ? 1 : 0);
+
+    // Headless / fallback network-pumped barrier
+    jkCoop_SetLocalReady(1, JK_COOP_STAGE_READY);
+    uint32_t startMs = stdPlatform_GetTimeMsec();
+    while (!jkCoop_IsBarrierReleased())
+    {
+        jkCoop_PumpNetwork();
+        if (sithNet_isServer && jkCoop_AreAllPlayersReady())
+        {
+            jkCoop_HostReleaseBarrier();
+            break;
+        }
+        if (stdPlatform_GetTimeMsec() - startMs > 15000u)
+        {
+            if (sithNet_isServer)
+                jkCoop_HostReleaseBarrier();
+            break;
+        }
+        jkCoop_SleepMs(10);
+    }
+    return 1;
+}
+
+static void jkCoop_RecountVotes(void)
+{
+    int light = 0;
+    int dark = 0;
+    int total = 0;
+    uint32_t limit = jkPlayer_maxPlayers;
+    if (limit > 32)
+        limit = 32;
+
+    for (uint32_t i = 0; i < limit; ++i)
+    {
+        if (i == 0 && jkGuiNetHost_bIsDedicated)
+            continue;
+        if ((jkPlayer_playerInfos[i].flags & 1) != 0)
+            ++total;
+        if (s_vote.playerVotes[i] == JK_COOP_VOTE_LIGHT)
+            ++light;
+        else if (s_vote.playerVotes[i] == JK_COOP_VOTE_DARK)
+            ++dark;
+    }
+    if (total <= 0)
+        total = 1;
+
+    s_vote.lightVotes = light;
+    s_vote.darkVotes = dark;
+    s_vote.totalVoters = total;
+    s_vote.hostVote = (int)s_vote.playerVotes[0];
+    s_vote.winner = jkCoop_StoryVoteResolve(light, dark, s_vote.hostVote);
+    if (light + dark >= total)
+        s_vote.resolved = 1;
+}
+
+static void jkCoop_SendVotePacket(int idTo, uint8_t subOp, int playerIdx, int choice)
+{
+    if (!jkCoop_IsActive())
+        return;
+
+    uint32_t savedOut = sithMessage_g_outputstream;
+    sithMessage_g_outputstream |= 1u;
+
+    NETMSG_START;
+    NETMSG_PUSHU8(subOp); // 0=tally broadcast, 1=client vote cast
+    NETMSG_PUSHU8((uint8_t)(playerIdx & 0x1F));
+    NETMSG_PUSHU8((uint8_t)(choice & 0xFF));
+    NETMSG_PUSHU8((uint8_t)(s_vote.resolved ? 1 : 0));
+    NETMSG_PUSHU8((uint8_t)(s_vote.winner & 0xFF));
+    NETMSG_PUSHU8((uint8_t)(s_vote.lightVotes & 0xFF));
+    NETMSG_PUSHU8((uint8_t)(s_vote.darkVotes & 0xFF));
+    NETMSG_PUSHU8((uint8_t)(s_vote.totalVoters & 0xFF));
+    NETMSG_PUSHU8((uint8_t)(s_vote.hostVote & 0xFF));
+    NETMSG_END(DSS_COOP_VOTE);
+
+    sithComm_SendMsgToPlayer(&sithComm_netMsgTmp, idTo, 1, 1);
+    sithMessage_g_outputstream = savedOut;
+}
+
+void jkCoop_StoryVoteBegin(void)
+{
+    _memset(&s_vote, 0, sizeof(s_vote));
+    s_vote.active = 1;
+    s_vote.totalVoters = jkCoop_GetActivePlayerCount();
+    s_vote.winner = JK_COOP_VOTE_LIGHT;
+}
+
+void jkCoop_StoryVoteCast(int playerIdx, int choice)
+{
+    if (playerIdx < 0 || playerIdx >= 32)
+        return;
+    if (choice != JK_COOP_VOTE_LIGHT && choice != JK_COOP_VOTE_DARK)
+        return;
+
+    s_vote.active = 1;
+    s_vote.playerVotes[playerIdx] = (uint8_t)choice;
+    if (playerIdx == playerThingIdx)
+        s_vote.localVote = choice;
+    jkCoop_RecountVotes();
+
+    if (jkCoop_IsActive() && sithNet_isServer)
+        jkCoop_SendVotePacket(-1, 0, playerIdx, choice);
+}
+
+void jkCoop_StoryVoteSubmitLocal(int choice)
+{
+    int idx = (playerThingIdx >= 0 && playerThingIdx < 32) ? playerThingIdx : 0;
+    if (choice != JK_COOP_VOTE_LIGHT && choice != JK_COOP_VOTE_DARK)
+        return;
+
+    s_vote.active = 1;
+    s_vote.localVote = choice;
+    s_vote.playerVotes[idx] = (uint8_t)choice;
+
+    if (!jkCoop_IsActive() || sithNet_isServer)
+    {
+        jkCoop_StoryVoteCast(idx, choice);
+    }
+    else if (sithNet_serverNetId)
+    {
+        jkCoop_SendVotePacket(sithNet_serverNetId, 1, idx, choice);
+    }
+}
+
+int jkCoop_StoryVoteResolve(int lightVotes, int darkVotes, int hostVote)
+{
+    if (lightVotes > darkVotes)
+        return JK_COOP_VOTE_LIGHT;
+    if (darkVotes > lightVotes)
+        return JK_COOP_VOTE_DARK;
+    // Tie: host breaks ties (default Light if host abstained)
+    return (hostVote == JK_COOP_VOTE_DARK) ? JK_COOP_VOTE_DARK : JK_COOP_VOTE_LIGHT;
+}
+
+void jkCoop_GetVoteState(jkCoopVoteState* pOut)
+{
+    if (!pOut)
+        return;
+    *pOut = s_vote;
+}
+
+int jkCoop_RunStoryVote(void)
+{
+    jkCoop_StoryVoteBegin();
+    if (s_fnUiStoryVote && !Main_bHeadless)
+        return s_fnUiStoryVote();
+
+    // Headless / fallback: submit Light vote and pump until resolved
+    jkCoop_StoryVoteSubmitLocal(JK_COOP_VOTE_LIGHT);
+    uint32_t startMs = stdPlatform_GetTimeMsec();
+    while (!s_vote.resolved)
+    {
+        jkCoop_PumpNetwork();
+        if (stdPlatform_GetTimeMsec() - startMs > 10000u)
+        {
+            s_vote.resolved = 1;
+            if (sithNet_isServer)
+                jkCoop_SendVotePacket(-1, 0, 0, s_vote.winner);
+            break;
+        }
+        jkCoop_SleepMs(10);
+    }
+    return s_vote.winner ? s_vote.winner : JK_COOP_VOTE_LIGHT;
+}
+
+// ---------------------------------------------------------------------------
+// DSS packet processing & save integration
+
+static int jkCoop_ProcessConfig(SithMessage* pMsg)
+{
+    NETMSG_IN_START(pMsg);
+    if (NETMSG_IN_LEFT(pMsg) < (intptr_t)JK_COOP_META_WIRE_SIZE)
+        return 0;
+
+    uint8_t meta[JK_COOP_META_WIRE_SIZE];
+    for (size_t i = 0; i < JK_COOP_META_WIRE_SIZE; ++i)
+        meta[i] = NETMSG_POPU8();
+
+    jkCoopSessionConfig cfg;
+    if (!jkCoop_DecodeMeta(meta, sizeof(meta), &cfg))
+        return 0;
+
+    jkCoop_ApplySessionConfig(&cfg);
+    return 1;
+}
+
+static int jkCoop_ProcessSharedInv(SithMessage* pMsg)
+{
+    NETMSG_IN_START(pMsg);
+    if (NETMSG_IN_LEFT(pMsg) < 9)
+        return 0;
+
+    int16_t binIdx = NETMSG_POPS16();
+    uint8_t flags = NETMSG_POPU8();
+    int16_t bAvail = NETMSG_POPS16();
+    flex32_t amt = NETMSG_POPF32();
+
+    if (binIdx < 0 || binIdx >= SITHBIN_NUMBINS)
+        return 0;
+
+    if ((flags & JK_COOP_INV_FLAG_BASELINE) != 0)
+    {
+        // Level-startup baseline grant from Host -> Client.
+        if (sithPlayer_g_pLocalPlayer)
+        {
+            SithInventoryItem* pItem = &sithPlayer_g_pLocalPlayer->aItems[binIdx];
+            if (!s_carryoverLoadout.valid)
+            {
+                if (amt > pItem->amount)
+                    pItem->amount = (flex_t)amt;
+                if (bAvail > 0)
+                    pItem->state |= SITHINVENTORY_ITEM_AVAILABLE;
+            }
+            else
+            {
+                // Preserve player's carried inventory, only granting new level unlocks
+                if (amt > pItem->amount && ((sithInventory_g_aTypes[binIdx].flags & ITEMINFO_WEAPON) != 0 ||
+                    (binIdx >= SITHBIN_FP_START && binIdx <= SITHBIN_FP_END)))
+                {
+                    pItem->amount = (flex_t)amt;
+                    if (bAvail > 0)
+                        pItem->state |= SITHINVENTORY_ITEM_AVAILABLE;
+                }
+            }
+        }
+        return 1;
+    }
+
+    jkCoop_ApplySharedBinLocally(binIdx, (flex_t)amt, (int)flags, (int)bAvail);
+
+    // When a client picks up a shared quest item/key (pow_key*.cog runs on taker),
+    // host mirrors it across all players and re-broadcasts to all peers.
+    if (sithNet_isServer && jkCoop_IsSharedQuestBin(binIdx) && pMsg->netMsg.idx != 0 && pMsg->netMsg.idx != (uint32_t)stdComm_dplayIdSelf)
+    {
+        jkCoop_SyncSharedInv(binIdx, (flex_t)amt, (int)flags, (int)bAvail, -1);
+    }
+    return 1;
+}
+
+static int jkCoop_ProcessGoal(SithMessage* pMsg)
+{
+    NETMSG_IN_START(pMsg);
+    if (NETMSG_IN_LEFT(pMsg) < 11)
+        return 0;
+
+    int16_t goalIdx = NETMSG_POPS16();
+    uint32_t flags = NETMSG_POPU32();
+    uint8_t bClear = NETMSG_POPU8();
+    int32_t newVal = NETMSG_POPS32();
+    (void)flags;
+    (void)bClear;
+
+    int binIdx = SITHBIN_GOAL00 + (int)goalIdx;
+    if (goalIdx < 0 || binIdx >= SITHBIN_NUMBINS)
+        return 0;
+    if (Main_bMotsCompat && binIdx >= SITHBIN_MOTS_NONE && binIdx <= SITHBIN_MOTS_CARBO_GUN)
+        return 0;
+
+    s_sharedBins[binIdx].valid = 1;
+    s_sharedBins[binIdx].amount = (flex32_t)newVal;
+
+    uint32_t limit = jkPlayer_maxPlayers;
+    if (limit > 32)
+        limit = 32;
+    for (uint32_t i = 0; i < limit; ++i)
+    {
+        if (jkPlayer_playerInfos[i].pLocalPlayer)
+            jkPlayer_playerInfos[i].aItems[binIdx].amount = (flex_t)newVal;
+    }
+    return 1;
+}
+
+static int jkCoop_ProcessCheckpoint(SithMessage* pMsg)
+{
+    NETMSG_IN_START(pMsg);
+    if (NETMSG_IN_LEFT(pMsg) < 1)
+        return 0;
+
+    uint8_t subOp = NETMSG_POPU8();
+    if (subOp == 0)
+    {
+        if (NETMSG_IN_LEFT(pMsg) < (intptr_t)(4 + sizeof(rdVector3) * 2 + 4))
+            return 0;
+        int32_t secIdx = NETMSG_POPS32();
+        rdVector3 pos = NETMSG_POPVEC3();
+        rdVector3 pyr = NETMSG_POPVEC3();
+        uint32_t seq = NETMSG_POPU32();
+        s_checkpoint.valid = 1;
+        s_checkpoint.sectorIdx = secIdx;
+        s_checkpoint.pos = pos;
+        s_checkpoint.pyr = pyr;
+        s_checkpoint.seq = seq;
+        return 1;
+    }
+    else if (subOp == 1 && sithNet_isServer)
+    {
+        // Client requested warp to host
+        if (NETMSG_IN_LEFT(pMsg) < 4)
+            return 0;
+        (void)NETMSG_POPS32();
+        SithThing* pAnchor = jkCoop_GetAnyLivingPlayerThing();
+        if (pAnchor && pAnchor->sector)
+        {
+            rdVector3 pyr;
+            rdMatrix_ExtractAngles34(&pAnchor->orient, &pyr);
+            NETMSG_START;
+            NETMSG_PUSHU8(2); // warp reply
+            NETMSG_PUSHS32(pAnchor->sector->id);
+            NETMSG_PUSHVEC3(pAnchor->position);
+            NETMSG_PUSHVEC3(pyr);
+            NETMSG_END(DSS_COOP_CHECKPOINT);
+            sithComm_SendMsgToPlayer(&sithComm_netMsgTmp, (int)pMsg->netMsg.idx, 1, 1);
+        }
+        return 1;
+    }
+    else if (subOp == 2 && !sithNet_isServer)
+    {
+        if (NETMSG_IN_LEFT(pMsg) < (intptr_t)(4 + sizeof(rdVector3) * 2))
+            return 0;
+        int32_t secIdx = NETMSG_POPS32();
+        rdVector3 pos = NETMSG_POPVEC3();
+        rdVector3 pyr = NETMSG_POPVEC3();
+        SithSector* pSec = sithSector_GetPtrFromIdx(secIdx);
+        if (pSec)
+            jkCoop_TeleportLocalPlayerTo(pSec, &pos, &pyr);
+        return 1;
+    }
+    return 0;
+}
+
+static int jkCoop_ProcessCutscene(SithMessage* pMsg)
+{
+    NETMSG_IN_START(pMsg);
+    if (NETMSG_IN_LEFT(pMsg) < 1)
+        return 0;
+
+    uint8_t op = NETMSG_POPU8();
+    switch (op)
+    {
+        case JK_COOP_CUT_CAMERA_FOCUS:
+        {
+            if (NETMSG_IN_LEFT(pMsg) < 9)
+                return 0;
+            int32_t camIdx = NETMSG_POPS32();
+            int32_t guid = NETMSG_POPS32();
+            uint8_t bIsHostPlayer = NETMSG_POPU8();
+            if (camIdx < 0 || camIdx >= 7)
+                return 0;
+            SithThing* pFocus = bIsHostPlayer
+                ? sithPlayer_g_pLocalPlayerThing
+                : (guid >= 0 ? sithThing_GetGuidThing(guid) : NULL);
+            sithCamera_SetCameraFocus(&sithCamera_g_aCameras[camIdx], pFocus, NULL);
+            return 1;
+        }
+        case JK_COOP_CUT_CURRENT_CAMERA:
+        {
+            if (NETMSG_IN_LEFT(pMsg) < 4)
+                return 0;
+            int32_t camIdx = NETMSG_POPS32();
+            if (camIdx < 0 || camIdx >= 7)
+                return 0;
+            sithCamera_SetCurrentCamera(&sithCamera_g_aCameras[camIdx]);
+            return 1;
+        }
+        case JK_COOP_CUT_ACTOR_LOCK:
+        {
+            if (NETMSG_IN_LEFT(pMsg) < 5)
+                return 0;
+            uint32_t lockFlags = NETMSG_POPU32();
+            uint8_t bClear = NETMSG_POPU8();
+            jkCoop_ApplyActorLockFlagsLocally(lockFlags, bClear != 0);
+            return 1;
+        }
+        case JK_COOP_CUT_PARTY_TELEPORT:
+        {
+            if (NETMSG_IN_LEFT(pMsg) < (intptr_t)(4 + sizeof(rdVector3) * 2))
+                return 0;
+            int32_t secIdx = NETMSG_POPS32();
+            rdVector3 pos = NETMSG_POPVEC3();
+            rdVector3 pyr = NETMSG_POPVEC3();
+            SithSector* pSec = sithSector_GetPtrFromIdx(secIdx);
+            if (pSec)
+            {
+                rdVector3 safePos = pos;
+                SithSector* pSafeSec = pSec;
+                jkCoop_FindOffsetAroundSpot(sithPlayer_g_pLocalPlayerThing, pSec, &pos, &safePos, &pSafeSec);
+                jkCoop_TeleportLocalPlayerTo(pSafeSec, &safePos, &pyr);
+            }
+            return 1;
+        }
+        case JK_COOP_CUT_MOTS_BEGIN:
+        case JK_COOP_CUT_MOTS_END:
+        {
+            if (NETMSG_IN_LEFT(pMsg) < 1)
+                return 0;
+            (void)NETMSG_POPU8();
+            // Apply/clear cutscene control lock on client for MotS in-engine cutscenes
+            jkCoop_ApplyActorLockFlagsLocally(SITH_AF_IMMOBILE | SITH_AF_CONTROLSDISABLED, op == JK_COOP_CUT_MOTS_END);
+            return 1;
+        }
+        default:
+            return 0;
+    }
+}
+
+static int jkCoop_ProcessLevelVerb(SithMessage* pMsg)
+{
+    NETMSG_IN_START(pMsg);
+    if (NETMSG_IN_LEFT(pMsg) < 1)
+        return 0;
+
+    uint8_t op = NETMSG_POPU8();
+    if (op == JK_COOP_VERB_SET_GRAVITY)
+    {
+        if (NETMSG_IN_LEFT(pMsg) < 4)
+            return 0;
+        flex32_t g = NETMSG_POPF32();
+        if (sithWorld_g_pCurrentWorld)
+            sithWorld_g_pCurrentWorld->gravity = (flex_t)g;
+        return 1;
+    }
+    if (op == JK_COOP_VERB_PARSE_ARG)
+    {
+        if (NETMSG_IN_LEFT(pMsg) < 6)
+            return 0;
+        int32_t guid = NETMSG_POPS32();
+        uint16_t len = NETMSG_POPU16();
+        if (len == 0 || len > 256 || NETMSG_IN_LEFT(pMsg) < (intptr_t)len)
+            return 0;
+        char argBuf[257];
+        NETMSG_POPSTR(argBuf, len);
+        argBuf[len - 1] = '\0';
+        SithThing* pThing = sithThing_GetGuidThing(guid);
+        if (!pThing)
+            return 0;
+        _strncpy(std_g_genBuffer, argBuf, 0x3FFu);
+        std_g_genBuffer[1023] = 0;
+        stdConffile_ReadArgsFromStr(std_g_genBuffer);
+        for (int i = 0; i < stdConffile_g_entry.numArgs; ++i)
+            sithThing_ParseArg(&stdConffile_g_entry.aArgs[i], pThing);
+        return 1;
+    }
+
+    if (NETMSG_IN_LEFT(pMsg) < (intptr_t)(4 + 4 + 4 + 4 + 4 + sizeof(rdVector3)))
+        return 0;
+
+    int32_t targetId = NETMSG_POPS32();
+    int32_t i0 = NETMSG_POPS32();
+    int32_t i1 = NETMSG_POPS32();
+    flex32_t f0 = NETMSG_POPF32();
+    flex32_t f1 = NETMSG_POPF32();
+    rdVector3 vec = NETMSG_POPVEC3();
+
+    if (op == JK_COOP_VERB_SURFACE_ANIM || op == JK_COOP_VERB_SLIDE_WALL)
+    {
+        if (!sithWorld_g_pCurrentWorld || targetId < 0 || targetId >= (int32_t)sithWorld_g_pCurrentWorld->numSurfaces)
+            return 0;
+        SithSurface* pSurf = &sithWorld_g_pCurrentWorld->surfaces[targetId];
+        if (op == JK_COOP_VERB_SURFACE_ANIM)
+            sithSurface_SurfaceAnim(pSurf, (flex_t)f0, (uint16_t)i0);
+        else
+            sithSurface_SlideWall(pSurf, &vec);
+        return 1;
+    }
+
+    SithThing* pThing = sithThing_GetGuidThing(targetId);
+    if (!pThing)
+        return 0;
+
+    switch (op)
+    {
+        case JK_COOP_VERB_JUMP_TO_FRAME:
+            if (pThing->moveType == SITH_MT_PATH && i0 >= 0 && i0 < pThing->trackParams.loadedFrames && pThing->trackParams.aFrames)
+            {
+                SithSector* pSec = (i1 >= 0) ? sithSector_GetPtrFromIdx(i1) : pThing->sector;
+                if (pThing->sector && pSec && pSec != pThing->sector)
+                    sithThing_ExitSector(pThing);
+                if (pThing->attach_flags)
+                    sithThing_DetachThing(pThing);
+                rdMatrix_BuildRotate34(&pThing->orient, &pThing->trackParams.aFrames[i0].rot);
+                rdVector_Copy3(&pThing->position, &pThing->trackParams.aFrames[i0].pos);
+                if (!pThing->sector && pSec)
+                    sithThing_EnterSector(pThing, pSec, 1, 0);
+            }
+            return 1;
+        case JK_COOP_VERB_ROTATE_PIVOT:
+            if (pThing->moveType == SITH_MT_PATH && i0 >= 0 && i0 < pThing->trackParams.loadedFrames && pThing->trackParams.aFrames)
+            {
+                flex_t speed = (f0 == 0.0f) ? (flex_t)1.0 : (flex_t)f0;
+                rdVector3* pos = &pThing->trackParams.aFrames[i0].pos;
+                rdVector3* rot = &pThing->trackParams.aFrames[i0].rot;
+                if (speed <= (flex_t)0.0)
+                {
+                    rdVector3 negRot;
+                    rdVector_Neg3(&negRot, rot);
+                    sithTrackThing_RotatePivot(pThing, pos, &negRot, -speed);
+                }
+                else
+                {
+                    sithTrackThing_RotatePivot(pThing, pos, rot, speed);
+                }
+            }
+            return 1;
+        case JK_COOP_VERB_ROTATE:
+            if (pThing->moveType == SITH_MT_PATH)
+                sithTrackThing_Rotate(pThing, &vec);
+            return 1;
+        case JK_COOP_VERB_PATH_PAUSE:
+            if (pThing->moveType == SITH_MT_PATH)
+                sithTrackThing_PathMovePause(pThing);
+            return 1;
+        case JK_COOP_VERB_PATH_RESUME:
+            if (pThing->moveType == SITH_MT_PATH)
+                sithTrackThing_PathMoveResume(pThing);
+            return 1;
+        case JK_COOP_VERB_CLEAR_PHYS_FLAGS:
+            if (pThing->moveType == SITH_MT_PHYSICS)
+                pThing->physicsParams.flags &= ~(uint32_t)i0;
+            return 1;
+        case JK_COOP_VERB_THING_LIGHT:
+            if (i0 == 1)
+            {
+                if (vec.x != (flex_t)0.0)
+                    pThing->light = vec.x;
+                sithSurface_SetThingLight(pThing, (flex_t)f0, (flex_t)f1, 1);
+            }
+            else if (f1 == 0.0f)
+            {
+                pThing->light = (flex_t)f0;
+#ifndef TARGET_RETRO_HOMEBREW
+                pThing->bExplicitThingLight = 1;
+#endif
+                if (f0 > 0.0f)
+                    pThing->flags |= SITH_TF_EMITLIGHT;
+                else
+                    pThing->flags &= ~SITH_TF_EMITLIGHT;
+            }
+            else
+            {
+                sithSurface_SetThingLight(pThing, (flex_t)f0, (flex_t)f1, 0);
+            }
+            return 1;
+        case JK_COOP_VERB_AMPUTATE_JOINT:
+            if (pThing->pPuppetClass && i0 >= 0 && i0 < 10)
+            {
+                int jointIdx = pThing->pPuppetClass->aJoints[i0];
+                if (jointIdx >= 0 && pThing->renderData.model3 &&
+                    pThing->renderData.paJointAmputationFlags &&
+                    (uint32_t)jointIdx < pThing->renderData.model3->numHNodes)
+                {
+                    pThing->renderData.paJointAmputationFlags[jointIdx] = 1;
+                }
+            }
+            return 1;
+        case JK_COOP_VERB_BUBBLE:
+#ifdef JKM_DSS
+            if (Main_bMotsCompat)
+            {
+                if (i0)
+                    jkEpisode_CreateBubble(pThing, (flex_t)f0, (uint32_t)i1);
+                else
+                    jkEpisode_DestroyBubble(pThing);
+            }
+#endif
+            return 1;
+        default:
+            return 0;
+    }
+}
+
+static int jkCoop_ProcessReady(SithMessage* pMsg)
+{
+    NETMSG_IN_START(pMsg);
+    if (NETMSG_IN_LEFT(pMsg) < 13)
+        return 0;
+
+    uint8_t subOp = NETMSG_POPU8();
+    uint8_t pIdx = NETMSG_POPU8();
+    uint8_t stage = NETMSG_POPU8();
+    uint8_t released = NETMSG_POPU8();
+    uint8_t skipReq = NETMSG_POPU8();
+    uint32_t readyMask = NETMSG_POPU32();
+    uint32_t connectedMask = NETMSG_POPU32();
+
+    if (subOp == 3)
+        return 1; // keepalive heartbeat
+
+    if (subOp == 2)
+    {
+        if (jkCoop_IsCutsceneSyncEnabled())
+        {
+            s_ready.cutsceneSkipRequested = 1;
+            if (sithNet_isServer)
+                jkCoop_SendReadyPacket(-1, 2);
+        }
+        return 1;
+    }
+
+    if (sithNet_isServer && subOp == 1)
+    {
+        if (pIdx < 32)
+        {
+            s_ready.playerStages[pIdx] = stage;
+            if (readyMask & (1u << pIdx))
+                s_ready.readyMask |= (1u << pIdx);
+            else
+                s_ready.readyMask &= ~(1u << pIdx);
+        }
+        s_ready.connectedMask = jkCoop_ComputeConnectedMask();
+        if (jkCoop_AreAllPlayersReady())
+            s_ready.released = 1;
+        jkCoop_SendReadyPacket(-1, 0);
+        return 1;
+    }
+
+    if (!sithNet_isServer && subOp == 0)
+    {
+        s_ready.active = 1;
+        s_ready.readyMask = readyMask;
+        s_ready.connectedMask = connectedMask;
+        if (pIdx < 32)
+            s_ready.playerStages[pIdx] = stage;
+        if (released)
+            s_ready.released = 1;
+        if (skipReq)
+            s_ready.cutsceneSkipRequested = 1;
+        return 1;
+    }
+
+    return 1;
+}
+
+static int jkCoop_ProcessVote(SithMessage* pMsg)
+{
+    NETMSG_IN_START(pMsg);
+    if (NETMSG_IN_LEFT(pMsg) < 9)
+        return 0;
+
+    uint8_t subOp = NETMSG_POPU8();
+    uint8_t pIdx = NETMSG_POPU8();
+    uint8_t choice = NETMSG_POPU8();
+    uint8_t resolved = NETMSG_POPU8();
+    uint8_t winner = NETMSG_POPU8();
+    uint8_t lightVotes = NETMSG_POPU8();
+    uint8_t darkVotes = NETMSG_POPU8();
+    uint8_t totalVoters = NETMSG_POPU8();
+    uint8_t hostVote = NETMSG_POPU8();
+
+    if (sithNet_isServer && subOp == 1)
+    {
+        jkCoop_StoryVoteCast((int)pIdx, (int)choice);
+        return 1;
+    }
+
+    if (!sithNet_isServer && subOp == 0)
+    {
+        s_vote.active = 1;
+        if (pIdx < 32 && (choice == JK_COOP_VOTE_LIGHT || choice == JK_COOP_VOTE_DARK))
+            s_vote.playerVotes[pIdx] = choice;
+        s_vote.lightVotes = lightVotes;
+        s_vote.darkVotes = darkVotes;
+        s_vote.totalVoters = totalVoters;
+        s_vote.hostVote = hostVote;
+        s_vote.winner = winner;
+        s_vote.resolved = resolved != 0;
+        return 1;
+    }
+    return 1;
+}
+
+static int jkCoop_ProcessSkillTarget(SithMessage* pMsg)
+{
+    if (!sithNet_isServer)
+        return 1;
+
+    NETMSG_IN_START(pMsg);
+    if (NETMSG_IN_LEFT(pMsg) < 16)
+        return 0;
+
+    int32_t targetGuid = NETMSG_POPS32();
+    int32_t senderGuid = NETMSG_POPS32();
+    int32_t skillId = NETMSG_POPS32();
+    flex32_t param = NETMSG_POPF32();
+
+    SithThing* pTarget = sithThing_GetGuidThing(targetGuid);
+    SithThing* pSender = sithThing_GetGuidThing(senderGuid);
+    if (!pTarget || !pSender || !pTarget->pCog)
+        return 0;
+
+    sithCog_SendMessageEx(
+        pTarget->pCog,
+        SITH_MESSAGE_SKILL,
+        SENDERTYPE_THING,
+        pTarget->idx,
+        SENDERTYPE_THING,
+        pSender->idx,
+        0,
+        (flex_t)skillId,
+        (flex_t)param,
+        0.0,
+        0.0);
+    return 1;
+}
+
+int jkCoop_ProcessMessage(SithMessage* pMsg)
+{
+    if (!pMsg)
+        return 0;
+
+    switch (pMsg->netMsg.cogMsgId)
+    {
+        case DSS_COOP_CONFIG:       return jkCoop_ProcessConfig(pMsg);
+        case DSS_COOP_SHARED_INV:   return jkCoop_ProcessSharedInv(pMsg);
+        case DSS_COOP_GOAL:         return jkCoop_ProcessGoal(pMsg);
+        case DSS_COOP_CHECKPOINT:   return jkCoop_ProcessCheckpoint(pMsg);
+        case DSS_COOP_CUTSCENE:     return jkCoop_ProcessCutscene(pMsg);
+        case DSS_COOP_LEVEL_VERB:   return jkCoop_ProcessLevelVerb(pMsg);
+        case DSS_COOP_READY:        return jkCoop_ProcessReady(pMsg);
+        case DSS_COOP_VOTE:         return jkCoop_ProcessVote(pMsg);
+        case DSS_COOP_SKILL_TARGET: return jkCoop_ProcessSkillTarget(pMsg);
+        default:                    return 0;
+    }
+}
+
+void jkCoop_SaveState(void)
+{
+    if (!jkCoop_IsActive())
+        return;
+
+    // Called during sithGamesave_SaveCurrentWorld(4) when outputstream == 4
+    jkCoop_SendSessionConfig(0);
+    for (int i = 0; i < SITHBIN_NUMBINS; ++i)
+    {
+        if (!jkCoop_IsSharedQuestBin(i) || !s_sharedBins[i].valid)
+            continue;
+        NETMSG_START;
+        NETMSG_PUSHS16((int16_t)i);
+        NETMSG_PUSHU8((uint8_t)(JK_COOP_INV_FLAG_SET_AMT | JK_COOP_INV_FLAG_SET_AVAIL));
+        NETMSG_PUSHS16((int16_t)s_sharedBins[i].available);
+        NETMSG_PUSHF32(s_sharedBins[i].amount);
+        NETMSG_END(DSS_COOP_SHARED_INV);
+        sithComm_SendMsgToPlayer(&sithComm_netMsgTmp, 0, 4, 1);
+    }
+    if (s_checkpoint.valid)
+    {
+        NETMSG_START;
+        NETMSG_PUSHU8(0);
+        NETMSG_PUSHS32(s_checkpoint.sectorIdx);
+        NETMSG_PUSHVEC3(s_checkpoint.pos);
+        NETMSG_PUSHVEC3(s_checkpoint.pyr);
+        NETMSG_PUSHU32(s_checkpoint.seq);
+        NETMSG_END(DSS_COOP_CHECKPOINT);
+        sithComm_SendMsgToPlayer(&sithComm_netMsgTmp, 0, 4, 1);
+    }
+}

@@ -78,8 +78,7 @@ enum jkGuiNetHostAdvancedElement_t
     NETHOST_TICKRATE_TEXTBOX = 3,
 #ifdef QOL_IMPROVEMENTS
     NETHOST_DEDICATED_CHECKBOX = 4,
-    NETHOST_COOP_CHECKBOX = 5,
-    NETHOST_ADVANCED_ADDED = 6,
+    NETHOST_ADVANCED_ADDED = 5,
 #else
     NETHOST_ADVANCED_ADDED = 4,
 #endif
@@ -215,12 +214,11 @@ static jkGuiElement jkGuiNetHost_aSettingsElements[] =
     { ELEMENT_TEXTBOX, 0, 0, NULL, 0, { 280, 240, 50, 20 }, 1, 0, NULL, NULL, NULL, NULL, { 0, 0, 0, 0, 0, { 0, 0, 0, 0 } }, 0 },
 #ifdef QOL_IMPROVEMENTS
     { ELEMENT_CHECKBOX, 0, 0, "GUIEXT_DEDICATED_SERVER", 0, { 70, 270, 200, 40 }, 1, 0, "GUIEXT_DEDICATED_SERVER_HINT", NULL, NULL, NULL, { 0, 0, 0, 0, 0, { 0, 0, 0, 0 } }, 0 },
-    { ELEMENT_CHECKBOX, 0, 0, "GUIEXT_COOP", 0, { 70, 300, 200, 40 }, 1, 0, "GUIEXT_COOP_HINT", NULL, NULL, NULL, { 0, 0, 0, 0, 0, { 0, 0, 0, 0 } }, 0 },
 #endif
 #ifdef PLATFORM_JKZONE
     // Added: Hit reach, shown only while JK Zone is the connection.
-    { ELEMENT_TEXT, 0, 0, "GUIEXT_HIT_REACH", 2, { 70, 330, 200, 40 }, 0, 0, NULL, NULL, NULL, NULL, { 0, 0, 0, 0, 0, { 0, 0, 0, 0 } }, 0 },
-    { ELEMENT_TEXTBOX, 0, 0, NULL, 0, { 280, 340, 50, 20 }, 0, 0, "GUIEXT_HIT_REACH_HINT", NULL, NULL, NULL, { 0, 0, 0, 0, 0, { 0, 0, 0, 0 } }, 0 },
+    { ELEMENT_TEXT, 0, 0, "GUIEXT_HIT_REACH", 2, { 70, 305, 200, 40 }, 0, 0, NULL, NULL, NULL, NULL, { 0, 0, 0, 0, 0, { 0, 0, 0, 0 } }, 0 },
+    { ELEMENT_TEXTBOX, 0, 0, NULL, 0, { 280, 315, 50, 20 }, 0, 0, "GUIEXT_HIT_REACH_HINT", NULL, NULL, NULL, { 0, 0, 0, 0, 0, { 0, 0, 0, 0 } }, 0 },
 #endif
     { ELEMENT_TEXTBUTTON, GUI_OK, 2, "GUI_OK", 3, { 420, 430, 200, 40 }, 1, 0, NULL, NULL, NULL, NULL, { 0, 0, 0, 0, 0, { 0, 0, 0, 0 } }, 0 },
     { ELEMENT_TEXTBUTTON, GUI_CANCEL, 2, "GUI_CANCEL", 3, { 20, 430, 200, 40 }, 1, 0, NULL, NULL, NULL, NULL, { 0, 0, 0, 0, 0, { 0, 0, 0, 0 } }, 0 },
@@ -376,12 +374,10 @@ void jkGuiNetHost_SaveSettings()
         jkGuiNetHost_sessionFlags &= ~SESSIONFLAG_ISDEDICATED;
     }
 
-    if (jkGuiNetHost_bIsEpisodeCoop) {
-        jkGuiNetHost_gameFlags |= MULTIMODEFLAG_COOP;
-    }
-    else {
-        jkGuiNetHost_gameFlags &= ~MULTIMODEFLAG_COOP;
-    }
+    // Co-op now has its own dedicated top-level menu (jkGUICoop.c); keep MP host clean.
+    jkGuiNetHost_bIsCoop = 0;
+    jkGuiNetHost_bIsEpisodeCoop = 0;
+    jkGuiNetHost_gameFlags &= ~MULTIMODEFLAG_COOP;
 
 #endif
     wuRegistry_SaveInt("maxRank", jkGuiNetHost_maxRank);
@@ -447,14 +443,9 @@ void jkGuiNetHost_LoadSettings()
         jkGuiNetHost_sessionFlags &= ~SESSIONFLAG_ISDEDICATED;
     }
 
-    jkGuiNetHost_bIsCoop = wuRegistry_GetBool("bIsCoop", jkGuiNetHost_bIsCoop);
-    jkGuiNetHost_bIsEpisodeCoop = wuRegistry_GetBool("bIsEpisodeCoop", jkGuiNetHost_bIsCoop);
-    if (jkGuiNetHost_bIsEpisodeCoop) {
-        jkGuiNetHost_gameFlags |= MULTIMODEFLAG_COOP;
-    }
-    else {
-        jkGuiNetHost_gameFlags &= ~MULTIMODEFLAG_COOP;
-    }
+    jkGuiNetHost_bIsCoop = 0;
+    jkGuiNetHost_bIsEpisodeCoop = 0;
+    jkGuiNetHost_gameFlags &= ~MULTIMODEFLAG_COOP;
 
     if(wuRegistry_GetBool("bUseScoreLimit", jkGuiNetHost_gameFlags & MULTIMODEFLAG_SCORELIMIT)) {
         jkGuiNetHost_gameFlags |= MULTIMODEFLAG_SCORELIMIT;
@@ -623,10 +614,6 @@ int jkGuiNetHost_Show(jkMultiEntry3 *pMultiEntry)
     jkEpisodeTypeFlags_t loadMask = (JK_EPISODE_DEATHMATCH | JK_EPISODE_4_UNK | JK_EPISODE_SPECIAL_CTF);
     if (Main_bMotsCompat)
         loadMask |= JKM_EPISODE_SABER; // Added: list MotS's saber-only episodes (Sith Lightsaber Training)
-#ifdef QOL_IMPROVEMENTS
-    if (jkGuiNetHost_bIsCoop)
-        loadMask |= JK_EPISODE_SINGLEPLAYER;
-#endif
     jkGuiSingleplayer_EnumEpisodes(&jkGuiNetHost_dArray1, &jkGuiNetHost_pElements[NETHOST_EPISODE_LISTBOX], 0, loadMask);
     jkGuiRend_DarrayNewStr(&jkGuiNetHost_dArray2, 10, 1);
     jkGuiRend_DarrayReallocStr(&jkGuiNetHost_dArray2, 0, 0);
@@ -714,24 +701,12 @@ int jkGuiNetHost_Show(jkMultiEntry3 *pMultiEntry)
             wuRegistry_SaveStr("serverEpisodeGob", pMultiEntry->episodeGobName);
             wuRegistry_SaveStr("serverMapJkl", pMultiEntry->mapJklFname);
 
-            // Added: Only add Co-op flags on singleplayer levels
-            if (jkGuiSingleplayer_FUN_0041d590(pMultiEntry->episodeGobName) & JK_EPISODE_SINGLEPLAYER) {
-                jkGuiNetHost_bIsEpisodeCoop = 1;
-            }
-            else {
-                jkGuiNetHost_bIsEpisodeCoop = 0;
-            }
-
+            jkGuiNetHost_bIsCoop = 0;
+            jkGuiNetHost_bIsEpisodeCoop = 0;
             if (jkGuiNetHost_bIsDedicated) {
                 jkGuiNetHost_sessionFlags |= SESSIONFLAG_ISDEDICATED;
             }
-
-            if (jkGuiNetHost_bIsEpisodeCoop) {
-                jkGuiNetHost_gameFlags |= MULTIMODEFLAG_COOP;
-            }
-            else {
-                jkGuiNetHost_gameFlags &= ~MULTIMODEFLAG_COOP;
-            }
+            jkGuiNetHost_gameFlags &= ~MULTIMODEFLAG_COOP;
             pMultiEntry->multiModeFlags = jkGuiNetHost_gameFlags;
             pMultiEntry->sessionFlags = jkGuiNetHost_sessionFlags;
 #endif
@@ -744,7 +719,6 @@ int jkGuiNetHost_Show(jkMultiEntry3 *pMultiEntry)
             jkGuiNetHost_aSettingsElements[NETHOST_TICKRATE_TEXTBOX].selectedTextEntry = 32;
 #ifdef QOL_IMPROVEMENTS
             jkGuiNetHost_aSettingsElements[NETHOST_DEDICATED_CHECKBOX].selectedTextEntry = jkGuiNetHost_bIsDedicated;
-            jkGuiNetHost_aSettingsElements[NETHOST_COOP_CHECKBOX].selectedTextEntry = jkGuiNetHost_bIsCoop;
 #endif
 #ifdef PLATFORM_JKZONE
             jkGuiNetHost_ShowHitReach(); // Added
@@ -766,14 +740,6 @@ int jkGuiNetHost_Show(jkMultiEntry3 *pMultiEntry)
             }
 #ifdef QOL_IMPROVEMENTS
             jkGuiNetHost_bIsDedicated = !!jkGuiNetHost_aSettingsElements[NETHOST_DEDICATED_CHECKBOX].selectedTextEntry;
-            jkGuiNetHost_bIsCoop = !!jkGuiNetHost_aSettingsElements[NETHOST_COOP_CHECKBOX].selectedTextEntry;
-
-            jkEpisodeTypeFlags_t loadMask = (JK_EPISODE_DEATHMATCH | JK_EPISODE_4_UNK | JK_EPISODE_SPECIAL_CTF);
-            if (Main_bMotsCompat)
-                loadMask |= JKM_EPISODE_SABER; // Added: list MotS's saber-only episodes (Sith Lightsaber Training)
-            if (jkGuiNetHost_bIsCoop)
-                loadMask |= JK_EPISODE_SINGLEPLAYER;
-            jkGuiSingleplayer_EnumEpisodes(&jkGuiNetHost_dArray1, &jkGuiNetHost_pElements[NETHOST_EPISODE_LISTBOX], 0, loadMask);
 #endif
         }
     }
@@ -849,13 +815,7 @@ int jkGuiNetHost_sub_4119D0(jkGuiElement *pElement, jkGuiMenu *pMenu, int32_t mo
     }
 
 #ifdef QOL_IMPROVEMENTS
-    // Added: Only add Co-op flags on singleplayer levels
-    if (jkGuiSingleplayer_FUN_0041d590(pElement->unistr[pElement->selectedTextEntry].c_str) & JK_EPISODE_SINGLEPLAYER) {
-        jkGuiNetHost_bIsEpisodeCoop = 1;
-    }
-    else {
-        jkGuiNetHost_bIsEpisodeCoop = 0;
-    }
+    jkGuiNetHost_bIsEpisodeCoop = 0;
 #endif
 
     // MOTS added: episodes of type 0x10 can only be ranked Jedi games

@@ -2,8 +2,9 @@
  * run_cog_locality_test.py supplies the extracted production includes below.
  * Minimal structs and loader/executor/network stubs isolate class binding and
  * message routing; they do not model the production ABI or execute game scripts.
- * Co-op branches, debug-name printing, and real multiplayer delivery are outside
- * this matrix. The runner also checks an old-inversion mutation of the case.
+ * Debug-name printing and real multiplayer delivery are outside this harness;
+ * Co-op KILLED and USER0 routing are verified alongside the locality matrix.
+ * The runner also checks an old-inversion mutation of the case.
  */
 #include <assert.h>
 #include <stdint.h>
@@ -47,6 +48,7 @@ typedef struct
 {
     sithCog *pCog;
     uint32_t flags;
+    int32_t idx;
 } SithThing;
 
 typedef struct
@@ -60,7 +62,13 @@ static int sithNet_isServer;
 static int sithMulti_multiModeFlags;
 static int sithNet_serverNetId = 123;
 static sithCog *sithCog_g_pMasterCog;
+static SithThing *sithPlayer_g_pLocalPlayerThing;
 static sithCog *loaded_cog;
+
+static int sithMulti_IsCoop(void)
+{
+    return sithNet_isMulti && ((sithMulti_multiModeFlags & MULTIMODEFLAG_COOP) != 0);
+}
 
 static unsigned assertion_count;
 static unsigned dispatch_case_count;
@@ -331,6 +339,7 @@ static void run_matrix_case(
     sithNet_isServer = network == NETWORK_HOST;
     sithMulti_multiModeFlags = 0;
     sithCog_g_pMasterCog = NULL;
+    sithPlayer_g_pLocalPlayerThing = NULL;
 
     /* Put the matching handler last so dispatch must search past other IDs. */
     SithCogScript script =
@@ -481,10 +490,192 @@ static void test_null_inputs(void)
     dispatch_case_count += 2;
 }
 
+static void run_coop_dispatch_case(
+    const char *case_name,
+    int mots,
+    int is_server,
+    int is_coop,
+    uint32_t cog_flags,
+    int is_master_cog,
+    int message,
+    int sender_type,
+    int sender_idx,
+    SithThing *local_player,
+    int extended_api,
+    int expected_route)
+{
+    current_case = case_name;
+    current_mode = mots;
+    current_network = is_server ? NETWORK_HOST : NETWORK_CLIENT;
+    current_message = message;
+    current_api = extended_api;
+    current_guard = GUARD_ACTIVE;
+
+    Main_bMotsCompat = mots;
+    sithNet_isMulti = 1;
+    sithNet_isServer = is_server;
+    sithMulti_multiModeFlags = is_coop ? MULTIMODEFLAG_COOP : 0;
+    sithPlayer_g_pLocalPlayerThing = local_player;
+
+    SithCogScript script =
+    {
+        .numHandlers = 2,
+        .aHandlers =
+        {
+            {SITH_MESSAGE_ACTIVATE, 1, 0},
+            {message, 2, 0}
+        }
+    };
+
+    sithCog cog;
+    init_cog(&cog, &script, cog_flags);
+    sithCog_g_pMasterCog = is_master_cog ? &cog : NULL;
+
+    sithCog before_dispatch = cog;
+    memset(&observation, 0, sizeof(observation));
+    cog_flex_t result = 0.0f;
+    if (extended_api)
+    {
+        result = sithCog_SendMessageEx(
+            &cog, message, sender_type, sender_idx, SENDERTYPE_THING, 202, 303,
+            1.25f, -2.5f, 3.75f, -4.0f);
+    }
+    else
+    {
+        sithCog_SendMessage(
+            &cog, message, sender_type, sender_idx, SENDERTYPE_THING, 202, 303);
+    }
+    ++dispatch_case_count;
+
+    CHECK(observation.execution_count == (unsigned)(expected_route == EXECUTE));
+    CHECK(observation.forward_count == (unsigned)(expected_route == FORWARD));
+    CHECK(cog.flags == cog_flags);
+
+    if (expected_route == EXECUTE)
+    {
+        CHECK(observation.cog == &cog);
+        CHECK(observation.handler_index == 1);
+        CHECK(cog.senderId == 303 && cog.senderRef == sender_idx
+            && cog.senderType == sender_type
+            && cog.sourceIdx == 202 && cog.sourceType == SENDERTYPE_THING);
+        CHECK(cog.params[0] == (extended_api ? 1.25f : 0.0f));
+        CHECK(cog.params[1] == (extended_api ? -2.5f : 0.0f));
+        CHECK(cog.params[2] == (extended_api ? 3.75f : 0.0f));
+        CHECK(cog.params[3] == (extended_api ? -4.0f : 0.0f));
+    }
+    else
+    {
+        CHECK(memcmp(&cog, &before_dispatch, sizeof(cog)) == 0);
+    }
+
+    if (expected_route == FORWARD)
+    {
+        CHECK(observation.cog == &cog && observation.message == message);
+        CHECK(observation.sender_type == sender_type
+            && observation.sender_index == sender_idx
+            && observation.source_type == SENDERTYPE_THING
+            && observation.source_index == 202
+            && observation.link_id == 303);
+        CHECK(observation.target_net_id == sithNet_serverNetId);
+        CHECK(observation.params[0] == (extended_api ? 1.25f : 0.0f));
+        CHECK(observation.params[1] == (extended_api ? -2.5f : 0.0f));
+        CHECK(observation.params[2] == (extended_api ? 3.75f : 0.0f));
+        CHECK(observation.params[3] == (extended_api ? -4.0f : 0.0f));
+    }
+
+    if (extended_api)
+    {
+        CHECK(result == (expected_route == EXECUTE ? 42.25f : 0.0f));
+    }
+}
+
+static void test_coop_semantics(void)
+{
+    SithThing local_player = {.pCog = NULL, .flags = 0, .idx = 42};
+
+    for (int mots = 0; mots < 2; ++mots)
+    {
+        for (int extended_api = 0; extended_api < 2; ++extended_api)
+        {
+            /* Client Co-op KILLED on local player's SITH_COG_LOCAL must run. */
+            run_coop_dispatch_case(
+                "coop-client-killed-local-player", mots, 0, 1,
+                SITH_COG_CLASS | SITH_COG_LOCAL, 0,
+                SITH_MESSAGE_KILLED, SENDERTYPE_THING, 42,
+                &local_player, extended_api, EXECUTE);
+
+            /* Client Co-op KILLED on SITH_COG_LOCAL for AI/other thing drops. */
+            run_coop_dispatch_case(
+                "coop-client-killed-other-thing", mots, 0, 1,
+                SITH_COG_CLASS | SITH_COG_LOCAL, 0,
+                SITH_MESSAGE_KILLED, SENDERTYPE_THING, 99,
+                &local_player, extended_api, DROP);
+
+            /* Client Co-op KILLED with non-THING senderType drops even if idx matches. */
+            run_coop_dispatch_case(
+                "coop-client-killed-non-thing-sender", mots, 0, 1,
+                SITH_COG_CLASS | SITH_COG_LOCAL, 0,
+                SITH_MESSAGE_KILLED, 0, 42,
+                &local_player, extended_api, DROP);
+
+            /* Client Co-op KILLED on non-local level COG drops (no duplicate forward). */
+            run_coop_dispatch_case(
+                "coop-client-killed-nonlocal-level-cog", mots, 0, 1,
+                0, 0,
+                SITH_MESSAGE_KILLED, SENDERTYPE_THING, 42,
+                &local_player, extended_api, DROP);
+
+            /* Client Co-op KILLED with NULL local player drops safely. */
+            run_coop_dispatch_case(
+                "coop-client-killed-null-local-player", mots, 0, 1,
+                SITH_COG_CLASS | SITH_COG_LOCAL, 0,
+                SITH_MESSAGE_KILLED, SENDERTYPE_THING, 42,
+                NULL, extended_api, DROP);
+
+            /* Server Co-op KILLED runs for both local and non-local COGs. */
+            run_coop_dispatch_case(
+                "coop-server-killed-local", mots, 1, 1,
+                SITH_COG_CLASS | SITH_COG_LOCAL, 0,
+                SITH_MESSAGE_KILLED, SENDERTYPE_THING, 99,
+                &local_player, extended_api, EXECUTE);
+            run_coop_dispatch_case(
+                "coop-server-killed-nonlocal", mots, 1, 1,
+                0, 0,
+                SITH_MESSAGE_KILLED, SENDERTYPE_THING, 99,
+                &local_player, extended_api, EXECUTE);
+
+            /* Deathmatch client KILLED keeps original locality routing. */
+            run_coop_dispatch_case(
+                "dm-client-killed-local-other", mots, 0, 0,
+                SITH_COG_CLASS | SITH_COG_LOCAL, 0,
+                SITH_MESSAGE_KILLED, SENDERTYPE_THING, 99,
+                &local_player, extended_api, EXECUTE);
+            run_coop_dispatch_case(
+                "dm-client-killed-nonlocal", mots, 0, 0,
+                0, 0,
+                SITH_MESSAGE_KILLED, SENDERTYPE_THING, 99,
+                &local_player, extended_api, FORWARD);
+
+            /* Co-op USER0 on master COG uses normal routing (no legacy param3=1234 broadcast). */
+            run_coop_dispatch_case(
+                "coop-server-master-user0", mots, 1, 1,
+                0, 1,
+                SITH_MESSAGE_USER0, SENDERTYPE_THING, 42,
+                &local_player, extended_api, EXECUTE);
+            run_coop_dispatch_case(
+                "coop-client-master-user0", mots, 0, 1,
+                0, 1,
+                SITH_MESSAGE_USER0, SENDERTYPE_THING, 42,
+                &local_player, extended_api, FORWARD);
+        }
+    }
+}
+
 int main(void)
 {
     test_matrix();
     test_null_inputs();
+    test_coop_semantics();
     printf(
         "PASS assertions=%u binding_cases=%u dispatch_cases=%u\n",
         assertion_count, binding_case_count, dispatch_case_count);
