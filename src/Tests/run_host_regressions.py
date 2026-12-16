@@ -50,6 +50,8 @@ GROUPS = (
     ("jkzone-mesh", "JK Zone held models follow remote animation", ["address", "undefined"]),
     ("jkzone-host-tick", "JK Zone host tick rate kept apart", ["address", "undefined"]),
     ("jkzone-lobby-title", "JK Zone lobby title kept on hover", ["address", "undefined"]),
+    ("jkzone-welcome-cap", "JK Zone welcome preserves map spawns while enforcing room cap", ["address", "undefined"]),
+    ("ctf-spawn-slot", "CTF respawn masks and session join-slot cap", ["address", "undefined"]),
     ("release-check", "The fork's release check reading GitHub's answers", ["address", "undefined"]),
 )
 SOURCE_RECORDS = (
@@ -107,6 +109,7 @@ def command_plan(work, cc, cxx):
         "replacement-signatures": [python + ["src/Tests/run_replacement_signatures_test.py",
                                               "--cxx", cxx, "--sanitize"]],
         "jkzone-text": [python + ["src/Tests/run_jkzone_text_test.py", "--cxx", cxx, "--sanitize"]],
+        "jkzone-welcome-cap": [python + ["src/Tests/run_jkzone_welcome_cap_test.py", "--cxx", cxx, "--sanitize"]],
         "release-check": [python + ["src/Tests/run_release_check_test.py", "--cxx", cxx, "--sanitize"]],
         "material-rows": compiled(cc, ["-std=c11", *c_flags],
                                   "tests/test_rdMaterialIO.c", "material-rows"),
@@ -149,6 +152,7 @@ def command_plan(work, cc, cxx):
         ("jkzone-mesh", "jkzone_mesh", ["--sanitize"]),
         ("jkzone-host-tick", "jkzone_host_tick", ["--sanitize"]),
         ("jkzone-lobby-title", "jkzone_lobby_title", ["--sanitize"]),
+        ("ctf-spawn-slot", "ctf_spawn_slot", ["--sanitize"]),
     ):
         commands[group] = [python + [f"src/Tests/run_{stem}_test.py", "--cc", cc, *extra]]
     return [{"id": name, "name": label, "sanitizers": sanitizers,

@@ -239,11 +239,27 @@ static void ResetSession()
     Net::Get().EndSession();
 }
 
+// PlacePlayers owns jkPlayer_maxPlayers (the map's walkplayer/spawn count).
+// CTF needs spawn indices 16..31 (respawnMask 0x0000FFFF) even when the room
+// player limit (J.storedEntry.maxPlayers) is smaller, so never truncate
+// jkPlayer_maxPlayers; cap session admission separately here and in
+// sithMulti_ProcessJoinRequest.
+static uint32_t SessionSlotLimit()
+{
+    uint32_t limit = jkPlayer_maxPlayers;
+    if (limit > JKPLAYER_NUM_INFOS)
+        limit = JKPLAYER_NUM_INFOS;
+    if (J.storedEntry.maxPlayers > 0 && (uint32_t)J.storedEntry.maxPlayers < limit)
+        limit = (uint32_t)J.storedEntry.maxPlayers;
+    return limit;
+}
+
 // Same count GNSServer::RealConnectedPlayers reports to joining clients.
 static int RealConnectedPlayers()
 {
     int amt = 0;
-    for (uint32_t i = 0; i < jkPlayer_maxPlayers; i++)
+    uint32_t limit = SessionSlotLimit();
+    for (uint32_t i = 0; i < limit; i++)
     {
         if (!i && jkGuiNetHost_bIsDedicated)
             continue;
@@ -263,10 +279,11 @@ static void Unwelcome(int id)
 // "too many players" once a joiner has loaded the level.
 static bool HasFreeSlot()
 {
+    uint32_t limit = SessionSlotLimit();
     for (size_t i = 0; i < J.welcomed.size();)
     {
         bool seated = false;
-        for (uint32_t j = 0; j < jkPlayer_maxPlayers; j++)
+        for (uint32_t j = 0; j < limit; j++)
         {
             if ((jkPlayer_playerInfos[j].flags & 2) && jkPlayer_playerInfos[j].playerNetId == (uint32_t)J.welcomed[i])
             {
@@ -280,7 +297,7 @@ static bool HasFreeSlot()
             i++;
     }
     int numFree = 0;
-    for (uint32_t j = 0; j < jkPlayer_maxPlayers; j++)
+    for (uint32_t j = 0; j < limit; j++)
         if ((jkPlayer_playerInfos[j].flags & 2) && !jkPlayer_playerInfos[j].playerNetId)
             numFree++;
     return numFree > (int)J.welcomed.size();
@@ -304,8 +321,9 @@ static void WelcomePeer(int id)
     entry.numPlayers = RealConnectedPlayers();
     entry.maxPlayers = J.storedEntry.maxPlayers;
 
-    if (J.storedEntry.maxPlayers > 0 && jkPlayer_maxPlayers > (uint32_t)J.storedEntry.maxPlayers)
-        jkPlayer_maxPlayers = J.storedEntry.maxPlayers;
+    // Never truncate jkPlayer_maxPlayers to J.storedEntry.maxPlayers: CTF maps
+    // require spawn points 16..31 (respawnMask 0x0000FFFF) to remain visible
+    // to SyncPlayers and sithMulti_GetSpawnIdx on both host and joiners.
 
     // With no slot left, a player count at the limit, which the joiner
     // takes as full before loading anything.
@@ -331,7 +349,8 @@ static void PeerLeft(int id)
     content::PeerLeft(id);
 
     // Only players who finished joining, like GNSServer.
-    for (uint32_t i = 0; i < jkPlayer_maxPlayers; i++)
+    uint32_t limit = jkPlayer_maxPlayers > JKPLAYER_NUM_INFOS ? JKPLAYER_NUM_INFOS : jkPlayer_maxPlayers;
+    for (uint32_t i = 0; i < limit; i++)
     {
         if (!i && jkGuiNetHost_bIsDedicated)
             continue;

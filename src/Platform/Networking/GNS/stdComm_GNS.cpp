@@ -649,7 +649,9 @@ private:
                 infoPkt.entry.numPlayers = RealConnectedPlayers();
                 infoPkt.entry.maxPlayers = sithDplayGNS_storedEntry.maxPlayers;
 
-                jkPlayer_maxPlayers = sithDplayGNS_storedEntry.maxPlayers; // Hack?
+                // PlacePlayers owns jkPlayer_maxPlayers (the map's walkplayer/spawn
+                // count). CTF needs starts 16..31 even in a smaller session;
+                // admission is capped in sithMulti_ProcessJoinRequest.
 
                 memcpy(sendBuffer2, &infoPkt, sizeof(infoPkt));
                 SendBytesToClient( pInfo->m_hConn, sendBuffer2, sizeof(infoPkt)); 
@@ -709,8 +711,12 @@ private:
     int RealConnectedPlayers()
     {
         int amt = 0;
+        uint32_t limit = jkPlayer_maxPlayers;
+        if (limit > JKPLAYER_NUM_INFOS) limit = JKPLAYER_NUM_INFOS;
+        if (sithDplayGNS_storedEntry.maxPlayers > 0 && (uint32_t)sithDplayGNS_storedEntry.maxPlayers < limit)
+            limit = (uint32_t)sithDplayGNS_storedEntry.maxPlayers;
         //availableIds = 3;
-        for (int i = 0; i < jkPlayer_maxPlayers; i++)
+        for (uint32_t i = 0; i < limit; i++)
         {
             if (!i && jkGuiNetHost_bIsDedicated) continue;
 
