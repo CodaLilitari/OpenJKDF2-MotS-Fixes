@@ -30,6 +30,8 @@ PROTOCOL = "openjkdf2-agent-v1"
 MAX_ID = 2147483647
 MAX_REPLY = 1048576
 MARKER = ".openjkdf2-agent-session"
+BACKENDS = ("native", "xvfb", "sdl-offscreen")
+COG_PREFIX_TOKEN = re.compile(r"[A-Za-z0-9_.-]{1,32}\Z")
 KEYS = {chr(97 + n): 4 + n for n in range(26)}
 KEYS.update({f"digit{n}": 29 + n for n in range(1, 10)})
 KEYS.update({"digit0": 39, "return": 40, "enter": 40, "escape": 41, "esc": 41,
@@ -323,9 +325,10 @@ class Client:
             finally:
                 temporary.unlink(missing_ok=True)
             record = {"id": request_id, "command": command, "issuedAt": utc_now()}
+            wait_deadline = time.monotonic() + self.timeout
             original_error = None
             try:
-                while time.monotonic() < started + self.timeout:
+                while True:
                     response = read_json(self.directory / "response.json")
                     if response and (type(response.get("id")) is not int or not 0 <= response["id"] <= MAX_ID):
                         raise AgentError("Receipt ID must be an integer in the supported range")
@@ -342,8 +345,10 @@ class Client:
                         return response
                     if response and type(response.get("id")) is int and response["id"] > request_id:
                         raise AgentError("Engine receipt skipped the requested ID")
-                    time.sleep(.01)
-                raise AgentTimeout(f"No receipt for command {request_id} within {self.timeout:g}s")
+                    remaining = wait_deadline - time.monotonic()
+                    if remaining <= 0:
+                        raise AgentTimeout(f"No receipt for command {request_id} within {self.timeout:g}s")
+                    time.sleep(min(.01, remaining))
             except BaseException as exc:
                 original_error = exc
                 record["error"] = str(exc)
@@ -392,48 +397,171 @@ def stop_child(child, *, grace=3.0):
     child.wait(timeout=5)
 
 
+X11_SOCKET_DIR = Path("/tmp/.X11-unix")
+PROC_NET_UNIX = Path("/proc/net/unix")
+X11_SOCKET_NAME = re.compile(r"X([0-9]+)\Z")
+PROC_X11_SOCKET = re.compile(r"@?/tmp/\.X11-unix/X([0-9]+)(?:\s|\Z)")
+
+
+def _x11_socket_dir_readonly(socket_dir=X11_SOCKET_DIR):
+    try:
+        if not socket_dir.is_dir():
+            return False
+        if not os.access(socket_dir, os.W_OK):
+            return True
+        return bool(os.statvfs(socket_dir).f_flag & os.ST_RDONLY)
+    except OSError:
+        return False
+
+
+def _used_x11_displays(socket_dir=X11_SOCKET_DIR, proc_unix=PROC_NET_UNIX):
+    used = set()
+    try:
+        for entry in socket_dir.iterdir():
+            match = X11_SOCKET_NAME.fullmatch(entry.name)
+            if match:
+                used.add(int(match.group(1)))
+    except OSError:
+        pass
+    try:
+        text = proc_unix.read_text(encoding="ascii", errors="ignore")
+    except OSError:
+        text = ""
+    for match in PROC_X11_SOCKET.finditer(text):
+        used.add(int(match.group(1)))
+    return used
+
+
+def _candidate_x11_displays(count=16, *, socket_dir=X11_SOCKET_DIR, proc_unix=PROC_NET_UNIX):
+    used = _used_x11_displays(socket_dir=socket_dir, proc_unix=proc_unix)
+    span = 801  # Display numbers 99..899 inclusive.
+    start = int.from_bytes(os.urandom(2), "big") % span
+    candidates = []
+    for offset in range(span):
+        disp = 99 + ((start + offset) % span)
+        if disp not in used:
+            candidates.append(disp)
+            if len(candidates) >= count:
+                break
+    return candidates
+
+
 def start_xvfb(session, width=1024, height=768, *, interrupted=()):
     executable = shutil.which("Xvfb")
     if not executable:
         raise AgentError("Xvfb is unavailable; use an existing display or install Xvfb")
-    read_fd, write_fd = os.pipe()
-    child = None
+    if _x11_socket_dir_readonly():
+        candidates = _candidate_x11_displays(16)
+        if not candidates:
+            raise AgentError("No free X11 display number available for Xvfb")
+    else:
+        candidates = [None]
     try:
-        with (session / "xvfb.log").open("xb") as log:
-            child = subprocess.Popen([executable, "-displayfd", str(write_fd), "-screen", "0",
-                                      f"{width}x{height}x24", "-nolisten", "tcp", "-noreset"],
-                                     pass_fds=(write_fd,), stdout=log, stderr=log, start_new_session=True)
-        os.close(write_fd)
-        write_fd = -1
-        deadline = time.monotonic() + 10
-        # Xvfb writes the number and the newline separately (os/connection.c) and dies
-        # with "Cannot write display number" if this end closes in between, so read the
-        # whole line before closing the pipe.
-        reported = b""
-        while not reported.endswith(b"\n"):
-            if interrupted:
-                raise AgentError("Display startup interrupted by signal")
-            if time.monotonic() >= deadline:
-                raise AgentTimeout("Xvfb did not report a display within 10 seconds")
-            ready, _, _ = select.select([read_fd], [], [], .05)
-            if not ready:
-                continue
-            chunk = os.read(read_fd, 32)
-            if not chunk or len(reported) + len(chunk) > 32:
-                raise AgentError("Xvfb returned an incomplete or oversized display line; inspect xvfb.log")
-            reported += chunk
-        display = reported[:-1]
-        if not display.isdigit() or child.poll() is not None:
-            raise AgentError("Xvfb startup failed; inspect xvfb.log")
-        return child, ":" + display.decode("ascii")
-    except BaseException:
-        if child:
-            stop_child(child)
-        raise
+        log_fd = os.open(session / "xvfb.log", os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, 0o600)
+    except OSError as exc:
+        raise AgentError(f"Cannot safely create xvfb.log: {exc.strerror}") from exc
+    deadline = time.monotonic() + 10
+    try:
+        for attempt, candidate in enumerate(candidates):
+            read_fd, write_fd = os.pipe()
+            child = None
+            try:
+                if attempt > 0:
+                    os.ftruncate(log_fd, 0)
+                    os.lseek(log_fd, 0, os.SEEK_SET)
+                argv = [executable, "-displayfd", str(write_fd), "-screen", "0",
+                        f"{width}x{height}x24", "-nolisten", "tcp", "-noreset"]
+                if candidate is not None:
+                    argv.append(f":{candidate}")
+                child = subprocess.Popen(argv, pass_fds=(write_fd,), stdout=log_fd, stderr=log_fd,
+                                         start_new_session=True)
+                os.close(write_fd)
+                write_fd = -1
+                # Xvfb writes the number and the newline separately (os/connection.c) and dies
+                # with "Cannot write display number" if this end closes in between, so read the
+                # whole line before closing the pipe.
+                reported = b""
+                retry_collision = False
+                while not reported.endswith(b"\n"):
+                    if interrupted:
+                        raise AgentError("Display startup interrupted by signal")
+                    if time.monotonic() >= deadline:
+                        raise AgentTimeout("Xvfb did not report a display within 10 seconds")
+                    ready, _, _ = select.select([read_fd], [], [], .05)
+                    if not ready:
+                        continue
+                    chunk = os.read(read_fd, 32)
+                    if not chunk:
+                        if not reported and candidate is not None and attempt + 1 < len(candidates):
+                            try:
+                                child.wait(timeout=min(1.0, max(0.05, deadline - time.monotonic())))
+                            except subprocess.TimeoutExpired:
+                                pass
+                            if child.poll() not in (None, 0):
+                                retry_collision = True
+                                break
+                        raise AgentError("Xvfb returned an incomplete or oversized display line; inspect xvfb.log")
+                    if len(reported) + len(chunk) > 32:
+                        raise AgentError("Xvfb returned an incomplete or oversized display line; inspect xvfb.log")
+                    reported += chunk
+                if retry_collision:
+                    stop_child(child)
+                    child = None
+                    continue
+                display = reported[:-1]
+                if not display.isdigit() or child.poll() is not None:
+                    raise AgentError("Xvfb startup failed; inspect xvfb.log")
+                return child, ":" + display.decode("ascii")
+            except BaseException:
+                if child:
+                    stop_child(child)
+                raise
+            finally:
+                os.close(read_fd)
+                if write_fd != -1:
+                    os.close(write_fd)
+        raise AgentError("Xvfb startup failed; inspect xvfb.log")
     finally:
-        os.close(read_fd)
-        if write_fd != -1:
-            os.close(write_fd)
+        os.close(log_fd)
+
+
+def resolve_backend(backend, *, xvfb=False, has_display=False):
+    if backend is not None and backend not in BACKENDS:
+        raise AgentError(f"Unsupported graphics backend: {backend}")
+    if xvfb and backend in {"native", "sdl-offscreen"}:
+        raise AgentError(f"--xvfb cannot be combined with --backend {backend}")
+    if backend == "sdl-offscreen":
+        return "sdl-offscreen", False
+    if backend == "xvfb":
+        return "xvfb", True
+    if backend == "native":
+        return "native", False
+    if xvfb or not has_display:
+        return "xvfb", True
+    return "native", False
+
+
+def validate_cog_prefixes(value):
+    if value is None or value == "":
+        return None
+    if isinstance(value, (list, tuple)):
+        if not value:
+            return None
+        tokens = []
+        for item in value:
+            if not isinstance(item, str) or "," in item:
+                raise AgentError("Each COG prefix must be a non-empty string without commas")
+            tokens.append(item)
+    elif isinstance(value, str):
+        tokens = value.split(",")
+    else:
+        raise AgentError("COG prefixes must be a comma-separated string or list of strings")
+    if not 1 <= len(tokens) <= 16:
+        raise AgentError("COG prefixes must contain 1..16 tokens")
+    for token in tokens:
+        if token != "*" and not COG_PREFIX_TOKEN.fullmatch(token):
+            raise AgentError(f"Invalid COG prefix token: {token!r}")
+    return ",".join(tokens)
 
 
 def run_session(args, *, controller=None):
@@ -449,12 +577,26 @@ def run_session(args, *, controller=None):
         raise AgentError("Engine binary is not executable")
     if not 1 <= args.seconds <= 3600 or not math.isfinite(args.seconds):
         raise AgentError("Run duration must be 1..3600 seconds")
+    if not 640 <= args.width <= 4096 or not 480 <= args.height <= 2160:
+        raise AgentError("Display must be 640..4096 by 480..2160")
     for value in (args.episode, args.map):
         if not re.fullmatch(r"[A-Za-z0-9_.-]{1,100}", value):
             raise AgentError("Episode/map must be a simple engine name, not a path")
     manifest = read_json(session / "session.json")
     if manifest is None:
         raise AgentError("Missing prepared session manifest")
+    environment = os.environ.copy()
+    for var in ("OPENJKDF2_CAPTURE_REQUEST", "OPENJKDF2_AGENT_BACKEND",
+                "OPENJKDF2_AGENT_COG_PREFIXES", "OPENJKDF2_AGENT_WIDTH",
+                "OPENJKDF2_AGENT_HEIGHT", "OPENJKDF2_PUPPET_TRACE"):
+        environment.pop(var, None)
+    backend, use_xvfb = resolve_backend(
+        getattr(args, "backend", None),
+        xvfb=bool(getattr(args, "xvfb", False)),
+        has_display=bool(environment.get("DISPLAY")),
+    )
+    cog_prefixes = validate_cog_prefixes(getattr(args, "cog_prefixes", None))
+    puppet_trace = bool(getattr(args, "puppet_trace", False))
     # Exclusive marker also excludes two simultaneous launchers.
     with (session / "run.json").open("x", encoding="utf-8") as stream:
         stream.write("{}\n")
@@ -464,9 +606,12 @@ def run_session(args, *, controller=None):
         command.append("-motsCompat")
     if (session / "startup").is_dir():
         command.extend(["-path", "startup"])
-    environment = os.environ.copy()
-    environment.pop("OPENJKDF2_CAPTURE_REQUEST", None)
     environment["OPENJKDF2_AGENT_DIR"] = str(session / "agent")
+    environment["OPENJKDF2_AGENT_BACKEND"] = backend
+    if cog_prefixes is not None:
+        environment["OPENJKDF2_AGENT_COG_PREFIXES"] = cog_prefixes
+    if puppet_trace:
+        environment["OPENJKDF2_PUPPET_TRACE"] = "1"
     # Keep XDG writes local as well as the engine's CWD profile/save files.
     for name, relative in (("XDG_DATA_HOME", "xdg/data"), ("XDG_CONFIG_HOME", "xdg/config"),
                            ("XDG_CACHE_HOME", "xdg/cache"), ("XDG_STATE_HOME", "xdg/state"),
@@ -474,26 +619,45 @@ def run_session(args, *, controller=None):
         directory = session / relative
         directory.mkdir(parents=True, exist_ok=True, mode=0o700)
         environment[name] = str(directory)
-    if args.software:
+    if backend == "sdl-offscreen":
+        environment.pop("DISPLAY", None)
+        environment.pop("WAYLAND_DISPLAY", None)
+        environment["SDL_VIDEO_DRIVER"] = "offscreen"
+        environment["SDL_VIDEODRIVER"] = "offscreen"
+        environment["OPENJKDF2_AGENT_WIDTH"] = str(args.width)
+        environment["OPENJKDF2_AGENT_HEIGHT"] = str(args.height)
+        if args.software:
+            environment["LIBGL_ALWAYS_SOFTWARE"] = "1"
+            environment["GALLIUM_DRIVER"] = "llvmpipe"
+            environment["LP_NUM_THREADS"] = "1"
+            environment["MESA_SHADER_CACHE_DISABLE"] = "true"
+    elif args.software:
         environment["LIBGL_ALWAYS_SOFTWARE"] = "1"
     if not args.audio:
         environment["SDL_AUDIO_DRIVER"] = "dummy"
+        environment["SDL_AUDIODRIVER"] = "dummy"
         environment["ALSOFT_DRIVERS"] = "null"
     # Libraries beside a locally built engine are scoped to this child.
     environment["LD_LIBRARY_PATH"] = str(binary.parent) + (
         os.pathsep + environment["LD_LIBRARY_PATH"] if environment.get("LD_LIBRARY_PATH") else "")
     record = {"schemaVersion": 1, "startedAt": utc_now(), "binarySha256": digest(binary),
-              "command": command, "softwareGL": args.software, "nullAudio": not args.audio,
+              "command": command, "backend": backend, "softwareGL": args.software,
+              "nullAudio": not args.audio, "puppetTrace": puppet_trace,
               "physicsOverrides": False, "deterministicSimulation": False, "status": "starting"}
+    if cog_prefixes is not None:
+        record["cogPrefixes"] = cog_prefixes.split(",")
     child = display_child = None
     interrupted = []
     old_handlers = {}
     try:
         for sig in (signal.SIGINT, signal.SIGTERM):
             old_handlers[sig] = signal.signal(sig, lambda signum, frame: interrupted.append(signum))
-        if args.xvfb or not environment.get("DISPLAY"):
+        if use_xvfb:
             display_child, display = start_xvfb(session, args.width, args.height, interrupted=interrupted)
             environment["DISPLAY"] = display
+            environment.pop("WAYLAND_DISPLAY", None)
+            environment["SDL_VIDEO_DRIVER"] = "x11"
+            environment["SDL_VIDEODRIVER"] = "x11"
             record["display"] = display
         with (session / "engine.stdout.log").open("xb") as stdout, (session / "engine.stderr.log").open("xb") as stderr:
             child = subprocess.Popen(command, cwd=session, env=environment, stdout=stdout, stderr=stderr,
@@ -591,9 +755,15 @@ def main(argv=None):
     run.add_argument("--episode", default="jk1")
     run.add_argument("--map", default="01narshadda.jkl")
     run.add_argument("--seconds", type=float, default=120)
+    run.add_argument("--backend", choices=BACKENDS, default=None,
+                     help="graphics backend (native, xvfb, or sdl-offscreen; default uses DISPLAY or auto-Xvfb)")
     run.add_argument("--xvfb", action="store_true")
     run.add_argument("--software", action="store_true")
     run.add_argument("--audio", action="store_true", help="use available audio instead of null/dummy backends")
+    run.add_argument("--cog-prefixes", default=None,
+                     help="comma-separated COG script basename prefixes or '*' (default: gb_)")
+    run.add_argument("--puppet-trace", action="store_true",
+                     help="enable OPENJKDF2_PUPPET_TRACE=1 stdout animation trace")
     run.add_argument("--width", type=int, default=1024)
     run.add_argument("--height", type=int, default=768)
     command = sub.add_parser("command", help="send one command and wait for its exact receipt")

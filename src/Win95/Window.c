@@ -87,6 +87,9 @@ int Window_bRenderProbe = 0;
 void Window_SetHiDpi(int val)
 {
     if (Window_bRenderProbe) return;
+#ifdef OPENJKDF2_AGENT_HOOKS
+    if (stdAgent_IsOffscreen()) return;
+#endif
     if (Window_isHiDpi != val)
     {
         Window_isHiDpi = val;
@@ -100,6 +103,9 @@ void Window_SetHiDpi(int val)
 void Window_SetFullscreen(int val)
 {
     if (Window_bRenderProbe) return;
+#ifdef OPENJKDF2_AGENT_HOOKS
+    if (stdAgent_IsOffscreen()) return;
+#endif
     if (Window_isFullscreen != val)
     {
         // Reset window when exiting fullscreen
@@ -1380,14 +1386,21 @@ void Window_SdlUpdate()
         SDL_GL_SetSwapInterval(jkPlayer_enableVsync);
     }
 
+    int agentOffscreen = 0;
+#ifdef OPENJKDF2_AGENT_HOOKS
+    agentOffscreen = stdAgent_IsOffscreen();
+#endif
+
     if (!jkGame_isDDraw)
     {
-        // Restore menu mouse position
-        if (jkGame_isDDraw != last_jkGame_isDDraw) {
-            SDL_WarpMouseInWindow(displayWindow, Window_menu_mouseX, Window_menu_mouseY);
-        }
+        if (!agentOffscreen) {
+            // Restore menu mouse position
+            if (jkGame_isDDraw != last_jkGame_isDDraw) {
+                SDL_WarpMouseInWindow(displayWindow, Window_menu_mouseX, Window_menu_mouseY);
+            }
 
-        SDL_SetWindowRelativeMouseMode(displayWindow, false);
+            SDL_SetWindowRelativeMouseMode(displayWindow, false);
+        }
 
         if (!jkGuiBuildMulti_bRendering) {
             std3D_StartScene();
@@ -1445,7 +1458,8 @@ void Window_SdlUpdate()
 #ifdef QUAKE_CONSOLE
 
         if (jkQuakeConsole_bOpen && jkQuakeConsole_bOpen != last_jkQuakeConsole_bOpen) {
-            SDL_WarpMouseInWindow(displayWindow, Window_menu_mouseX, Window_menu_mouseY);
+            if (!agentOffscreen)
+                SDL_WarpMouseInWindow(displayWindow, Window_menu_mouseX, Window_menu_mouseY);
         }
         else if (!jkQuakeConsole_bOpen && jkQuakeConsole_bOpen != last_jkQuakeConsole_bOpen) {
             Window_menu_mouseX = Window_mouseX;
@@ -1453,18 +1467,20 @@ void Window_SdlUpdate()
             Window_ClearMouseMotion();
         }
 
-        if (jkQuakeConsole_bOpen)
-        {
-            SDL_SetWindowRelativeMouseMode(displayWindow, false);
-        }
+        if (!agentOffscreen) {
+            if (jkQuakeConsole_bOpen)
+            {
+                SDL_SetWindowRelativeMouseMode(displayWindow, false);
+            }
 
-        if (!jkQuakeConsole_bOpen && SDL_GetWindowFlags(displayWindow) & SDL_WINDOW_MOUSE_FOCUS) {
-            SDL_SetWindowRelativeMouseMode(displayWindow, true);
-            //SDL_WarpMouseInWindow(displayWindow, 100, 100);
-        }
-        else
-        {
-            SDL_SetWindowRelativeMouseMode(displayWindow, false);
+            if (!jkQuakeConsole_bOpen && SDL_GetWindowFlags(displayWindow) & SDL_WINDOW_MOUSE_FOCUS) {
+                SDL_SetWindowRelativeMouseMode(displayWindow, true);
+                //SDL_WarpMouseInWindow(displayWindow, 100, 100);
+            }
+            else
+            {
+                SDL_SetWindowRelativeMouseMode(displayWindow, false);
+            }
         }
 #endif
     }
@@ -1561,8 +1577,12 @@ void Window_RecreateSDL2Window()
     }
 
     SDL_WindowFlags flags = SDL_WINDOW_OPENGL | SDL_WINDOW_RESIZABLE;
+    int isAgentOffscreen = 0;
+#ifdef OPENJKDF2_AGENT_HOOKS
+    isAgentOffscreen = stdAgent_IsOffscreen();
+#endif
 
-    if (displayWindow && !Window_bRenderProbe) {
+    if (displayWindow && !Window_bRenderProbe && !isAgentOffscreen) {
         flags = SDL_GetWindowFlags(displayWindow);
         //std3D_FreeResources();
         //SDL_GL_DestroyContext(glWindowContext);
@@ -1611,6 +1631,18 @@ void Window_RecreateSDL2Window()
         Window_screenXSize = stdCapture_request.width;
         Window_screenYSize = stdCapture_request.height;
     }
+#ifdef OPENJKDF2_AGENT_HOOKS
+    if (isAgentOffscreen) {
+        flags = SDL_WINDOW_OPENGL | SDL_WINDOW_HIDDEN | SDL_WINDOW_NOT_FOCUSABLE;
+        Window_isFullscreen = 0;
+        Window_isHiDpi = 0;
+        int reqW = 0, reqH = 0;
+        if (stdAgent_RequestedWindowSize(&reqW, &reqH)) {
+            Window_screenXSize = reqW;
+            Window_screenYSize = reqH;
+        }
+    }
+#endif
     if (Window_bRenderProbe) {
         flags = SDL_WINDOW_OPENGL | SDL_WINDOW_HIDDEN | SDL_WINDOW_NOT_FOCUSABLE;
         Window_screenXSize = Window_probe.width;
@@ -1640,7 +1672,7 @@ void Window_RecreateSDL2Window()
     //SDL_SetRenderDrawBlendMode(displayRenderer, SDL_BLENDMODE_BLEND);
 
 #if !defined(ARCH_WASM) && !defined(TARGET_ANDROID) && !defined(TARGET_IOS)
-    if (!Window_bRenderProbe) SDL_SetWindowPosition(displayWindow, Window_xPos, Window_yPos);
+    if (!Window_bRenderProbe && !isAgentOffscreen) SDL_SetWindowPosition(displayWindow, Window_xPos, Window_yPos);
 #endif
 
     if (!Window_bHeadlessStartup && !Window_bRenderProbe) {
@@ -1700,7 +1732,28 @@ void Window_RecreateSDL2Window()
             fprintf(stderr, "capture: %s\n", SDL_GetError());
             stdCapture_Complete(0);
         }
-    } else
+    }
+#ifdef OPENJKDF2_AGENT_HOOKS
+    else if (stdAgent_IsActive()) {
+        char sdlVersion[32];
+        const char *driver = NULL, *vendor = NULL, *renderer = NULL, *glVersion = NULL;
+        stdAgent_ClearGraphics();
+        if (!stdCapture_QueryGraphics(displayWindow, glWindowContext, "agent",
+                sdlVersion, sizeof(sdlVersion), &driver, &vendor, &renderer, &glVersion)) {
+            fprintf(stderr, "agent: %s\n", SDL_GetError());
+            stdAgent_Shutdown();
+            exit(6);
+        }
+        if (!stdAgent_RecordGraphics(driver, sdlVersion, vendor, renderer, glVersion)) {
+            fprintf(stderr, "agent: invalid or mismatched graphics observations\n");
+            if (stdAgent_ExpectedVideoDriver()) {
+                stdAgent_Shutdown();
+                exit(6);
+            }
+        }
+    }
+#endif
+    else
 #endif
     SDL_GL_MakeCurrent(displayWindow, glWindowContext);
     SDL_GL_SetSwapInterval(jkPlayer_enableVsync); // Disable vsync
@@ -1740,6 +1793,10 @@ int Window_Main_Linux(int argc, char** argv)
 
 #ifdef OPENJKDF2_AGENT_HOOKS
     if (!stdAgent_Init(argc, argv)) { fprintf(stderr, "agent: invalid options or private staged session\n"); return 6; }
+    if (stdAgent_IsOffscreen()) {
+        Window_isFullscreen = 0;
+        Window_isHiDpi = 0;
+    }
 #else
     for (int i = 1; i < argc; ++i) {
         if (!__strcmpi(argv[i], "-agent") || !__strcmpi(argv[i], "/agent")) {
@@ -1788,6 +1845,9 @@ int Window_Main_Linux(int argc, char** argv)
     }
 
     if (stdCapture_IsActive()) Window_bHeadlessStartup = 1;
+#ifdef OPENJKDF2_AGENT_HOOKS
+    if (stdAgent_IsOffscreen()) Window_bHeadlessStartup = 1;
+#endif
 
     // Init SDL
     SDL_SetHint(SDL_HINT_NO_SIGNAL_HANDLERS, "1");
@@ -1827,13 +1887,29 @@ int Window_Main_Linux(int argc, char** argv)
             fprintf(stderr, "capture: %s\n", SDL_GetError());
             return 6;
         }
-    } else
+    }
+#ifdef OPENJKDF2_AGENT_HOOKS
+    else if (stdAgent_IsActive()) {
+        if (!stdCapture_InitVideoWithDriver(stdAgent_ExpectedVideoDriver(), "agent")) {
+            fprintf(stderr, "agent: %s\n", SDL_GetError());
+            stdAgent_Shutdown();
+            return 6;
+        }
+        SDL_InitSubSystem(SDL_INIT_AUDIO);
+        SDL_InitSubSystem(SDL_INIT_JOYSTICK | SDL_INIT_GAMEPAD);
+    }
+#endif
+    else
 #endif
     SDL_Init(stdCapture_IsActive() ? SDL_INIT_VIDEO : SDL_INIT_VIDEO | SDL_INIT_AUDIO | SDL_INIT_JOYSTICK | SDL_INIT_GAMEPAD);
     stdCapture_CheckDeadline(SDL_GetTicks());
 
     
-    if (!stdCapture_IsActive() && (SDL_GetHintBoolean("SteamClientLaunch", 0) || SDL_GetHintBoolean("SteamOS", 0) || SDL_GetHintBoolean("SteamDeck", 0)) && SDL_GetHintBoolean("SteamGamepadUI", 0)) {
+    if (!stdCapture_IsActive()
+#ifdef OPENJKDF2_AGENT_HOOKS
+        && !stdAgent_IsOffscreen()
+#endif
+        && (SDL_GetHintBoolean("SteamClientLaunch", 0) || SDL_GetHintBoolean("SteamOS", 0) || SDL_GetHintBoolean("SteamDeck", 0)) && SDL_GetHintBoolean("SteamGamepadUI", 0)) {
         Window_bShouldPopSteamKeyboard = 1;
         Window_isFullscreen = 1;
         Window_isHiDpi = 1;
@@ -1888,8 +1964,16 @@ int Window_Main_Linux(int argc, char** argv)
 
     Window_RecreateSDL2Window();
 #if !defined(TARGET_ANDROID) && !defined(TARGET_IOS) && !defined(ARCH_WASM) && !defined(RENDER_GL11)
-    if (!stdCapture_InitGlLoader(NULL)) {
-        fprintf(stderr, "capture: offscreen OpenGL 3.3 functions could not be loaded\n");
+    int offscreenGl = !strcmp(stdCapture_GraphicsBackend(), "sdl-offscreen");
+#ifdef OPENJKDF2_AGENT_HOOKS
+    if (stdAgent_IsOffscreen()) offscreenGl = 1;
+#endif
+    if (!stdCapture_InitGlLoaderMode(offscreenGl, NULL)) {
+        fprintf(stderr, "%s: offscreen OpenGL 3.3 functions could not be loaded\n",
+                stdCapture_IsActive() ? "capture" : "agent");
+#ifdef OPENJKDF2_AGENT_HOOKS
+        if (stdAgent_IsActive()) stdAgent_Shutdown();
+#endif
         return 6;
     }
 #endif

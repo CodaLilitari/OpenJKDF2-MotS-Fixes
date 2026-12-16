@@ -97,9 +97,25 @@ The stock first level initially shows its objective screen. Capture the view
 and press Enter to dismiss that screen through the ordinary menu, then wait
 for `levelActive: true` and a non-null player.
 If no `DISPLAY` exists, the launcher creates its own Xvfb display automatically.
-`--software` requests Mesa software rendering. Audio defaults to dummy/null
-backends; use `--audio` when an actual audio device is wanted. Omitting `--xvfb`
-uses an existing display when available, allowing a person to watch and play.
+Use `--backend sdl-offscreen` to render directly through SDL3's `offscreen` EGL
+driver without spawning Xvfb (`OPENJKDF2_AGENT_BACKEND=sdl-offscreen`,
+`OPENJKDF2_AGENT_WIDTH`/`OPENJKDF2_AGENT_HEIGHT` set from `--width`/`--height`,
+and `DISPLAY`/`WAYLAND_DISPLAY` cleared from the child environment). Valid
+`--backend` / `OPENJKDF2_AGENT_BACKEND` values on Linux are `native`, `xvfb`,
+and `sdl-offscreen`; `ping` reports the active `"backend"`, and `state` includes
+an observed `"graphics"` object (`schemaVersion`, `requestedBackend`,
+`sdlVideoDriver`, `sdlVersion`, `glVendor`, `glRenderer`, `glVersion`, or `null`
+when unavailable).
+`--software` requests Mesa software rendering (and selects `llvmpipe` with
+shader cache disabled under `sdl-offscreen`). Audio defaults to dummy/null
+backends; use `--audio` when an actual audio device is wanted. Omitting
+`--xvfb` and `--backend` uses an existing display when available, allowing a
+person to watch and play.
+
+Pass `--cog-prefixes` (sets `OPENJKDF2_AGENT_COG_PREFIXES`) to choose which
+level COG scripts appear in `state.cogs`, or `--puppet-trace` (sets
+`OPENJKDF2_PUPPET_TRACE=1`) to also write per-update `PUPTRACE` lines to
+`engine.stdout.log`.
 
 In another terminal, or another tool call:
 
@@ -150,10 +166,24 @@ assuming every query is in play.
 In a loaded single-player level, `paths` lists up to 32 active PATH movers in
 thing-slot order. Each entry includes `idx`, `signature`, `position`, the forward
 vector `lvec`, `trackFlags`, `curframe`, and `progress`. The `cogs` array lists up
-to 32 level COG instances whose script filename begins with `gb_`, including scripts in subdirectories, in instance order.
+to 32 level COG instances whose script basename matches the configured prefix
+filter, including scripts in subdirectories, in instance order. When
+`OPENJKDF2_AGENT_COG_PREFIXES` is unset or empty, the default filter matches
+`gb_` (preserving existing RED workspace behavior). Otherwise it accepts 1..16
+comma-separated ASCII tokens (each 1..32 characters of `[A-Za-z0-9_.-]`, or `*`
+to match all level COGs), matched case-insensitively against the script
+basename after the last `/` or `\`; malformed values fail `-agent` startup.
 Each entry gives its `index`, `script`, and up to 64 named int/flex `symbols`.
 Names longer than 63 bytes are omitted and non-finite numbers are JSON null.
 Both arrays are empty outside a loaded single-player level.
+
+When `player` is non-null, `player.puppetTracks` lists every active puppet
+animation track (`track->status != 0`, up to `RDPUPPET_MAX_TRACKS`) in slot
+order (or `[]` when `renderData.puppet` is `NULL` or in multiplayer). Each
+entry includes `slot`, `key` (keyframe name, `"kf<id>"`, or `null`), `keyId`
+(unsigned ID or `null`), `status`, `weight` (`playSpeed`, or `null` if
+non-finite), `frame` (`field_120`, or `null` if non-finite), `lowPriority`, and
+`highPriority`.
 
 Every field is read from the running game; nothing in the reply changes it.
 `orientationPYR` lets a script turn to a bearing without walking to measure

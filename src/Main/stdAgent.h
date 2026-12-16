@@ -7,6 +7,13 @@
 int stdAgent_Init(int argc, char** argv);
 int stdAgent_IsActive(void);
 int stdAgent_IsQuitRequested(void);
+const char* stdAgent_GraphicsBackend(void);
+const char* stdAgent_ExpectedVideoDriver(void);
+int stdAgent_IsOffscreen(void);
+int stdAgent_RequestedWindowSize(int* width, int* height);
+void stdAgent_ClearGraphics(void);
+int stdAgent_RecordGraphics(const char* driver, const char* sdlVersion,
+    const char* vendor, const char* renderer, const char* glVersion);
 void stdAgent_Shutdown(void);
 void stdAgent_Poll(void);
 void stdAgent_BeforeSwap(void);
