@@ -1844,3 +1844,37 @@ BOOL jkHud_shouldCrosshairBeShownForWeapon(SithThing *player) {
   return 1;
 }
 #endif /* ifdef QOL_IMPROVEMENTS */
+
+void jkHud_LocalValues(SithThing* v4, jkHudValues* pOut)
+{
+    if (!pOut)
+        return;
+    _memset(pOut, 0, sizeof(*pOut));
+    if (!v4)
+        return;
+    pOut->battery = (int32_t)sithInventory_GetInventory(v4, SITHBIN_BATTERY);
+    if (sithInventory_IsInventoryActivated(v4, SITHBIN_FIELDLIGHT))
+        pOut->flags |= JKHUD_VALUES_FIELDLIGHT;
+    pOut->force = (int32_t)sithInventory_GetInventory(v4, SITHBIN_FORCEMANA);
+    if (playerThings[playerThingIdx].bHasForceSurge)
+        pOut->flags |= JKHUD_VALUES_FORCESURGE;
+    pOut->shields = (int32_t)sithInventory_GetInventory(v4, SITHBIN_SHIELDS);
+    if (playerThings[playerThingIdx].bHasSuperShields)
+        pOut->flags |= JKHUD_VALUES_SUPERSHIELDS;
+    pOut->health = (int32_t)v4->actorParams.health;
+    pOut->maxHealth = (int32_t)v4->actorParams.maxHealth;
+    pOut->ammo = jkHud_GetWeaponAmmo(v4);
+    if (playerThings[playerThingIdx].bHasSuperWeapon)
+        pOut->flags |= JKHUD_VALUES_SUPERWEAPON;
+    if (v4->flags & SITH_TF_DEAD)
+        pOut->flags |= JKHUD_VALUES_DEAD;
+    if (jkPlayer_setCrosshair
+        && sithPlayer_g_pLocalPlayerThing
+        && !(sithPlayer_g_pLocalPlayerThing->flags & SITH_TF_DEAD)
+        && MOTS_ONLY_COND(!(sithPlayer_g_pLocalPlayerThing->actorParams.flags & SITH_AF_SCOPEHUD))
+#ifdef QOL_IMPROVEMENTS
+        && jkHud_shouldCrosshairBeShownForWeapon(sithPlayer_g_pLocalPlayerThing)
+#endif
+       )
+        pOut->flags |= JKHUD_VALUES_CROSSHAIR;
+}

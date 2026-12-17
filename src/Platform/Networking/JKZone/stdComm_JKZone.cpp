@@ -19,8 +19,11 @@ extern "C" {
 #include "Platform/Common/stdEmbeddedRes.h"
 extern "C" {
 #include "Devices/sithConsole.h" // no extern "C" of its own
+#include "General/stdMath.h"
+#include "General/stdPalEffects.h"
 #include "Gui/jkGUITitle.h" // no extern "C" of their own
 #include "Gui/jkGUIRend.h"
+#include "Main/jkHud.h"
 #include "Main/jkRes.h"
 #include "World/sithWorld.h"
 #include "Win95/Window.h"
@@ -133,6 +136,17 @@ static struct
     bool keyframing = false;
     char feedKeyLevel[176] = {0};
 
+    // Spectator first-person POV feed state (host and joiners; 'J' 'P' 0x504A).
+    uint8_t povSent[36] = {0};
+    bool povHasSent = false;
+    uint32_t povSentMs = 0;
+    uint8_t palSent[52] = {0};
+    bool palHasSent = false;
+    uint32_t palSentMs = 0;
+    stdPalEffect palLast = {0};
+    bool tracksHasSent = false;
+    uint32_t tracksSentMs = 0;
+
     uint8_t sendBuf[JKZONE_MAX_PACKET];
 } J;
 
@@ -243,6 +257,13 @@ static void ResetSession()
     J.recvSeq = 0;
     J.keyframing = false;
     J.feedKeyLevel[0] = 0;
+    J.povHasSent = false;
+    J.povSentMs = 0;
+    J.palHasSent = false;
+    J.palSentMs = 0;
+    memset(&J.palLast, 0, sizeof(J.palLast));
+    J.tracksHasSent = false;
+    J.tracksSentMs = 0;
     s_clocks.clear();
     stdComm_JKZone_ResetHits();
     stdComm_JKZone_ResetMotion();
@@ -1596,6 +1617,235 @@ void stdComm_JKZone_FeedFrame()
     sithMulti_FeedKeyframe(JKZONE_FEED_KEY_ID);
     J.keyframing = false;
     feed::KeyEnd();
+}
+
+// ---- First-person POV spectator feed ('J' 'P' = STDCOMM_JKZONE_POV_MSG) ----
+// Matches tristamus' OpenJKDF2 web-mp stdComm_WSRelay.c wire layout byte for
+// byte so browser spectators following a native player or bot in first person
+// render its POV gun/saber, raise/fire/swing tracks, sway, HUD, and flashes.
+// Sent strictly to the room's feed (feed::CopyPacket), never to other players.
+#define JKZONE_POV_EVERY_MS       (2000u)
+#define JKZONE_POV_STATE_EVERY_MS (500u)
+#define JKZONE_POV_MIN_MS         (100u)
+#define JKZONE_POV_STATE_LEN      (36)
+#define JKZONE_POV_PAL_LEN        (52)
+#define JKZONE_POV_TRACKS_MS      (500u)
+#define JKZONE_POV_TRACK_LEN      (28)
+#define JKZONE_POV_TRACKS_LEN     (8 + 4 * JKZONE_POV_TRACK_LEN)
+
+static int16_t PovClampS16(int v)
+{
+    return (int16_t)(v < -32768 ? -32768 : (v > 32767 ? 32767 : v));
+}
+
+static void ResetPovSent()
+{
+    J.povHasSent = false;
+    J.palHasSent = false;
+    J.tracksHasSent = false;
+}
+
+static bool PovSending()
+{
+    if (!stdComm_JKZone_bActive || (!J.hosting && !J.joined))
+        return false;
+    if (!sithPlayer_g_pLocalPlayerThing || !sithPlayer_g_pLocalPlayer
+        || playerThingIdx < 0 || playerThingIdx >= JKPLAYER_NUM_INFOS || playerThingIdx > 255)
+        return false;
+    if (!feed::IsOpen())
+    {
+        ResetPovSent();
+        return false;
+    }
+    return true;
+}
+
+static void PovSend(const uint8_t* pBody, int len)
+{
+    uint8_t buf[4 + 128];
+    uint16_t msgId = (uint16_t)STDCOMM_JKZONE_POV_MSG;
+    uint16_t resendId = 0;
+    if (len <= 0 || len > 128)
+        return;
+    memcpy(buf, &msgId, 2);
+    memcpy(buf + 2, &resendId, 2);
+    memcpy(buf + 4, pBody, (size_t)len);
+    feed::CopyPacket(buf, (size_t)len + 4);
+}
+
+static void PovPutEffect(uint8_t* p, const stdPalEffect* pEffect)
+{
+    if (!pEffect)
+    {
+        memset(p, 0, 24);
+        return;
+    }
+    float f[3] = { (float)pEffect->tint.x, (float)pEffect->tint.y, (float)pEffect->tint.z };
+    float fade = (float)pEffect->fade;
+    memcpy(p, f, 12);
+    p[12] = (uint8_t)stdMath_ClampInt(pEffect->add.x, 0, 255);
+    p[13] = (uint8_t)stdMath_ClampInt(pEffect->add.y, 0, 255);
+    p[14] = (uint8_t)stdMath_ClampInt(pEffect->add.z, 0, 255);
+    p[15] = 0;
+    memcpy(p + 16, &fade, 4);
+    p[20] = pEffect->filter.x ? 1 : 0;
+    p[21] = pEffect->filter.y ? 1 : 0;
+    p[22] = pEffect->filter.z ? 1 : 0;
+    p[23] = 0;
+}
+
+static void PovSendState()
+{
+    SithThing* pThing = sithPlayer_g_pLocalPlayerThing;
+    jkPlayerInfo* pInfo = &playerThings[playerThingIdx];
+    uint8_t body[JKZONE_POV_STATE_LEN];
+    jkHudValues hud;
+    memset(body, 0, sizeof(body));
+    jkHud_LocalValues(pThing, &hud);
+    int32_t modelId = pInfo->povModel.model3 ? (int32_t)pInfo->povModel.model3->id : -1;
+    uint16_t flags16 = (uint16_t)hud.flags;
+    float waggle[4] = {
+        (float)jkPlayer_waggleVec.x,
+        (float)jkPlayer_waggleVec.y,
+        (float)jkPlayer_waggleVec.z,
+        (float)jkPlayer_waggleMag
+    };
+    int16_t values[6] = {
+        PovClampS16(hud.health),
+        PovClampS16(hud.maxHealth),
+        PovClampS16(hud.shields),
+        PovClampS16(hud.force),
+        PovClampS16(hud.battery),
+        PovClampS16(hud.ammo)
+    };
+    body[0] = 1;
+    body[1] = (uint8_t)playerThingIdx;
+    memcpy(body + 2, &flags16, 2);
+    memcpy(body + 4, &modelId, 4);
+    memcpy(body + 8, waggle, 16);
+    memcpy(body + 24, values, 12);
+
+    uint32_t now = stdPlatform_GetTimeMsec();
+    uint32_t elapsed = (J.povHasSent && now >= J.povSentMs) ? (now - J.povSentMs) : JKZONE_POV_STATE_EVERY_MS;
+    bool changed = !J.povHasSent || memcmp(body, J.povSent, sizeof(body)) != 0;
+    bool modelNow = !J.povHasSent || memcmp(body + 4, J.povSent + 4, 4) != 0;
+    if (!modelNow && !(changed && elapsed >= JKZONE_POV_MIN_MS) && elapsed < JKZONE_POV_STATE_EVERY_MS)
+        return;
+    PovSend(body, sizeof(body));
+    memcpy(J.povSent, body, sizeof(body));
+    J.povHasSent = true;
+    J.povSentMs = now;
+}
+
+static void PovSendPal()
+{
+    stdPalEffect* p1 = stdPalEffects_GetEffectPointer(sithPlayer_g_pLocalPlayer->palEffectsIdx1);
+    stdPalEffect* p2 = stdPalEffects_GetEffectPointer(sithPlayer_g_pLocalPlayer->palEffectsIdx2);
+    if (!p1 || !p2)
+        return;
+
+    bool flash = p1->tint.x > J.palLast.tint.x + 0.001 || p1->tint.y > J.palLast.tint.y + 0.001
+              || p1->tint.z > J.palLast.tint.z + 0.001 || p1->add.x > J.palLast.add.x
+              || p1->add.y > J.palLast.add.y || p1->add.z > J.palLast.add.z;
+    J.palLast = *p1;
+
+    uint8_t body[JKZONE_POV_PAL_LEN];
+    memset(body, 0, sizeof(body));
+    body[0] = 4;
+    body[1] = (uint8_t)playerThingIdx;
+    PovPutEffect(body + 4, p1);
+    PovPutEffect(body + 28, p2);
+
+    uint32_t now = stdPlatform_GetTimeMsec();
+    uint32_t elapsed = (J.palHasSent && now >= J.palSentMs) ? (now - J.palSentMs) : JKZONE_POV_EVERY_MS;
+    bool changed = !J.palHasSent || memcmp(body + 28, J.palSent + 28, 24) != 0
+                || memcmp(body + 4 + 16, J.palSent + 4 + 16, 8) != 0;
+    if (!flash && !(changed && elapsed >= JKZONE_POV_MIN_MS) && elapsed < JKZONE_POV_EVERY_MS)
+        return;
+    PovSend(body, sizeof(body));
+    memcpy(J.palSent, body, sizeof(body));
+    J.palHasSent = true;
+    J.palSentMs = now;
+}
+
+static void PovSendTracks()
+{
+    jkPlayerInfo* pInfo = &playerThings[playerThingIdx];
+    rdModel3* pModel = pInfo->povModel.model3;
+    rdPuppet* pPuppet = pInfo->povModel.puppet;
+    uint32_t now = stdPlatform_GetTimeMsec();
+    uint32_t elapsed = (J.tracksHasSent && now >= J.tracksSentMs) ? (now - J.tracksSentMs) : JKZONE_POV_TRACKS_MS;
+    if (!pModel || !pPuppet || (J.tracksHasSent && elapsed < JKZONE_POV_TRACKS_MS))
+        return;
+    uint8_t body[JKZONE_POV_TRACKS_LEN];
+    memset(body, 0, sizeof(body));
+    int n = 0;
+    for (int i = 0; i < 4; i++)
+    {
+        rdPuppetTrack* pTrack = &pPuppet->aTracks[i];
+        if (!pTrack->status || !pTrack->keyframe || (pTrack->status & 8))
+            continue;
+        uint8_t* p = body + 8 + n * JKZONE_POV_TRACK_LEN;
+        int16_t pri[2] = { PovClampS16(pTrack->lowPri), PovClampS16(pTrack->highPri) };
+        int32_t vals[2] = { (int32_t)pTrack->keyframe->id, (int32_t)pTrack->status };
+        float f[3] = { (float)pTrack->field_120, (float)pTrack->field_120, (float)pTrack->speed };
+        p[0] = (uint8_t)i;
+        memcpy(p + 2, pri, 4);
+        memcpy(p + 8, vals, 8);
+        memcpy(p + 16, f, 12);
+        n++;
+    }
+    int32_t modelId = (int32_t)pModel->id;
+    body[0] = 5;
+    body[1] = (uint8_t)playerThingIdx;
+    body[2] = (uint8_t)n;
+    memcpy(body + 4, &modelId, 4);
+    PovSend(body, 8 + n * JKZONE_POV_TRACK_LEN);
+    J.tracksHasSent = true;
+    J.tracksSentMs = now;
+}
+
+void stdComm_JKZone_FeedPovFrame()
+{
+    if (!PovSending())
+        return;
+    PovSendState();
+    PovSendPal();
+    PovSendTracks();
+}
+
+void stdComm_JKZone_FeedPovKey(int track, rdKeyframe* pKeyframe, int lowPri, int flags)
+{
+    if (!pKeyframe || track < 0 || track > 3 || !PovSending())
+        return;
+    rdModel3* pModel = playerThings[playerThingIdx].povModel.model3;
+    if (!pModel)
+        return;
+    // Send STATE first if the POV model just changed (weapon raise plays right
+    // after jkSetPOVModel so the viewer has the model before this PLAY arrives).
+    PovSendState();
+    uint8_t body[20];
+    int32_t vals[4] = { (int32_t)pModel->id, (int32_t)pKeyframe->id, (int32_t)lowPri, (int32_t)flags };
+    body[0] = 2;
+    body[1] = (uint8_t)playerThingIdx;
+    body[2] = (uint8_t)(int8_t)track;
+    body[3] = 0;
+    memcpy(body + 4, vals, 16);
+    PovSend(body, sizeof(body));
+}
+
+void stdComm_JKZone_FeedPovStop(int track, flex_t fadeSecs)
+{
+    if (track < 0 || track > 3 || !PovSending())
+        return;
+    uint8_t body[8];
+    float fade = (float)fadeSecs;
+    body[0] = 3;
+    body[1] = (uint8_t)playerThingIdx;
+    body[2] = (uint8_t)(int8_t)track;
+    body[3] = 0;
+    memcpy(body + 4, &fade, 4);
+    PovSend(body, sizeof(body));
 }
 
 int stdComm_JKZone_LobbyChecksPassword(int idx)

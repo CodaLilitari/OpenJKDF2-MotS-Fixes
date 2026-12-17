@@ -20,9 +20,13 @@
 #include "General/stdString.h"
 extern "C" {
 #include "Main/Main.h"
+#include "Main/jkHud.h"
 #include "Main/jkRes.h"
+#include "General/stdPalEffects.h"
 }
 #include "jk.h"
+
+#include <math.h>
 
 #include <stdarg.h>
 #include <stdio.h>
@@ -98,6 +102,31 @@ uint32_t jkPlayer_maxPlayers = 4;
 SithPlayer jkPlayer_playerInfos[JKPLAYER_NUM_INFOS];
 char16_t jkPlayer_playerShortName[32] = u"Vespera";
 jkPlayerMpcInfo jkGuiMultiplayer_mpcInfo;
+jkPlayerInfo playerThings[JKPLAYER_NUM_INFOS];
+int playerThingIdx = 0;
+SithPlayer* sithPlayer_g_pLocalPlayer = NULL;
+rdVector3 jkPlayer_waggleVec = {0, 0, 0};
+flex_t jkPlayer_waggleMag = 0.0;
+static jkHudValues s_mockHudValues = {100, 100, 50, 200, 80, 42, JKHUD_VALUES_CROSSHAIR};
+static stdPalEffect s_mockPalEffects[2];
+
+void jkHud_LocalValues(SithThing*, jkHudValues* pOut)
+{
+    if (pOut)
+        *pOut = s_mockHudValues;
+}
+
+stdPalEffect* stdPalEffects_GetEffectPointer(int idx)
+{
+    if (idx < 0 || idx >= 2)
+        return &s_mockPalEffects[0];
+    return &s_mockPalEffects[idx];
+}
+
+int stdMath_ClampInt(int val, int valMin, int valMax)
+{
+    return val < valMin ? valMin : (val > valMax ? valMax : val);
+}
 
 int stdComm_JKZone_bClassicHits = 0;
 int stdComm_JKZone_hitReachMs = 300;
@@ -334,8 +363,16 @@ std::string Describe() { return "off"; }
 } // namespace rtc
 
 namespace feed {
-bool IsOpen() { return false; }
-void CopyPacket(const void*, size_t) {}
+static bool s_feedOpen = false;
+static std::vector<std::vector<uint8_t>> s_feedPackets;
+bool IsOpen() { return s_feedOpen; }
+void CopyPacket(const void* pData, size_t len)
+{
+    if (!pData || !len)
+        return;
+    const uint8_t* p = (const uint8_t*)pData;
+    s_feedPackets.emplace_back(p, p + len);
+}
 bool TakeSay(std::string&) { return false; }
 bool KeyWanted(bool) { return false; }
 void KeyBegin(const KeyHeaderInfo&) {}
@@ -960,6 +997,163 @@ static void TestCtfWelcomePreservesMaxSpawnsAndEnforcesCap()
     stdComm_JKZone_Close();
 }
 
+static void TestSpectatorPovFeedWireFormat()
+{
+    using namespace jkzone;
+    stdComm_JKZone_bActive = 1;
+    jkMultiEntry hostEntry;
+    memset(&hostEntry, 0, sizeof(hostEntry));
+    stdString_SafeStrCopy(hostEntry.episodeGobName, "JK1MP", sizeof(hostEntry.episodeGobName));
+    stdString_SafeStrCopy(hostEntry.mapJklFname, "m2.jkl", sizeof(hostEntry.mapJklFname));
+    hostEntry.maxPlayers = 8;
+    g_netImpl->isHost = true;
+    g_netImpl->session = true;
+    g_netImpl->inbound.clear();
+    CHECK(stdComm_JKZone_OpenHost(&hostEntry) == 0, "POV test: OpenHost succeeds");
+
+    static SithThing localThing;
+    static SithPlayer localPlayer;
+    static rdModel3 bryarPov;
+    static rdModel3 saberPov;
+    static rdKeyframe mountKey;
+    static rdPuppet povPuppet;
+    memset(&localThing, 0, sizeof(localThing));
+    memset(&localPlayer, 0, sizeof(localPlayer));
+    memset(&bryarPov, 0, sizeof(bryarPov));
+    memset(&saberPov, 0, sizeof(saberPov));
+    memset(&mountKey, 0, sizeof(mountKey));
+    memset(&povPuppet, 0, sizeof(povPuppet));
+    memset(playerThings, 0, sizeof(playerThings));
+    memset(s_mockPalEffects, 0, sizeof(s_mockPalEffects));
+
+    playerThingIdx = 2;
+    localPlayer.palEffectsIdx1 = 0;
+    localPlayer.palEffectsIdx2 = 1;
+    sithPlayer_g_pLocalPlayerThing = &localThing;
+    sithPlayer_g_pLocalPlayer = &localPlayer;
+
+    bryarPov.id = 77;
+    saberPov.id = 91;
+    mountKey.id = 123;
+    povPuppet.aTracks[0].status = 0x11;
+    povPuppet.aTracks[0].lowPri = 2;
+    povPuppet.aTracks[0].highPri = 4;
+    povPuppet.aTracks[0].keyframe = &mountKey;
+    povPuppet.aTracks[0].field_120 = 14.5;
+    povPuppet.aTracks[0].speed = 30.0;
+    povPuppet.aTracks[1].status = 0x09;
+    povPuppet.aTracks[1].keyframe = &mountKey;
+
+    playerThings[playerThingIdx].povModel.model3 = &bryarPov;
+    playerThings[playerThingIdx].povModel.puppet = &povPuppet;
+    jkPlayer_waggleVec.x = 1.0;
+    jkPlayer_waggleVec.y = 2.0;
+    jkPlayer_waggleVec.z = 3.0;
+    jkPlayer_waggleMag = 0.25;
+    s_mockHudValues = {88, 100, 44, 150, 75, 31, JKHUD_VALUES_CROSSHAIR | JKHUD_VALUES_FIELDLIGHT};
+    s_mockPalEffects[0].add.x = 120;
+    s_mockPalEffects[1].tint.z = 0.5;
+
+    // 1. Feed closed -> zero packets sent.
+    feed::s_feedOpen = false;
+    feed::s_feedPackets.clear();
+    stdComm_JKZone_FeedPovFrame();
+    CHECK(feed::s_feedPackets.empty(), "POV test: no packets while feed closed");
+
+    // 2. Feed opens -> FeedPovFrame emits STATE (40B), PAL (56B), TRACKS (40B).
+    feed::s_feedOpen = true;
+    stdComm_JKZone_FeedPovFrame();
+    CHECK(feed::s_feedPackets.size() == 3, "POV test: initial frame emits STATE+PAL+TRACKS (got %zu)", feed::s_feedPackets.size());
+    if (feed::s_feedPackets.size() == 3)
+    {
+        const auto& st = feed::s_feedPackets[0];
+        uint16_t msgId = 0, resend = 0, flags16 = 0;
+        int32_t modelId = 0;
+        float waggle[4] = {0};
+        int16_t vals[6] = {0};
+        CHECK(st.size() == 40, "POV STATE size is 40 (got %zu)", st.size());
+        memcpy(&msgId, &st[0], 2);
+        memcpy(&resend, &st[2], 2);
+        memcpy(&flags16, &st[6], 2);
+        memcpy(&modelId, &st[8], 4);
+        memcpy(waggle, &st[12], 16);
+        memcpy(vals, &st[28], 12);
+        CHECK(msgId == STDCOMM_JKZONE_POV_MSG && resend == 0, "POV STATE header is 0x504A / 0");
+        CHECK(st[4] == 1 && st[5] == 2, "POV STATE type=1 playerIdx=2");
+        CHECK(flags16 == (JKHUD_VALUES_CROSSHAIR | JKHUD_VALUES_FIELDLIGHT), "POV STATE hud flags exact");
+        CHECK(modelId == 77, "POV STATE modelId=77");
+        CHECK(fabsf(waggle[0] - 1.0f) < 1e-5f && fabsf(waggle[3] - 0.25f) < 1e-5f, "POV STATE waggle exact");
+        CHECK(vals[0] == 88 && vals[1] == 100 && vals[2] == 44 && vals[3] == 150 && vals[4] == 75 && vals[5] == 31, "POV STATE hud values exact");
+
+        const auto& pal = feed::s_feedPackets[1];
+        uint16_t palMsgId = 0;
+        float tintZ = 0;
+        CHECK(pal.size() == 56, "POV PAL size is 56 (got %zu)", pal.size());
+        memcpy(&palMsgId, &pal[0], 2);
+        memcpy(&tintZ, &pal[40], 4);
+        CHECK(palMsgId == STDCOMM_JKZONE_POV_MSG && pal[4] == 4 && pal[5] == 2, "POV PAL header+type=4");
+        CHECK(pal[20] == 120 && fabsf(tintZ - 0.5f) < 1e-5f, "POV PAL flash add.x=120 & tint.z=0.5");
+
+        const auto& tr = feed::s_feedPackets[2];
+        uint16_t trMsgId = 0;
+        int32_t trModel = 0, kfId = 0, trStatus = 0;
+        int16_t pri[2] = {0};
+        float tf[3] = {0};
+        CHECK(tr.size() == 40, "POV TRACKS size is 4+8+28=40 (got %zu)", tr.size());
+        memcpy(&trMsgId, &tr[0], 2);
+        memcpy(&trModel, &tr[8], 4);
+        memcpy(pri, &tr[14], 4);
+        memcpy(&kfId, &tr[20], 4);
+        memcpy(&trStatus, &tr[24], 4);
+        memcpy(tf, &tr[28], 12);
+        CHECK(trMsgId == STDCOMM_JKZONE_POV_MSG && tr[4] == 5 && tr[5] == 2 && tr[6] == 1, "POV TRACKS type=5 player=2 count=1 (fading track skipped)");
+        CHECK(trModel == 77 && tr[12] == 0 && pri[0] == 2 && pri[1] == 4, "POV TRACKS model+track+pri exact");
+        CHECK(kfId == 123 && trStatus == 0x11 && fabsf(tf[0] - 14.5f) < 1e-5f && fabsf(tf[2] - 30.0f) < 1e-5f, "POV TRACKS keyframe+status+frame+speed exact");
+    }
+
+    // 3. Weapon swap to saber + jkPlayPOVKey sends STATE(91) then PLAY(91, 123).
+    feed::s_feedPackets.clear();
+    playerThings[playerThingIdx].povModel.model3 = &saberPov;
+    stdComm_JKZone_FeedPovKey(0, &mountKey, 2, 0x14);
+    CHECK(feed::s_feedPackets.size() == 2, "POV weapon swap + PlayKey emits STATE then PLAY (got %zu)", feed::s_feedPackets.size());
+    if (feed::s_feedPackets.size() == 2)
+    {
+        int32_t stModel = 0, vals[4] = {0};
+        memcpy(&stModel, &feed::s_feedPackets[0][8], 4);
+        memcpy(vals, &feed::s_feedPackets[1][8], 16);
+        CHECK(feed::s_feedPackets[0][4] == 1 && stModel == 91, "STATE precedes PLAY with saber model 91");
+        CHECK(feed::s_feedPackets[1].size() == 24 && feed::s_feedPackets[1][4] == 2 && feed::s_feedPackets[1][6] == 0, "PLAY is 24B type=2 track=0");
+        CHECK(vals[0] == 91 && vals[1] == 123 && vals[2] == 2 && vals[3] == 0x14, "PLAY model/keyframe/pri/flags exact");
+    }
+
+    // 4. StopKey emits 12B STOP packet.
+    feed::s_feedPackets.clear();
+    stdComm_JKZone_FeedPovStop(0, 0.15);
+    CHECK(feed::s_feedPackets.size() == 1 && feed::s_feedPackets[0].size() == 12, "STOP emits 12B packet");
+    if (feed::s_feedPackets.size() == 1 && feed::s_feedPackets[0].size() == 12)
+    {
+        float fade = 0;
+        memcpy(&fade, &feed::s_feedPackets[0][8], 4);
+        CHECK(feed::s_feedPackets[0][4] == 3 && feed::s_feedPackets[0][5] == 2 && feed::s_feedPackets[0][6] == 0 && fabsf(fade - 0.15f) < 1e-5f,
+              "STOP payload exact");
+    }
+
+    // 5. Feed disconnect resets dedup cache so reconnect immediately re-emits STATE+PAL+TRACKS.
+    feed::s_feedOpen = false;
+    feed::s_feedPackets.clear();
+    stdComm_JKZone_FeedPovFrame();
+    feed::s_feedOpen = true;
+    stdComm_JKZone_FeedPovFrame();
+    CHECK(feed::s_feedPackets.size() == 3, "Feed reconnect re-emits STATE+PAL+TRACKS immediately");
+
+    feed::s_feedOpen = false;
+    feed::s_feedPackets.clear();
+    sithPlayer_g_pLocalPlayerThing = NULL;
+    sithPlayer_g_pLocalPlayer = NULL;
+    playerThingIdx = 0;
+    stdComm_JKZone_Close();
+}
+
 int main(int argc, char** argv)
 {
     const char* pGoodUrl = argc > 1 ? argv[1] : "";
@@ -976,6 +1170,7 @@ int main(int argc, char** argv)
     TestHostModInfoExtAndWireJson();
     TestPlaylistAndHostSessionDesc();
     TestCtfWelcomePreservesMaxSpawnsAndEnforcesCap();
+    TestSpectatorPovFeedWireFormat();
 
     stdComm_JKZone_Shutdown();
     jkzone::xfer::Shutdown();

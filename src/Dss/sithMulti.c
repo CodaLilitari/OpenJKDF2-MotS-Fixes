@@ -1315,6 +1315,14 @@ void sithMulti_Update(int msecDeltaTime)
     if (!sithNet_isMulti)
         return;
 
+#ifdef PLATFORM_JKZONE
+    // Added: publish local player's first-person POV weapon model, animations,
+    // sway, HUD bars, and palette flashes to the room's spectator feed
+    // (host and joiners alike).
+    if ( stdComm_JKZone_bActive )
+        stdComm_JKZone_FeedPovFrame();
+#endif
+
     sithThing_SyncThings();
     sithSurface_SyncSurfaces();
     sithSector_SyncSectors();

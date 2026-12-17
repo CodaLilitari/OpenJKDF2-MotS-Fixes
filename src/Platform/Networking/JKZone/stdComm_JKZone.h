@@ -64,10 +64,16 @@ void stdComm_JKZone_ResetClients();
 
 // Spectator feed (jkzone_feed.cpp): synthetic destination id used while
 // sithMulti_FeedKeyframe emits a world snapshot into the room's feed (never
-// sent over the network), broadcast packet copy hook, and per-frame host pump.
+// sent over the network), broadcast packet copy hook, per-frame host pump,
+// and first-person POV state/animation packets ('J' 'P' = 0x504A, matching
+// tristamus' OpenJKDF2 web-mp stdComm_WSRelay_FeedPov*).
 #define JKZONE_FEED_KEY_ID (0x7FFF4B46)
+#define STDCOMM_JKZONE_POV_MSG (0x504A)
 void stdComm_JKZone_FeedCopy(const void* pData, uint32_t size);
 void stdComm_JKZone_FeedFrame();
+void stdComm_JKZone_FeedPovFrame();
+void stdComm_JKZone_FeedPovKey(int track, rdKeyframe* pKeyframe, int lowPri, int flags);
+void stdComm_JKZone_FeedPovStop(int track, flex_t fadeSecs);
 
 // The lobby's address: what the address box holds while JK Zone is picked
 // (jkGuiMultiplayer_ipText), saved as "jkzoneLobby" in registry.json.
