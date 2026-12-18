@@ -228,6 +228,21 @@ static int Linux_stdFtell(stdFile_t hGobFile)
     return ftell((FILE*)hGobFile);
 }
 
+static int Linux_stdFileSize(stdFile_t hGobFile)
+{
+    FILE* f = (FILE*)hGobFile;
+    if (!f)
+        return 0;
+    long cur = ftell(f);
+    if (cur < 0)
+        return 0;
+    if (fseek(f, 0, SEEK_END) != 0)
+        return 0;
+    long end = ftell(f);
+    fseek(f, cur, SEEK_SET);
+    return end >= 0 ? (int)end : 0;
+}
+
 static void* Linux_alloc(uint32_t len)
 {
     void* ret = malloc(len);
@@ -1060,6 +1075,7 @@ void stdPlatform_InitServices(HostServices *handlers)
     handlers->fileGetws = Linux_stdFileGetws;
     handlers->fseek = Linux_stdFseek;
     handlers->ftell = Linux_stdFtell;
+    handlers->fileSize = Linux_stdFileSize;
     handlers->getTimerTick = Linux_TimeMs;
     handlers->fileEof = Linux_stdFeof;
 #endif
