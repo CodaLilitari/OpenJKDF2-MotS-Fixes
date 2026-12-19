@@ -83,24 +83,32 @@ On Linux, it's `./openjkdf2 -motsCompat`.
 ## Experimental campaign co-op
 
 Vespera's co-op mode is included for both
-Jedi Knight and Mysteries of the Sith. Start with a fresh mission on a LAN.
+Jedi Knight and Mysteries of the Sith. Start with a fresh mission.
 
-1. Everyone should run the same desktop release with the same game, episode
-   and mods. For MotS, everyone starts with `-motsCompat`.
-2. The host chooses **Co-op → Host Co-op → Valve GNS (LAN / Direct IP)**,
-   picks an episode, level and difficulty, then clicks **OK**. Share the
-   host's LAN address and the port shown on the host screen.
-3. Other players choose **Co-op → Join Co-op** and the same connection.
-   Enter the host's address and port together, for example `192.168.1.20:27020`.
-   Wait for the room to appear, select it and click **OK**.
-4. At **Mission Complete**, finish choosing Jedi powers and click **Ready**.
+1. Use matching desktop releases, games, episodes and mods. For MotS,
+   everyone starts with `-motsCompat`.
+2. Choose **Co-op → Host Co-op → Valve GNS**, then pick the episode,
+   level and difficulty. Note the UDP port (default `27020`) and click **OK**.
+3. Share the address and port privately. On a LAN or shared VPN use the
+   host's address on that network. Over the Internet use a reachable public
+   IPv4 address and the external UDP port. The host may need a firewall
+   rule and router port forwarding. If the host is behind carrier-grade NAT,
+   a shared VPN may be easier. Direct IP does not arrange a relay.
+4. Other players choose **Co-op → Join Co-op → Valve GNS** and enter
+   `address:port`, for example `192.168.1.20:27020` on a LAN. Wait for
+   the room to appear, select it and click **OK**.
+5. At **Mission Complete**, finish choosing Jedi powers and click **Ready**.
    If you reopen **Jedi Powers**, click **Ready** again afterwards.
+
+For a lobby test, choose **JK Zone Online** on both desktops and use the
+same compatible relay. Co-op can share the regular JK and MotS room lists
+if the relay passes the [campaign settings](JKZONE_COOP_PROTOCOL.md) through
+intact. Compatibility with the public lobby is unconfirmed. Browser clients
+without campaign support cannot play these missions.
 
 Keep a separate copy of saves you care about. Campaign scripts, cutscenes,
 level changes and restoring a co-op save still need testing across both
-games. **JK Zone Online** depends on relay compatibility. If the room
-doesn't appear, try direct IP on your LAN. Browser players can't join
-these campaigns.
+games.
 
 ## Graphics options
 

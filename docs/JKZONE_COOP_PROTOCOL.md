@@ -9,23 +9,43 @@
 
 ## 1. Purpose & Design Goals
 
-`OpenJKDF2-MotS-Fixes` adds first-class online Single-Player Campaign Co-op for both **Jedi Knight: Dark Forces II (JK1)** and **Mysteries of the Sith (MotS)** — including custom Massassi SP `.gob`/`.goo` episodes — over two 0BSD transports:
+`OpenJKDF2-MotS-Fixes` adds first-class online Single-Player Campaign Co-op for both **Jedi Knight: Dark Forces II (JK1)** and **Mysteries of the Sith (MotS)** — including custom Massassi SP `.gob`/`.goo` episodes — over two transports:
 
-1. **Valve GameNetworkingSockets (GNS)** — Direct IP / LAN / VPN (`stdComm_GNS.cpp`).
-2. **JK Zone WebRTC + Relay** (`stdComm_JKZone.cpp` / `jkzone_net.cpp` / `jkzone_rtc.cpp` / `jkzone_xfer.cpp`) — zero-port-forwarding online play via `jediknight.zone` or a user-configured self-hosted Co-op relay (`jkzoneCoopLobby` registry key / `OPENJKDF2_COOP_RELAY` env var).
+1. **Valve GameNetworkingSockets (GNS)** — Direct IP over the Internet, LAN or VPN (`stdComm_GNS.cpp`).
+2. **JK Zone WebRTC + Relay** (`stdComm_JKZone.cpp` / `jkzone_net.cpp` / `jkzone_rtc.cpp` / `jkzone_xfer.cpp`) — online play through a compatible lobby, including a self-hosted relay (`jkzoneCoopLobby` registry key / `OPENJKDF2_COOP_RELAY` env var).
 
 Browser clients on `jediknight.zone` (`tristamus/OpenJKDF2`) run `STDCOMM_JKZONE_NETCODE = 2` for competitive multiplayer and do **not** yet include the Co-op AI/COG/progression engine extensions. This document defines the minimal, backward-compatible wire extensions needed to:
 
-- Keep Co-op rooms cleanly isolated from browser DM/CTF rooms.
+- Prevent incompatible clients from joining campaign rooms.
 - Advertise Co-op protocol version, host difficulty, and ruleset in the session entry before `.jkl` load.
 - Reuse existing `"JKMT"` P2P `.gob`/`.goo` delta transfer seamlessly for custom SP episodes.
 - Degrade safely (fail closed, zero crashes) when speaking to an unmodified netcode-2 relay.
 
 ---
 
-## 2. Lobby Isolation: Co-op vs. Browser DM Rooms
+## 2. Sharing a lobby with ordinary multiplayer
 
-### 2.1 Recommended Relay Support (Opt-In `coop` Capability)
+Campaign co-op is a multiplayer mode (`MULTIMODEFLAG_COOP`, `0x10000`).
+The main-menu shortcut and the multiplayer menu can use the same room
+protocol. Try the existing `jk1` and `mots` lists first. A relay can support
+both modes without separate lists if it accepts campaign episodes, ignores
+the optional `&coop=1` hint when unsupported, forwards game packets and
+preserves the session flags and `JKCP` data through host, update, list and
+welcome. A successful `hosted` reply alone proves only room creation.
+
+For an unmodded campaign, check that the 240-byte entry retains its 16-byte
+suffix (512 hex characters in all). Test a mixed list with a competitive
+game before the campaign. Select the campaign, then verify difficulty and
+object counts on both desktops after loading. Repeat for both games.
+Dropping the suffix must disable joining from the list or abort the live
+join before loading. A local WebSocket fixture passed these checks with two
+desktop engine processes. Production lobby support remains unverified.
+
+Clients without campaign support should hide or disable entries with the
+co-op flag and reject them again at join. A relay can filter them for older
+clients if those clients cannot be updated.
+
+### 2.1 Optional list isolation for older clients
 
 When a relay supports Co-op room isolation, it advertises `coop` in its existing capability line on WebSocket connect:
 
@@ -44,14 +64,14 @@ And accepts the following backward-compatible extensions on `/relay?net=2&pw=1[&
 
 Because classification is derived from `MULTIMODEFLAG_COOP` (`0x10000`) inside the existing `host <hex>` payload, **no new `host-coop` verb is required** (though relays may also tag rooms by `&coop=1` query parameter if desired).
 
-### 2.2 Fallback Behavior on Unmodified Netcode-2 Relays
+### 2.2 Ordinary lists on netcode-2 relays
 
 When a relay does **not** advertise `coop` in `lobby ...`:
 
 1. Desktop clients send standard `list jk1` or `list mots`.
 2. **Normal Multiplayer Join (`jkGUIMultiplayer.c`)** filters **out** any listed room where `(entry.multiModeFlags & MULTIMODEFLAG_COOP) != 0`.
 3. **Co-op Join (`jkGUICoop.c`)** lists **only** rooms where `(entry.multiModeFlags & MULTIMODEFLAG_COOP) != 0`.
-4. **Browser clients** depend on the relay and browser implementation. Desktop filtering cannot hide a room from another client. Use the separate lists above when browser isolation matters.
+4. **Browser clients** depend on the relay and browser implementation. Desktop filtering cannot hide a room from another client. Filter by the mode flag in the browser or use relay-side filtering.
 
 ### 2.3 Configurable Self-Hosted Co-op Relay URL
 
@@ -102,7 +122,7 @@ On JK Zone, `host`, `update`, `welcome`, and `list` carry the session entry as l
 ```
 
 **Parser compatibility rules:**
-- `"JKMD"` (version `2`) encodes its exact length in its header (`7 + (flags&1 ? 32 : 0) + (flags&2 ? 16 : 0) + nameLen`). Both `jkzone_content.cpp` (`ParseTail`) and browser `mods.js` stop reading `"JKMD"` after `nameLen` bytes and safely ignore trailing bytes.
+- `"JKMD"` (version `2`) encodes its exact length in its header (`7 + (flags&1 ? 32 : 0) + (flags&2 ? 16 : 0) + nameLen`). A client that can parse the mod metadata may still lack support for campaign gameplay.
 - Co-op-aware desktop clients parse the trailing `32` hex characters (`"4a4b4350..."`, case-insensitive) into `jkCoopSessionConfig`, strip the `"JKCP"` suffix before handing the remaining `"JKMD"` prefix (possibly empty) to `jkzone::content`, and apply `jkCoop_ApplySessionConfig()` **before** `.jkl` load.
 - Relays allowing hex tails should permit up to `288` hex characters (`144` bytes) after `jkMultiEntry` (`JKZONE_MAX_TAIL_HEX` `256` + `JK_COOP_META_HEX_SIZE` `32`).
 
@@ -156,9 +176,9 @@ Therefore, Co-op sessions hosted over JK Zone **always force `STDCOMM_JKZONE_HIT
 
 ---
 
-## 6. Summary of Minimal Relay Changes for `jediknight.zone`
+## 6. Optional relay changes for separate lists
 
-If Trist wishes to enable native Co-op isolation on `jediknight.zone`, only three small server-side additions are needed:
+A deployment that needs separate lists can use three changes within the existing lobby.
 
 1. Include `coop` in the `lobby ...` capabilities line sent on connect.
 2. When indexing a hosted room (`host` / `update` / `rehost`), inspect `entry.multiModeFlags & 0x10000` (bytes `228..231` / `0xE4..0xE7` little-endian of the 240-byte `jkMultiEntry`, i.e. hex chars `456..463`) to mark the room as Co-op.

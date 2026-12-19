@@ -21,7 +21,7 @@ part of the main game for both Jedi Knight and Mysteries of the Sith.
 
 - Choose **Co-op** on the main menu to host or join a campaign. Use the same
   desktop release, game and episode as your friends. For a first session,
-  [start a fresh mission over LAN](docs/BINARY_RELEASES.md#experimental-campaign-co-op).
+  [connect by direct IP over the Internet, LAN or VPN](docs/BINARY_RELEASES.md#experimental-campaign-co-op).
 - **Classic OpenGL** remains the default. Open **Setup → Display → Renderers**
   to try Modern or Ultra OpenGL, Vulkan or software rendering.
   [Graphics options and fallback](docs/BINARY_RELEASES.md#graphics-options)

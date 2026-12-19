@@ -1309,7 +1309,8 @@ int stdComm_JKZone_OpenHost(jkMultiEntry* pEntry)
 
     // The host's choice of hit rules, which its entry lists and every game in
     // its match plays by. PvE Co-op always forces Classic hit rules.
-    if (pEntry->multiModeFlags & MULTIMODEFLAG_COOP)
+    const bool isCoop = (pEntry->multiModeFlags & MULTIMODEFLAG_COOP) != 0;
+    if (isCoop)
     {
         stdComm_JKZone_SetHitRules(STDCOMM_JKZONE_HITS_CLASSIC, STDCOMM_JKZONE_REACH_DEFAULT);
     }
@@ -1319,10 +1320,15 @@ int stdComm_JKZone_OpenHost(jkMultiEntry* pEntry)
                                    stdComm_JKZone_hitReachMs);
     }
 
-    // Without the lobby the game still runs, with nobody able to join, which
-    // is what hosting does on a network with nobody on it.
+    // Only ordinary multiplayer allows an offline start. A co-op campaign
+    // must wait for the lobby to confirm it actually opened the room.
     if (!EnsureOpen(JKZONE_CONNECT_MS))
     {
+        if (isCoop)
+        {
+            stdComm_bIsServer = 0;
+            return 0x80004005;
+        }
         Logf("JKZone: no lobby reachable, hosting offline.");
         return 0;
     }
@@ -1331,7 +1337,9 @@ int stdComm_JKZone_OpenHost(jkMultiEntry* pEntry)
     net.BeginSession(true);
     J.hostPending = true;
     J.pendingRoom = -1;
-    J.storedEntry.multiModeFlags = sithMulti_multiModeFlags;
+    // sithMulti_CreatePlayer commits the campaign flags only after we return.
+    if (!isCoop)
+        J.storedEntry.multiModeFlags = sithMulti_multiModeFlags;
     J.hostTail = content::HostModTail();
     SendEntry("host", -1, &J.storedEntry);
 
@@ -1346,6 +1354,13 @@ int stdComm_JKZone_OpenHost(jkMultiEntry* pEntry)
 
     if (!J.hosting)
     {
+        if (isCoop)
+        {
+            Logf("JKZone: the lobby didn't confirm the co-op room.");
+            stdComm_JKZone_Close(); // Leave a pending room even if its reply was late.
+            stdComm_bIsServer = 0;
+            return 0x80004005;
+        }
         Logf("JKZone: the lobby didn't open a room, hosting offline.");
         J.hostPending = false;
         net.EndSession();

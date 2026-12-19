@@ -1764,7 +1764,7 @@ static int jkGuiCoop_ShowHostScreen(void)
     jkGuiCoop_aHostElements[COOPHOST_DIFF_MED].selectedTextEntry  = (jkGuiCoop_difficulty == 1);
     jkGuiCoop_aHostElements[COOPHOST_DIFF_HARD].selectedTextEntry = (jkGuiCoop_difficulty == 2);
 
-    jkGuiCoop_aHostElements[COOPHOST_CONN_GNS].wstr = u"Valve GNS (LAN / Direct IP)";
+    jkGuiCoop_aHostElements[COOPHOST_CONN_GNS].wstr = u"Valve GNS (LAN / Internet)";
     jkGuiCoop_aHostElements[COOPHOST_CONN_JKZONE].wstr = u"JK Zone Online (WebRTC)";
 #ifndef PLATFORM_JKZONE
     jkGuiCoop_aHostElements[COOPHOST_CONN_JKZONE].bIsVisible = 0;
@@ -1910,6 +1910,17 @@ static int jkGuiCoop_ShowHostScreen(void)
         if (hrHost)
         {
             char16_t* pMsg = jkStrings_GetUniStringWithFallback(hrHost == 0x88770118 ? "GUINET_USERCANCEL" : "GUINET_NOCONNECT");
+            char16_t detail[128];
+            if ((uint32_t)hrHost == 0x80004005u)
+            {
+                if (jkGuiCoop_connection == JKGUICOOP_CONN_JKZONE)
+                    pMsg = u"Could not open a co-op room on JK Zone. Check the relay address or try Valve GNS.";
+                else
+                {
+                    jk_snwprintf(detail, 128, u"Could not start Valve GNS on UDP port %d. Try another port or check the GNS installation.", jkGuiCoop_portNum);
+                    pMsg = detail;
+                }
+            }
             jkGuiDialog_ErrorDialog(jkStrings_GetUniStringWithFallback("GUINET_HOSTERROR"), pMsg);
             sithMulti_ClearCoopFlags();
             stdComm_CloseConnection();
@@ -1941,7 +1952,7 @@ static int jkGuiCoop_ShowJoinScreen(void)
     jkGuiCoop_numShownRooms = 0;
     memset(&jkGuiCoop_selectedGuid, 0, sizeof(jkGuiCoop_selectedGuid));
 
-    jkGuiCoop_aJoinElements[COOPJOIN_CONN_GNS].wstr = u"Valve GNS (LAN / Direct IP)";
+    jkGuiCoop_aJoinElements[COOPJOIN_CONN_GNS].wstr = u"Valve GNS (LAN / Internet)";
     jkGuiCoop_aJoinElements[COOPJOIN_CONN_JKZONE].wstr = u"JK Zone Online (WebRTC)";
 #ifndef PLATFORM_JKZONE
     jkGuiCoop_aJoinElements[COOPJOIN_CONN_JKZONE].bIsVisible = 0;

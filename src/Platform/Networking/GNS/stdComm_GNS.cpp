@@ -332,17 +332,18 @@ public:
         //opt.SetPtr( k_ESteamNetworkingConfig_Callback_CreateConnectionSignaling, (void*)SteamNetCreateConnectionSignalingCallback);
         m_hListenSock = m_pInterface->CreateListenSocketIP( serverLocalAddr, 1, &opt );
         if ( m_hListenSock == k_HSteamListenSocket_Invalid )
-            Printf( "[1] Failed to listen on port %d", nPort );
-        m_hPollGroup = m_pInterface->CreatePollGroup();
-        if ( m_hPollGroup == k_HSteamNetPollGroup_Invalid )
-            Printf( "[2] Failed to listen on port %d", nPort );
-#ifdef OPENJKDF2_AGENT_HOOKS
-        if (pair && (m_hListenSock == k_HSteamListenSocket_Invalid || m_hPollGroup == k_HSteamNetPollGroup_Invalid)) {
-            if (m_hListenSock != k_HSteamListenSocket_Invalid) m_pInterface->CloseListenSocket(m_hListenSock);
-            if (m_hPollGroup != k_HSteamNetPollGroup_Invalid) m_pInterface->DestroyPollGroup(m_hPollGroup);
+        {
+            Printf( "Failed to listen on UDP port %d\n", nPort );
             return false;
         }
-#endif
+        m_hPollGroup = m_pInterface->CreatePollGroup();
+        if ( m_hPollGroup == k_HSteamNetPollGroup_Invalid )
+        {
+            Printf( "Failed to create a GNS poll group for port %d\n", nPort );
+            m_pInterface->CloseListenSocket( m_hListenSock );
+            m_hListenSock = k_HSteamListenSocket_Invalid;
+            return false;
+        }
         Printf( "Server listening on port %d\n", nPort );
 
         //m_pBcastInterface = SteamNetworkingMessages();
@@ -816,7 +817,9 @@ public:
 
     void Shutdown()
     {
-        m_pInterface->CloseConnection( m_hConnection, 0, nullptr, false );
+        // A failed host start can reach shutdown without ever opening a client.
+        if (m_pInterface && m_hConnection != k_HSteamNetConnection_Invalid)
+            m_pInterface->CloseConnection( m_hConnection, 0, nullptr, false );
         m_hConnection = k_HSteamNetConnection_Invalid;
         id = 0xFFFFFFFF;
         m_closed = 1;
@@ -975,8 +978,8 @@ public:
     uint32_t id = 0xFFFFFFFF;
 private:
 
-    HSteamNetConnection m_hConnection;
-    ISteamNetworkingSockets *m_pInterface;
+    HSteamNetConnection m_hConnection = k_HSteamNetConnection_Invalid;
+    ISteamNetworkingSockets *m_pInterface = nullptr;
     //ISteamNetworkingMessages *m_pBcastInterface;
     SteamNetworkingIdentity m_identity;
     uint8_t sendBuffer[4096];
@@ -1457,11 +1460,17 @@ int DirectPlay_OpenHost(jkMultiEntry* pEntry)
 
     jkPlayer_maxPlayers = pEntry->maxPlayers; // Hack?
 
-    stdComm_bIsServer = 1;
-
+    stdComm_bIsServer = 0;
     if (stdComm_GNS_bForceStubs)
-        return 0;
-    if (!server.Init(jkGuiNetHost_portNum)) return 0x80004005;
+    {
+        // Only the capture harness deliberately hosts co-op without a network.
+        if ((pEntry->multiModeFlags & MULTIMODEFLAG_COOP) && !stdCapture_CoopHost())
+            return 0x80004005;
+    }
+    else if (!server.Init(jkGuiNetHost_portNum))
+        return 0x80004005;
+
+    stdComm_bIsServer = 1;
 
     return 0;
 }
