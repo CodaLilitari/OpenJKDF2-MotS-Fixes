@@ -7,6 +7,7 @@
 #include "jk.h"
 #include "Gui/jkGUIRend.h"
 #include "Gui/jkGUI.h"
+#include "Gameplay/jkCoop.h"
 
 enum jkGuiDecisionButton_t
 {
@@ -20,7 +21,14 @@ static jkGuiElement jkGuiDecision_buttons[4] = {
     { ELEMENT_TEXTBUTTON, JKGUIDECISION_B,  2, "GUI_DECIDE_B",       3, {0,   290, 320, 40}, 1, 0, 0, 0, 0, 0, {0}, 0},
     { ELEMENT_END,         0,               0,  NULL,                0, {0},                 0, 0, 0, 0, 0, 0, {0}, 0}
 };
-static jkGuiMenu jkGuiDecision_menu = {jkGuiDecision_buttons, -1, 0x0E1, 0x0FF, 0x0F, 0, 0, jkGui_stdBitmaps, jkGui_stdFonts, 0, 0, "thermloop01.wav", "thrmlpu2.wav", 0, 0, 0, 0, 0, 0};
+static void jkGuiDecision_Idle(jkGuiMenu *pMenu)
+{
+    (void)pMenu;
+    if ( jkCoop_IsActive() )
+        jkCoop_PumpNetwork();
+}
+
+static jkGuiMenu jkGuiDecision_menu = {jkGuiDecision_buttons, -1, 0x0E1, 0x0FF, 0x0F, 0, 0, jkGui_stdBitmaps, jkGui_stdFonts, 0, jkGuiDecision_Idle, "thermloop01.wav", "thrmlpu2.wav", 0, 0, 0, 0, 0, 0};
 
 void jkGuiDecision_Startup()
 {
@@ -34,6 +42,11 @@ void jkGuiDecision_Shutdown()
 
 int jkGuiDecision_Show()
 {
+#ifndef TARGET_NO_MULTIPLAYER_MENUS
+    if ( jkCoop_IsActive() )
+        return jkCoop_RunStoryVote() == JK_COOP_VOTE_LIGHT;
+#endif
+
     // Added
     stdBitmap_EnsureData(jkGui_stdBitmaps[JKGUI_BM_BK_DECISION]);
 

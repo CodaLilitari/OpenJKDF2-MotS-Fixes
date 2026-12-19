@@ -14,6 +14,9 @@
 #include "Gui/jkGUITitle.h"
 #include "Gui/jkGUISingleplayer.h"
 #include "Gui/jkGUIMultiplayer.h"
+#ifdef JKWEB_COOP
+#include "Gui/jkGUICoop.h"
+#endif
 #include "Gui/jkGUIDialog.h"
 #include "Gui/jkGUIPlayer.h"
 #include "Gui/jkGUISetup.h"
@@ -306,6 +309,11 @@ void jkGuiMain_Show()
 #if defined(PLATFORM_WSRELAY) && !defined(TARGET_NO_MULTIPLAYER_MENUS)
             // Added: joining from a link, Multiplayer without the main menu
             // (stdComm_WSRelay_StraightStep).
+#ifdef JKWEB_COOP
+            if ( jkGuiCoop_HostPending() )
+                v1 = 11;
+            else
+#endif
             if ( stdComm_WSRelay_StraightStep(STDCOMM_WSRELAY_STRAIGHT_MAIN) )
                 v1 = 11;
             else

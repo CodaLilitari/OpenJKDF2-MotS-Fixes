@@ -4966,6 +4966,8 @@
                     <button class="a2-cta" type="button" data-a2-join>Join a game<span class="a2-cta-sub" id="a2-join-sub">Quick join: the game with the most players</span></button>
                     <button class="a2-cta" type="button" data-a2-host>Host a game<span class="a2-cta-sub" id="a2-host-sub">Your level, your mods</span></button>
                   </div>
+                  <p class="a2-btns"><button class="a2-btn" type="button" data-a2-coop>Host Co-op</button>
+                    <span>Play the original campaigns together. Each player needs the game.</span></p>
                   <p id="a2-first">First time? You'll pick your game folder once, about a minute. After that, Join and
                     Host take you straight into a match. <a href="/help" data-tab-go="help">How it works</a></p>
                   <p class="a2-demo-line"><b>No copy of the game?</b> <button class="link-button" type="button" data-play-demo>Play the free Bespin demo</button>, about 17 MB, nothing else needed.</p>
@@ -5108,7 +5110,7 @@
           <!-- Watch: every game being played, in every room. -->
           <div class="a2-panel" data-panel="watch" hidden>
             <div class="a2-col a2-wrap">
-              <div class="a2-title"><div><h1>Watch</h1><p>Every game in every room, live. Follow a player in first
+              <div class="a2-title"><div><h1>Watch</h1><p>Watch multiplayer matches live. Follow a player in first
                 person or fly a free camera, and chat with the players.</p></div>
                 <div class="a2-title-right" data-alerts-row hidden><button class="a2-btn small" type="button" data-alerts aria-haspopup="dialog">Game alerts</button></div></div>
               <div id="a2-watch"><p class="a2-page-note">Connecting to the lobby&hellip;</p></div>
@@ -5674,6 +5676,7 @@
       </div>
       <div class="room-toolbar" role="toolbar" aria-label="Room">
         <button type="button" data-act="host"><svg viewBox="0 0 14 14" aria-hidden="true"><circle cx="7" cy="7" r="6" fill="#ffcc66" stroke="#7a5200"/><path d="M5 4l5 3-5 3z" fill="#2a1200"/></svg>Quick Host</button>
+        <button type="button" data-act="host-coop" hidden>Host Co-op</button>
         <button type="button" data-act="join"><svg viewBox="0 0 14 14" aria-hidden="true"><circle cx="7" cy="7" r="6" fill="#8fdbe4" stroke="#1f5f6b"/><path d="M3 7h6M7 4l3 3-3 3" fill="none" stroke="#001a1a" stroke-width="1.5"/></svg>Quick Join</button>
         <span class="sep" aria-hidden="true"></span>
         <button type="button" data-view="table" aria-pressed="true"><svg viewBox="0 0 14 14" aria-hidden="true"><path d="M1 1h5v5H1zM8 1h5v5H8zM1 8h5v5H1zM8 8h5v5H8z" fill="#336666"/></svg>Table View</button>
@@ -9881,6 +9884,39 @@
         }
       }
 
+      // The full installation already supplies the campaign. Inspect only its
+      // local archive index here. The engine still checks the episode and map
+      // when opening them. Never ask a host or the map library for these files.
+      async function campaignLevels(files, game) {
+        var path = game === 'mots' ? 'episode/jkm.goo' : 'episode/jk1.gob';
+        var found = files.filter(function(e) { return e.path.toLowerCase() === path; });
+        if (found.length !== 1) return null;
+        var file = found[0].file, table = await gobTable(file);
+        if (!table) return null;
+        var levels = new Set(), manifest = false;
+        table.forEach(function(row) {
+          if (!row.size || row.offset < 12 || row.offset + row.size > file.size) return;
+          var name = row.name.replace(/\\/g, '/').replace(/^\/+/, '').toLowerCase();
+          if (name === 'episode.jk') manifest = true;
+          if (name.startsWith('jkl/') && levelInCampaign(game, name.slice(4))) levels.add(name.slice(4));
+        });
+        return manifest && levels.has(game === 'mots' ? 's1l1_rebelbase.jkl' : '01narshadda.jkl') ? levels : null;
+      }
+
+      // Set these only after the game files reach the engine. Backing out of
+      // the picker must not turn a later competitive game into a campaign.
+      function setCampaignLaunch(game, levels, coop) {
+        Module.jkCoopReady = !!levels;
+        Module.jkCoopHasLevel = function(episode, map) {
+          return !!levels && campaignEpisode(game, episode) && typeof map === 'string' && levels.has(map.toLowerCase());
+        };
+        delete Module.jkCoopHost;
+        delete Module.jkCoopJoin;
+        if (!levels || !coop) return;
+        if (coop.host) Module.jkCoopHost = true;
+        else Module.jkCoopJoin = coop.id;
+      }
+
       // A graphics pack is optional by its name alone (OPTIONAL_PACKS). One
       // that holds more than textures and models, such as scripts, sounds or
       // templates, can make the game play differently for players with and
@@ -10507,7 +10543,9 @@
           goneLine.querySelector('button').textContent = back.length === 1 ? 'Show it again' : 'Show them again';
           modChoice.querySelector('.mods').hidden = !here.length && !back.length;
           if (!removing)
-            pickerTitle.textContent = here.some(function(o) { return !o.mapsOnly; }) ? 'Choose your mods'
+            pickerTitle.textContent = pickerWant && pickerWant.coop ?
+              (pickerWant.coop.host ? 'Host Co-op' : 'Join Co-op') + ' · ' + GAME_NAMES[game] :
+              here.some(function(o) { return !o.mapsOnly; }) ? 'Choose your mods'
                                                                                      : 'Ready to play ' + GAME_NAMES[game];
           update();
           updateAll();
@@ -10687,6 +10725,8 @@
           text = "Couldn't open your folder \"" + kept.name + '", so this uses your files saved ' + savedDay(copyTime) + '.';
         else if (kept)
           text = ('Checked your folder "' + kept.name + '". ' + text).trim();
+        if (pickerWant && pickerWant.coop)
+          text = 'Campaign co-op uses your original game files. Your mods stay saved for multiplayer.';
         newsLine.textContent = text;
         newsLine.hidden = !newsLine.textContent;
 
@@ -10724,6 +10764,7 @@
         }
         // From the top, the mods first: Start stays in sight below them.
         var start = modChoice.querySelector('button.play');
+        start.textContent = pickerWant && pickerWant.coop ? (pickerWant.coop.host ? 'Set up campaign' : 'Join Co-op') : 'Start';
         if (watchEmbed) {
           start.focus();
         } else {
@@ -11314,6 +11355,15 @@
         var found = { clashes: {}, contents: [] };
         var folderMods = [], saved = [], mapMods = null;
         var pathAt = Module['arguments'].indexOf('-path');
+        var coop = pickerWant && pickerWant.coop;
+        var levels = pathAt < 0 && await campaignLevels(files, game);
+        if (coop && (!levels || (!coop.host && !levels.has(coop.map.toLowerCase())))) {
+          if (fromBrowser || kept) openPicker(pickerWant, true);
+          showPickerResult(pathAt >= 0 ? 'Open this page without a mod path to play campaign co-op.' :
+            'Choose a full ' + GAME_NAMES[game] + ' installation with the original campaign in ' +
+            (isMots ? 'episode/JKM.goo.' : 'episode/JK1.gob.'), true);
+          return;
+        }
         var extras = kept && kept.extras;
         if (pathAt < 0) {
           folderMods = detectMods(files, isMots);
@@ -11431,12 +11481,17 @@
         // which mod it's played with, and the game gets onto it (mods.js).
         // So does joining from a Join game link (roomAction's fromLink),
         // with the mods ticked last time (lastTickedMods).
-        var picked = pickerWant && pickerWant.watch ? watchStartMods(folderMods, game) :
+        // Campaigns use the original assets on both machines. Keep the normal
+        // start prompt without applying (or changing) saved mod selections.
+        var picked = coop ? (pickerWant.fromLink ? [] :
+          await chooseMods([], [], {}, game, fromBrowser, copy && copy.time, null, kept)) :
+          pickerWant && pickerWant.watch ? watchStartMods(folderMods, game) :
           pickerWant && pickerWant.fromLink ? lastTickedMods(folderMods, game) :
           await chooseMods(folderMods, saved, found.clashes, game, fromBrowser, copy && copy.time, news, kept, removeFolderMod, mapMods);
         // The player went to choose a different folder, or closed the prompt.
         if (!picked) return;
         lap('start window');
+        if (coop && (!pickerWant || pickerWant.coop !== coop)) return;
         var loadingText = fromBrowser ? 'Loading your ' + GAME_NAMES[game] + ' files saved in this browser' :
                                         'Found your copy of ' + GAME_NAMES[game] + '. Loading it into this tab';
         pickerTitle.textContent = 'Starting ' + GAME_NAMES[game];
@@ -11470,6 +11525,12 @@
         // The saved files get a kept folder's new and changed files too, so
         // they still have them when it can't be read.
         var toSave = (fromBrowser && !extras) || modPath ? null : filesToSave(fileList, files, playerFiles);
+        // Leave saved installs intact. Only the stock files and the player's
+        // own controls go into this campaign's in-memory game directory.
+        if (coop) {
+          files = files.filter(function(e) { return required.indexOf(e.path) >= 0 || /^controls\//i.test(e.path); });
+          Module.jkModFolders = [];
+        }
 
         readingFolder = true;
         chooseButton.setAttribute('aria-disabled', 'true');
@@ -11558,6 +11619,7 @@
                       Math.round(t - clock.at) + ' ms after the folder was read, ' +
                       'and took its files in ' + Math.round(performance.now() - t) + ' ms');
           mountSaves(FS, pickedPlayers, gameRoot, pickedControls);
+          setCampaignLaunch(game, !start && levels, coop);
         });
         if (isMots && Module['arguments'].indexOf('-motsCompat') < 0) {
           Module['arguments'].push('-motsCompat');
@@ -12515,11 +12577,17 @@
           // status may expose the listing's mode, the match's, or neither.
           // A co-op level's ladder exclusion alone says nothing about this.
           var match = live(g.live);
-          var campaign = !!((num(g.mode) | num(g.multiModeFlags) | (match ? match.mode : 0)) & 0x10000);
+          var campaign = !!((num(g.mode) | num(g.multiModeFlags) | num(g.live && g.live.mode)) & 0x10000);
+          // Some status endpoints omit every mode field. A stock campaign
+          // episode is only a hint then. Ask the engine to check the raw list
+          // on an explicit Join, never Quick Join, Watch or an automatic link.
+          var unverified = g.mode == null && g.multiModeFlags == null && (!g.live || g.live.mode == null) &&
+                           campaignEpisode(g.game, g.episode);
           return { id: num(g.id), name: str(g.name, 32), game: g.game === 'mots' ? 'mots' : 'jk1',
                    map: str(g.map, 64), title: str(g.title, 48), episode: str(g.episode, 64), mod: str(g.mod, 64),
                    locked: !!g.locked, players: num(g.players), max: num(g.max), names: names(g.names),
-                   net: num(g.net), rank: g.rank === undefined ? -1 : Math.min(num(g.rank), 99), live: match, campaign: campaign,
+                   net: num(g.net), rank: g.rank === undefined ? -1 : Math.min(num(g.rank), 99), live: match,
+                   campaign: campaign || unverified, unverified: unverified,
                    // Whether its match can be watched (1 or 0; -1 from a
                    // lobby that doesn't say), and by how many pages; feed: 1
                    // when its host's game sends the feed a game watches it
@@ -12551,6 +12619,11 @@
         return { online: num(s.online), lobby: lobby, byGame: byGame, games: games, imp: imp,
                  match: typeof s.match === 'number' && isFinite(s.match) && s.match >= 0 ? Math.floor(s.match) : null,
                  now: num(s.now) };
+      }
+
+      function campaignEpisode(game, name) {
+        return typeof name === 'string' && (game === 'mots' ? /^jkm(\.goo)?$/i.test(name) :
+                                            game === 'jk1' && /^jk1(\.gob)?$/i.test(name));
       }
 
       // A game of the free demo's (startDemo), which only the demo can join.
@@ -12891,13 +12964,24 @@
 
       function a2RoomOf(game) { return game === 'mots' ? 'sith-asteroid' : 'nar-shaddaa'; }
 
-      // Status is a hint. The engine also checks the raw list and welcome
-      // for the mode flag and the desktop campaign metadata (JKCP).
-      var CAMPAIGN_HELP = 'Campaign co-op needs a compatible desktop build. Choose Co-op, then Join Co-op on JK Zone.';
+      // The lobby's status is a hint. The engine rechecks the room ID, mode
+      // and JKCP settings on the regular list and in the host's welcome.
+      var CAMPAIGN_HELP = 'Campaign co-op is unranked. Each player needs their own copy of the same game.';
       function campaignRoom(id) {
         return lobbyLive.status && lobbyLive.status.games.find(function(g) { return g.campaign && g.id === Number(id); });
       }
-      function joinStop(g) { return g.campaign ? 'Co-op (desktop only)' : imperialStop(g); }
+      function joinStop(g) {
+        if (!g.campaign) return imperialStop(g);
+        if (!g.id || g.id >= 1e9 || !campaignEpisode(g.game, g.episode) || !levelInCampaign(g.game, g.map))
+          return 'Unsupported campaign';
+        if (g.mod) return 'Co-op needs the original game';
+        return null;
+      }
+
+      function levelInCampaign(game, map) {
+        var ep = RETAIL_LEVELS[game === 'mots' ? 'jkm' : 'jk1'];
+        return Object.prototype.hasOwnProperty.call(ep.levels, String(map).toLowerCase());
+      }
 
       // The dots around a table's button: one per seat, filled when taken.
       // Past 8 seats they're smaller and spread over the whole open side of
@@ -13094,7 +13178,7 @@
                 g.rank >= 0 ? ['Max Force rank', String(g.rank)] : null,
                 v.duels ? ['Private duels', 'On'] : null,
                 v.mode & MODE_ROLEPLAY ? ['Roleplay', 'On'] : null,
-                ['Leaderboard', v.nocount === 'password' ? "Doesn't count (password)" :
+                ['Leaderboard', g.campaign ? 'Unranked' : v.nocount === 'password' ? "Doesn't count (password)" :
                                 v.nocount === 'coop' ? "Doesn't count (co-op level)" :
                                 v.nocount === 'bots' ? "Doesn't count (bot in the game)" :
                                 v.count && since < v.count * 1000 && !v.over ? 'Counts after ' + Math.round(v.count / 60) + ' min' :
@@ -13140,6 +13224,7 @@
         var head = el('div', 'table-head');
         var line = el('div', 'table-line');
         line.append(el('b', 'table-no', no));
+        if (g.campaign) line.append(el('span', 'table-relay', g.unverified ? 'Co-op?' : 'Co-op'));
         if (g.imperial) line.append(el('span', 'table-relay', 'Imperial'));
         if (g.locked) line.insertAdjacentHTML('beforeend', LOCK_SVG);
         if (!g.imperial || g.listed) {
@@ -13180,6 +13265,8 @@
         } else {
           // Before its host's game has reported (or the relay's, which
           // never does): what the listing says.
+          if (g.campaign) gameRows.push(['Mode', g.unverified ? 'Co-op (unverified)' : 'Campaign co-op'],
+                                        ['Leaderboard', 'Unranked']);
           if (g.imperial && g.mode >= 0) gameRows.splice(3, 0, ['Mode', modeText(g, g.mode, false)]);
           if (g.rank >= 0) gameRows.push(['Max Force rank', String(g.rank)]);
           rows(gameRows);
@@ -13312,7 +13399,7 @@
         games.forEach(function(g, i) {
           var tr = el('tr', (watchable(g) || g.campaign) && (g.id === watchLive.id || g.id === joinLive.pick) ? 'picked' : null);
           var no = gameNumber(i);
-          var name = el('td', null, g.name || '(no name)');
+          var name = el('td', null, (g.unverified ? '[Co-op?] ' : g.campaign ? '[Co-op] ' : '') + (g.name || '(no name)'));
           if (g.locked) name.insertAdjacentHTML('beforeend', ' ' + LOCK_SVG);
           var names = g.names.filter(Boolean);
           var action = el('td');
@@ -13487,6 +13574,8 @@
         }
         if (s || list.length) {
           if (list.some(function(g) { return g.campaign; })) roomGames.append(el('p', 'room-message', CAMPAIGN_HELP));
+          if (list.some(function(g) { return g.unverified; }))
+            roomGames.append(el('p', 'room-message', 'Co-op? means unverified. Join checks the campaign in game.'));
           if (lobbyLive.view === 'list') {
             if (list.length) roomGames.append(gameList(list));
           } else {
@@ -13531,6 +13620,7 @@
         }
         lobbyLive.room = key;
         roomGames.dataset.roomKey = key;   // picks the room's picture
+        room.querySelector('[data-act=host-coop]').hidden = !!ROOMS[key].demo;
         roomWindowsOpened[key] = true;
         roomNote.hidden = true;
         if (!room.open) room.showModal();
@@ -13593,11 +13683,22 @@
           id = pick ? pick.id : 0;
           label = pick ? pick.label : '';
         }
-        if (kind === 'join' && id && campaignRoom(id)) {
-          delete Module.jkJoinRoom;
-          delete Module.jkJoinStraight;
-          showRoomNote(CAMPAIGN_HELP);
-          return null;
+        // Keep the campaign intent with the folder prompt, never on a cancelled pick.
+        if (kind === 'host-coop') {
+          if (want.demo) return null;
+          want.coop = { host: true };
+        }
+        var campaign = kind === 'join' && id && campaignRoom(id);
+        if (campaign) {
+          var stop = joinStop(campaign) || VERSION_STATE[otherVersion(campaign)] ||
+                     (isFull(campaign) ? 'This campaign is full.' : null);
+          if (stop || want.demo || campaign.game !== want.game) {
+            delete Module.jkJoinRoom;
+            delete Module.jkJoinStraight;
+            showRoomNote(stop || 'Choose the room for the same game.');
+            return null;
+          }
+          want.coop = { id: campaign.id, map: campaign.map };
         }
         if (window.jkLobbyMock) {
           showRoomNote(window.jkLobbyMock.describe(kind, label, quick, want));
@@ -13637,6 +13738,7 @@
         if (ev.target.closest('[data-act=host]')) roomAction('host');
       });
       room.querySelector('[data-act=host]').addEventListener('click', function() { roomAction('host'); });
+      room.querySelector('[data-act=host-coop]').addEventListener('click', function() { roomAction('host-coop'); });
       room.querySelector('[data-act=join]').addEventListener('click', function() { roomAction('quick-join'); });
       room.querySelectorAll('[data-view]').forEach(function(b) {
         b.addEventListener('click', function() {
@@ -15571,7 +15673,13 @@
         history.replaceState(history.state, '', location.pathname + location.search + '#' + key);
         joinLive.pick = w || campaign ? id : 0;
         openRoom(key);
-        if (campaign) return showRoomNote(CAMPAIGN_HELP);
+        if (campaign) {
+          var reason = joinStop(campaign) || VERSION_STATE[otherVersion(campaign)] ||
+                       (isFull(campaign) ? 'This campaign is full.' : phoneNote());
+          if (reason || window.jkLobbyMock) return showRoomNote(reason || CAMPAIGN_HELP);
+          if (campaign.unverified) return showRoomNote('Co-op is unverified. Choose Join to check the campaign in game.');
+          return roomAction('join', id, 'Campaign co-op', true);
+        }
         if (!w) {
           showRoomNote("That game has ended. These are the games on now.");
           return;
@@ -19346,9 +19454,9 @@
       });
       // Host: the cards of both games first (Antonio's ask, 2026-12-12); a
       // card's Play, or Choose its folder, hosts in that game's room.
-      function a2HostIn(game, folder) {
+      function a2HostIn(game, folder, coop) {
         lobbyLive.room = a2RoomOf(game);
-        var want = roomWant('host');
+        var want = roomWant(coop ? 'host-coop' : 'host');
         if (!want) return;
         if (folder) pickerWant = want;
         else openPicker(want);
@@ -19356,6 +19464,10 @@
       document.querySelector('[data-a2-host]').addEventListener('click', function() {
         openPicker(null);
         pickerIntent = a2HostIn;
+      });
+      document.querySelector('[data-a2-coop]').addEventListener('click', function() {
+        openPicker(null);
+        pickerIntent = function(game, folder) { a2HostIn(game, folder, true); };
       });
 
       // ---- Five anonymous step counts (Antonio's pick, 2026-12-12; the
@@ -19437,7 +19549,7 @@
       }
       // A game's tags after its title: Custom level, Free demo, Bots.
       function a2Tags(t, g) {
-        if (g.campaign) t.append(' ', el('span', 'a2-tag', 'Campaign co-op'));
+        if (g.campaign) t.append(' ', el('span', 'a2-tag', g.unverified ? 'Co-op (unverified)' : 'Campaign co-op'));
         if (a2Custom(g)) t.append(' ', el('span', 'a2-tag', 'Custom level'));
         if (isDemoGame(g)) t.append(' ', el('span', 'a2-tag', 'Free demo'));
         if (a2Bots(g)) t.append(' ', el('span', 'a2-tag', a2People(g) ? 'With bots' : 'Bots'));
@@ -19713,7 +19825,7 @@
                                                                                   'Connecting to the lobby…'));
           return;
         }
-        var games = a2Games();
+        var games = a2Games().filter(function(x) { return !x.g.campaign; });
         if (games.length) {
           var watching = games.reduce(function(n, x) { return n + (x.g.watching || 0); }, 0);
           var playing = games.reduce(function(n, x) { return n + a2People(x.g); }, 0);
@@ -19765,7 +19877,7 @@
           var b1 = el('div', 'a2-win-b a2-quiet');
           b1.style.padding = '12px 14px 14px';
           var hrs = a2Hours();
-          b1.append(el('p', 'a2-big', "Nobody's playing."), hrs.line, hrs.chart);
+          b1.append(el('p', 'a2-big', 'No matches to watch.'), hrs.line, hrs.chart);
           var row = el('div', 'a2-btns');
           var alertsRow = document.querySelector('[data-alerts-row]');
           if (alertsRow && !alertsRow.hidden) {

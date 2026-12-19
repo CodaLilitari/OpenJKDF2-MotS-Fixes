@@ -34,10 +34,15 @@ extern "C" {
 // game just now, after too many wrong ones for it in the last minute.
 #define STDCOMM_WSRELAY_PASSWORD_WAIT (0x4A4B5057)
 
-// A desktop campaign room on the regular relay, including one whose
-// welcome differs from the listing. This build can't play that protocol.
+// A campaign needs staged single-player data and matching JKCP metadata.
+// An incompatible list entry or changed welcome must not become ordinary MP.
 #define STDCOMM_WSRELAY_CAMPAIGN (0x4A4B4350)
+struct jkCoopSessionConfig;
 int stdComm_WSRelay_IsCampaign(int idx);
+int stdComm_WSRelay_CampaignReady(void);
+int stdComm_WSRelay_CanJoinCampaign(int idx);
+int stdComm_WSRelay_GetEntryCoopMeta(int idx, struct jkCoopSessionConfig* out);
+int stdComm_WSRelay_GetJoinedCoopMeta(struct jkCoopSessionConfig* out);
 
 // What stdComm_EnumSessions returns when it has asked the lobby for its games
 // and the join screen puts them up once they're in (stdComm_WSRelay_ListReady).

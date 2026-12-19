@@ -69,9 +69,31 @@ statics() {
     grep -E '^#define STDCOMM_WSRELAY_[A-Z_]+ \(' "$src/Platform/Networking/WSRelay/stdComm_WSRelay.h"
 } > "$out/passwords-types.inc"
 
+# Minimal surrounding engine types for the actual campaign header and codec.
+cat > "$out/types.h" <<'EOF'
+typedef float flex_t;
+typedef struct { flex_t x, y, z; } rdVector3;
+typedef struct SithThing SithThing;
+typedef struct SithSector SithSector;
+typedef struct SithSurface SithSurface;
+typedef struct SithMessage SithMessage;
+EOF
+
 {
+    echo '#ifdef JKWEB_COOP'
+    cut_out Gameplay/jkCoop.c 'static uint16_t jkCoop_ReadLe16('
+    cut_out Gameplay/jkCoop.c 'static uint32_t jkCoop_ReadLe32('
+    cut_out Gameplay/jkCoop.c 'static void jkCoop_WriteLe16('
+    cut_out Gameplay/jkCoop.c 'static void jkCoop_WriteLe32('
+    cut_out Gameplay/jkCoop.c 'size_t jkCoop_EncodeMeta('
+    cut_out Gameplay/jkCoop.c 'int jkCoop_DecodeMeta('
+    cut_out Gameplay/jkCoop.c 'size_t jkCoop_EncodeMetaHex('
+    echo '#endif'
     grep -E '^#define WSRELAY_[A-Z_]+ \(' "$src/$relay"
     cut_out "$relay" '#define wsrelay_verbosePrintf' '    ;'
+    cut_out "$relay" 'typedef struct wsrelayCoop' '} wsrelayCoop;'
+    statics wsrelay_storedEntry wsrelay_hostTail wsrelay_textBuf wsrelay_aWelcomed \
+            wsrelay_aListCoop wsrelay_aShownCoop wsrelay_joinedCoop wsrelay_joiningIdx wsrelay_pendingCampaign
     statics wsrelay_recvBuf wsrelay_bHosting wsrelay_bHostPending wsrelay_bJoining \
             wsrelay_bJoined wsrelay_bHostLeft wsrelay_bSeatLost wsrelay_msecRelayLost wsrelay_joinError \
             wsrelay_room wsrelay_id wsrelay_numDisconnected wsrelay_bNetLive wsrelay_msecNamesSent wsrelay_aSwing \
@@ -83,16 +105,30 @@ statics() {
             wsrelay_straightStep wsrelay_straightRoom wsrelay_bStraightImperial wsrelay_msecStraightStep \
             wsrelay_bListForget wsrelay_bListUnshown
     cut_out "$relay" 'static int wsrelay_EntryHits('
+    cut_out "$relay" 'static void wsrelay_ToHex('
     cut_out "$relay" 'static int wsrelay_HexNibble('
     cut_out "$relay" 'static int wsrelay_DecodeHex('
     cut_out "$relay" 'static int wsrelay_CampaignTail('
     cut_out "$relay" 'static int wsrelay_EntryFromHex('
     cut_out "$relay" 'static int wsrelay_SendText('
     cut_out "$relay" 'static int wsrelay_SendJoin('
+    cut_out "$relay" 'static void wsrelay_SendEntry('
     cut_out "$relay" 'static void wsrelay_ResetSession('
+    cut_out "$relay" 'static int wsrelay_RealConnectedPlayers('
+    cut_out "$relay" 'static void wsrelay_Unwelcome('
+    cut_out "$relay" 'static int wsrelay_HasFreeSlot('
+    cut_out "$relay" 'static void wsrelay_UpdateLobby('
+    cut_out "$relay" 'static void wsrelay_WelcomePeer('
     cut_out "$relay" 'int stdComm_WSRelay_IsDemo('
     cut_out "$relay" 'int stdComm_WSRelay_IsDemoEpisode('
     cut_out "$relay" 'static void wsrelay_HandleList('
+    cut_out "$relay" 'int stdComm_WSRelay_IsCampaign('
+    cut_out "$relay" 'int stdComm_WSRelay_CampaignReady('
+    cut_out "$relay" 'static int wsrelay_CompatibleCampaign('
+    cut_out "$relay" 'int stdComm_WSRelay_CanJoinCampaign('
+    cut_out "$relay" 'int stdComm_WSRelay_GetEntryCoopMeta('
+    cut_out "$relay" 'int stdComm_WSRelay_GetJoinedCoopMeta('
+    cut_out "$relay" 'static int wsrelay_MatchesWelcome('
     cut_out "$relay" 'static void wsrelay_HandleText('
     cut_out "$relay" 'static void wsrelay_PumpControl('
     cut_out "$relay" 'static void wsrelay_DropListAsk('
@@ -101,7 +137,8 @@ statics() {
     cut_out "$relay" 'void stdComm_CloseConnection('
     cut_out "$relay" 'int DirectPlay_EnumSessions2('
     cut_out "$relay" 'void stdComm_WSRelay_ForgetList('
-    cut_out "$relay" 'int stdComm_WSRelay_IsCampaign('
+    cut_out "$relay" 'void DirectPlay_SetSessionDesc('
+    cut_out "$relay" 'int DirectPlay_OpenHost('
     cut_out "$relay" 'int stdComm_Open('
     cut_out "$relay" 'static void wsrelay_ShowList('
     cut_out "$relay" 'int stdComm_EnumSessions('
@@ -113,5 +150,8 @@ statics() {
 cut_after Gui/jkGUIMultiplayer.c 'memset(&jkGui_guid_556040, 0, sizeof(GUID));' \
     '#if defined(PLATFORM_WSRELAY) && defined(QOL_IMPROVEMENTS)' > "$out/passwords-open.inc"
 
-cc -std=c11 -O2 -Wall -Werror -DPLATFORM_WSRELAY -I"$out" -o "$out/passwords-test" "$top/packaging/wasm/test/passwords-test.c"
-"$out/passwords-test"
+for mode in -UJKWEB_COOP -DJKWEB_COOP; do
+    cc -std=c11 -O2 -Wall -Werror -DPLATFORM_WSRELAY "$mode" -I"$out" -I"$src" \
+        -o "$out/passwords-test" "$top/packaging/wasm/test/passwords-test.c"
+    "$out/passwords-test"
+done

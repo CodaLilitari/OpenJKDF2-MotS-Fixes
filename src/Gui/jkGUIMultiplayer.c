@@ -1,5 +1,9 @@
 #include "Gameplay/jkRoleplay.h"
 #include "jkGUIMultiplayer.h"
+#ifdef JKWEB_COOP
+#include "Gui/jkGUICoop.h"
+#include "Gameplay/jkCoop.h"
+#endif
 #ifdef PLATFORM_WSRELAY
 #include "Platform/Networking/Imperial/stdComm_Imperial.h" // Added: stdComm_Imperial_JoinErrorText
 #endif
@@ -26,12 +30,15 @@ static int jkGuiMultiplayer_bInitted = 0;
 static int32_t jkGuiMultiplayer_aElements2_aIdk[2] = {0xd, 0xe};
 static int32_t jkGuiMultiplayer_aElements3_aIdk[2] = {0xd, 0xe};
 
-static jkGuiElement jkGuiMultiplayer_aElements[6] = {
+static jkGuiElement jkGuiMultiplayer_aElements[] = {
     {ELEMENT_TEXT,  0,  6, "GUI_MULTIPLAYER",  3, {0x4, 20, 0x258, 0x28},  1,  0,  0,  0,  0,  0, {0},  0},
     {ELEMENT_TEXTBUTTON, 0x64,  2, "GUI_JOINGAME",  3, {0x50, 0x50, 0xC8, 0x28},  1,  0,  0,  0,  0,  0, {0},  0},
     {ELEMENT_TEXTBUTTON, 0x65,  2, "GUI_STARTGAME",  3, {0x168, 0x50, 0xC8, 0x28},  1,  0,  0,  0,  0,  0, {0},  0},
     {ELEMENT_TEXTBUTTON, 0x66,  2, "GUI_MULTIPLAYER_CHARACTERS",  3, {170, 0x78, 300, 0x28},  1,  0,  0,  0,  0,  0, {0},  0},
     {ELEMENT_TEXTBUTTON, -1,  2, "GUI_CANCEL",  3, {20, 0x1AE, 0xC8, 0x28},  1,  0,  0,  0,  0,  0, {0},  0},
+#ifdef JKWEB_COOP
+    {ELEMENT_TEXTBUTTON, 103, 2, "GUIEXT_COOP_HOST", 3, {170, 170, 300, 40}, 0},
+#endif
     {ELEMENT_END,  0,  0,  0,  0, {0},  0,  0,  0,  0,  0,  0, {0},  0},
 };
 
@@ -90,6 +97,9 @@ void jkGuiMultiplayer_Startup()
     jkGui_InitMenu(&jkGuiMultiplayer_menu2, jkGui_stdBitmaps[JKGUI_BM_BK_MULTI]);
     jkGui_InitMenu(&jkGuiMultiplayer_menu3, jkGui_stdBitmaps[JKGUI_BM_BK_MULTI]);
     jkGui_InitMenu(&jkGuiMultiplayer_menu4, jkGui_stdBitmaps[JKGUI_BM_BK_MULTI]);
+#ifdef JKWEB_COOP
+    jkGuiCoop_Startup();
+#endif
     jkGuiMultiplayer_bInitted = 1;
 
 #ifdef QOL_IMPROVEMENTS
@@ -103,6 +113,9 @@ void jkGuiMultiplayer_Shutdown()
 {
     stdPlatform_Printf("OpenJKDF2: %s\n", __func__); // Added
 
+#ifdef JKWEB_COOP
+    jkGuiCoop_Shutdown();
+#endif
     jkGuiMultiplayer_bInitted = 0;
 }
 
@@ -110,6 +123,9 @@ void jkGuiMultiplayer_Shutdown()
 int jkGuiMultiplayer_Show()
 {
     int result; // eax
+#ifdef JKWEB_COOP
+    int joiningCoop;
+#endif
     uint32_t v1; // esi
     sith_dplay_connection *v2; // edi
     int v3; // esi
@@ -151,6 +167,12 @@ LABEL_1:
         {
             jkGuiRend_MenuSetEscapeKeyShortcutElement(&jkGuiMultiplayer_menu, &jkGuiMultiplayer_aElements[4]);
 #ifdef PLATFORM_WSRELAY
+#ifdef JKWEB_COOP
+            jkGuiMultiplayer_aElements[5].bIsVisible = stdComm_WSRelay_CampaignReady();
+            if ( jkGuiCoop_HostPending() )
+                result = 103;
+            else
+#endif
             // Added: joining from a link, Join Game without this menu
             // (stdComm_WSRelay_StraightStep).
             if ( stdComm_WSRelay_StraightStep(STDCOMM_WSRELAY_STRAIGHT_MULTI) )
@@ -262,6 +284,12 @@ LABEL_1:
                     if ( jkGuiRend_DisplayAndReturnClicked(&jkGuiMultiplayer_menu3) != 1 )
                         goto LABEL_29;
                     break;
+#ifdef JKWEB_COOP
+                case 103:
+                    if (jkGuiCoop_ShowHostScreen() == 1)
+                        return 1;
+                    continue;
+#endif
                 case 101:
                     _memset(&v34, 0, sizeof(v34));
                     jkGuiRend_DarrayNewStr(&array, 4, 1);
@@ -316,6 +344,10 @@ LABEL_1:
                         goto LABEL_51;
                     do
                     {
+#ifdef JKWEB_COOP
+                        sithMulti_ClearCoopFlags();
+                        v34.multiModeFlags &= ~MULTIMODEFLAG_COOP;
+#endif
                         sithNet_scorelimit = v34.scoreLimit;
                         sithNet_multiplayer_timelimit = v34.timeLimit;
                         if ( jkGuiBuildMulti_ShowLoad(&jkGuiMultiplayer_mpcInfo, v34.episodeGobName, v34.mapJklFname, 0, v34.maxRank, v34.multiModeFlags & MULTIMODEFLAG_1000) == 1 ) // MOTS altered: last arg
@@ -372,7 +404,12 @@ LABEL_51:
                 goto LABEL_51;
 #ifdef PLATFORM_WSRELAY
             // Also guard the character screen against a stale Ok shortcut.
+#ifdef JKWEB_COOP
+            joiningCoop = stdComm_WSRelay_IsCampaign(v7);
+            if ( joiningCoop && !stdComm_WSRelay_CanJoinCampaign(v7) )
+#else
             if ( stdComm_WSRelay_IsCampaign(v7) )
+#endif
                 goto LABEL_28;
 #endif
             if ( jkGuiMultiplayer_aEntries[jkGuiMultiplayer_aElements3[3].selectedTextEntry].field_E0 == 10 )
@@ -389,7 +426,11 @@ LABEL_29:
                 goto LABEL_1;
             }
         }
-        if ( jkGuiBuildMulti_ShowLoad(
+        if (
+#ifdef JKWEB_COOP
+             !joiningCoop &&
+#endif
+             jkGuiBuildMulti_ShowLoad(
                  &jkGuiMultiplayer_mpcInfo,
                  jkGuiMultiplayer_aEntries[jkGuiMultiplayer_aElements3[3].selectedTextEntry].episodeGobName,
                  jkGuiMultiplayer_aEntries[jkGuiMultiplayer_aElements3[3].selectedTextEntry].mapJklFname,
@@ -455,7 +496,7 @@ LABEL_29:
 #ifdef PLATFORM_WSRELAY
             else if ( v10 == STDCOMM_WSRELAY_CAMPAIGN )
             {
-                v27 = u"Campaign co-op requires a compatible desktop build. Choose Co-op, then Join Co-op on JK Zone.";
+                v27 = u"Campaign changed or incompatible. Check your game files and refresh the lobby.";
                 v11 = jkStrings_GetUniStringWithFallback("GUINET_JOINERROR");
             }
             // Added: the lobby turned it down, because the game's host runs a
@@ -499,9 +540,21 @@ LABEL_29:
         v13 = jkGuiMultiplayer_aEntries[v12].tickRateMs;
         v35.tickRateMs = v13;
         jkGuiRend_DarrayFree(&jkGuiMultiplayer_stru_5564A8);
+#ifdef JKWEB_COOP
+        if (joiningCoop)
+            jkGuiCoop_ApplyCharacterToEngine();
+        else
+            sithMulti_ClearCoopFlags();
+#endif
         sithMulti_InitTick(v35.tickRateMs);
         if ( !jkMain_loadFile2(v35.episodeGobName, v35.mapJklFname) )
+        {
+#ifdef JKWEB_COOP
+            if (joiningCoop)
+                sithMulti_Shutdown();
+#endif
             continue;
+        }
         return 1;
     }
 }
@@ -724,6 +777,16 @@ static void jkGuiMultiplayer_DescribeGame(int idx)
     char16_t mod[128];
     char16_t hits[64];
 
+#ifdef JKWEB_COOP
+    jkCoopSessionConfig coop;
+    if (stdComm_WSRelay_GetEntryCoopMeta(idx, &coop) && coop.difficulty <= 2)
+    {
+        const char* key = coop.difficulty == 0 ? "GUI_EASY" : coop.difficulty == 1 ? "GUI_MED" : "GUI_HARD";
+        jk_snwprintf(pLine, maxChars, u"Co-op / %ls / Friendly fire %ls",
+                     jkStrings_GetUniStringWithFallback(key), (coop.rules & JK_COOP_RULE_FRIENDLY_FIRE) ? u"on" : u"off");
+        return;
+    }
+#endif
     stdComm_WSRelay_DescribeMod(idx, mod, 128);
     for (int bShort = 0; bShort < 2; bShort++)
     {
@@ -770,13 +833,13 @@ void jkGuiMultiplayer_sub_413E50(int idx)
 #ifdef PLATFORM_WSRELAY
     // Keep the room visible for discovery, including on a lobby whose web
     // status lacks mode flags. A link can select it but cannot submit Ok.
-    if ( stdComm_WSRelay_IsCampaign(idx) )
+    if ( stdComm_WSRelay_IsCampaign(idx) && !stdComm_WSRelay_CanJoinCampaign(idx) )
     {
         jkGui_guid_556040 = jkGuiMultiplayer_aEntries[idx].guidInstance;
         memset(jkGuiMultiplayer_stru_556168.field_300, 0, sizeof(jkGuiMultiplayer_stru_556168.field_300));
         stdString_SafeWStrCopy(jkGuiMultiplayer_stru_556168.field_0, jkGuiMultiplayer_aEntries[idx].serverName, 32);
-        stdString_SafeWStrCopy(jkGuiMultiplayer_stru_556168.field_100, u"Campaign co-op requires a compatible desktop build.", 128);
-        stdString_SafeWStrCopy((char16_t*)jkGuiMultiplayer_stru_556168.field_200, u"Choose Co-op, then Join Co-op on JK Zone.", 128);
+        stdString_SafeWStrCopy(jkGuiMultiplayer_stru_556168.field_100, u"Campaign unavailable or incompatible.", 128);
+        stdString_SafeWStrCopy((char16_t*)jkGuiMultiplayer_stru_556168.field_200, u"Check the game, retail files and co-op version.", 128);
         jkGuiRend_SetVisibleAndDraw(&jkGuiMultiplayer_aElements3[9], &jkGuiMultiplayer_menu3, 0);
         jkGuiRend_SetVisibleAndDraw(&jkGuiMultiplayer_aElements3[5], &jkGuiMultiplayer_menu3, 0);
         jkGuiRend_SetVisibleAndDraw(&jkGuiMultiplayer_aElements3[4], &jkGuiMultiplayer_menu3, 0);

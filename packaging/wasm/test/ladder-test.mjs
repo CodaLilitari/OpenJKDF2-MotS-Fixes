@@ -118,6 +118,22 @@ function start(g, { host = false, idle = false, map = 'm4.jkl', title = 'Canyon 
 const tests = [];
 function test(name, fn) { tests.push({ name, fn }); }
 
+test('campaign hosts and guests never send a match, ordinary games still report', () => {
+    for (const host of [true, false]) {
+        const g = makeGame();
+        start(g, { host });
+        g.L.start('01narshadda.jkl', 'Campaign', 0x10004, 0, 0, host, false, 'abc1234');
+        g.L.scores(SB, TEAMS, 0x10004);
+        g.L.kill(2, 1, 1);
+        g.world.run(120000);
+        g.L.end(false);
+        assert.equal(g.sent.length, 0);
+        start(g, { host });
+        g.world.run(100);
+        assert.equal(g.reports()[0].map, 'm4.jkl');
+    }
+});
+
 test('a lobby that keeps no record gets nothing', () => {
     for (const can of [['links', 'pw'], [], null]) {
         const g = makeGame({ can });

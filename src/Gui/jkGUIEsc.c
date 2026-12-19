@@ -20,6 +20,7 @@
 #include "Main/jkStrings.h"
 #include "Main/jkMain.h"
 #include "Dss/sithMulti.h"
+#include "Gameplay/jkCoop.h"
 
 enum jkGuiEscButton_t
 {
@@ -31,7 +32,8 @@ enum jkGuiEscButton_t
     JKGUIESC_RESTART      = 14,
     JKGUIESC_SAVE         = 15,
     JKGUIESC_SETUP        = 16,
-    JKGUIESC_ABORT        = 17
+    JKGUIESC_ABORT        = 17,
+    JKGUIESC_WARP         = 18
 };
 
 enum jkGuiEscElement_t
@@ -45,9 +47,10 @@ enum jkGuiEscElement_t
     JKGUIESC_ELMT_RESTART      = 6,
     JKGUIESC_ELMT_SETUP        = 7,
     JKGUIESC_ELMT_ABORT        = 8,
+    JKGUIESC_ELMT_WARP         = 9,
 };
 
-static jkGuiElement jkGuiEsc_aElements[10] = {
+static jkGuiElement jkGuiEsc_aElements[11] = {
     { ELEMENT_TEXTBUTTON, JKGUIESC_OBJECTIVES,   5, "GUI_OBJECTIVES",     3, {  0, 50,  400, 40},  1,  0,  0,  0,  0,  0, {0}, 0},
     { ELEMENT_TEXTBUTTON, JKGUIESC_MAP,          5, "GUI_MAP",            3, {  0, 100, 400, 40},  1,  0,  0,  0,  0,  0, {0}, 0},
     { ELEMENT_TEXTBUTTON, JKGUIESC_JEDIPOWERS,   5, "GUI_JEDIPOWERS",     3, {  0, 150, 400, 40},  1,  0,  0,  0,  0,  0, {0}, 0},
@@ -57,10 +60,18 @@ static jkGuiElement jkGuiEsc_aElements[10] = {
     { ELEMENT_TEXTBUTTON, JKGUIESC_RESTART,      5, "GUI_RESTART",        3, {400, 220, 240, 40},  1,  0,  0,  0,  0,  0, {0}, 0},
     { ELEMENT_TEXTBUTTON, JKGUIESC_SETUP,        5, "GUI_SETUP",          3, {400, 370, 240, 40},  1,  0,  0,  0,  0,  0, {0}, 0},
     { ELEMENT_TEXTBUTTON, JKGUIESC_ABORT,        5, "GUI_ABORT",          3, {400, 420, 240, 40},  1,  0,  0,  0,  0,  0, {0}, 0},
+    { ELEMENT_TEXTBUTTON, JKGUIESC_WARP,         2, "GUIEXT_COOP_WARP_TEAM", 3, {  0, 295, 400, 40}, 0, 0,  0,  0,  0,  0, {0}, 0},
     { ELEMENT_END,        0,                     0,  NULL,                0, {0},                  0,  0,  0,  0,  0,  0, {0}, 0}
 };
 
-static jkGuiMenu jkGuiEsc_menu = { jkGuiEsc_aElements, -1, 0x0FFFF, 0x0FFFF, 0x0F, 0, 0, jkGui_stdBitmaps, jkGui_stdFonts, 0, 0, "thermloop01.wav", "thrmlpu2.wav", 0, 0, 0, 0, 0, 0 };
+static void jkGuiEsc_Idle(jkGuiMenu* pMenu)
+{
+    (void)pMenu;
+    if (jkCoop_IsActive())
+        jkCoop_PumpNetwork();
+}
+
+static jkGuiMenu jkGuiEsc_menu = { jkGuiEsc_aElements, -1, 0x0FFFF, 0x0FFFF, 0x0F, 0, 0, jkGui_stdBitmaps, jkGui_stdFonts, 0, jkGuiEsc_Idle, "thermloop01.wav", "thrmlpu2.wav", 0, 0, 0, 0, 0, 0 };
 
 void jkGuiEsc_Startup()
 {
@@ -81,10 +92,13 @@ void jkGuiEsc_Show()
 
     if ( sithNet_isMulti )
     {
+        int bCoop = jkCoop_IsActive();
+        // Host-only disk rollback cannot rewind an already connected browser peer.
         jkGuiEsc_aElements[JKGUIESC_ELMT_LOAD].bIsVisible = 0;
         jkGuiEsc_aElements[JKGUIESC_ELMT_SAVE].bIsVisible = 0;
-        jkGuiEsc_aElements[JKGUIESC_ELMT_OBJECTIVES].bIsVisible = !!(sithMulti_multiModeFlags & MULTIMODEFLAG_COOP); // Added: co-op
+        jkGuiEsc_aElements[JKGUIESC_ELMT_OBJECTIVES].bIsVisible = bCoop;
         jkGuiEsc_aElements[JKGUIESC_ELMT_RESTART].bIsVisible = 0;
+        jkGuiEsc_aElements[JKGUIESC_ELMT_WARP].bIsVisible = bCoop;
     }
     else
     {
@@ -92,6 +106,7 @@ void jkGuiEsc_Show()
         jkGuiEsc_aElements[JKGUIESC_ELMT_SAVE].bIsVisible = 1;
         jkGuiEsc_aElements[JKGUIESC_ELMT_OBJECTIVES].bIsVisible = 1;
         jkGuiEsc_aElements[JKGUIESC_ELMT_RESTART].bIsVisible = 1;
+        jkGuiEsc_aElements[JKGUIESC_ELMT_WARP].bIsVisible = 0;
 
         // MOTS added
         if (Main_bMotsCompat) {
@@ -162,6 +177,13 @@ void jkGuiEsc_Show()
             case JKGUIESC_SETUP:
                 jkGuiSetup_Show();
                 continue;
+
+            case JKGUIESC_WARP:
+                if ( jkCoop_IsActive() )
+                    jkCoop_RequestWarpToHost();
+                jkMain_MissionReload();
+                jkGuiRend_UpdateSurface();
+                return;
 
             case JKGUIESC_ABORT:
                 if ( !jkGuiDialog_YesNoDialog(jkStrings_GetUniStringWithFallback("GUI_ABORT_GAME"), jkStrings_GetUniStringWithFallback("GUI_CONFIRM_ABORT")) )

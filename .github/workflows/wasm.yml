@@ -48,6 +48,10 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
+      - name: Check campaign co-op lobby and local content gates
+        run: node packaging/wasm/test/campaign-lobby-test.mjs
+      - name: Check campaign state and late joins
+        run: python3 packaging/wasm/test/campaign-core-test.py --cc gcc --sanitize
       # The JSPI engine: no invoke_* or JavaScript exception imports (a
       # JavaScript frame under a pause), only the expected imports can pause,
       # only main is promising, and no other export reaches a pause through

@@ -1473,6 +1473,12 @@ static void hits_TakeHello(int fromNetId, int slot, WSRelayHitsIn* in)
     sithDuel_Hello(slot, fromNetId, caps & SITHDUEL_HELLO_CAP);
     rules = (rules == STDCOMM_WSRELAY_HITS_HWYS) ? STDCOMM_WSRELAY_HITS_HWYS : STDCOMM_WSRELAY_HITS_CLASSIC;
 
+#ifdef JKWEB_COOP
+    // A PvE peer never negotiates competitive hit claims.
+    if (sithMulti_multiModeFlags & MULTIMODEFLAG_COOP)
+        rules = STDCOMM_WSRELAY_HITS_CLASSIC;
+#endif
+
     // The host's rules are the match's. Fixed: also a dedicated host's, whose
     // own slot is never in the game, so it isn't a peer (hits_Peer).
     if (!stdComm_bIsServer && (flags & HITS_HELLO_HOST) && fromNetId == (int)sithNet_serverNetId)

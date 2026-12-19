@@ -1,4 +1,4 @@
-MSGS 142          # <--- DON'T FORGET TO UPDATE THIS COUNT
+MSGS 156          # <--- DON'T FORGET TO UPDATE THIS COUNT
 
 #  "<key>"     <unused number>   "<string>"
 
@@ -201,5 +201,21 @@ MSGS 142          # <--- DON'T FORGET TO UPDATE THIS COUNT
    "USELASTSELECTED" 0 "Use Selected Skill/Item"
    "DUEL"            0 "Challenge to a duel"
 
+
+# Campaign co-op
+   "GUIEXT_COOP_HOST"               0 "Host Co-op"
+   "GUIEXT_COOP_GAME_NAME"          0 "Game Name:"
+   "GUIEXT_COOP_RULE_FF"            0 "Friendly Fire"
+   "GUIEXT_COOP_RULE_SCALING"       0 "Boss/Enemy Scaling"
+   "GUIEXT_COOP_WARP_TEAM"          0 "Warp to Host / Teammate"
+   "GUIEXT_COOP_READY_TITLE"        0 "Mission Complete - Party Ready"
+   "GUIEXT_COOP_READY_BTN"          0 "Ready"
+   "GUIEXT_COOP_UNREADY_BTN"        0 "Not Ready"
+   "GUIEXT_COOP_FORCE_BTN"          0 "Jedi Powers"
+   "GUIEXT_COOP_LAUNCH_BTN"         0 "Start Next Mission"
+   "GUIEXT_COOP_VOTE_TITLE"         0 "Party Story Vote"
+   "GUIEXT_COOP_VOTE_SUBTITLE"      0 "Story branch only - Force powers are not locked"
+   "GUIEXT_COOP_SCORE_TITLE"        0 "Co-op Mission Score"
+   "GUIEXT_COOP_ENEMY_KILLS"        0 "Enemies"
 
 END

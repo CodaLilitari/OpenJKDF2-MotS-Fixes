@@ -3,7 +3,7 @@ macro(plat_initialize)
 
     set(BIN_NAME "openjkdf2")
 
-    add_definitions(-DARCH_WASM)
+    add_definitions(-DARCH_WASM -DJKWEB_COOP)
 
     include(cmake_modules/plat_feat_full_sdl2.cmake)
     set(TARGET_USE_PHYSFS FALSE)

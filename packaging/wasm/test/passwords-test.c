@@ -21,8 +21,26 @@
 
 // The session flags, GUID_idk, jkMultiEntry and STDCOMM_WSRELAY_*, from src/.
 #include "passwords-types.inc"
+struct jkCoopSessionConfig;
+#ifdef JKWEB_COOP
+#include "Platform/Networking/jkCoopJoin.h"
+static jkCoopSessionConfig hostConfig = {JK_COOP_PROTOCOL_VERSION, 2, 0, 0x12345678u, 0};
+static jkCoopSessionConfig applied;
+static int applies, ready, haveLevel;
+void jkCoop_GetSessionConfig(jkCoopSessionConfig* out) { *out = hostConfig; }
+void jkCoop_ApplySessionConfig(const jkCoopSessionConfig* cfg) { applied = *cfg; applies++; }
+static int wsrelay_js_campaign_ready(void) { return ready; }
+static int wsrelay_js_campaign_level(const char* episode, const char* map)
+{
+    return haveLevel && (!strcmp(map, "01narshadda.jkl") || !strcmp(map, "s1l1_rebelbase.jkl"));
+}
+#endif
 
 typedef uint32_t DPID;
+typedef uint32_t DWORD;
+static const char* jkMain_aLevelJklFname = "01narshadda.jkl";
+static const char* jkRes_episodeGobName = "JK1.GOB";
+static void stdComm_Imperial_SetSessionDesc(const char* level, DWORD maxPlayers) {}
 #define OPENJKDF2_RESTART_PATH (3)
 // Only sizes wsrelay_aSwing here.
 #define JKPLAYER_NUM_INFOS (32)
@@ -100,12 +118,15 @@ static int jk_snwprintf(char16_t* pOut, size_t n, const char16_t* pFmt, ...) { p
 static DPID DirectPlay_CreatePlayer(char16_t* pwName, int idk) { return 1; }
 static void Hack_ResetClients(void) {}
 static int stdComm_WSRelay_ClampReach(int reachMs) { return reachMs; }
-static void stdComm_WSRelay_SetHitRules(int rules, int reachMs) {}
+static int jkPlayer_maxPlayers, jkGuiNetHost_bIsDedicated;
+static struct { int flags; uint32_t playerNetId; } jkPlayer_playerInfos[JKPLAYER_NUM_INFOS];
+static int stdComm_WSRelay_bClassicHits, stdComm_WSRelay_hitReachMs, hitRules, hitReach;
+static void stdComm_WSRelay_SetHitRules(int rules, int reachMs) { hitRules = rules; hitReach = reachMs; }
+static int stdComm_WSRelay_GetHitRules(int* reachMs) { *reachMs = hitReach; return hitRules; }
+static int stdComm_Imperial_OpenHost(jkMultiEntry* entry) { return 0x80004005; }
 static void stdComm_WSRelay_ResetHits(void) {}
 static void stdComm_WSRelay_ResetMotion(void) {}
 static void wsrelay_PeerLeft(int id) {}
-static void wsrelay_WelcomePeer(int id) {}
-static void wsrelay_UpdateLobby(void) {}
 static void wsrelay_PeerLeftOnRelay(int id) {}
 static int contentChecks, rtcStarts;
 static int wsrelay_GetHostMod(void) { contentChecks++; return 1; } // WSRELAY_MAP_READY
@@ -157,7 +178,20 @@ static void wsrelay_js_map_unhost(void) {}
 static void wsrelay_js_mod_unhost(void) {}
 static int wsrelay_js_direct_open(int id) { return 0; }
 static void wsrelay_js_mod_restart(char* pOut, int maxLen) { pOut[0] = 0; }
-static int directRoom;
+#define JKRES_GOB_EXT ".gob"
+static int hostedContent, hostReply;
+static char hostedLine[1024], welcomeLine[1024], updateLine[1024];
+static const char* localMod = "";
+static void wsrelay_js_mod_tail(char* out, int len) { snprintf(out, len, "%s", localMod); }
+static void wsrelay_js_map_host(const char* episode, const char* ext) { hostedContent++; }
+static void wsrelay_js_mod_host(void) { hostedContent++; }
+static int directRoom, coopRoom;
+static int wsrelay_js_take_join_campaign(int room)
+{
+    int expected = coopRoom;
+    coopRoom = 0;
+    return expected ? (room == expected ? 1 : -1) : 0;
+}
 static int wsrelay_js_take_join_straight(void) { return directRoom > 0; }
 static int wsrelay_js_take_join_room(void) { int room = directRoom; directRoom = 0; return room; }
 static int stdComm_Imperial_WantsJoin(void) { return 0; }
@@ -170,6 +204,17 @@ static void wsrelay_js_presence(char16_t* pName, int* pMots) {}
 static int wsrelay_js_send_text(const char* pText)
 {
     snprintf(lastSent, sizeof(lastSent), "%s", pText);
+    if (!strncmp(pText, "host ", 5))
+    {
+        strcpy(hostedLine, lastSent);
+        if (hostReply)
+        {
+            lobbySays("hosted 5");
+            lobbySays("peer-joined 2"); // same poll, before the game sets its flags
+        }
+    }
+    if (!strncmp(pText, "welcome ", 8)) strcpy(welcomeLine, lastSent);
+    if (!strncmp(pText, "update ", 7)) strcpy(updateLine, lastSent);
     return 1;
 }
 
@@ -851,8 +896,13 @@ static void test_campaign(void)
     lobbySays(line);
     CHECK(stdComm_WSRelay_ListReady() && wsrelay_numShown == 2 && stdComm_WSRelay_IsCampaign(0) && !stdComm_WSRelay_IsCampaign(1),
           "a campaign next to an ordinary mod with JKCP in its name");
-    CHECK(jkGui_guid_556040.b == 5 && !wsrelay_aShownTails[0][0] && !strcmp(wsrelay_aShownTails[1], mod),
-          "the direct link selects the right room without passing JKCP to mods.js");
+    CHECK(!jkGui_guid_556040.b && !wsrelay_straightStep && !strcmp(wsrelay_aShownTails[1], mod),
+          "an ordinary direct link cannot automatically join campaign");
+#ifdef JKWEB_COOP
+    CHECK(!strcmp(wsrelay_aShownTails[0], mod), "the JKCP suffix is stripped at the exact JKMD boundary");
+#else
+    CHECK(!wsrelay_aShownTails[0][0], "no JKCP passed to mods.js without campaign support");
+#endif
     int sent = joins;
     CHECK(join(0, u"secret", NULL) == STDCOMM_WSRELAY_CAMPAIGN && joins == sent, "no join or password sent");
     snprintf(line, sizeof(line), "welcome 2 %s%s", normal, mod);
@@ -886,6 +936,154 @@ static void test_campaign(void)
     CHECK(join(1, u"", NULL) == 0, "an ordinary room can still be joined");
 }
 
+// Peer admission exercises the real host, update, welcome and list paths.
+// No relay or browser is required, and the campaign codec comes from jkCoop.c.
+static void test_campaign_host(void)
+{
+    jkMultiEntry entry = {0};
+    entry.maxPlayers = 4;
+    entry.checksumSeed = 123;
+    entry.field_E0 = 10;
+    entry.sessionFlags = SESSIONFLAG_8 | SESSIONFLAG_PASSWORD;
+    entry.multiModeFlags = MULTIMODEFLAG_COOP | MULTIMODEFLAG_4;
+    strcpy(entry.episodeGobName, "JK1");
+    strcpy(entry.mapJklFname, "01narshadda.jkl");
+    Main_bMotsCompat = 0;
+    sithMulti_multiModeFlags = 0;
+    socketState = 1;
+    jkPlayer_playerInfos[0].playerNetId = 1;
+    for (int i = 0; i < 4; i++) jkPlayer_playerInfos[i].flags = 2;
+    CHECK(!stdComm_WSRelay_CampaignReady() && DirectPlay_OpenHost(&entry) == STDCOMM_WSRELAY_CAMPAIGN,
+          "campaign is opt-in and requires staged data");
+#ifdef JKWEB_COOP
+    ready = haveLevel = 1;
+    stdComm_Imperial_bActive = 1;
+    CHECK(DirectPlay_OpenHost(&entry) == STDCOMM_WSRELAY_CAMPAIGN, "no Imperial campaign host");
+    stdComm_Imperial_bActive = 0;
+    CHECK(DirectPlay_OpenHost(&entry) == 0x80004005 && !wsrelay_bHosting && !stdComm_bIsServer
+          && !strcmp(lastSent, "leave"), "campaign hosting fails closed without relay confirmation");
+    hostReply = 1;
+    CHECK(!DirectPlay_OpenHost(&entry) && wsrelay_bHosting && wsrelay_room == 5, "confirmed campaign host");
+    const char* packet[] = { hostedLine + 5, welcomeLine + 10, updateLine + 7 };
+    for (int i = 0; i < 3; ++i)
+    {
+        jkMultiEntry decoded;
+        wsrelayCoop meta;
+        char tail[WSRELAY_MAX_TAIL_HEX + 1];
+        CHECK(strlen(packet[i]) == 480 + 32 && !strcmp(packet[i] + 480, "4a4b4350010200007856341200000000")
+              && wsrelay_EntryFromHex(packet[i], &decoded, tail, &meta) && meta.valid && !tail[0]
+              && decoded.multiModeFlags == entry.multiModeFlags && decoded.checksumSeed == 123
+              && wsrelay_EntryHits(&decoded, NULL) == STDCOMM_WSRELAY_HITS_CLASSIC,
+              "early peer gets campaign flags, Classic hits and the desktop JKCP bytes (%d)", i);
+    }
+    DirectPlay_SetSessionDesc(jkMain_aLevelJklFname, 4);
+    CHECK(!hostedContent && strlen(updateLine + 7) == 512, "campaign archives never hosted on episode updates");
+    char list[1024];
+    snprintf(list, sizeof(list), "5 1 %.512s", packet[0]);
+    lobbyPw = 1;
+    directRoom = coopRoom = 5;
+    stdComm_WSRelay_Startup();
+    socketState = 1;
+    wsrelay_HandleList(list);
+    wsrelay_ShowList();
+    jkCoopSessionConfig cfg;
+    CHECK(wsrelay_numShown == 1 && jkGui_guid_556040.b == 5 && wsrelay_straightStep
+          && stdComm_WSRelay_CanJoinCampaign(0) && stdComm_WSRelay_GetEntryCoopMeta(0, &cfg)
+          && cfg.rules == hostConfig.rules && cfg.difficulty == 2, "campaign link selects compatible snapshot");
+    int before = joins, rtc = rtcStarts, content = contentChecks;
+    demoMode = 1;
+    CHECK(join(0, u"", NULL) == STDCOMM_WSRELAY_CAMPAIGN, "demo cannot join");
+    demoMode = 0;
+    stdComm_WSRelay_bViewer = 1;
+    CHECK(join(0, u"", NULL) == STDCOMM_WSRELAY_CAMPAIGN, "watcher cannot join");
+    stdComm_WSRelay_bViewer = 0;
+    haveLevel = 0;
+    CHECK(join(0, u"", NULL) == STDCOMM_WSRELAY_CAMPAIGN, "unstaged JKL cannot join");
+    haveLevel = 1;
+    Main_bMotsCompat = 1;
+    CHECK(join(0, u"", NULL) == STDCOMM_WSRELAY_CAMPAIGN, "wrong campaign game");
+    Main_bMotsCompat = 0;
+    localMod = "4a4b4d44";
+    CHECK(join(0, u"", NULL) == STDCOMM_WSRELAY_CAMPAIGN && joins == before, "local mod cannot join, no credentials sent");
+    localMod = "";
+    jkGuiMultiplayer_aEntries[0].sessionFlags |= SESSIONFLAG_20;
+    CHECK(join(0, u"", NULL) == STDCOMM_WSRELAY_CAMPAIGN && joins == before, "closed campaign blocked");
+    jkGuiMultiplayer_aEntries[0].sessionFlags &= ~SESSIONFLAG_20;
+    jkGuiMultiplayer_aEntries[0].numPlayers = 4;
+    CHECK(join(0, u"", NULL) == 0x8877014A && joins == before, "full campaign blocked");
+    jkGuiMultiplayer_aEntries[0].numPlayers = 1;
+
+    char changed[1024], ordinary[481];
+    entryHex(ordinary, u"", 8);
+    snprintf(changed, sizeof(changed), "welcome 2 %s", ordinary);
+    CHECK(join(0, u"", changed) == STDCOMM_WSRELAY_CAMPAIGN, "stale welcome changed to ordinary MP");
+    const char* invalid[] = {
+        "4a4b4350", "4a4b4350020200007856341200000000", "4a4b4350010300007856341200000000",
+        "4a4b4350010201007856341200000000", "4a4b4350010100007856341200000000",
+        "4a4b4350010200007856341200000001", "4a4b435001020000785634120000000000",
+        "4a4b4d440200004a4b4350010200007856341200000000"
+    };
+    for (size_t i = 0; i < sizeof(invalid)/sizeof(invalid[0]); ++i)
+    {
+        snprintf(changed, sizeof(changed), "welcome 2 %.480s%s", packet[1], invalid[i]);
+        CHECK(join(0, u"", changed) == STDCOMM_WSRELAY_CAMPAIGN && !strcmp(lastSent, "leave")
+              && !stdComm_WSRelay_GetJoinedCoopMeta(&cfg), "invalid or stale JKCP refused (%zu)", i);
+    }
+    strcpy(changed, welcomeLine);
+    changed[8] = '1';
+    CHECK(join(0, u"", changed) == STDCOMM_WSRELAY_CAMPAIGN, "host seat not a valid guest");
+    strcpy(changed, welcomeLine);
+    changed[10 + 2*offsetof(jkMultiEntry, checksumSeed)] = '0';
+    CHECK(join(0, u"", changed) == STDCOMM_WSRELAY_CAMPAIGN, "a different session cannot reuse the selected room");
+    strcpy(changed, welcomeLine);
+    changed[10 + 2*offsetof(jkMultiEntry, numPlayers)] = '0';
+    changed[11 + 2*offsetof(jkMultiEntry, numPlayers)] = '4';
+    CHECK(join(0, u"", changed) == 0x8877014A && !stdComm_WSRelay_GetJoinedCoopMeta(&cfg), "last seat was taken");
+    CHECK(!applies && !sithMulti_multiModeFlags && rtcStarts == rtc && contentChecks == content,
+          "no state, RTC, or file activity on incompatible welcome");
+    CHECK(!join(0, u"example", welcomeLine) && wsrelay_bJoined && joinHasPassword && joinRoom == 5
+          && stdComm_WSRelay_GetJoinedCoopMeta(&cfg) && applies == 1 && applied.rules == cfg.rules
+          && applied.difficulty == cfg.difficulty && jkGuiMultiplayer_checksumSeed == 123
+          && sithMulti_multiModeFlags == entry.multiModeFlags && sithNet_MultiModeFlags == entry.multiModeFlags
+          && hitRules == STDCOMM_WSRELAY_HITS_CLASSIC && contentChecks == content,
+          "validated campaign commits host settings once without file transfer");
+    wsrelay_ResetSession();
+    CHECK(!stdComm_WSRelay_GetJoinedCoopMeta(&cfg), "leaving clears campaign metadata");
+    directRoom = coopRoom = 5;
+    stdComm_WSRelay_Startup();
+    socketState = 1;
+    snprintf(list, sizeof(list), "5 1 %s", ordinary);
+    wsrelay_HandleList(list);
+    wsrelay_ShowList();
+    CHECK(!wsrelay_straightStep && !jkGui_guid_556040.b && !stdComm_WSRelay_GetEntryCoopMeta(0, &cfg),
+          "campaign link cannot auto-join ordinary MP");
+
+    Main_bMotsCompat = 1;
+    hostConfig.metaFlags = JK_COOP_METAFLAG_MOTS;
+    strcpy(entry.episodeGobName, "JKM.GOO");
+    strcpy(entry.mapJklFname, "s1l1_rebelbase.jkl");
+    CHECK(!DirectPlay_OpenHost(&entry) && wsrelay_bHosting, "MotS stock campaign host");
+    snprintf(list, sizeof(list), "5 1 %.512s", packet[0]);
+    wsrelay_ResetSession();
+    wsrelay_HandleList(list);
+    wsrelay_ShowList();
+    CHECK(stdComm_WSRelay_CanJoinCampaign(0) && !join(0, u"", welcomeLine)
+          && applies == 2 && applied.metaFlags == JK_COOP_METAFLAG_MOTS, "MotS session settings roundtrip");
+    Main_bMotsCompat = 0;
+    ready = 0;
+#endif
+    hostReply = 1;
+    sithMulti_multiModeFlags = MULTIMODEFLAG_COOP;
+    entry.multiModeFlags = MULTIMODEFLAG_4;
+    strcpy(entry.episodeGobName, "JK1MP");
+    CHECK(!DirectPlay_OpenHost(&entry) && wsrelay_bHosting && strlen(hostedLine + 5) == 480
+          && strlen(welcomeLine + 10) == 480 && strlen(updateLine + 7) == 480
+          && !(wsrelay_storedEntry.multiModeFlags & MULTIMODEFLAG_COOP)
+          && hitRules == STDCOMM_WSRELAY_HITS_HWYS && hostedContent == 2,
+          "ordinary hosts retain MP hit rules and file sharing, no stale campaign flag");
+    wsrelay_ResetSession();
+}
+
 int main(void)
 {
     // Each line as it's printed, should a test crash.
@@ -899,6 +1097,7 @@ int main(void)
     test_screen_opens();
     test_give_up();
     test_campaign();
+    test_campaign_host();
     test_demo_list();
 
     printf("%d checks, %d failed\n", checks, failures);

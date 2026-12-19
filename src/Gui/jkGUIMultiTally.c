@@ -17,6 +17,7 @@
 #include "Win95/stdDisplay.h"
 #include "General/stdString.h"
 #include "Dss/sithMulti.h"
+#include "Gameplay/jkCoop.h"
 #ifdef PLATFORM_WSRELAY
 #include "Main/jkPlaylist.h"
 #endif
@@ -345,7 +346,10 @@ int jkGuiMultiTally_Show(int a1)
     jkGuiMultiTally_pictureRounds = 0;
     jkGuiMultiTally_bPictureDue = 0;
 #endif
-    if ( (sithNet_MultiModeFlags & MULTIMODEFLAG_TEAMS) != 0 )
+    int bCoop = jkCoop_IsActive();
+    jkGuiMultiTally_buttons[0].wstr = jkStrings_GetUniStringWithFallback(bCoop ? "GUIEXT_COOP_SCORE_TITLE" : "GUI_MULTIPLAYER_SCORE");
+    jkGuiMultiTally_buttons[4].wstr = jkStrings_GetUniStringWithFallback(bCoop ? "GUIEXT_COOP_ENEMY_KILLS" : "GUI_KILLS");
+    if ( !bCoop && (sithNet_MultiModeFlags & MULTIMODEFLAG_TEAMS) != 0 )
     {
         result = jkGuiMultiTally_ShowTeamScores(a1);
         if ( result == -1 )
@@ -663,6 +667,9 @@ void jkGuiMultiTally_sub_4188B0(jkGuiMenu *pMenu)
 #ifdef ARCH_WASM
     jkGuiMultiTally_PictureRound(); // Added
 #endif
+
+    if ( jkCoop_IsActive() )
+        jkCoop_PumpNetwork();
 
     if ( jkGuiMultiTally_idkType )
     {
