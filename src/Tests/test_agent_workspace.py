@@ -395,6 +395,266 @@ class WorkspaceTests(unittest.TestCase):
         self.assertEqual(record["status"], "failed")
         self.assertIn("finishedAt", record)
 
+    def test_resolve_backend_and_cog_prefix_validation(self):
+        self.assertEqual(self.tool.resolve_backend(None, xvfb=False, has_display=True), ("native", False))
+        self.assertEqual(self.tool.resolve_backend(None, xvfb=False, has_display=False), ("xvfb", True))
+        self.assertEqual(self.tool.resolve_backend(None, xvfb=True, has_display=True), ("xvfb", True))
+        self.assertEqual(self.tool.resolve_backend("xvfb", xvfb=False, has_display=True), ("xvfb", True))
+        self.assertEqual(self.tool.resolve_backend("xvfb", xvfb=True, has_display=True), ("xvfb", True))
+        self.assertEqual(self.tool.resolve_backend("native", xvfb=False, has_display=False), ("native", False))
+        self.assertEqual(self.tool.resolve_backend("sdl-offscreen", xvfb=False, has_display=True), ("sdl-offscreen", False))
+        for bad_kwargs in (
+            {"backend": "sdl-offscreen", "xvfb": True},
+            {"backend": "native", "xvfb": True},
+            {"backend": "wayland", "xvfb": False},
+        ):
+            with self.subTest(bad_kwargs=bad_kwargs), self.assertRaises(self.tool.AgentError):
+                self.tool.resolve_backend(bad_kwargs["backend"], xvfb=bad_kwargs["xvfb"], has_display=True)
+
+        self.assertIsNone(self.tool.validate_cog_prefixes(None))
+        self.assertIsNone(self.tool.validate_cog_prefixes(""))
+        self.assertIsNone(self.tool.validate_cog_prefixes([]))
+        self.assertEqual(self.tool.validate_cog_prefixes("*"), "*")
+        self.assertEqual(self.tool.validate_cog_prefixes("01_,gb_,my-mod.v2"), "01_,gb_,my-mod.v2")
+        self.assertEqual(self.tool.validate_cog_prefixes(["01_", "gb_"]), "01_,gb_")
+        self.assertEqual(self.tool.validate_cog_prefixes(",".join(f"p{i}" for i in range(16))),
+                         ",".join(f"p{i}" for i in range(16)))
+        self.assertEqual(self.tool.validate_cog_prefixes("a" * 32), "a" * 32)
+        for bad in (",", "gb_,", ",gb_", "gb_,,01_", " gb_", "gb_ ", "a*", "**",
+                    "sub/gb_", "sub\\gb_", "gb_!", "a" * 33,
+                    ",".join(f"p{i}" for i in range(17)), ["a,b"], [123]):
+            with self.subTest(bad=bad), self.assertRaises(self.tool.AgentError):
+                self.tool.validate_cog_prefixes(bad)
+
+    def test_sdl_offscreen_backend_env_without_xvfb(self):
+        self.prepare()
+        engine = self.root / "offscreen-engine"
+        engine.write_text(
+            f"#!{sys.executable}\n"
+            "import json, os, pathlib, time\n"
+            "keys = ['OPENJKDF2_AGENT_BACKEND', 'SDL_VIDEO_DRIVER', 'SDL_VIDEODRIVER',\n"
+            "        'DISPLAY', 'WAYLAND_DISPLAY', 'OPENJKDF2_AGENT_WIDTH', 'OPENJKDF2_AGENT_HEIGHT',\n"
+            "        'LIBGL_ALWAYS_SOFTWARE', 'GALLIUM_DRIVER', 'LP_NUM_THREADS',\n"
+            "        'MESA_SHADER_CACHE_DISABLE', 'OPENJKDF2_AGENT_COG_PREFIXES',\n"
+            "        'OPENJKDF2_PUPPET_TRACE', 'SDL_AUDIO_DRIVER', 'SDL_AUDIODRIVER',\n"
+            "        'OPENJKDF2_CAPTURE_REQUEST']\n"
+            "pathlib.Path('observed-env.json').write_text(json.dumps({k: os.environ.get(k) for k in keys}))\n"
+            "p = pathlib.Path('agent/command.txt')\n"
+            "while True:\n"
+            "    if not p.exists():\n"
+            "        time.sleep(.005)\n"
+            "        continue\n"
+            "    lines = p.read_text().splitlines()\n"
+            "    p.unlink()\n"
+            "    rid = int(lines[1]); verb = lines[2].split(' ', 1)[0]\n"
+            "    result = {'protocol': 'openjkdf2-agent-v1', 'backend': os.environ.get('OPENJKDF2_AGENT_BACKEND')} if verb == 'ping' else {'released': True}\n"
+            "    tmp = pathlib.Path('agent/response.tmp')\n"
+            "    tmp.write_text(json.dumps({'schemaVersion': 1, 'id': rid, 'command': verb, 'ok': True, 'result': result}))\n"
+            "    tmp.replace('agent/response.json')\n"
+            "    if verb == 'quit':\n"
+            "        raise SystemExit(0)\n"
+        )
+        engine.chmod(0o700)
+        args = SimpleNamespace(session=self.session, binary=engine, seconds=1,
+                               episode="jk1", map="01narshadda.jkl", software=True,
+                               audio=False, xvfb=False, backend="sdl-offscreen",
+                               cog_prefixes="01_,gb_", puppet_trace=True,
+                               width=800, height=600)
+        env_patch = {"DISPLAY": ":99", "WAYLAND_DISPLAY": "wayland-0", "OPENJKDF2_CAPTURE_REQUEST": "/bad"}
+        with patch.dict(os.environ, env_patch), \
+                patch.object(self.tool, "start_xvfb", side_effect=AssertionError("Xvfb must not start for sdl-offscreen")), \
+                redirect_stdout(io.StringIO()):
+            record = self.tool.run_session(args, controller=lambda s, d, i: None)
+        self.assertEqual(record["status"], "completed")
+        self.assertEqual(record["backend"], "sdl-offscreen")
+        self.assertEqual(record["cogPrefixes"], ["01_", "gb_"])
+        self.assertTrue(record["puppetTrace"])
+        self.assertNotIn("display", record)
+        observed = json.loads((self.session / "observed-env.json").read_text())
+        self.assertEqual(observed["OPENJKDF2_AGENT_BACKEND"], "sdl-offscreen")
+        self.assertEqual(observed["SDL_VIDEO_DRIVER"], "offscreen")
+        self.assertEqual(observed["SDL_VIDEODRIVER"], "offscreen")
+        self.assertIsNone(observed["DISPLAY"])
+        self.assertIsNone(observed["WAYLAND_DISPLAY"])
+        self.assertIsNone(observed["OPENJKDF2_CAPTURE_REQUEST"])
+        self.assertEqual(observed["OPENJKDF2_AGENT_WIDTH"], "800")
+        self.assertEqual(observed["OPENJKDF2_AGENT_HEIGHT"], "600")
+        self.assertEqual(observed["LIBGL_ALWAYS_SOFTWARE"], "1")
+        self.assertEqual(observed["GALLIUM_DRIVER"], "llvmpipe")
+        self.assertEqual(observed["LP_NUM_THREADS"], "1")
+        self.assertEqual(observed["MESA_SHADER_CACHE_DISABLE"], "true")
+        self.assertEqual(observed["OPENJKDF2_AGENT_COG_PREFIXES"], "01_,gb_")
+        self.assertEqual(observed["OPENJKDF2_PUPPET_TRACE"], "1")
+        self.assertEqual(observed["SDL_AUDIO_DRIVER"], "dummy")
+        self.assertEqual(observed["SDL_AUDIODRIVER"], "dummy")
+
+    def test_invalid_backend_or_cog_prefixes_fail_before_creating_run_json(self):
+        self.prepare()
+        engine = self.root / "dummy-engine"
+        engine.write_text("#!/bin/sh\nexit 0\n")
+        engine.chmod(0o700)
+        for overrides in ({"backend": "sdl-offscreen", "xvfb": True}, {"cog_prefixes": "../bad"}):
+            with self.subTest(overrides=overrides):
+                params = dict(session=self.session, binary=engine, seconds=1,
+                              episode="jk1", map="01narshadda.jkl", software=False,
+                              audio=False, xvfb=False, backend=None, cog_prefixes=None,
+                              puppet_trace=False, width=1024, height=768)
+                params.update(overrides)
+                args = SimpleNamespace(**params)
+                with self.assertRaises(self.tool.AgentError):
+                    self.tool.run_session(args)
+                self.assertFalse((self.session / "run.json").exists())
+
+    def test_cli_run_accepts_backend_cog_prefixes_and_puppet_trace(self):
+        self.prepare()
+        engine = self.root / "cli-engine"
+        engine.write_text(
+            f"#!{sys.executable}\n"
+            "import json, os, pathlib, time\n"
+            "p = pathlib.Path('agent/command.txt')\n"
+            "while True:\n"
+            "    if not p.exists(): time.sleep(.005); continue\n"
+            "    lines = p.read_text().splitlines(); p.unlink()\n"
+            "    rid = int(lines[1]); verb = lines[2].split(' ', 1)[0]\n"
+            "    tmp = pathlib.Path('agent/response.tmp')\n"
+            "    tmp.write_text(json.dumps({'schemaVersion': 1, 'id': rid, 'command': verb, 'ok': True, 'result': {}}))\n"
+            "    tmp.replace('agent/response.json')\n"
+            "    if verb == 'quit': raise SystemExit(0)\n"
+        )
+        engine.chmod(0o700)
+        with patch.object(self.tool, "start_xvfb", side_effect=AssertionError("Xvfb must not start")), \
+                redirect_stdout(io.StringIO()):
+            code = self.tool.main([
+                "run", "--binary", str(engine), "--session", str(self.session),
+                "--backend", "sdl-offscreen", "--software", "--cog-prefixes", "*",
+                "--puppet-trace", "--seconds", "1",
+            ])
+        self.assertEqual(code, 0)
+        record = json.loads((self.session / "run.json").read_text())
+        self.assertEqual(record["status"], "completed")
+        self.assertEqual(record["backend"], "sdl-offscreen")
+        self.assertEqual(record["cogPrefixes"], ["*"])
+        self.assertTrue(record["puppetTrace"])
+
+    def test_xvfb_readonly_x11_fallback_and_collision_retry(self):
+        sockdir = self.root / "x11-unix"
+        sockdir.mkdir()
+        (sockdir / "X0").write_text("")
+        (sockdir / "X120").write_text("")
+        proc_unix = self.root / "proc-unix"
+        proc_unix.write_text(
+            "Num RefCount Protocol Flags Type St Inode Path\n"
+            "0000: 0002 0000 0001 0001 01 100 /tmp/.X11-unix/X0\n"
+            "0001: 0002 0000 0001 0001 01 101 @/tmp/.X11-unix/X250\n"
+        )
+        used = self.tool._used_x11_displays(socket_dir=sockdir, proc_unix=proc_unix)
+        self.assertEqual(used, {0, 120, 250})
+        candidates = self.tool._candidate_x11_displays(16, socket_dir=sockdir, proc_unix=proc_unix)
+        self.assertEqual(len(candidates), 16)
+        self.assertTrue(all(99 <= d <= 899 and d not in used for d in candidates))
+
+        # Writable /tmp/.X11-unix keeps standard dynamic -displayfd with no explicit :<disp>.
+        writable_dir = self.root / "xvfb-writable"
+        writable_dir.mkdir()
+        args_file = writable_dir / "seen-args.json"
+        fake_writable = writable_dir / "Xvfb"
+        fake_writable.write_text(
+            f"#!{sys.executable}\nimport json, os, pathlib, sys, time\n"
+            f"pathlib.Path({str(args_file)!r}).write_text(json.dumps(sys.argv[1:]))\n"
+            "fd = int(sys.argv[2])\n"
+            "os.write(fd, b'88\\n'); os.close(fd)\n"
+            "time.sleep(30)\n"
+        )
+        fake_writable.chmod(0o700)
+        with patch.object(self.tool.shutil, "which", return_value=str(fake_writable)), \
+                patch.object(self.tool, "_x11_socket_dir_readonly", return_value=False):
+            child, display = self.tool.start_xvfb(writable_dir)
+            self.addCleanup(self.tool.stop_child, child)
+            self.assertEqual(display, ":88")
+        seen = json.loads(args_file.read_text())
+        self.assertEqual(seen[0], "-displayfd")
+        self.assertFalse(seen[-1].startswith(":"))
+
+        # Read-only /tmp/.X11-unix appends :<disp>, retries on rc=1 empty-fd collision,
+        # and truncates xvfb.log on retry.
+        ro_dir = self.root / "xvfb-ro"
+        ro_dir.mkdir()
+        attempts_file = ro_dir / "attempts.json"
+        fake_ro = ro_dir / "Xvfb"
+        fake_ro.write_text(
+            f"#!{sys.executable}\nimport json, os, pathlib, sys, time\n"
+            f"p = pathlib.Path({str(attempts_file)!r})\n"
+            "seen = json.loads(p.read_text()) if p.exists() else []\n"
+            "seen.append(sys.argv[1:])\n"
+            "p.write_text(json.dumps(seen))\n"
+            "disp = sys.argv[-1]\n"
+            "if disp == ':201':\n"
+            "    sys.stderr.write('collision on :201\\n'); sys.stderr.flush()\n"
+            "    raise SystemExit(1)\n"
+            "sys.stderr.write(f'bound {disp}\\n'); sys.stderr.flush()\n"
+            "fd = int(sys.argv[2])\n"
+            "os.write(fd, (disp[1:] + '\\n').encode('ascii')); os.close(fd)\n"
+            "time.sleep(30)\n"
+        )
+        fake_ro.chmod(0o700)
+        with patch.object(self.tool.shutil, "which", return_value=str(fake_ro)), \
+                patch.object(self.tool, "_x11_socket_dir_readonly", return_value=True), \
+                patch.object(self.tool, "_candidate_x11_displays", return_value=[201, 202]):
+            child, display = self.tool.start_xvfb(ro_dir)
+            self.addCleanup(self.tool.stop_child, child)
+            self.assertEqual(display, ":202")
+        attempts = json.loads(attempts_file.read_text())
+        self.assertEqual(len(attempts), 2)
+        self.assertEqual(attempts[0][0], "-displayfd")
+        self.assertEqual(attempts[0][-1], ":201")
+        self.assertEqual(attempts[1][-1], ":202")
+        log_text = (ro_dir / "xvfb.log").read_text()
+        self.assertNotIn("collision on :201", log_text)
+        self.assertIn("bound :202", log_text)
+
+        # Truncated non-empty output must NOT retry even under read-only /tmp/.X11-unix.
+        trunc_dir = self.root / "xvfb-ro-trunc"
+        trunc_dir.mkdir()
+        trunc_count = trunc_dir / "count.txt"
+        fake_trunc = trunc_dir / "Xvfb"
+        fake_trunc.write_text(
+            f"#!{sys.executable}\nimport os, pathlib, sys\n"
+            f"p = pathlib.Path({str(trunc_count)!r})\n"
+            "p.write_text(str(int(p.read_text()) + 1 if p.exists() else 1))\n"
+            "fd = int(sys.argv[2])\n"
+            "os.write(fd, b'201'); os.close(fd)\n"
+            "raise SystemExit(1)\n"
+        )
+        fake_trunc.chmod(0o700)
+        with patch.object(self.tool.shutil, "which", return_value=str(fake_trunc)), \
+                patch.object(self.tool, "_x11_socket_dir_readonly", return_value=True), \
+                patch.object(self.tool, "_candidate_x11_displays", return_value=[201, 202]):
+            with self.assertRaises(self.tool.AgentError):
+                self.tool.start_xvfb(trunc_dir)
+        self.assertEqual(trunc_count.read_text(), "1")
+
+    def test_slow_fsync_does_not_skip_polling_for_receipt(self):
+        self.prepare()
+        real_fsync = os.fsync
+        fsync_calls = []
+
+        def slow_fsync(fd):
+            fsync_calls.append(fd)
+            time.sleep(.06)
+            return real_fsync(fd)
+
+        def respond(wire):
+            self.assertEqual(wire, b"openjkdf2-agent-v1\n1\nstate\n")
+            time.sleep(.02)
+            self.reply({"schemaVersion": 1, "id": 1, "command": "state", "ok": True,
+                        "result": {"world": "after-fsync.jkl"}})
+
+        self.peer(respond)
+        with patch.object(self.tool.os, "fsync", side_effect=slow_fsync):
+            response = self.tool.Client(self.session, timeout=.08).request("state")
+        self.assertGreaterEqual(len(fsync_calls), 2)
+        self.assertEqual(response["result"]["world"], "after-fsync.jkl")
+
 
 if __name__ == "__main__":
     unittest.main()

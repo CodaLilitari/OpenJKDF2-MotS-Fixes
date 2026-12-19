@@ -24,6 +24,9 @@ static int active, quitRequested, pointerReady;
 static float pointerX, pointerY;
 static stdAgentCommand pendingCapture;
 static uint64_t captureDeadline, presentedFrames;
+static const char* graphicsBackend = "native";
+static stdAgentGraphics graphicsInfo;
+static int requestedWidth, requestedHeight;
 
 /* Retail JK 1.01 draws at most 128 sectors and 32 translucent portal faces a
    frame and leaves the rest of the frame black; this engine's limits can be
@@ -66,12 +69,39 @@ static void sample_render_stats(void)
 
 int stdAgent_IsActive(void) { return active; }
 int stdAgent_IsQuitRequested(void) { return quitRequested; }
+const char* stdAgent_GraphicsBackend(void) { return graphicsBackend; }
+const char* stdAgent_ExpectedVideoDriver(void) { return active ? stdAgent_BackendVideoDriver(graphicsBackend) : NULL; }
+int stdAgent_IsOffscreen(void) { return active && !strcmp(graphicsBackend, "sdl-offscreen"); }
+
+int stdAgent_RequestedWindowSize(int* width, int* height)
+{
+    if (!active || requestedWidth <= 0 || requestedHeight <= 0) return 0;
+    if (width) *width = requestedWidth;
+    if (height) *height = requestedHeight;
+    return 1;
+}
+
+void stdAgent_ClearGraphics(void) { stdAgent_ClearGraphicsInfo(&graphicsInfo); }
+
+int stdAgent_RecordGraphics(const char* driver, const char* sdlVersion,
+    const char* vendor, const char* renderer, const char* glVersion)
+{
+    if (!active) { stdAgent_ClearGraphics(); return 0; }
+    return stdAgent_RecordGraphicsInfo(&graphicsInfo, graphicsBackend, driver, sdlVersion, vendor, renderer, glVersion);
+}
 
 static int option(const char* arg, const char* name)
 { return (arg[0] == '-' || arg[0] == '/') && !strcasecmp(arg+1, name); }
 
 int stdAgent_Init(int argc, char** argv)
 {
+    active = 0;
+    graphicsBackend = "native";
+    requestedWidth = 0;
+    requestedHeight = 0;
+    stdAgent_ClearGraphics();
+    stdAgent_SetCogPrefixes(NULL);
+
     int requested = 0, autostart = 0, singleplayer = 0, startupPath = 0;
     for (int i = 1; i < argc; ++i) if (option(argv[i], "agent")) ++requested;
     if (!requested) return 1;
@@ -94,11 +124,25 @@ int stdAgent_Init(int argc, char** argv)
     }
     const char* capture = getenv("OPENJKDF2_CAPTURE_REQUEST");
     if ((capture && *capture) || (autostart && !singleplayer)) return 0;
+    const char* backend = "native";
+    if (!stdAgent_ParseBackend(getenv("OPENJKDF2_AGENT_BACKEND"), &backend)) return 0;
+    if (!stdAgent_SetCogPrefixes(getenv("OPENJKDF2_AGENT_COG_PREFIXES"))) return 0;
+    int reqW = 0, reqH = 0;
+    if (!stdAgent_ParseWindowSize(getenv("OPENJKDF2_AGENT_WIDTH"), getenv("OPENJKDF2_AGENT_HEIGHT"), &reqW, &reqH)) {
+        stdAgent_SetCogPrefixes(NULL);
+        return 0;
+    }
     int previousId = session.lastId;
-    if (!stdAgent_OpenSession(&session, getenv("OPENJKDF2_AGENT_DIR"))) return 0;
+    if (!stdAgent_OpenSession(&session, getenv("OPENJKDF2_AGENT_DIR"))) {
+        stdAgent_SetCogPrefixes(NULL);
+        return 0;
+    }
     session.lastId = previousId; // Keep the command sequence across ordinary in-process mod restarts.
+    graphicsBackend = backend;
+    requestedWidth = reqW;
+    requestedHeight = reqH;
     active = 1;
-    fprintf(stderr, "agent: private local command channel enabled; normal real-time gameplay\n");
+    fprintf(stderr, "agent: private local command channel enabled (backend=%s); normal real-time gameplay\n", graphicsBackend);
     return 1;
 }
 
@@ -155,6 +199,7 @@ static void release_input(void)
 void stdAgent_Shutdown(void)
 {
     active = 0;
+    stdAgent_ClearGraphics();
     stdAgent_ClearInput(&input);
     stdAgent_CloseSession(&session);
 }
@@ -262,6 +307,8 @@ static void state_response(const stdAgentCommand* command, uint64_t now)
             }
             fputc('}', file);
         } else fputs(",\"weapon\":null,\"inventory\":null", file);
+        fputs(",\"puppetTracks\":", file);
+        stdAgent_JsonPuppetTracks(file, !sithNet_isMulti ? player->renderData.puppet : NULL);
         fputc('}', file);
     } else fputs("null", file);
     /* OpenJKDF2 Roleplay Mod telemetry snapshot */
@@ -292,6 +339,8 @@ static void state_response(const stdAgentCommand* command, uint64_t now)
         json_name(file, rp.lastNotice, sizeof(rp.lastNotice));
         fputc('}', file);
     }
+    fputs(",\"graphics\":", file);
+    stdAgent_JsonGraphics(file, graphicsBackend, &graphicsInfo);
     fputc('}', file);
     int failed = ferror(file);
     if (fclose(file)) failed = 1;
@@ -321,7 +370,11 @@ void stdAgent_Poll(void)
         return;
     }
     if (command.verb == STDAGENT_PING) {
-        respond(&command, "{\"protocol\":\"openjkdf2-agent-v1\",\"leaseMs\":2000,\"maxCaptureWaitMs\":10000}", NULL); return;
+        char pingResult[192];
+        snprintf(pingResult, sizeof(pingResult),
+            "{\"protocol\":\"openjkdf2-agent-v1\",\"leaseMs\":2000,\"maxCaptureWaitMs\":10000,\"backend\":\"%s\"}",
+            graphicsBackend);
+        respond(&command, pingResult, NULL); return;
     }
     if (command.verb == STDAGENT_STATE) { state_response(&command, now); return; }
     if (command.verb == STDAGENT_RELEASE || command.verb == STDAGENT_QUIT) {

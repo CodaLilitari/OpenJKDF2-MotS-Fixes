@@ -7,9 +7,8 @@
 #include "Main/stdCapture.h"
 #include <string.h>
 
-static int stdCapture_InitGlLoader(GLenum* observedStatus)
+static inline int stdCapture_InitGlLoaderMode(int offscreen, GLenum* observedStatus)
 {
-    int offscreen = !strcmp(stdCapture_GraphicsBackend(), "sdl-offscreen");
     if (offscreen) glewExperimental = GL_TRUE;
     GLenum status = glewInit();
     if (observedStatus) *observedStatus = status;
@@ -29,6 +28,11 @@ static int stdCapture_InitGlLoader(GLenum* observedStatus)
     glGetIntegerv(GL_MAJOR_VERSION, &major);
     glGetIntegerv(GL_MINOR_VERSION, &minor);
     return major > 3 || (major == 3 && minor >= 3);
+}
+
+static inline int stdCapture_InitGlLoader(GLenum* observedStatus)
+{
+    return stdCapture_InitGlLoaderMode(!strcmp(stdCapture_GraphicsBackend(), "sdl-offscreen"), observedStatus);
 }
 
 #endif
