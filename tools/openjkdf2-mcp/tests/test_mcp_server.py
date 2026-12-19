@@ -74,6 +74,7 @@ EXPECTED_TOOLS = {
     "session_logs",
     "session_stop",
     "run_scenario",
+    "network_start", "network_state", "network_input", "network_capture", "network_stop",
 }
 
 
@@ -281,6 +282,15 @@ def make_fake_engine(path: Path, *, agent_hooks: bool = True) -> Path:
             cutscene_active = mots_mode
             menu_active = not mots_mode
             level_active = False
+            net = os.environ.get("OPENJKDF2_AGENT_NETWORK")
+            if net:
+                if "-mp" not in argv or "-sp" in argv or backend != "sdl-offscreen":
+                    return 7
+                mode, role = net.split(":")[0].split("-")
+                if world == "fail.jkl" and role == "client":
+                    return 8
+                level_active = True
+                cutscene_active = menu_active = False
             paused = False
             player_pos = [0.0, 0.0, 0.5]
             held_keys = set()
@@ -389,6 +399,16 @@ def make_fake_engine(path: Path, *, agent_hooks: bool = True) -> Path:
                         "player": player_obj,
                         "roleplay": {{"pose": 0, "poseName": "none", "lastNotice": last_rp}},
                     }}
+                    if net:
+                        index = 0 if role == "host" else 1
+                        state["multiplayer"] = True
+                        state["player"]["thingId"] = index
+                        state["network"] = {{
+                            "role": role, "localPlayerIndex": index, "synchronizing": False,
+                            "coop": mode == "coop", "coopRules": 60 if mode == "coop" else None,
+                            "coopDifficulty": 1 if mode == "coop" else None, "connectedCount": 2,
+                            "roster": [{{"index": i, "thingId": i}} for i in (0, 1)],
+                        }}
                     respond(req_id, "state", state)
                 elif verb == "key":
                     code, down = int(parts[1]), int(parts[2])
@@ -625,7 +645,7 @@ class TestPathAndImageUtilities(unittest.TestCase):
         self.assertEqual(meta["gl_vendor"], "Mesa")
 
 
-class TestAllTenToolsEndToEnd(unittest.TestCase):
+class TestToolsEndToEnd(unittest.TestCase):
     def setUp(self) -> None:
         self.tmpdir = Path(tempfile.mkdtemp(prefix="openjkdf2-mcp-test-"))
         self.jk_root = self.tmpdir / "jk"
@@ -674,7 +694,97 @@ class TestAllTenToolsEndToEnd(unittest.TestCase):
             actual = hashlib.sha256((self.mots_root / rel).read_bytes()).hexdigest()
             self.assertEqual(actual, expected)
 
-    def test_tools_list_has_exact_ten_tools(self) -> None:
+    def _pair(self, game="jk", mode="multiplayer"):
+        pair, _, error = self._call("network_start", {"game": game, "mode": mode})
+        self.assertFalse(error, pair)
+        self.assertTrue(pair["ready"])
+        self.assertNotEqual(pair["host"]["session_id"], pair["client"]["session_id"])
+        return pair
+
+    def test_paired_input_and_capture(self):
+        pair = self._pair("mots", "coop")
+        ref = {"pair_id": pair["pair_id"]}
+        peers = self.manager.list_sessions()
+        self.assertEqual({s["role"] for s in peers}, {"host", "client"})
+        self.assertEqual(len({s["session_dir"] for s in peers}), 2)
+        held = [{"op": "button", "button": 1, "down": True}]
+        invalid = [{"op": "mouse", "dx": 9000, "dy": 0}]
+        self.assertTrue(self._call("network_input", dict(ref, host=held, client=invalid))[2])
+        state = self._call("network_state", ref)[0]
+        self.assertEqual(state["host"]["state"]["heldButtons"], [])
+        result, _, error = self._call("network_input", dict(ref, host=held, client=[{"op": "release"}]))
+        self.assertFalse(error, result)
+        state = self._call("network_state", ref)[0]
+        self.assertEqual(state["host"]["state"]["heldButtons"], [1])
+        self.assertEqual(state["client"]["state"]["heldButtons"], [])
+        self.assertEqual(len(self._call("network_capture", ref)[1]), 3)
+        self.assertEqual(len(self._call("network_capture", dict(ref, include_image=False))[1]), 1)
+        stopped = self._call("network_stop", ref)[0]
+        self.assertTrue(all(stopped[r]["cleanExit"] and stopped[r]["cleanedUp"] for r in ("host", "client")))
+        self.assertTrue(self._call("network_state", ref)[2])
+        self.assertFalse(list(self.sessions_dir.iterdir()))
+        self._verify_source_unmodified()
+
+    def test_pair_refuses_arbitrary_targets_and_role_injection(self):
+        for bad in ({"address": "192.0.2.1"}, {"port": 3000}, {"mode": "other"},
+                    {"map": "a.jkl"}, {"episode": "jk1", "map": "../a.jkl"},
+                    {"binary": str(self.fake_bin)}, {"backend": "native"}):
+            args = {"game": "jk", "mode": "coop", **bad}
+            self.assertTrue(self._call("network_start", args)[2], bad)
+        self.assertTrue(self._call("session_start", {"game": "jk", "episode": "JK1", "map": "a.jkl",
+                                                     "network": "coop-host:4096"})[2])
+        self.assertFalse(list(self.sessions_dir.iterdir()))
+
+    def test_failed_network_client_removes_both_stages(self):
+        result, _, error = self._call("network_start", {"game": "jk", "mode": "coop",
+                                                        "episode": "JK1", "map": "fail.jkl"})
+        self.assertTrue(error)
+        self.assertIn("code 8", result["error"])
+        self.assertFalse(self.manager.list_sessions())
+        self.assertFalse(list(self.sessions_dir.iterdir()))
+
+    def test_member_stop_preserves_unrelated_session(self):
+        with mock.patch.dict(os.environ, OPENJKDF2_AGENT_NETWORK="coop-host:22222"):
+            sp, _, error = self._call("session_start", {"game": "jk", "episode": "JK1", "map": "a.jkl"})
+        self.assertFalse(error)
+        pair = self._pair()
+        client = pair["client"]["session_id"]
+        self.assertTrue(self._call("session_input", {"session_id": client,
+                                                      "op": "rp_cmd", "command": "wave"})[2])
+        self.assertFalse(self._call("session_stop", {"session_id": client})[2])
+        self.assertEqual([s["session_id"] for s in self.manager.list_sessions()], [sp["session_id"]])
+        self.assertFalse(self._call("session_state", {"session_id": sp["session_id"]})[2])
+
+    def _wait_for_pair_cleanup(self, members):
+        deadline = time.monotonic() + 12
+        while time.monotonic() < deadline:
+            if all(s.child.poll() is not None and not s.session_dir.exists() for s in members):
+                break
+            time.sleep(0.05)
+        self.assertFalse(self.manager.list_sessions())
+        self.assertFalse(list(self.sessions_dir.iterdir()))
+        self.assertTrue(all(s.child.poll() is not None for s in members))
+
+    def test_pair_watchdog_reaps_disconnected_peer(self):
+        pair = self._pair()
+        members = self.manager.pair_members(pair["pair_id"])
+        members["client"].child.terminate()
+        self._wait_for_pair_cleanup(members.values())
+
+    def test_pair_watchdog_expires_both_players(self):
+        pair = self._pair("mots", "multiplayer")
+        members = self.manager.pair_members(pair["pair_id"])
+        self.assertEqual(members["host"].deadline_mono, members["client"].deadline_mono)
+        members["host"].deadline_mono = time.monotonic() - 1
+        self._wait_for_pair_cleanup(members.values())
+
+    def test_pair_shutdown_cleanup(self):
+        self._pair()
+        self.manager.shutdown_all()
+        self.assertFalse(self.manager.list_sessions())
+        self.assertFalse(list(self.sessions_dir.iterdir()))
+
+    def test_tools_list_has_expected_tools(self) -> None:
         resp = self.server.handle_message({"jsonrpc": "2.0", "id": 1, "method": "tools/list"})
         assert resp is not None
         names = {t["name"] for t in resp["result"]["tools"]}

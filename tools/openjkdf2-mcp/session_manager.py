@@ -79,6 +79,8 @@ class ManagedSession:
     run_record: dict[str, Any]
     lock: threading.Lock = field(default_factory=threading.Lock)
     stopped: bool = False
+    pair_id: str | None = None
+    role: str | None = None
 
 
 def _read_bounded_log_tail(path: Path, max_bytes: int = MAX_LOG_SCAN_BYTES) -> tuple[str, int, bool] | None:
@@ -161,7 +163,7 @@ def _normalize_input_steps(args: dict[str, Any]) -> list[dict[str, Any]]:
         if "op" in step and "action" in step and step["op"] != step["action"]:
             raise ToolExecutionError(f"Step #{idx} specifies conflicting 'op' and 'action' values")
         op = step.get("op") or step.get("action")
-        if op not in allowed_by_op:
+        if not isinstance(op, str) or op not in allowed_by_op:
             raise ToolExecutionError(
                 f"Step #{idx} has unsupported op {op!r}; expected tap, key, mouse, button, text, release, rp_cmd, or sleep"
             )
@@ -241,14 +243,18 @@ class SessionManager:
     def _watchdog_loop(self) -> None:
         while not self._stop_event.wait(1.0):
             now = time.monotonic()
-            expired_ids: list[str] = []
+            expired_ids: dict[str, str] = {}
             with self._lock:
                 for sid, sess in self._sessions.items():
-                    if not sess.stopped and now >= sess.deadline_mono:
-                        expired_ids.append(sid)
-            for sid in expired_ids:
+                    if sess.pair_id and sess.child.poll() is not None:
+                        expired_ids[sid] = "engine-exit"
+                    elif now >= sess.deadline_mono:
+                        expired_ids[sid] = "max-seconds"
+            for sid, reason in expired_ids.items():
                 try:
-                    self._stop_session_internal(sid, reason="max-seconds", grace_seconds=3.0)
+                    self._stop_session_internal(sid, reason=reason, grace_seconds=3.0)
+                except ToolExecutionError:
+                    pass  # Its partner or a concurrent stop took ownership.
                 except Exception as exc:
                     print(f"[openjkdf2-mcp] watchdog stop error for {sid}: {exc}", file=sys.stderr, flush=True)
 
@@ -259,6 +265,7 @@ class SessionManager:
             for sess in self._sessions.values():
                 out.append({
                     "session_id": sess.session_id,
+                    **({"pair_id": sess.pair_id, "role": sess.role} if sess.pair_id else {}),
                     "session_dir": str(sess.session_dir),
                     "game": sess.game,
                     "episode": sess.episode,
@@ -295,6 +302,16 @@ class SessionManager:
         raise ToolExecutionError(f"Engine process exited unexpectedly with code {rc}{detail}")
 
     def session_start(self, args: dict[str, Any]) -> dict[str, Any]:
+        return self._start(args)
+
+    def pair_members(self, pair_id: str) -> dict[str, ManagedSession]:
+        if not isinstance(pair_id, str) or not pair_id:
+            raise ToolExecutionError("pair_id must be a non-empty string")
+        with self._lock:
+            return {s.role: s for s in self._sessions.values() if s.pair_id == pair_id and s.role}
+
+    def _start(self, args: dict[str, Any], *, pair_id: str | None = None,
+               role: str | None = None, network: str | None = None) -> dict[str, Any]:
         allowed = {
             "game", "episode", "map",
             "binary", "data_root", "startup", "episode_files",
@@ -348,6 +365,7 @@ class SessionManager:
                     raise ToolExecutionError(f"episode_file must end with .gob or .goo: {ep.name}")
                 episode_files.append(ep)
 
+        binary_hash = sha256_file(binary)
         sessions_root = ensure_private_dir(self._config.sessions_dir, label="sessions_dir")
         session_id = f"sess-{uuid.uuid4().hex[:12]}"
         session_dir = sessions_root / session_id
@@ -363,15 +381,11 @@ class SessionManager:
         except Exception as exc:
             raise ToolExecutionError(f"Failed to stage session: {exc}") from exc
 
-        # Exclusive run.json marker matching agent_workspace.run_session
-        with (session_dir / "run.json").open("x", encoding="utf-8") as stream:
-            stream.write("{}\n")
-
         cmd = [
             str(binary),
             "-agent",
             "-autostart",
-            "-sp",
+            "-mp" if network else "-sp",
             "-episode",
             episode,
             "-map",
@@ -391,6 +405,8 @@ class SessionManager:
             "OPENJKDF2_AGENT_DIR": str(session_dir / "agent"),
             "OPENJKDF2_AGENT_BACKEND": backend,
         }
+        if network:
+            extra_env["OPENJKDF2_AGENT_NETWORK"] = network
         unset_env: list[str] = []
         if cog_prefixes_str is not None:
             extra_env["OPENJKDF2_AGENT_COG_PREFIXES"] = cog_prefixes_str
@@ -400,7 +416,7 @@ class SessionManager:
         run_record: dict[str, Any] = {
             "schemaVersion": 1,
             "startedAt": utc_now(),
-            "binarySha256": sha256_file(binary),
+            "binarySha256": binary_hash,
             "command": cmd,
             "backend": backend,
             "softwareGL": software,
@@ -413,11 +429,16 @@ class SessionManager:
         if cog_prefixes_str is not None:
             run_record["cogPrefixes"] = cog_prefixes_str.split(",")
 
+        if network:
+            run_record.update(pair_id=pair_id, role=role, network=network)
         display_child: subprocess.Popen[Any] | None = None
         display_name: str | None = None
         child: subprocess.Popen[Any] | None = None
 
         try:
+            # Exclusive run.json marker matching agent_workspace.run_session.
+            with (session_dir / "run.json").open("x", encoding="utf-8") as stream:
+                stream.write("{}\n")
             need_xvfb = backend == "xvfb" or (backend == "native" and not os.environ.get("DISPLAY"))
             if backend == "sdl-offscreen":
                 unset_env.extend(["DISPLAY", "WAYLAND_DISPLAY"])
@@ -519,6 +540,8 @@ class SessionManager:
                 deadline_mono=time.monotonic() + max_seconds,
                 max_seconds=max_seconds,
                 run_record=run_record,
+                pair_id=pair_id,
+                role=role,
             )
             with self._lock:
                 self._sessions[session_id] = managed
@@ -553,6 +576,8 @@ class SessionManager:
                 atomic_write_json(session_dir / "run.json", run_record)
             except OSError:
                 pass
+            if pair_id:
+                shutil.rmtree(session_dir)
             raise
 
     def session_state(self, args: dict[str, Any]) -> dict[str, Any]:
@@ -592,6 +617,8 @@ class SessionManager:
         return_state = check_bool("return_state", args.get("return_state", True))
         timeout = check_finite_number("timeout", args.get("timeout", 10.0), 1.0, 60.0)
         sess = self._get_active(args.get("session_id"))
+        if sess.pair_id and any(step["op"] == "rp_cmd" for step in steps):
+            raise ToolExecutionError("Roleplay commands are unavailable in network play")
 
         receipts: list[dict[str, Any]] = []
         fresh_state: Any = None
@@ -781,11 +808,34 @@ class SessionManager:
         build_report: bool = False,
         cleanup: bool = False,
     ) -> dict[str, Any]:
+        # Claim the pair atomically before waiting on per-engine locks. A
+        # watchdog, EOF or single-member stop must never leave an orphan.
         with self._lock:
-            sess = self._sessions.pop(session_id, None)
-        if sess is None:
-            raise ToolExecutionError(f"Unknown or already-stopped session_id: {session_id}")
+            sess = self._sessions.get(session_id)
+            if sess is None:
+                raise ToolExecutionError(f"Unknown or already-stopped session_id: {session_id}")
+            if sess.pair_id and build_report:
+                raise ToolExecutionError("Pair sessions are ephemeral. Capture logs before stopping")
+            group = [s for s in self._sessions.values() if s.pair_id == sess.pair_id] if sess.pair_id else [sess]
+            for member in group:
+                self._sessions.pop(member.session_id)
+        if not sess.pair_id:
+            return self._finish(sess, reason, grace_seconds, build_report, cleanup)
 
+        results = {}
+        errors = []
+        for member in sorted(group, key=lambda s: s.role != "client"):
+            try:
+                results[member.role] = self._finish(member, reason, grace_seconds, False, True)
+            except Exception as exc:
+                errors.append(f"{member.role}: {exc}")
+        if errors:
+            raise ToolExecutionError("Pair stop failed: " + "; ".join(errors))
+        return {"ok": True, "pair_id": sess.pair_id, **results}
+
+    def _finish(self, sess: ManagedSession, reason: str, grace_seconds: float,
+                build_report: bool, cleanup: bool) -> dict[str, Any]:
+        session_id = sess.session_id
         with sess.lock:
             sess.stopped = True
             record = sess.run_record
@@ -836,7 +886,7 @@ class SessionManager:
                     raise ToolExecutionError(f"Session stopped, but report generation failed: {exc}") from exc
 
             if cleanup:
-                shutil.rmtree(sess.session_dir, ignore_errors=True)
+                shutil.rmtree(sess.session_dir)
 
         stopped_entry = {
             "session_id": sess.session_id,

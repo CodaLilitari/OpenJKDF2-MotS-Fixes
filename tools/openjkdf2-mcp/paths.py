@@ -468,7 +468,7 @@ def build_isolated_env(
     env = os.environ.copy()
     for key in ("OPENJKDF2_CAPTURE_REQUEST", "OPENJKDF2_CAPTURE_BACKEND", "OPENJKDF2_AGENT_DIR",
                 "OPENJKDF2_AGENT_BACKEND", "OPENJKDF2_AGENT_COG_PREFIXES", "OPENJKDF2_AGENT_WIDTH",
-                "OPENJKDF2_AGENT_HEIGHT", "OPENJKDF2_PUPPET_TRACE"):
+                "OPENJKDF2_AGENT_HEIGHT", "OPENJKDF2_AGENT_NETWORK", "OPENJKDF2_PUPPET_TRACE"):
         env.pop(key, None)
     for key in unset:
         env.pop(key, None)

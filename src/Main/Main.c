@@ -36,6 +36,9 @@
 #include "Dw/dwMain.h" // Added: DroidWorks app layer
 #include "Gameplay/jkSaber.h"
 #include "Win95/std.h"
+#if defined(OPENJKDF2_AGENT_HOOKS) && defined(PLATFORM_GNS)
+#include "Win95/stdComm.h"
+#endif
 #include "Win95/stdDisplay.h"
 #include "Win95/stdConsole.h"
 #include "Platform/wuRegistry.h"
@@ -120,6 +123,62 @@ static char Main_strAutostartCharacter[32];
 #endif
 
 #if defined(QOL_IMPROVEMENTS)
+#if defined(OPENJKDF2_AGENT_HOOKS) && defined(PLATFORM_GNS)
+static int Main_AgentMatchesHost(const stdAgentNetwork* pair, const jkMultiEntry* entry)
+{
+    return entry->field_E0 == 10 && !!(entry->multiModeFlags & MULTIMODEFLAG_COOP) == pair->coop
+        && !strncmp(entry->episodeGobName, Main_strEpisode, sizeof(entry->episodeGobName))
+        && !strncmp(entry->mapJklFname, Main_strMap, sizeof(entry->mapJklFname));
+}
+
+// Reuse the same GNS discovery, welcome and level loading as a menu join.
+// In particular the client must not synthesize co-op metadata or difficulty.
+static int Main_StartAgentNetwork(const stdAgentNetwork* pair)
+{
+    extern int jkGuiNetHost_portNum;
+    extern char16_t jkGuiMultiplayer_ipText[256];
+    if (strlen(Main_strEpisode) >= 32 || strlen(Main_strMap) >= 32) return 0;
+    jkGuiNetHost_portNum = pair->port;
+    jkGuiNetHost_bIsDedicated = 0;
+    stdString_SafeWStrCopy(jkGuiMultiplayer_mpcInfo.name, jkPlayer_playerShortName, 32);
+    jkPlayer_setDisableCutscenes = 1;
+    sithNet_scorelimit = sithNet_multiplayer_timelimit = 0;
+    sithMulti_ClearCoopFlags();
+    if (stdComm_OpenConnection(NULL)) return 0;
+    if (pair->host) {
+        int flags = 0;
+        if (pair->coop) {
+            jkCoopSessionConfig cfg;
+            jkCoop_InitDefaultConfig(&cfg);
+            if (Main_bMotsCompat) cfg.metaFlags |= JK_COOP_METAFLAG_MOTS;
+            jkCoop_ApplySessionConfig(&cfg);
+            sithMulti_SetCoopMode(1);
+            flags = MULTIMODEFLAG_COOP | MULTIMODEFLAG_4;
+        }
+        if (sithMulti_CreatePlayer(u"Local MCP", u"", Main_strEpisode, Main_strMap,
+                                   2, 0, flags, 33, pair->coop ? 0 : 4)) return 0;
+    } else {
+        char addr[32];
+        snprintf(addr, sizeof(addr), "127.0.0.1:%u", (unsigned)pair->port);
+        stdString_CharToWchar(jkGuiMultiplayer_ipText, addr, 255);
+        jkGuiMultiplayer_ipText[255] = 0;
+        const uint64_t deadline = SDL_GetTicks() + 15000;
+        while (SDL_GetTicks() < deadline) {
+            stdComm_EnumSessions(1, u"");
+            if (dplay_dword_55D618 > 0 && jkGuiMultiplayer_aEntries[0].mapJklFname[0]) break;
+            SDL_Delay(100);
+        }
+        stdComm_EnumSessions2();
+        jkMultiEntry* entry = &jkGuiMultiplayer_aEntries[0];
+        if (dplay_dword_55D618 <= 0 || !Main_AgentMatchesHost(pair, entry)
+            || stdComm_Open(0, u"") || !Main_AgentMatchesHost(pair, entry)) return 0;
+        sithMulti_multiModeFlags = entry->multiModeFlags;
+        sithMulti_InitTick(entry->tickRateMs);
+    }
+    return jkMain_loadFile2(Main_strEpisode, Main_strMap);
+}
+#endif
+
 int Main_StartupDedicated(int bFullyDedicated)
 {
     char* pRemoveExt;
@@ -169,6 +228,10 @@ int Main_StartupDedicated(int bFullyDedicated)
     }
     else {
         wuRegistry_GetStr("playerShortName", aTmpPlayerShortName, 32, "ServerDed");
+#if defined(OPENJKDF2_AGENT_HOOKS) && defined(PLATFORM_GNS)
+        if (stdAgent_Network())
+            stdString_SafeStrCopy(aTmpPlayerShortName, stdAgent_Network()->host ? "McpHost" : "McpClient", 32);
+#endif
         // GUI startup can persist an empty name before the autostart path runs.
         // Treat that as unset so profile and local-option files have a name.
         if (!aTmpPlayerShortName[0]) {
@@ -224,6 +287,15 @@ int Main_StartupDedicated(int bFullyDedicated)
             exit(6);
         }
     }
+
+#if defined(OPENJKDF2_AGENT_HOOKS) && defined(PLATFORM_GNS)
+    if (stdAgent_Network()) {
+        if (bExplicitMap && Main_StartAgentNetwork(stdAgent_Network())) return 1;
+        fprintf(stderr, "agent: failed to start local GNS %s on %s / %s\\n",
+                stdAgent_Network()->host ? "host" : "client", Main_strEpisode, Main_strMap);
+        exit(6);
+    }
+#endif
 
     // Set up minimal render settings
     //jkPlayer_fov = 90;

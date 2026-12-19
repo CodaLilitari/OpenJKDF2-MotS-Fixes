@@ -1,18 +1,20 @@
 # openjkdf2-mcp
 
-Pure-stdlib Python 3.11+ local stdio MCP server for `OpenJKDF2-MotS-Fixes`.
+Version 1.1.0 provides 15 local stdio tools for `OpenJKDF2-MotS-Fixes` using the Python 3.11+ standard library.
 
 ## Files
 
-- `server.py` — executable MCP stdio entry point, config loader, and 10-tool registry (`python3 -B tools/openjkdf2-mcp/server.py`)
+- `server.py` — executable MCP stdio entry point, config loader, and 15-tool registry (`python3 -B tools/openjkdf2-mcp/server.py`)
 - `mcp_stdio.py` — zero-dependency JSON-RPC 2.0 stdio transport (NDJSON + `Content-Length:` framing, strict stdout isolation)
 - `paths.py` — strict local path/symlink validation, JK/MotS root inspection, and clean `0700` isolated staging
 - `png_util.py` — pure-stdlib P6 PPM parser, lossless PNG encoder, and PNG IHDR/CRC inspector
 - `engine_ops.py` — `engine_doctor`, `capture_view`, `render_probe`, `run_scenario`, `PUPTRACE`/`RENDERPROBE` parsers, and process-group/Xvfb lifecycle
 - `session_manager.py` — supervised live `-agent` session manager (`session_start`, `session_state`, `session_input`, `session_capture`, `session_logs`, `session_stop`) with watchdog reaper
+- `network_sessions.py` manages local co-op and multiplayer pairs, checks both rosters and coordinates input.
 - `scenario_runner.py` — isolated subprocess wrapper invoking `scripts/agent_scenario.py`
 - `example_config.json` — sample JSON config for `--config`
-- `tests/test_mcp_server.py` — pure-stdlib `unittest` suite covering protocol framing, path/image utilities, parsers, all 10 tools, and subprocess EOF cleanup
+- `tests/test_mcp_server.py` — pure-stdlib `unittest` suite covering protocol framing, path/image utilities, parsers, mock engine interactions and subprocess EOF cleanup
+- `tests/live_network.py` runs a separate live check with your own build and licensed game data.
 
 ## Quick Start
 
@@ -34,4 +36,13 @@ Pure-stdlib Python 3.11+ local stdio MCP server for `OpenJKDF2-MotS-Fixes`.
    }
    ```
 
-Full tool reference, hook contracts, safety invariants, and troubleshooting are documented in [`docs/OPENJKDF2_MCP.md`](../../docs/OPENJKDF2_MCP.md).
+## Local two-player check
+
+Use a Linux SDL build with agent hooks and GameNetworkingSockets (`PLATFORM_GNS`). Supply your own licensed JK or MotS data. The pair runs two private SDL offscreen processes over loopback with an automatically selected port.
+
+1. Call `network_start` with `{"game":"mots","mode":"coop"}`. You can also use `"game":"jk"` or `"mode":"multiplayer"`.
+2. Use the returned `pair_id` with `network_state`. Wait for `ready`, then send a host or client sequence with `network_input`.
+3. Check the effect in both rosters with `network_state`. Use `network_capture` for host and client images.
+4. Save any evidence before `network_stop` removes both session directories. Stopping either session individually ends the pair too.
+
+See the [tool reference and live test command](../../docs/OPENJKDF2_MCP.md#local-co-op-and-multiplayer-pairs) for stock maps, limits and a complete input example.

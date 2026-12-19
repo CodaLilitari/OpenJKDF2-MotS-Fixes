@@ -2,11 +2,12 @@
 
 `tools/openjkdf2-mcp/server.py` is a **Python 3.11+ standard-library-only** (zero external `pip` dependencies) local stdio [Model Context Protocol (MCP)](https://modelcontextprotocol.io/) server for `OpenJKDF2-MotS-Fixes`.
 
-It unifies all four opt-in engine runtime hooks plus the scenario and report runners behind a single validated 10-tool interface:
+Version 1.1.0 exposes 15 tools. For a local two-player test, start with [Local co-op and multiplayer pairs](#local-co-op-and-multiplayer-pairs).
 
 - **`-capture` (`sed-engine-capture-v1` + `sdl-offscreen` EGL)**: posed multi-shot camera inspection in JK1 and MotS (single-player and `-mp` character model checks).
 - **`-renderprobe`**: post-composite backbuffer PNG captures with bloom/SSAO toggles, `.png.txt` metadata sidecars, and `RENDERPROBE_JKGM_UPLOAD` JSON receipts.
 - **`-agent` (`openjkdf2-agent-v1`)**: supervised live single-player gameplay sessions with ordinary keyboard/mouse/text/RP input, read-only telemetry (`player.puppetTracks`, `cogs`, `paths`, `render`, `roleplay`, `graphics`), live frame capture, and orderly shutdown.
+- **Paired `-agent` sessions** let you inspect and control a local co-op or multiplayer host and client over loopback.
 - **`OPENJKDF2_PUPPET_TRACE=1`**: structured `PUPTRACE` track blend parsing alongside diagnostic log scanning (`scripts/agent_report.py` matchers).
 - **`scripts/agent_scenario.py` + `scripts/agent_report.py`**: bounded JSON mod smoke tests with pass/fail receipts and portable HTML/PNG reports.
 
@@ -14,22 +15,23 @@ It unifies all four opt-in engine runtime hooks plus the scenario and report run
 
 ## Prerequisites & Build
 
-Build `openjkdf2` on Linux x64 with `-DOPENJKDF2_AGENT_HOOKS=ON` (opt-in; defaults `OFF` upstream):
+Build a separate Linux x64 executable with `-DOPENJKDF2_AGENT_HOOKS=ON`. Player builds leave the hooks off. Keep the build tree outside the checkout.
 
 ```sh
 git submodule update --init --recursive
-cmake -S . -B build_agent_linux -G Ninja \
+build_dir="$HOME/.cache/openjkdf2-mcp/build-linux"
+cmake -S . -B "$build_dir" -G Ninja \
   -DPLAT_LINUX_64=ON \
   -DCMAKE_BUILD_TYPE=Release \
   -DOPENJKDF2_AGENT_HOOKS=ON
-cmake --build build_agent_linux --target PROTOBUF --parallel 4
-cmake --build build_agent_linux --target openjkdf2 --parallel 4
+cmake --build "$build_dir" --target PROTOBUF --parallel 4
+cmake --build "$build_dir" --target openjkdf2 --parallel 4
 ```
 
 Runtime notes:
 - **Python 3.11+** only — no virtual environment or `pip install` needed.
 - **`sdl-offscreen` (default)** uses SDL3's `offscreen` video driver + Mesa EGL (`llvmpipe` when `software: true`) with **zero Xvfb processes** for both `capture_view` and live `-agent` sessions.
-- **Xvfb** provides a private display for `render_probe` by default, including on desktop hosts. Other visual tools can request it with `backend: "xvfb"`.
+- **Xvfb** provides a private display for `render_probe` by default, including on desktop hosts. Single-player sessions, scenarios and posed captures can request it with `backend: "xvfb"`.
 - Supply your own local JK1 (`resource/res2.gob`, `episode/jk1.gob`, sound GOB) and/or MotS (`resource/jkmres.goo`, `episode/jkm.goo`, sound GOO) data roots. Source game directories are **never modified**.
 
 ---
@@ -80,9 +82,9 @@ Protocol support:
 
 ---
 
-## Tool Reference (10 V1 Tools)
+## Tool reference
 
-For compatibility, optional `binary`, `data_root`, `jk_root` and `mots_root` arguments serve as path checks. Omit them or supply the exact configured absolute path. A mismatch or an argument for an unconfigured path fails before launching the engine. Visual tools (`capture_view`, `render_probe`, `session_capture`) return PNG file paths and metadata in JSON, and additionally attach MCP `image/png` base64 content blocks when `include_image: true` is passed.
+Where available, optional `binary`, `data_root`, `jk_root` and `mots_root` arguments serve as path checks. Omit them or supply the exact configured absolute path. A mismatch or an argument for an unconfigured path fails before launching the engine. Visual tools (`capture_view`, `render_probe`, `session_capture`) return PNG file paths and metadata in JSON, and additionally attach MCP `image/png` base64 content blocks when `include_image: true` is passed.
 
 ### 1. `engine_doctor`
 Checks the configured `binary` (executable check, SHA-256, safe `-agent` probe distinguishing `OPENJKDF2_AGENT_HOOKS=ON` vs `OFF`), `Xvfb` availability, EGL/GL/Mesa software DRI readiness, Python version, JK1/MotS container validation, and currently active managed sessions.
@@ -138,6 +140,8 @@ Reads bounded tails and diagnostic matches (reusing `agent_report.MATCHERS`: mod
 - **Required params**: `session_id`. Optional: `tail_lines` (`80`), `max_matches` (`64`), `max_puptrace` (`256`), `sources`.
 
 ### 9. `session_stop`
+For a paired session, this stops both players and removes both directories. Use [`network_stop`](#15-network_stop) to stop by pair ID. The following options apply to standalone sessions.
+
 Sends `release` and `quit`, waits up to `grace_seconds` for clean exit (force-killing the process group only on timeout), stops any owned Xvfb, updates `run.json`, optionally builds a portable HTML/PNG report via `scripts/agent_report.py` (`build_report: true`), and optionally deletes the session directory (`cleanup: true`, mutually exclusive with `build_report: true`).
 
 - **Required params**: `session_id`. Optional: `build_report` (`false`), `cleanup` (`false`), `grace_seconds` (`15`).
@@ -148,32 +152,111 @@ Validates and runs a bounded JSON mod smoke scenario (`scenario` inline object o
 - **Required params**: exactly one of `scenario` or `scenario_path`.
 - **Optional params**: `game` override, `binary`, `data_root`, `startup`, `episode_files`, `backend` (`"sdl-offscreen"`), `software` (`true`), `audio` (`false`), `width` (`1024`), `height` (`768`), `cog_prefixes`, `puppet_trace` (`false`), `timeout_seconds` (`180`), `build_report` (`true`).
 
+## Local co-op and multiplayer pairs
+
+These five tools launch a host and a client on one Linux machine. Each uses the configured engine, its own staged game data and its own SDL offscreen display. A pair needs two free slots out of the server’s eight engine sessions. The server chooses a port automatically. The GameNetworkingSockets (GNS) connection stays on loopback. The tools take no address, port or display arguments, even if you enabled native display access for other tools.
+
+Use a build with both `OPENJKDF2_AGENT_HOOKS` and `PLATFORM_GNS`. The full Linux SDL configuration enables GNS. Supply your own licensed installation of the selected game, including the multiplayer episode for `multiplayer`. Allow enough disk space for two staged copies. The server provides no retail game data.
+
+### 11. `network_start`
+
+To try the first MotS campaign level, call `network_start` with this argument object.
+
+```json
+{"game": "mots", "mode": "coop"}
+```
+
+Both `game` and `mode` are required. Omit both `episode` and `map` to use the stock defaults below, or specify them together to select an installed level. Use an episode basename and a `.jkl` filename, each up to 31 characters. Neither field accepts a directory path.
+
+| `game` | `mode` | `episode` | `map` |
+| --- | --- | --- | --- |
+| `jk` | `coop` | `JK1` | `01narshadda.jkl` |
+| `mots` | `coop` | `JKM` | `s1l1_rebelbase.jkl` |
+| `jk` | `multiplayer` | `JK1MP` | `m2.jkl` |
+| `mots` | `multiplayer` | `JKM_MP` | `mdm02_freezer.jkl` |
+
+| Optional setting | Default | Limit or effect |
+| --- | --- | --- |
+| `width`, `height` | 640 × 480 | 640–4096 by 480–2160 pixels per engine |
+| `software` | `true` | Requests software rendering for both engines |
+| `max_seconds` | 300 | 10–3600 seconds of shared play time, starting when both players are ready |
+| `startup_timeout` | 60 | 5–120 seconds per startup wait. Allow additional time in your MCP client for both launches and synchronization. |
+
+Keep the returned `pair_id` for the other four tools. Both `network_start` and `network_state` return `ok`, `ready`, `pair_id`, and a `host` and `client` object, each containing `session_id` and `state`. Check `ready` before sending input. You can also use either member's `session_id` with `session_state`, `session_input`, `session_capture` or `session_logs`.
+
+### 12. `network_state`
+
+Pass `{"pair_id": "<pair_id>"}` with the ID from startup. Compare `host.state.network` and `client.state.network` to see what each process currently knows. A `ready` pair has two active players in the same world with both menus closed and synchronization complete. Both sides must agree on the mapping from player indices to thing IDs and on the co-op settings. Each side must identify its own player correctly, with distinct local indices. Positions and scores can take time to reach the other process.
+
+| Field in `state.network` | Meaning |
+| --- | --- |
+| `role`, `localPlayerIndex` | `host` or `client` and that process's local roster index, which can be `null` before assignment |
+| `connectedCount`, `roster` | Number of connected players and their slot records |
+| `synchronizing` | The engine is still synchronizing when this is `true`. Wait before sending input. |
+| `coop`, `coopRules`, `coopDifficulty` | Co-op flag, rules bitmask and difficulty (0 easy, 1 medium, 2 hard). Rules and difficulty are `null` in ordinary multiplayer. |
+
+Each roster entry includes `index`, `name`, `score`, `thingId`, `position`, `orientationPYR` (body pitch, yaw and roll in degrees), `health` and `alive`. Match players by `index`. A missing actor during loading yields `null` for its world-dependent fields. The `network` object appears only while the engine is in multiplayer. It omits transport addresses and peer identifiers.
+
+### 13. `network_input`
+
+Provide `pair_id` and a sequence for `host`, `client` or both. Follow the step format and limits in [`session_input`](#6-session_input). Paired players cannot use `rp_cmd`. The server validates both sequences before sending either, then runs them concurrently. Each sequence allows 1–32 steps.
+
+```json
+{
+  "pair_id": "<pair_id>",
+  "host": [{"op": "tap", "key": "Up", "seconds": 0.25}],
+  "client": [{"op": "mouse", "dx": 40, "dy": 0}]
+}
+```
+
+An input receipt confirms that the tool sent the commands. To check their effect, read `network_state` before and after, then compare the same player's position or orientation in both rosters. Bindings, menus, collisions and synchronization can affect what happens.
+
+### 14. `network_capture`
+
+Call with `{"pair_id": "<pair_id>"}` to request both views concurrently. The response includes two inline PNGs by default, host first and client second. Set `include_image` to `false` to omit the inline images. The two frames can represent different simulation times. Collect any images or logs you need before stopping the pair.
+
+### 15. `network_stop`
+
+Pass `{"pair_id": "<pair_id>"}` to stop both engines and remove both staged directories. Calling `session_stop` with either member's `session_id` also ends the entire pair. Paired sessions do not support `build_report`. Check each member’s `cleanExit` and `cleanedUp` fields in the stop result. Stop the pair when finished, including after a failed check. The session watchdog also ends the pair when its play budget expires or a member exits.
+
 ---
 
 ## Safety & Isolation Boundaries
 
-- **Zero gameplay mutation**: All `-agent` observations (`player.puppetTracks`, `cogs`, `paths`, `render`, `graphics`) are strictly read-only. Input enters the normal SDL event/binding path with the engine's 2-second input lease. No teleporting, stat modification, or synthetic timestep stepping exists.
-- **Strictly local single-player isolation**: `-agent` rejects multiplayer/dedicated launches and blocks input if multiplayer is entered. `-capture` allows explicit `-mp -character <mpc>` strictly for offline local character model inspection.
+- **Observation and control.** State queries read the current game. Input uses the ordinary SDL event and binding path with a two-second input lease.
+- **Session boundaries.** Standalone live sessions use single-player mode. Multiplayer input is limited to an explicitly launched local pair and is blocked during synchronization. The separate `capture_view` character check remains an offline inspection.
 - **Source installations are never mutated**: Every session copies only explicit clean resource/episode trees into a new `0700` directory outside the source install, sets `HOME` and `XDG_*` inside the session, and never imports `player/` or `controls/` (preventing stale or empty `.plr` files from breaking startup).
 - **Path & link validation**: All path parameters must be absolute POSIX paths free of `..`, NUL bytes, control characters, and forbidden symlinks. Staging targets and output directories reject symlinked ancestors.
-- **Guaranteed process cleanup**: Every child engine, scenario runner, and private Xvfb runs in its own process group (`start_new_session=True`), tracked in a server-wide registry and reaped on `session_stop`, `max_seconds` expiry, MCP stdin `EOF`, `SIGINT`, `SIGTERM`, and `atexit`.
+- **Process cleanup**: Every child engine, scenario runner, and private Xvfb runs in its own process group (`start_new_session=True`), tracked in a server-wide registry and reaped on `session_stop`, `max_seconds` expiry, MCP stdin `EOF`, `SIGINT`, `SIGTERM`, and `atexit`.
 
 ---
 
 ## Testing
 
-Run the pure-stdlib mock end-to-end unit suite (exercises JSON-RPC NDJSON + `Content-Length` framing, path/symlink rejection, PPM→PNG roundtrip, `PUPTRACE`/`RENDERPROBE` parsers, all 10 tools, and real subprocess EOF orphan cleanup):
+Run the standard-library unit suite to check protocol framing, path and display policy, mock engine interactions and process cleanup.
 
 ```sh
 python3 -B tools/openjkdf2-mcp/tests/test_mcp_server.py
 ```
 
+The separate live check launches two engine processes and requires your configured build and licensed game data. Use the server configuration file containing `binary` and `mots_root` or `jk_root`. This differs from the MCP client file containing `mcpServers`. From the repository root, run the following for MotS co-op.
+
+```sh
+python3 -B tools/openjkdf2-mcp/tests/live_network.py \
+  --config /absolute/path/to/openjkdf2-mcp.json --game mots --mode coop
+```
+
+The live check compares both rosters, sends opposing mouse turns, checks that each turn appears on both sides, compares the two PNG hashes with the reported hashes, and checks shutdown and cleanup. It prints a JSON report and exits with status 0 on success.
+
+Use `--game jk` for Jedi Knight or `--mode multiplayer` for the standard multiplayer maps. A successful loopback check covers the selected game, mode and level on that host. Remote play, a complete campaign and other maps require separate evidence.
+
 ---
 
 ## Troubleshooting
 
+- If `network_start` times out, confirm that the configured binary includes agent hooks and GNS. Check that the installation includes the requested episode, and try the stock level for that mode. A successful `engine_doctor` hook probe alone does not test a GNS connection.
 - **`agentHooks: false` in `engine_doctor`**: Rebuild `openjkdf2` with `-DOPENJKDF2_AGENT_HOOKS=ON` (the option defaults `OFF`).
-- **`sdl-offscreen` fails to create GL context**: Ensure `software: true` (default) and Mesa EGL + `llvmpipe` are installed, or switch to `backend: "xvfb"` if Xvfb is available.
+- **`sdl-offscreen` fails to create GL context**: Ensure `software: true` (default) and Mesa EGL + `llvmpipe` are installed, or try `backend: "xvfb"` for standalone sessions. Paired sessions require SDL offscreen support.
 - **`render_probe` fails on a headless machine**: Install Xvfb and check that a private X11 display can start. The probe uses GLX/X11 and reports an error if its private display cannot start.
 - **Level stays on mission objectives screen after `session_start`**: Pass `dismiss_briefing: true` to `session_start`, or tap `Enter` via `session_input` until `levelActive: true` and `menuActive: false`.
 - **No `PUPTRACE` records in `session_logs`**: Ensure `puppet_trace: true` was passed to `session_start` and the player has entered an active level (`levelActive: true`).

@@ -16,6 +16,7 @@
 #include "Main/Main.h"
 #include "Platform/Networking/jkCoopJoin.h"
 #include "Main/stdCapture.h"
+#include "Main/stdAgent.h"
 #include "General/stdString.h"
 #include "stdPlatform.h"
 #include "jk.h"
@@ -309,7 +310,7 @@ static void ShutdownSteamDatagramConnectionSockets()
 class GNSServer
 {
 public:
-    void Init( uint16 nPort )
+    bool Init( uint16 nPort )
     {
         // Select instance to use.  For now we'll always use the default.
         // But we could use SteamGameServerNetworkingSockets() on Steam.
@@ -319,6 +320,13 @@ public:
         SteamNetworkingIPAddr serverLocalAddr;
         serverLocalAddr.Clear();
         serverLocalAddr.m_port = nPort;
+#ifdef OPENJKDF2_AGENT_HOOKS
+        const auto* pair = stdAgent_Network();
+        if (pair) {
+            if (!pair->host || nPort != pair->port) return false;
+            serverLocalAddr.SetIPv4(0x7f000001u, pair->port);
+        }
+#endif
         SteamNetworkingConfigValue_t opt;
         opt.SetPtr( k_ESteamNetworkingConfig_Callback_ConnectionStatusChanged, (void*)SteamNetConnectionStatusChangedCallback );
         //opt.SetPtr( k_ESteamNetworkingConfig_Callback_CreateConnectionSignaling, (void*)SteamNetCreateConnectionSignalingCallback);
@@ -328,6 +336,13 @@ public:
         m_hPollGroup = m_pInterface->CreatePollGroup();
         if ( m_hPollGroup == k_HSteamNetPollGroup_Invalid )
             Printf( "[2] Failed to listen on port %d", nPort );
+#ifdef OPENJKDF2_AGENT_HOOKS
+        if (pair && (m_hListenSock == k_HSteamListenSocket_Invalid || m_hPollGroup == k_HSteamNetPollGroup_Invalid)) {
+            if (m_hListenSock != k_HSteamListenSocket_Invalid) m_pInterface->CloseListenSocket(m_hListenSock);
+            if (m_hPollGroup != k_HSteamNetPollGroup_Invalid) m_pInterface->DestroyPollGroup(m_hPollGroup);
+            return false;
+        }
+#endif
         Printf( "Server listening on port %d\n", nPort );
 
         //m_pBcastInterface = SteamNetworkingMessages();
@@ -342,6 +357,7 @@ public:
         // the next host's join handshake, which aborts the new client's sync (matching
         // sithMulti_sendto_id) and removes them -> they time out and never appear.
         std::queue<int>().swap(m_DisconnectedPeers);
+        return true;
     }
 
     void Shutdown()
@@ -776,6 +792,14 @@ public:
         SteamNetworkingConfigValue_t opt;
         opt.SetPtr( k_ESteamNetworkingConfig_Callback_ConnectionStatusChanged, (void*)SteamNetConnectionStatusChangedCallback );
         //opt.SetPtr( k_ESteamNetworkingConfig_Callback_CreateConnectionSignaling, (void*)SteamNetCreateConnectionSignalingCallback);
+#ifdef OPENJKDF2_AGENT_HOOKS
+        const auto* pair = stdAgent_Network();
+        if (pair && (pair->host || serverAddr.GetIPv4() != 0x7f000001u || serverAddr.m_port != pair->port)) {
+            m_hConnection = k_HSteamNetConnection_Invalid;
+            m_closed = 1;
+            return;
+        }
+#endif
         m_hConnection = m_pInterface->ConnectByIPAddress( serverAddr, 1, &opt );
         if ( m_hConnection == k_HSteamNetConnection_Invalid ) {
             Printf( "Failed to create connection" );
@@ -1260,6 +1284,10 @@ BOOL DirectPlay_Send(DPID idFrom, DPID idTo, void *lpData, DWORD dwDataSize)
 
 int stdComm_OpenConnection(void* a)
 {
+#ifdef OPENJKDF2_AGENT_HOOKS
+    // The private pair must never switch to a public lobby or a transport stub.
+    if (stdAgent_Network() && (a || stdComm_GNS_bForceStubs)) return 0x80004005;
+#endif
 #ifdef PLATFORM_JKZONE
     // Added: the second connection is JK Zone's.
     stdComm_JKZone_bActive = ((intptr_t)a == STDCOMM_JKZONE_CONNECTION);
@@ -1433,7 +1461,7 @@ int DirectPlay_OpenHost(jkMultiEntry* pEntry)
 
     if (stdComm_GNS_bForceStubs)
         return 0;
-    server.Init(jkGuiNetHost_portNum);
+    if (!server.Init(jkGuiNetHost_portNum)) return 0x80004005;
 
     return 0;
 }

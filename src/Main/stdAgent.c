@@ -10,6 +10,8 @@
 #include "Win95/Window.h"
 #include "World/sithWorld.h"
 #include "Primitives/rdMatrix.h"
+#include "Dss/sithMulti.h"
+#include "Gameplay/jkCoop.h"
 #include "Gameplay/jkRoleplay.h"
 #include <math.h>
 #include <stdio.h>
@@ -93,8 +95,43 @@ int stdAgent_RecordGraphics(const char* driver, const char* sdlVersion,
 static int option(const char* arg, const char* name)
 { return (arg[0] == '-' || arg[0] == '/') && !strcasecmp(arg+1, name); }
 
+static stdAgentNetwork network;
+
+const stdAgentNetwork* stdAgent_Network(void)
+{
+    return active && network.port ? &network : NULL;
+}
+
+// Only a staged, explicitly multiplayer agent can opt into a local pair.
+// There is no configurable address. The transport also enforces loopback.
+static int parse_network(const char* value)
+{
+#if defined(PLATFORM_GNS)
+    const char* colon = strchr(value, ':');
+    if (!colon || !colon[1] || strlen(colon + 1) > 5) return 0;
+    unsigned int port = 0;
+    for (const char* p = colon + 1; *p; ++p) {
+        if (*p < '0' || *p > '9') return 0;
+        port = port * 10 + (*p - '0');
+    }
+    if (port < 1024 || port > 65535) return 0;
+    const struct { const char* prefix; int host, coop; } modes[] = {
+        {"coop-host:", 1, 1}, {"coop-client:", 0, 1},
+        {"multiplayer-host:", 1, 0}, {"multiplayer-client:", 0, 0},
+    };
+    for (size_t i = 0; i < sizeof(modes)/sizeof(*modes); ++i) {
+        if (!strncmp(value, modes[i].prefix, strlen(modes[i].prefix))) {
+            network = (stdAgentNetwork){modes[i].host, modes[i].coop, (uint16_t)port};
+            return 1;
+        }
+    }
+#endif
+    return 0;
+}
+
 int stdAgent_Init(int argc, char** argv)
 {
+    network = (stdAgentNetwork){0};
     active = 0;
     graphicsBackend = "native";
     requestedWidth = 0;
@@ -102,14 +139,14 @@ int stdAgent_Init(int argc, char** argv)
     stdAgent_ClearGraphics();
     stdAgent_SetCogPrefixes(NULL);
 
-    int requested = 0, autostart = 0, singleplayer = 0, startupPath = 0;
+    int requested = 0, autostart = 0, singleplayer = 0, multiplayer = 0, startupPath = 0;
     for (int i = 1; i < argc; ++i) if (option(argv[i], "agent")) ++requested;
     if (!requested) return 1;
     if (requested != 1) return 0;
 #if defined(RENDER_GL11)
     return 0;
 #endif
-    const char* incompatible[] = {"capture", "renderprobe", "headless", "mp", "multiplayer", "dedicatedServer", "droidworks", "droidworksCompat", "dwCompat", "character"};
+    const char* incompatible[] = {"capture", "renderprobe", "headless", "dedicatedServer", "droidworks", "droidworksCompat", "dwCompat", "character"};
     size_t argumentBytes = 0;
     for (int i = 1; i < argc; ++i) {
         argumentBytes += strlen(argv[i]) + 1;
@@ -119,11 +156,16 @@ int stdAgent_Init(int argc, char** argv)
         if (option(argv[i], "path")) {
             if (++startupPath != 1 || i+1 >= argc || !stdAgent_StartupPathValid(argv[i+1])) return 0;
         }
-        if (option(argv[i], "autostart")) autostart = 1;
+        if (option(argv[i], "autostart")) ++autostart;
+        if (option(argv[i], "mp") || option(argv[i], "multiplayer")) ++multiplayer;
         if (option(argv[i], "sp") || option(argv[i], "singleplayer")) singleplayer = 1;
     }
     const char* capture = getenv("OPENJKDF2_CAPTURE_REQUEST");
-    if ((capture && *capture) || (autostart && !singleplayer)) return 0;
+    if (capture && *capture) return 0;
+    const char* pair = getenv("OPENJKDF2_AGENT_NETWORK");
+    if (pair && *pair) {
+        if (autostart != 1 || multiplayer != 1 || singleplayer || !parse_network(pair)) return 0;
+    } else if (multiplayer || (autostart && !singleplayer)) return 0;
     const char* backend = "native";
     if (!stdAgent_ParseBackend(getenv("OPENJKDF2_AGENT_BACKEND"), &backend)) return 0;
     if (!stdAgent_SetCogPrefixes(getenv("OPENJKDF2_AGENT_COG_PREFIXES"))) return 0;
@@ -219,6 +261,81 @@ static int array_member(const void* entry, const void* array, size_t count, size
     return value >= begin && value-begin < count*stride && (value-begin)%stride == 0;
 }
 
+/* Player names are bounded UTF-16 arrays. Preserve valid surrogate pairs and
+   replace isolated units so the reply also round-trips through UTF-8 clients. */
+static void json_network_name(FILE* file, const char16_t* name, size_t capacity)
+{
+    fputc('"', file);
+    for (size_t i = 0; i < capacity && name[i]; ++i) {
+        unsigned c = name[i];
+        if (c >= 0xd800 && c <= 0xdbff && i + 1 < capacity
+            && name[i+1] >= 0xdc00 && name[i+1] <= 0xdfff) {
+            fprintf(file, "\\u%04x\\u%04x", c, (unsigned)name[++i]);
+        } else if (c >= 0xd800 && c <= 0xdfff) fputs("\\ufffd", file);
+        else if (c < 32 || c >= 127 || c == '"' || c == '\\') fprintf(file, "\\u%04x", c);
+        else fputc((int)c, file);
+    }
+    fputc('"', file);
+}
+
+static void json_network(FILE* file, const SithWorld* world)
+{
+    const int coop = jkCoop_IsActive();
+    fprintf(file, ",\"network\":{\"role\":\"%s\",\"coop\":%s",
+        sithNet_isServer ? "host" : "client", coop ? "true" : "false");
+    fprintf(file, ",\"synchronizing\":%s", (g_submodeFlags & 8u) ? "true" : "false");
+    if (coop)
+        fprintf(file, ",\"coopRules\":%u,\"coopDifficulty\":%d", (unsigned)jkCoop_GetRules(), jkCoop_GetDifficulty());
+    else fputs(",\"coopRules\":null,\"coopDifficulty\":null", file);
+
+    /* A slot with bit 0 set is connected. Unlike the co-op gameplay helpers
+       we report the actual count, including zero while waiting for a join. */
+    fputs(",\"roster\":[", file);
+    uint32_t limit = jkPlayer_maxPlayers;
+    if (limit > JKPLAYER_NUM_INFOS) limit = JKPLAYER_NUM_INFOS;
+    int connected = 0, local = -1;
+    for (uint32_t i = 0; i < limit; ++i) {
+        const SithPlayer* slot = &jkPlayer_playerInfos[i];
+        if ((i == 0 && jkGuiNetHost_bIsDedicated) || !(slot->flags & 1u)) continue;
+        if (slot == sithPlayer_g_pLocalPlayer) local = (int)i;
+        fprintf(file, "%s{\"index\":%u,\"name\":", connected ? "," : "", (unsigned)i);
+        ++connected;
+        json_network_name(file, slot->player_name, sizeof(slot->player_name)/sizeof(slot->player_name[0]));
+        fprintf(file, ",\"score\":%d", slot->score);
+
+        /* Player records can survive a level transition. Only read an actor
+           in the current world that still belongs to this connected slot. */
+        const SithThing* actor = slot->pLocalPlayer;
+        if (world && world->numThingsLoaded > 0
+            && array_member(actor, world->aThings, (size_t)world->numThingsLoaded, sizeof(SithThing))
+            && actor->type == SITH_THING_PLAYER && actor->actorParams.pPlayer == slot) {
+            fprintf(file, ",\"thingId\":%u,\"position\":", (unsigned)actor->idx);
+            json_vector(file, &actor->position);
+            fputs(",\"orientationPYR\":", file);
+            const rdMatrix34* pose = &actor->orient;
+            if (isfinite(pose->lvec.x) && isfinite(pose->lvec.y) && isfinite(pose->lvec.z)
+                && isfinite(pose->rvec.x) && isfinite(pose->rvec.y) && isfinite(pose->rvec.z)) {
+                rdVector3 angles = {0};
+                rdMatrix_ExtractAngles34(pose, &angles);
+                json_vector(file, &angles);
+            } else fputs("null", file);
+            const double health = actor->actorParams.health;
+            fputs(",\"health\":", file); json_number(file, health);
+            /* Mirror jkCoop_IsThingAlivePlayer, including remote invulnerability. */
+            const int alive = !(actor->flags & (SITH_TF_DEAD | SITH_TF_DESTROYED | SITH_TF_DISABLED))
+                && !(actor->actorParams.flags & SITH_AF_FALLKILLED)
+                && ((actor->flags & SITH_TF_INVULN) || health > 0.0);
+            fprintf(file, ",\"alive\":%s", !isfinite(health) ? "null" : (alive ? "true" : "false"));
+        } else {
+            fputs(",\"thingId\":null,\"position\":null,\"orientationPYR\":null,\"health\":null,\"alive\":null", file);
+        }
+        fputc('}', file);
+    }
+    fprintf(file, "],\"connectedCount\":%d,\"localPlayerIndex\":", connected);
+    if (local >= 0) fprintf(file, "%d", local); else fputs("null", file);
+    fputc('}', file);
+}
+
 static void state_response(const stdAgentCommand* command, uint64_t now)
 {
     char* text = NULL; size_t size = 0;
@@ -248,6 +365,7 @@ static void state_response(const stdAgentCommand* command, uint64_t now)
         fprintf(file, ",\"thingCapacity\":%d,\"sectorCount\":%d", world->numThingsLoaded, world->numSectors);
     } else fputs("null,\"thingCapacity\":null,\"sectorCount\":null", file);
     stdAgent_JsonWorldObservations(file, worldReady && !sithNet_isMulti ? world : NULL);
+    if (sithNet_isMulti) json_network(file, worldReady ? world : NULL);
     /* The last presented world frame's draw counts and their peaks since this
        world loaded, against retail JK 1.01's limits and this build's own. */
     if (worldReady && renderStats.world == (const void*)world && renderStats.frames) {
@@ -353,7 +471,8 @@ void stdAgent_Poll(void)
     if (!active) return;
     uint64_t now = SDL_GetTicks();
     if (!pointerReady) { SDL_GetMouseState(&pointerX, &pointerY); pointerReady = 1; }
-    if (stdAgent_InputExpired(&input, now) || (sithNet_isMulti && input.leaseUntilMs)) release_input();
+    const int blockNetworkInput = sithNet_isMulti && (!stdAgent_Network() || (g_submodeFlags & 8u));
+    if (stdAgent_InputExpired(&input, now) || (blockNetworkInput && input.leaseUntilMs)) release_input();
     if (pendingCapture.id) {
         if (now >= captureDeadline) {
             respond(&pendingCapture, NULL, "capture timed out waiting for a completed frame");
@@ -386,7 +505,9 @@ void stdAgent_Poll(void)
     if (command.verb == STDAGENT_CAPTURE) {
         pendingCapture = command; captureDeadline = now + 10000; return;
     }
-    if (sithNet_isMulti) { respond(&command, NULL, "agent input is limited to local single-player sessions"); return; }
+    if (blockNetworkInput || (sithNet_isMulti && command.verb == STDAGENT_RPCMD)) {
+        respond(&command, NULL, "input unavailable for this network session"); return;
+    }
     if (command.verb == STDAGENT_TEXT) {
         stdAgent_ApplyInput(&input, &command, now);
         /* A character shortcut may open a modal menu. Publish acceptance before

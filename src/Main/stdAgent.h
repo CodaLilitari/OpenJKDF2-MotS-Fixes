@@ -4,6 +4,19 @@
 #ifdef OPENJKDF2_AGENT_HOOKS
 #include <stdint.h>
 #define STDAGENT_KEYBOARD_ID 0x7ffffffeu
+typedef struct {
+    int host;
+    int coop;
+    uint16_t port;
+} stdAgentNetwork;
+
+#ifdef __cplusplus
+extern "C" {
+#endif
+const stdAgentNetwork* stdAgent_Network(void);
+#ifdef __cplusplus
+}
+#endif
 int stdAgent_Init(int argc, char** argv);
 int stdAgent_IsActive(void);
 int stdAgent_IsQuitRequested(void);

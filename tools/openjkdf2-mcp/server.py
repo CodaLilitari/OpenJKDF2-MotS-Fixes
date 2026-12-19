@@ -33,13 +33,15 @@ from paths import (
     validate_absolute_path,
 )
 from session_manager import SessionManager
+from network_sessions import network_specs
 
-VERSION = "1.0.0"
+VERSION = "1.1.0"
 SERVER_NAME = "openjkdf2-mcp"
 SERVER_INSTRUCTIONS = (
-    "Local single-player OpenJKDF2-MotS-Fixes inspection and live-play MCP server. "
+    "OpenJKDF2-MotS-Fixes single-player and paired loopback co-op or multiplayer MCP server. "
     "Unifies -capture (sed-engine-capture-v1 / sdl-offscreen), -renderprobe, -agent live sessions, "
     "OPENJKDF2_PUPPET_TRACE=1, and agent_scenario/agent_report workflows. "
+    "For two players use network_start followed by network_state, network_input, network_capture and network_stop. "
     "Never mutates source JK/MotS installations; all sessions run in private 0700 isolated staging directories."
 )
 
@@ -124,7 +126,7 @@ def build_tool_specs(
     manager: SessionManager,
     registry: ProcessRegistry,
 ) -> list[ToolSpec]:
-    """Construct all 10 V1 MCP tool definitions and handlers."""
+    """Construct the local engine and paired network tools."""
     backend_schema = {
         "type": "string",
         "enum": ["sdl-offscreen", "xvfb"] + (["native"] if config.allow_native else []),
@@ -474,6 +476,7 @@ def build_tool_specs(
             },
             handler=lambda a: run_scenario_tool(a, config, registry),
         ),
+        *network_specs(manager, input_step_schema),
     ]
 
 
