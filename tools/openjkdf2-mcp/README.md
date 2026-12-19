@@ -21,7 +21,8 @@ Pure-stdlib Python 3.11+ local stdio MCP server for `OpenJKDF2-MotS-Fixes`.
    ```sh
    python3 -B tools/openjkdf2-mcp/tests/test_mcp_server.py
    ```
-3. Point your MCP client at `server.py`:
+3. Copy `example_config.json` outside the checkout. Set the trusted engine and game paths for your machine and choose a private sessions directory. Tool requests can only use the configured engine and installations. SDL offscreen and private Xvfb keep the desktop unused by default.
+4. Point your MCP client at `server.py`:
    ```json
    {
      "mcpServers": {

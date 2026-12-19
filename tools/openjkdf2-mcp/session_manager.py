@@ -35,7 +35,6 @@ from paths import (
     sha256_file,
     utc_now,
     validate_absolute_path,
-    validate_backend,
     validate_cog_prefixes,
     validate_engine_name,
     validate_game,
@@ -316,8 +315,7 @@ class SessionManager:
         game = validate_game(args.get("game"))
         episode = validate_engine_name(args.get("episode"), "episode")
         map_name = validate_engine_name(args.get("map"), "map")
-        default_backend = "sdl-offscreen" if sys.platform.startswith("linux") else "native"
-        backend = validate_backend(args.get("backend", default_backend))
+        backend = self._config.resolve_backend(args.get("backend", "sdl-offscreen"))
         software = check_bool("software", args.get("software", True))
         audio = check_bool("audio", args.get("audio", False))
         width = check_whole_int("width", args.get("width", 1024), 640, 4096)

@@ -277,7 +277,7 @@ def inspect_game_root(root_path: str | Path, game: str) -> dict[str, Any]:
         "installMarkerValid": None,
     }
     try:
-        root = validate_absolute_path(str(root_path), label=f"{game}_root", must_exist=True, expect_dir=True, reject_symlinks=True)
+        root = validate_absolute_path(str(root_path), label=f"{game}_root", must_exist=True, expect_dir=True, reject_ancestor_symlinks=True)
     except PathValidationError as exc:
         report["error"] = str(exc)
         return report

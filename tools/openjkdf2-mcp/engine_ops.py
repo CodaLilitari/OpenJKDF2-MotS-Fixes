@@ -111,40 +111,50 @@ RENDERPROBE_FLOAT_KEYS = {"ssaa", "gamma"}
 
 @dataclass
 class ServerConfig:
-    """Resolved server defaults from CLI args, config file, and environment."""
+    """Operator-selected engine, game installations and display policy."""
 
     binary: Path | None
     jk_root: Path | None
     mots_root: Path | None
     sessions_dir: Path
     repo_root: Path = REPO_ROOT
+    allow_native: bool = False
 
-    def resolve_binary(self, override: Any = None) -> Path:
-        raw = override if override is not None else (str(self.binary) if self.binary else None)
-        if not raw:
-            raise ToolExecutionError(
-                "No engine binary configured; pass 'binary' or set --binary / OPENJKDF2_MCP_BINARY"
-            )
-        path = validate_absolute_path(raw, label="binary", must_exist=True, expect_file=True, reject_symlinks=True)
+    @staticmethod
+    def check_path(label: str, configured: Path | None, requested: Any) -> None:
+        # Older clients may send a path. Treat it as an assertion, never a
+        # selection, and reject mismatches before accessing the requested path.
+        if requested is not None and (configured is None or requested != str(configured)):
+            raise ToolExecutionError(f"{label} must match the server-configured path")
+
+    def resolve_binary(self, requested: Any = None) -> Path:
+        self.check_path("binary", self.binary, requested)
+        if self.binary is None:
+            raise ToolExecutionError("No engine binary configured. Set --binary or OPENJKDF2_MCP_BINARY")
+        path = validate_absolute_path(
+            str(self.binary), label="binary", expect_file=True, reject_ancestor_symlinks=True
+        )
         if not os.access(path, os.X_OK):
             raise ToolExecutionError(f"Engine binary is not executable: {path}")
         return path
 
-    def resolve_data_root(self, game: str, override: Any = None) -> Path:
+    def resolve_data_root(self, game: str, requested: Any = None) -> Path:
         game = validate_game(game)
-        if override is not None:
-            return validate_absolute_path(
-                override, label="data_root", must_exist=True, expect_dir=True, reject_symlinks=True
-            )
         configured = self.jk_root if game == "jk" else self.mots_root
+        self.check_path("data_root", configured, requested)
         if configured is None:
-            env_name = "OPENJKDF2_MCP_JK_ROOT" if game == "jk" else "OPENJKDF2_MCP_MOTS_ROOT"
             raise ToolExecutionError(
-                f"No {game} data_root configured; pass 'data_root' or set --{game}-root / {env_name}"
+                f"No {game} data root configured. Set --{game}-root or OPENJKDF2_MCP_{game.upper()}_ROOT"
             )
         return validate_absolute_path(
-            str(configured), label=f"{game}_root", must_exist=True, expect_dir=True, reject_symlinks=True
+            str(configured), label=f"{game}_root", expect_dir=True, reject_ancestor_symlinks=True
         )
+
+    def resolve_backend(self, backend: Any) -> str:
+        backend = validate_backend(backend)
+        if backend == "native" and not self.allow_native:
+            raise ToolExecutionError("Native display access requires the server operator to enable --allow-native")
+        return backend
 
 
 def stop_process_group(child: subprocess.Popen[Any] | None, *, grace: float = 3.0) -> None:
@@ -692,7 +702,10 @@ def _probe_binary_agent_hooks(binary: Path, registry: ProcessRegistry) -> dict[s
 
     with tempfile.TemporaryDirectory(prefix="openjkdf2-doctor-") as tmpdir:
         tmp_path = Path(tmpdir)
-        env = build_isolated_env(tmp_path, binary, software=True, audio=False, unset=("DISPLAY", "WAYLAND_DISPLAY"))
+        env = build_isolated_env(
+            tmp_path, binary, software=True, audio=False, unset=("DISPLAY", "WAYLAND_DISPLAY"),
+            extra={"SDL_VIDEO_DRIVER": "offscreen", "SDL_VIDEODRIVER": "offscreen"},
+        )
         child: subprocess.Popen[bytes] | None = None
         try:
             child = subprocess.Popen(
@@ -761,37 +774,31 @@ def engine_doctor(
 
     warnings: list[str] = []
     binary_report: dict[str, Any] | None = None
-    binary_override = args.get("binary")
-    binary_raw = binary_override if binary_override is not None else (str(config.binary) if config.binary else None)
-    if binary_raw is not None:
+    # Check the entire request before even a diagnostic probe launches the engine.
+    for key in ("binary", "jk_root", "mots_root"):
+        config.check_path(key, getattr(config, key), args.get(key))
+    if config.binary is not None:
         try:
-            binary_path = validate_absolute_path(
-                binary_raw, label="binary", must_exist=True, expect_file=True, reject_symlinks=True
-            )
+            binary_path = config.resolve_binary()
             binary_report = _probe_binary_agent_hooks(binary_path, registry)
             if binary_report.get("agentHooks") is False:
                 warnings.append(
                     "Configured binary was built without -DOPENJKDF2_AGENT_HOOKS=ON; live session tools will fail."
                 )
-        except PathValidationError as exc:
-            binary_report = {"path": str(binary_raw), "valid": False, "error": str(exc)}
+        except (PathValidationError, ToolExecutionError) as exc:
+            binary_report = {"path": str(config.binary), "valid": False, "error": str(exc)}
             warnings.append(str(exc))
     else:
-        warnings.append("No default engine binary configured (pass --binary / OPENJKDF2_MCP_BINARY or per-tool override).")
+        warnings.append("No engine binary configured. Set --binary or OPENJKDF2_MCP_BINARY.")
 
     game_roots: dict[str, Any] = {}
-    jk_raw = args.get("jk_root") if args.get("jk_root") is not None else (str(config.jk_root) if config.jk_root else None)
-    mots_raw = (
-        args.get("mots_root") if args.get("mots_root") is not None else (str(config.mots_root) if config.mots_root else None)
-    )
-    if jk_raw is not None:
-        game_roots["jk"] = inspect_game_root(jk_raw, "jk")
-        if not game_roots["jk"]["valid"]:
-            warnings.append(f"JK root invalid: {game_roots['jk'].get('error') or game_roots['jk']['missing']}")
-    if mots_raw is not None:
-        game_roots["mots"] = inspect_game_root(mots_raw, "mots")
-        if not game_roots["mots"]["valid"]:
-            warnings.append(f"MotS root invalid: {game_roots['mots'].get('error') or game_roots['mots']['missing']}")
+    for game, root in (("jk", config.jk_root), ("mots", config.mots_root)):
+        if root is None:
+            continue
+        report = inspect_game_root(root, game)
+        game_roots[game] = report
+        if not report["valid"]:
+            warnings.append(f"{game} root invalid: {report.get('error') or report['missing']}")
 
     xvfb_path = shutil.which("Xvfb")
     gl_info = _probe_gl_readiness()
@@ -809,7 +816,8 @@ def engine_doctor(
             "display": os.environ.get("DISPLAY"),
             "waylandDisplay": os.environ.get("WAYLAND_DISPLAY"),
             "gl": gl_info,
-            "defaultCaptureBackend": "sdl-offscreen" if sys.platform.startswith("linux") else "native",
+            "defaultCaptureBackend": "sdl-offscreen",
+            "nativeAllowed": config.allow_native,
         },
         "gameRoots": game_roots,
         "activeSessions": active_sessions,
@@ -931,8 +939,7 @@ def capture_view(
     map_name = validate_engine_name(args.get("map"), "map")
     shots = _normalize_capture_shots(args)
 
-    default_backend = "sdl-offscreen" if sys.platform.startswith("linux") else "native"
-    backend = validate_backend(args.get("backend", default_backend))
+    backend = config.resolve_backend(args.get("backend", "sdl-offscreen"))
     software = check_bool("software", args.get("software", True))
     multiplayer = check_bool("multiplayer", args.get("multiplayer", False))
     no_hud = check_bool("no_hud", args.get("no_hud", True))
@@ -1210,7 +1217,9 @@ def render_probe(
     frames = check_whole_int("frames", args.get("frames", 300), 3, 18000)
     delay_ms = check_whole_int("delay_ms", args.get("delay_ms", 3000), 0, 60000)
     software = check_bool("software", args.get("software", True))
-    use_xvfb = check_bool("xvfb", args.get("xvfb", not bool(os.environ.get("DISPLAY"))))
+    use_xvfb = check_bool("xvfb", args.get("xvfb", True))
+    if not use_xvfb:
+        config.resolve_backend("native")
     timeout_seconds = check_finite_number("timeout_seconds", args.get("timeout_seconds", 150.0), 5.0, 600.0)
     include_image = check_bool("include_image", args.get("include_image", False))
     keep_session = check_bool("keep_session", args.get("keep_session", False))
@@ -1462,8 +1471,7 @@ def run_scenario_tool(
             raise ToolExecutionError("scenario.launch.game must be 'jk' or 'mots'")
         game = launch["game"]
 
-    default_backend = "sdl-offscreen" if sys.platform.startswith("linux") else "native"
-    backend = validate_backend(args.get("backend", default_backend))
+    backend = config.resolve_backend(args.get("backend", "sdl-offscreen"))
     software = check_bool("software", args.get("software", True))
     audio = check_bool("audio", args.get("audio", False))
     puppet_trace = check_bool("puppet_trace", args.get("puppet_trace", False))

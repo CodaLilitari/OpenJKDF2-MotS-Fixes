@@ -2,5 +2,6 @@
   "binary": "/path/to/openjkdf2-mcp-build/openjkdf2",
   "jk_root": "/path/to/Jedi Knight",
   "mots_root": "/path/to/Mysteries of the Sith",
+  "allow_native": false,
   "sessions_dir": "/tmp/openjkdf2-mcp-sessions"
 }

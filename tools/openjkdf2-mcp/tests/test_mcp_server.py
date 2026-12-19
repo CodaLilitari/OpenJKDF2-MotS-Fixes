@@ -18,6 +18,7 @@ import tempfile
 import textwrap
 import time
 import unittest
+from unittest import mock
 import zlib
 
 MCP_DIR = Path(__file__).resolve().parents[1]
@@ -60,7 +61,7 @@ from png_util import (
     parse_ppm,
     ppm_to_png_bytes,
 )
-from server import create_mcp_server
+from server import create_mcp_server, load_config
 
 EXPECTED_TOOLS = {
     "engine_doctor",
@@ -679,6 +680,82 @@ class TestAllTenToolsEndToEnd(unittest.TestCase):
         names = {t["name"] for t in resp["result"]["tools"]}
         self.assertEqual(names, EXPECTED_TOOLS)
 
+    def test_paths_are_selected_by_the_operator(self) -> None:
+        launch = {"game": "jk", "episode": "jk1", "map": "01narshadda.jkl"}
+        requests = {
+            "engine_doctor": {},
+            "capture_view": {**launch, "pos": [0, 0, 0], "pyr": [0, 0, 0], "sector": 0},
+            "session_start": launch,
+            "render_probe": launch,
+            "run_scenario": {"scenario": {"launch": launch}},
+        }
+        # A valid, executable alternate engine is still not the configured engine.
+        with mock.patch("subprocess.Popen") as spawn:
+            for tool, args in requests.items():
+                paths = {"binary": str(self.fake_nohooks_bin)}
+                if tool == "engine_doctor":
+                    paths.update(jk_root=str(self.mots_root), mots_root=str(self.jk_root))
+                else:
+                    paths["data_root"] = str(self.mots_root)
+                for key, value in paths.items():
+                    with self.subTest(tool=tool, key=key):
+                        error, _, failed = self._call(tool, {**args, key: value})
+                        self.assertTrue(failed)
+                        self.assertIn("server-configured", error["error"])
+            self.config.binary = self.config.jk_root = None
+            for key, path in (("binary", self.fake_bin), ("jk_root", self.jk_root)):
+                error, _, failed = self._call("engine_doctor", {key: str(path)})
+                self.assertTrue(failed)
+                self.assertIn("server-configured", error["error"])
+            spawn.assert_not_called()
+        report, _, failed = self._call("engine_doctor", {})
+        self.assertFalse(failed)
+        self.assertIsNone(report["binary"])
+        self.assertNotIn("jk", report["gameRoots"])
+        self.assertFalse(any(self.sessions_dir.iterdir()))
+
+    def test_offscreen_defaults_and_native_policy(self) -> None:
+        launch = {"game": "jk", "episode": "jk1", "map": "01narshadda.jkl"}
+        requests = {
+            "capture_view": {**launch, "pos": [0, 0, 0], "pyr": [0, 0, 0], "sector": 0},
+            "session_start": launch,
+            "run_scenario": {"scenario": {"launch": launch}},
+            "render_probe": launch,
+        }
+        listing = self.server.handle_message({"jsonrpc": "2.0", "id": 1, "method": "tools/list"})
+        schemas = {tool["name"]: tool["inputSchema"]["properties"] for tool in listing["result"]["tools"]}
+        with mock.patch("subprocess.Popen") as spawn:
+            for name, args in requests.items():
+                with self.subTest(tool=name):
+                    if name == "render_probe":
+                        self.assertIs(schemas[name]["xvfb"]["default"], True)
+                        self.assertEqual(schemas[name]["xvfb"]["enum"], [True])
+                        display = {"xvfb": False}
+                    else:
+                        self.assertEqual(schemas[name]["backend"]["default"], "sdl-offscreen")
+                        self.assertNotIn("native", schemas[name]["backend"]["enum"])
+                        display = {"backend": "native"}
+                    error, _, failed = self._call(name, {**args, **display})
+                    self.assertTrue(failed)
+                    self.assertIn("--allow-native", error["error"])
+            spawn.assert_not_called()
+        self.assertFalse(any(self.sessions_dir.iterdir()))
+
+    def test_native_opt_in_requires_an_operator_boolean(self) -> None:
+        cli = ["--sessions-dir", str(self.sessions_dir)]
+        self.assertFalse(load_config(cli).allow_native)
+        self.assertTrue(load_config(cli + ["--allow-native"]).allow_native)
+        cfg = self.tmpdir / "config.json"
+        cfg.write_text('{"allow_native": true}', encoding="utf-8")
+        self.assertTrue(load_config(cli + ["--config", str(cfg)]).allow_native)
+        cfg.write_text('{"allow_native": "false"}', encoding="utf-8")
+        with self.assertRaises(PathValidationError):
+            load_config(cli + ["--config", str(cfg)])
+        alias = self.tmpdir / "alias"
+        alias.symlink_to(self.tmpdir, target_is_directory=True)
+        with self.assertRaises(PathValidationError):
+            load_config(cli + ["--binary", str(alias / self.fake_bin.name)])
+
     def test_01_engine_doctor(self) -> None:
         payload, _, is_err = self._call("engine_doctor", {})
         self.assertFalse(is_err)
@@ -688,7 +765,8 @@ class TestAllTenToolsEndToEnd(unittest.TestCase):
         self.assertTrue(payload["gameRoots"]["mots"]["valid"])
         self.assertEqual(payload["activeSessions"], [])
 
-        # Override binary with hooks=OFF build
+        # Check the operator's hooks=OFF build, including an exact path assertion.
+        self.config.binary = self.fake_nohooks_bin
         payload_off, _, is_err = self._call("engine_doctor", {"binary": str(self.fake_nohooks_bin)})
         self.assertFalse(is_err)
         self.assertFalse(payload_off["binary"]["agentHooks"])
@@ -754,7 +832,9 @@ class TestAllTenToolsEndToEnd(unittest.TestCase):
         self.assertFalse((staged / "controls").exists())
         self._verify_source_unmodified()
 
-    def test_03_render_probe(self) -> None:
+    @mock.patch.dict(os.environ, {"DISPLAY": ":77", "WAYLAND_DISPLAY": "wayland-1"})
+    @mock.patch("engine_ops.start_private_xvfb", return_value=(None, ":88"))
+    def test_03_render_probe(self, start_xvfb) -> None:
         out_dir = self.tmpdir / "probe-out"
         payload, content, is_err = self._call(
             "render_probe",
@@ -768,13 +848,14 @@ class TestAllTenToolsEndToEnd(unittest.TestCase):
                 "delay_ms": 0,
                 "bloom": True,
                 "ssao": True,
-                "xvfb": False,
                 "output_dir": str(out_dir),
                 "include_image": True,
             },
         )
         self.assertFalse(is_err)
         self.assertTrue(payload["ok"])
+        start_xvfb.assert_called_once()
+        self.assertTrue(payload["xvfb"])
         self.assertEqual(len(payload["files"]), 3)
         self.assertEqual(payload["complete"]["captures"], 3)
         self.assertEqual(len(payload["jkgmUploads"]), 1)
@@ -1055,16 +1136,17 @@ class TestAllTenToolsEndToEnd(unittest.TestCase):
         self.assertTrue(is_err)
 
         # session_start fails cleanly when binary lacks OPENJKDF2_AGENT_HOOKS
+        self.config.binary = self.fake_nohooks_bin
         err_payload, _, is_err = self._call(
             "session_start",
             {
                 "game": "jk", "episode": "jk1", "map": "01narshadda.jkl",
-                "binary": str(self.fake_nohooks_bin),
                 "backend": "sdl-offscreen",
             },
         )
         self.assertTrue(is_err)
         self.assertIn("OPENJKDF2_AGENT_HOOKS", err_payload["error"])
+        self.config.binary = self.fake_bin
 
         # session_input rejects excessive sleep, conflicting op/action, unknown step keys
         start, _, is_err = self._call(
@@ -1199,11 +1281,11 @@ class TestAllTenToolsEndToEnd(unittest.TestCase):
             "launch": {"game": "jk", "episode": "jk1", "map": "01narshadda.jkl"},
             "steps": [{"op": "sleep", "name": "wait-short", "seconds": 0.5}],
         }
+        self.config.binary = hung_bin
         payload, _, is_err = self._call(
             "run_scenario",
             {
                 "scenario": scenario,
-                "binary": str(hung_bin),
                 "backend": "sdl-offscreen",
                 "timeout_seconds": 1.5,
                 "build_report": False,
@@ -1259,7 +1341,7 @@ class TestAllTenToolsEndToEnd(unittest.TestCase):
                 "render_probe",
                 {
                     "game": "jk", "episode": "jk1", "map": "01narshadda.jkl",
-                    "xvfb": False, "output_dir": bad_out,
+                    "output_dir": bad_out,
                 },
             )
             self.assertTrue(is_err)
@@ -1276,8 +1358,6 @@ class TestAllTenToolsEndToEnd(unittest.TestCase):
         self.assertEqual(before_entries, after_entries, f"Leaked staging entries: {after_entries - before_entries}")
 
     def test_native_xvfb_fallback_unsets_wayland_and_forces_x11(self) -> None:
-        from unittest import mock
-
         env_dump_file = self.tmpdir / "captured_env.json"
         env_bin = self.tmpdir / "env_checker_openjkdf2"
         env_bin.write_text(
@@ -1299,6 +1379,8 @@ class TestAllTenToolsEndToEnd(unittest.TestCase):
             encoding="utf-8",
         )
         env_bin.chmod(0o755)
+        self.config.binary = env_bin
+        self.config.allow_native = True
 
         fake_xvfb_proc = mock.MagicMock()
         fake_xvfb_proc.pid = 999999
@@ -1323,7 +1405,6 @@ class TestAllTenToolsEndToEnd(unittest.TestCase):
                 "capture_view",
                 {
                     "game": "jk", "episode": "jk1", "map": "01narshadda.jkl",
-                    "binary": str(env_bin),
                     "backend": "native",
                     "sector": 0, "pos": [0, 0, 0], "pyr": [0, 0, 0],
                     "width": 128, "height": 96,
@@ -1342,7 +1423,6 @@ class TestAllTenToolsEndToEnd(unittest.TestCase):
                 "session_start",
                 {
                     "game": "jk", "episode": "jk1", "map": "01narshadda.jkl",
-                    "binary": str(env_bin),
                     "backend": "native",
                 },
             )
@@ -1356,8 +1436,6 @@ class TestAllTenToolsEndToEnd(unittest.TestCase):
             self.assertFalse(is_err)
 
     def test_xvfb_readonly_x11_fallback_and_collision_retry(self) -> None:
-        from unittest import mock
-
         invocations_log = self.tmpdir / "xvfb_invocations.jsonl"
         fake_xvfb = self.tmpdir / "fake_xvfb"
         fake_xvfb.write_text(

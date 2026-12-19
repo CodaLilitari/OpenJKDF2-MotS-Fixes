@@ -27,6 +27,7 @@ from engine_ops import (
 from mcp_stdio import StdioMCPServer, ToolSpec
 from paths import (
     PathValidationError,
+    check_bool,
     ensure_private_dir,
     read_regular_json,
     validate_absolute_path,
@@ -42,7 +43,7 @@ SERVER_INSTRUCTIONS = (
     "Never mutates source JK/MotS installations; all sessions run in private 0700 isolated staging directories."
 )
 
-CONFIG_ALLOWED_KEYS = {"binary", "jk_root", "mots_root", "sessions_dir"}
+CONFIG_ALLOWED_KEYS = {"binary", "jk_root", "mots_root", "sessions_dir", "allow_native"}
 
 
 def _default_sessions_dir() -> Path:
@@ -51,14 +52,15 @@ def _default_sessions_dir() -> Path:
 
 def load_config(argv: list[str] | None = None) -> ServerConfig:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--config", help="Optional JSON config file with binary, jk_root, mots_root, sessions_dir")
-    parser.add_argument("--binary", help="Default path to openjkdf2 binary (env: OPENJKDF2_MCP_BINARY)")
-    parser.add_argument("--jk-root", help="Default JK1 data root containing resource/ and episode/ (env: OPENJKDF2_MCP_JK_ROOT)")
-    parser.add_argument("--mots-root", help="Default MotS data root containing resource/ and episode/ (env: OPENJKDF2_MCP_MOTS_ROOT)")
+    parser.add_argument("--config", help="Optional JSON config file for engine, game paths, sessions and display policy")
+    parser.add_argument("--binary", help="Pinned path to openjkdf2 binary (env: OPENJKDF2_MCP_BINARY)")
+    parser.add_argument("--jk-root", help="Pinned JK1 data root containing resource/ and episode/ (env: OPENJKDF2_MCP_JK_ROOT)")
+    parser.add_argument("--mots-root", help="Pinned MotS data root containing resource/ and episode/ (env: OPENJKDF2_MCP_MOTS_ROOT)")
     parser.add_argument(
         "--sessions-dir",
         help="Private 0700 root for isolated sessions (env: OPENJKDF2_MCP_SESSIONS_DIR)",
     )
+    parser.add_argument("--allow-native", action="store_true", help="Permit explicit requests to use the desktop display")
     args = parser.parse_args(argv)
 
     file_cfg: dict[str, Any] = {}
@@ -82,23 +84,24 @@ def load_config(argv: list[str] | None = None) -> ServerConfig:
         env_val = os.environ.get(env_key)
         return env_val if env_val else None
 
+    allow_native = check_bool("allow_native", file_cfg.get("allow_native", False))
     binary_raw = pick(args.binary, "binary", "OPENJKDF2_MCP_BINARY")
     jk_raw = pick(args.jk_root, "jk_root", "OPENJKDF2_MCP_JK_ROOT")
     mots_raw = pick(args.mots_root, "mots_root", "OPENJKDF2_MCP_MOTS_ROOT")
     sessions_raw = pick(args.sessions_dir, "sessions_dir", "OPENJKDF2_MCP_SESSIONS_DIR")
 
     binary_path = (
-        validate_absolute_path(binary_raw, label="binary", must_exist=False, reject_symlinks=True)
+        validate_absolute_path(binary_raw, label="binary", must_exist=False, reject_ancestor_symlinks=True)
         if binary_raw
         else None
     )
     jk_path = (
-        validate_absolute_path(jk_raw, label="jk_root", must_exist=False, reject_symlinks=True)
+        validate_absolute_path(jk_raw, label="jk_root", must_exist=False, reject_ancestor_symlinks=True)
         if jk_raw
         else None
     )
     mots_path = (
-        validate_absolute_path(mots_raw, label="mots_root", must_exist=False, reject_symlinks=True)
+        validate_absolute_path(mots_raw, label="mots_root", must_exist=False, reject_ancestor_symlinks=True)
         if mots_raw
         else None
     )
@@ -112,6 +115,7 @@ def load_config(argv: list[str] | None = None) -> ServerConfig:
         jk_root=jk_path,
         mots_root=mots_path,
         sessions_dir=sessions_dir,
+        allow_native=args.allow_native or allow_native,
     )
 
 
@@ -121,6 +125,13 @@ def build_tool_specs(
     registry: ProcessRegistry,
 ) -> list[ToolSpec]:
     """Construct all 10 V1 MCP tool definitions and handlers."""
+    backend_schema = {
+        "type": "string",
+        "enum": ["sdl-offscreen", "xvfb"] + (["native"] if config.allow_native else []),
+        "default": "sdl-offscreen",
+    }
+    binary_schema = {"type": "string", "description": "If supplied, must match the server-configured binary."}
+    root_schema = {"type": "string", "description": "If supplied, must match the configured root for this game."}
     shot_schema: dict[str, Any] = {
         "type": "object",
         "additionalProperties": False,
@@ -185,9 +196,9 @@ def build_tool_specs(
                 "type": "object",
                 "additionalProperties": False,
                 "properties": {
-                    "binary": {"type": "string", "description": "Optional absolute path override to openjkdf2 binary."},
-                    "jk_root": {"type": "string", "description": "Optional absolute path override to JK1 game directory."},
-                    "mots_root": {"type": "string", "description": "Optional absolute path override to MotS game directory."},
+                    "binary": binary_schema,
+                    "jk_root": root_schema,
+                    "mots_root": root_schema,
                 },
             },
             handler=lambda a: engine_doctor(a, config, registry, manager.list_sessions()),
@@ -196,7 +207,7 @@ def build_tool_specs(
             name="capture_view",
             description=(
                 "Capture 1..16 posed camera shots using OpenJKDF2 -capture (sed-engine-capture-v1) in an isolated temp staging directory. "
-                "Defaults to sdl-offscreen + software Mesa on Linux (no Xvfb required), converts PPM to PNG, and parses engine sidecar JSON."
+                "Defaults to sdl-offscreen + software Mesa (no Xvfb required), converts PPM to PNG, and parses engine sidecar JSON."
             ),
             input_schema={
                 "type": "object",
@@ -222,11 +233,11 @@ def build_tool_specs(
                     "pos": {"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3},
                     "pyr": {"type": "array", "items": {"type": "number"}, "minItems": 3, "maxItems": 3},
                     "fov": {"type": "number", "minimum": 20, "maximum": 140, "default": 90.0},
-                    "binary": {"type": "string"},
-                    "data_root": {"type": "string"},
+                    "binary": binary_schema,
+                    "data_root": root_schema,
                     "startup": {"type": "string", "description": "Optional absolute path to mod startup directory (-path startup)."},
                     "episode_files": {"type": "array", "items": {"type": "string"}, "maxItems": 32},
-                    "backend": {"type": "string", "enum": ["sdl-offscreen", "xvfb", "native"], "default": "sdl-offscreen"},
+                    "backend": backend_schema,
                     "software": {"type": "boolean", "default": True},
                     "multiplayer": {"type": "boolean", "default": False, "description": "Use -mp mode for MP character model inspection."},
                     "character": {"type": "string", "description": "Optional MPC basename when multiplayer=true."},
@@ -258,11 +269,14 @@ def build_tool_specs(
                     "height": {"type": "integer", "minimum": 480, "maximum": 2160, "default": 720},
                     "frames": {"type": "integer", "minimum": 3, "maximum": 18000, "default": 300},
                     "delay_ms": {"type": "integer", "minimum": 0, "maximum": 60000, "default": 3000},
-                    "binary": {"type": "string"},
-                    "data_root": {"type": "string"},
+                    "binary": binary_schema,
+                    "data_root": root_schema,
                     "startup": {"type": "string"},
                     "episode_files": {"type": "array", "items": {"type": "string"}, "maxItems": 32},
-                    "xvfb": {"type": "boolean", "description": "Launch private Xvfb display (defaults true when DISPLAY is unset)."},
+                    "xvfb": {
+                        "type": "boolean", "default": True, "enum": [True, False] if config.allow_native else [True],
+                        "description": "Use a private Xvfb display. Disabling requires server permission for desktop use.",
+                    },
                     "software": {"type": "boolean", "default": True},
                     "timeout_seconds": {"type": "number", "minimum": 5, "maximum": 600, "default": 150},
                     "output_dir": {"type": "string"},
@@ -276,7 +290,7 @@ def build_tool_specs(
             name="session_start",
             description=(
                 "Stage an isolated single-player -agent session via agent_workspace.prepare_session, launch supervised OpenJKDF2 "
-                "(default backend sdl-offscreen on Linux with zero Xvfb, or xvfb/native), wait for agent ping, and return session_id and initial state."
+                "(default backend sdl-offscreen), wait for agent ping, and return session_id and initial state."
             ),
             input_schema={
                 "type": "object",
@@ -286,11 +300,11 @@ def build_tool_specs(
                     "game": {"type": "string", "enum": ["jk", "mots"]},
                     "episode": {"type": "string"},
                     "map": {"type": "string"},
-                    "binary": {"type": "string"},
-                    "data_root": {"type": "string"},
+                    "binary": binary_schema,
+                    "data_root": root_schema,
                     "startup": {"type": "string"},
                     "episode_files": {"type": "array", "items": {"type": "string"}, "maxItems": 32},
-                    "backend": {"type": "string", "enum": ["sdl-offscreen", "xvfb", "native"], "default": "sdl-offscreen"},
+                    "backend": backend_schema,
                     "software": {"type": "boolean", "default": True},
                     "audio": {"type": "boolean", "default": False},
                     "width": {"type": "integer", "minimum": 640, "maximum": 4096, "default": 1024},
@@ -438,11 +452,11 @@ def build_tool_specs(
                     "scenario": {"type": "object", "description": "Inline scenario JSON object (schemaVersion 1)."},
                     "scenario_path": {"type": "string", "description": "Absolute local path to scenario JSON file."},
                     "game": {"type": "string", "enum": ["jk", "mots"], "description": "Optional override for scenario.launch.game."},
-                    "binary": {"type": "string"},
-                    "data_root": {"type": "string"},
+                    "binary": binary_schema,
+                    "data_root": root_schema,
                     "startup": {"type": "string"},
                     "episode_files": {"type": "array", "items": {"type": "string"}, "maxItems": 32},
-                    "backend": {"type": "string", "enum": ["sdl-offscreen", "xvfb", "native"], "default": "sdl-offscreen"},
+                    "backend": backend_schema,
                     "software": {"type": "boolean", "default": True},
                     "audio": {"type": "boolean", "default": False},
                     "width": {"type": "integer", "minimum": 640, "maximum": 4096, "default": 1024},

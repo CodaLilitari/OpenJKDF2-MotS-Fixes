@@ -28,8 +28,8 @@ cmake --build build_agent_linux --target openjkdf2 --parallel 4
 
 Runtime notes:
 - **Python 3.11+** only — no virtual environment or `pip install` needed.
-- **`sdl-offscreen` (default on Linux)** uses SDL3's `offscreen` video driver + Mesa EGL (`llvmpipe` when `software: true`) with **zero Xvfb processes** for both `capture_view` and live `-agent` sessions.
-- **Xvfb** is only needed for `-renderprobe` on headless hosts or when explicitly selecting `backend: "xvfb"`.
+- **`sdl-offscreen` (default)** uses SDL3's `offscreen` video driver + Mesa EGL (`llvmpipe` when `software: true`) with **zero Xvfb processes** for both `capture_view` and live `-agent` sessions.
+- **Xvfb** provides a private display for `render_probe` by default, including on desktop hosts. Other visual tools can request it with `backend: "xvfb"`.
 - Supply your own local JK1 (`resource/res2.gob`, `episode/jk1.gob`, sound GOB) and/or MotS (`resource/jkmres.goo`, `episode/jkm.goo`, sound GOO) data roots. Source game directories are **never modified**.
 
 ---
@@ -40,10 +40,15 @@ The server accepts configuration via CLI flags, `--config <json>`, or environmen
 
 | CLI flag | JSON config key | Environment variable | Default |
 | --- | --- | --- | --- |
-| `--binary` | `binary` | `OPENJKDF2_MCP_BINARY` | *(none; pass per-tool override)* |
-| `--jk-root` | `jk_root` | `OPENJKDF2_MCP_JK_ROOT` | *(none; pass `data_root` override)* |
-| `--mots-root` | `mots_root` | `OPENJKDF2_MCP_MOTS_ROOT` | *(none; pass `data_root` override)* |
+| `--binary` | `binary` | `OPENJKDF2_MCP_BINARY` | Required for engine launches |
+| `--jk-root` | `jk_root` | `OPENJKDF2_MCP_JK_ROOT` | Required for this game |
+| `--mots-root` | `mots_root` | `OPENJKDF2_MCP_MOTS_ROOT` | Required for this game |
 | `--sessions-dir` | `sessions_dir` | `OPENJKDF2_MCP_SESSIONS_DIR` | `/tmp/openjkdf2-mcp-sessions-<uid>` (`0700`) |
+| `--allow-native` | `allow_native` | — | `false` |
+
+Select a trusted engine executable and the installation for each game you plan to use before starting the server. The server can still list tools and report missing setup with `engine_doctor`. To switch builds or installations, change the server configuration and restart it. The selected paths and their parent directories must be free of symlinks.
+
+By default, tools use SDL offscreen rendering or private Xvfb. Requesting `backend: "native"` or `render_probe` with `xvfb: false` can open a window on your desktop. These requests require the server operator to start with `--allow-native` or set the JSON boolean `"allow_native": true`. Enabling this permission leaves the offscreen defaults in place. Tool arguments cannot grant permission.
 
 ### Example Antigravity / MCP client config
 
@@ -77,10 +82,10 @@ Protocol support:
 
 ## Tool Reference (10 V1 Tools)
 
-Every tool accepts optional `binary` and `data_root` absolute-path overrides where applicable. Visual tools (`capture_view`, `render_probe`, `session_capture`) return PNG file paths and metadata in JSON, and additionally attach MCP `image/png` base64 content blocks when `include_image: true` is passed.
+For compatibility, optional `binary`, `data_root`, `jk_root` and `mots_root` arguments serve as path checks. Omit them or supply the exact configured absolute path. A mismatch or an argument for an unconfigured path fails before launching the engine. Visual tools (`capture_view`, `render_probe`, `session_capture`) return PNG file paths and metadata in JSON, and additionally attach MCP `image/png` base64 content blocks when `include_image: true` is passed.
 
 ### 1. `engine_doctor`
-Checks the configured or overridden `binary` (executable check, SHA-256, safe `-agent` probe distinguishing `OPENJKDF2_AGENT_HOOKS=ON` vs `OFF`), `Xvfb` availability, EGL/GL/Mesa software DRI readiness, Python version, JK1/MotS container validation, and currently active managed sessions.
+Checks the configured `binary` (executable check, SHA-256, safe `-agent` probe distinguishing `OPENJKDF2_AGENT_HOOKS=ON` vs `OFF`), `Xvfb` availability, EGL/GL/Mesa software DRI readiness, Python version, JK1/MotS container validation, and currently active managed sessions.
 
 - **Optional params**: `binary`, `jk_root`, `mots_root`.
 
@@ -88,14 +93,14 @@ Checks the configured or overridden `binary` (executable check, SHA-256, safe `-
 Captures 1–16 posed camera views via `-capture` (`sed-engine-capture-v1`) in an isolated temp staging directory (never copying `player/` or `controls/`). Converts each lossless P6 `.ppm` to `.png` using pure-stdlib zlib and parses `<shot>.ppm.json` sidecars (including `graphics` driver/GL receipts and world/model state).
 
 - **Required params**: `game` (`"jk"` | `"mots"`), `episode`, `map`, plus either `shots` (array of 1–16 `{name?, width?, height?, sector, frame?, timeout_ms?, pos:[x,y,z], pyr:[p,y,r], fov?}`) or top-level single-shot fields (`sector`, `pos`, `pyr`, ...).
-- **Optional params**: `binary`, `data_root`, `startup`, `episode_files`, `backend` (`"sdl-offscreen"` default on Linux | `"xvfb"` | `"native"`), `software` (default `true`), `multiplayer` (default `false`; passes `-mp`), `character` (MPC basename, MP only), `no_hud` (default `true`), `include_image` (default `false`), `keep_session` (default `false`), `output_dir`.
+- **Optional params**: `binary`, `data_root`, `startup`, `episode_files`, `backend` (`"sdl-offscreen"` default | `"xvfb"` | `"native"`), `software` (default `true`), `multiplayer` (default `false`; passes `-mp`), `character` (MPC basename, MP only), `no_hud` (default `true`), `include_image` (default `false`), `keep_session` (default `false`), `output_dir`.
 - **Cleanup**: Removes the heavy staged game copy unless `keep_session: true`, preserving PNGs and sidecars in `output_dir` (or `<sessions_dir>/artifacts/<run_id>/`).
 
 ### 3. `render_probe`
 Runs `-renderprobe` to capture 3 post-composite backbuffer PNGs (including HUD and post-processing) and parses `RENDERPROBE_CAPTURE`, `RENDERPROBE_COMPLETE`/`RENDERPROBE_FAILED`, `RENDERPROBE_JKGM_UPLOAD` JSON lines, and all 3 `.png.txt` sidecars.
 
 - **Required params**: `game`, `episode`, `map`.
-- **Optional params**: `bloom` (`false`), `ssao` (`false`), `width` (`1280`, 640–4096), `height` (`720`, 480–2160), `frames` (`300`, 3–18000), `delay_ms` (`3000`, 0–60000), `binary`, `data_root`, `startup`, `episode_files`, `xvfb` (defaults `true` when `DISPLAY` is unset), `software` (`true`), `timeout_seconds` (`150`), `output_dir`, `include_image` (`false`), `keep_session` (`false`).
+- **Optional params**: `bloom` (`false`), `ssao` (`false`), `width` (`1280`, 640–4096), `height` (`720`, 480–2160), `frames` (`300`, 3–18000), `delay_ms` (`3000`, 0–60000), `binary`, `data_root`, `startup`, `episode_files`, `xvfb` (defaults `true` regardless of `DISPLAY`), `software` (`true`), `timeout_seconds` (`150`), `output_dir`, `include_image` (`false`), `keep_session` (`false`).
 
 ### 4. `session_start`
 Stages a fresh isolated `-agent` session via `agent_workspace.prepare_session`, starts a supervised single-player engine process (zero Xvfb on `backend: "sdl-offscreen"`), waits for agent `ping`, and returns `session_id`, `session_dir`, `pid`, `ping`, and initial `state`.
@@ -169,6 +174,6 @@ python3 -B tools/openjkdf2-mcp/tests/test_mcp_server.py
 
 - **`agentHooks: false` in `engine_doctor`**: Rebuild `openjkdf2` with `-DOPENJKDF2_AGENT_HOOKS=ON` (the option defaults `OFF`).
 - **`sdl-offscreen` fails to create GL context**: Ensure `software: true` (default) and Mesa EGL + `llvmpipe` are installed, or switch to `backend: "xvfb"` if Xvfb is available.
-- **`render_probe` fails on a headless machine**: Leave `xvfb` unset (auto-enabled when `DISPLAY` is absent) or explicitly set `xvfb: true`; `-renderprobe` uses standard GLX/X11 window init rather than EGL `sdl-offscreen`.
+- **`render_probe` fails on a headless machine**: Install Xvfb and check that a private X11 display can start. The probe uses GLX/X11 and reports an error if its private display cannot start.
 - **Level stays on mission objectives screen after `session_start`**: Pass `dismiss_briefing: true` to `session_start`, or tap `Enter` via `session_input` until `levelActive: true` and `menuActive: false`.
 - **No `PUPTRACE` records in `session_logs`**: Ensure `puppet_trace: true` was passed to `session_start` and the player has entered an active level (`levelActive: true`).
