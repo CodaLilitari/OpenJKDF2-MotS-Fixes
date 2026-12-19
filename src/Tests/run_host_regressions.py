@@ -160,6 +160,7 @@ def command_plan(work, cc, cxx):
         ("coop-core", "coop", ["--sanitize"]),
     ):
         commands[group] = [python + [f"src/Tests/run_{stem}_test.py", "--cc", cc, *extra]]
+    commands["coop-menu"].append(python + ["src/Tests/run_shared_lobby_test.py", "--cxx", cxx])
     return [{"id": name, "name": label, "sanitizers": sanitizers,
              "commands": commands[name]} for name, label, sanitizers in GROUPS]
 

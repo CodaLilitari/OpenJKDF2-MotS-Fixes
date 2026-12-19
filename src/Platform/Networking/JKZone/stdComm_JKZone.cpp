@@ -82,7 +82,8 @@ enum
 static struct
 {
     bool started = false;
-    bool coopMode = false;
+    bool coopMode = false;   // Co-op shortcut and its lobby, independent of the selected room.
+    bool closingLobby = false;
     char16_t lobbyW[256] = {0};
     char16_t coopLobbyW[256] = {0};
 
@@ -441,6 +442,11 @@ static void HandleList(const std::string& args)
         jkMultiEntry* pEntry = &J.listEntries[n];
         if (!EntryFromHex(tHex, pEntry, J.listTails[n], J.listHasCoop[n], J.listCoop[n]))
             continue;
+        // Filter before counting the shortcut's 32 slots. A busy shared lobby
+        // may list competitive rooms ahead of the first campaign.
+        const bool coop = (pEntry->multiModeFlags & MULTIMODEFLAG_COOP) != 0;
+        if (!coop && (J.coopMode || J.listHasCoop[n]))
+            continue;
         // The free demo's games run different files: nobody can join across.
         if (content::IsDemoEpisode(pEntry->episodeGobName))
             continue;
@@ -643,6 +649,40 @@ static std::string LobbyUrl()
     return url.empty() ? std::string("jediknight.zone") : url;
 }
 
+static void ClearRoomList()
+{
+    J.numListed = J.numShown = 0;
+    J.listAsked = J.listReceived = J.listGaveUp = J.listDropped = false;
+    J.listUnshown = false;
+    if (stdComm_JKZone_bActive)
+        dplay_dword_55D618 = 0;
+}
+
+// Net::Disconnect requests closure on the network thread. Reconnecting
+// immediately can cancel that request and send a join to the previous lobby.
+static bool ConfigureLobby()
+{
+    Net& net = Net::Get();
+    const std::string url = LobbyUrl();
+    if (url != net.Url() || J.coopMode != net.CoopChannel())
+    {
+        ClearRoomList();
+        J.pendingRoom = -1;
+        net.Disconnect();
+        net.SetUrl(url);
+        net.SetCoopChannel(J.coopMode);
+        J.closingLobby = true;
+    }
+    if (J.closingLobby)
+    {
+        if (net.State() != NET_CLOSED)
+            return false;
+        net.ClearInbound();
+        J.closingLobby = false;
+    }
+    return true;
+}
+
 static void SetPresence()
 {
     Net::Get().SetPresence(!!Main_bMotsCompat, Utf16ToUtf8((const uint16_t*)jkPlayer_playerShortName, 32));
@@ -651,18 +691,19 @@ static void SetPresence()
 static bool EnsureOpen(int timeoutMs)
 {
     Net& net = Net::Get();
-    std::string url = LobbyUrl();
-    if (url != net.Url() || J.coopMode != net.CoopChannel())
+    const uint32_t started = stdPlatform_GetTimeMsec();
+    while (!ConfigureLobby())
     {
-        net.Disconnect();
-        net.SetUrl(url);
-        net.SetCoopChannel(J.coopMode);
+        if (stdPlatform_GetTimeMsec() - started >= (uint32_t)timeoutMs)
+            return false;
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
     }
     SetPresence();
     net.Connect();
-    if (net.WaitOpen(timeoutMs))
+    const uint32_t elapsed = stdPlatform_GetTimeMsec() - started;
+    if (elapsed < (uint32_t)timeoutMs && net.WaitOpen(timeoutMs - (int)elapsed))
         return true;
-    Logf("JKZone: can't reach the lobby at %s: %s", url.c_str(), net.LastError().c_str());
+    Logf("JKZone: can't reach the lobby at %s: %s", net.Url().c_str(), net.LastError().c_str());
     return false;
 }
 
@@ -889,13 +930,7 @@ void stdComm_JKZone_SetLobby(const char16_t* pwUrl)
         return;
     stdString_SafeWStrCopy(J.lobbyW, pwUrl, 256);
     wuRegistry_SetWString((LPCSTR)"jkzoneLobby", J.lobbyW);
-    std::string url = LobbyUrl();
-    if (url != Net::Get().Url())
-    {
-        // Another lobby: the next connect goes there.
-        Net::Get().Disconnect();
-        Net::Get().SetUrl(url);
-    }
+    ConfigureLobby();
 }
 
 void stdComm_JKZone_GetLobby(char16_t* pwOut, int maxChars)
@@ -909,16 +944,7 @@ void stdComm_JKZone_SetCoopMode(int bCoop)
     if (J.coopMode == want)
         return;
     J.coopMode = want;
-    Net& net = Net::Get();
-    std::string url = LobbyUrl();
-    if (url != net.Url() || want != net.CoopChannel())
-    {
-        net.Disconnect();
-        net.SetUrl(url);
-        net.SetCoopChannel(want);
-        J.numListed = 0;
-        J.listUnshown = true;
-    }
+    ConfigureLobby();
 }
 
 int stdComm_JKZone_IsCoopMode(void)
@@ -933,14 +959,7 @@ void stdComm_JKZone_SetCoopLobby(const char16_t* pwUrl)
     stdString_SafeWStrCopy(J.coopLobbyW, pwUrl, 256);
     wuRegistry_SetWString((LPCSTR)"jkzoneCoopLobby", J.coopLobbyW);
     if (J.coopMode)
-    {
-        std::string url = LobbyUrl();
-        if (url != Net::Get().Url())
-        {
-            Net::Get().Disconnect();
-            Net::Get().SetUrl(url);
-        }
-    }
+        ConfigureLobby();
 }
 
 void stdComm_JKZone_GetCoopLobby(char16_t* pwOut, int maxChars)
@@ -972,24 +991,18 @@ int stdComm_JKZone_OpenConnection()
         stdComm_JKZone_GetCoopLobby(jkGuiMultiplayer_ipText, 256);
     else
         stdComm_JKZone_GetLobby(jkGuiMultiplayer_ipText, 256);
-    // Counted in the lobby's live counts from the start, and the list is
-    // there by the time the join screen asks.
-    Net& net = Net::Get();
-    std::string url = LobbyUrl();
-    if (url != net.Url() || J.coopMode != net.CoopChannel())
+    ClearRoomList();
+    if (ConfigureLobby())
     {
-        net.Disconnect();
-        net.SetUrl(url);
-        net.SetCoopChannel(J.coopMode);
+        SetPresence();
+        Net::Get().Connect();
     }
-    SetPresence();
-    net.Connect();
     return 0;
 }
 
 void stdComm_JKZone_CloseConnection()
 {
-    J.listAsked = false;
+    ClearRoomList();
     // The address box is Valve GNS's again.
     wuRegistry_GetWString((LPCSTR)"lastConnectedHost", jkGuiMultiplayer_ipText, 256, u"127.0.0.1");
     if (stdComm_dword_8321DC)
@@ -1010,6 +1023,12 @@ void stdComm_JKZone_Idle()
 {
     if (!J.started)
         return;
+    if (J.closingLobby)
+    {
+        if (!stdComm_JKZone_bActive || !ConfigureLobby())
+            return;
+        Net::Get().Connect();
+    }
     SetPresence();
 }
 
@@ -1022,8 +1041,8 @@ int stdComm_JKZone_EnumSessions2()
     return 0;
 }
 
-// The lobby's latest list onto the join screen (jkGuiMultiplayer_aEntries),
-// filtered strictly by Co-op vs normal MP mode, and none while the socket is down.
+// Keep every column aligned with the real provider index. Multiplayer
+// can filter its mixed list by mapping visible rows to those indices.
 static void ShowList()
 {
     int n = J.numListed;
@@ -1034,9 +1053,6 @@ static void ShowList()
     int shown = 0;
     for (int i = 0; i < n && shown < JKZONE_MAX_LISTED; i++)
     {
-        bool entryIsCoop = !!(J.listEntries[i].multiModeFlags & MULTIMODEFLAG_COOP);
-        if (entryIsCoop != J.coopMode)
-            continue;
         jkGuiMultiplayer_aEntries[shown] = J.listEntries[i];
         J.shownRooms[shown] = J.listRooms[i];
         J.shownTails[shown] = J.listTails[i];
@@ -1065,15 +1081,8 @@ int stdComm_JKZone_EnumSessions()
     jkGuiMultiplayer_dword_5564E8 -= 3000;
 
     Net& net = Net::Get();
-    std::string url = LobbyUrl();
-    if (url != net.Url() || J.coopMode != net.CoopChannel())
-    {
-        net.Disconnect();
-        net.SetUrl(url);
-        net.SetCoopChannel(J.coopMode);
-        J.numListed = 0;
-        J.listUnshown = true;
-    }
+    if (!ConfigureLobby())
+        return 0;
 
     J.listAsked = false;
     if (net.State() != NET_OPEN)
@@ -1089,15 +1098,13 @@ int stdComm_JKZone_EnumSessions()
         J.listDropped = false;
         if (J.listMots != !!Main_bMotsCompat || J.listCoopMode != J.coopMode)
         {
-            J.numListed = 0;
-            J.listUnshown = true;
+            ClearRoomList();
         }
         J.listMots = !!Main_bMotsCompat;
         J.listCoopMode = J.coopMode;
 
-        // Only the games this one can join: Jedi Knight can't join a game
-        // Mysteries of the Sith hosts, and Co-op uses its isolated channel when
-        // supported by the relay (falling back to client-side MULTIMODEFLAG_COOP filter).
+        // Both screens use the game's shared list. Only the Co-op shortcut
+        // asks for an isolated list when the relay advertises one.
         J.listReceived = false;
         if (J.coopMode && net.LobbyCan("coop"))
             net.SendText(Main_bMotsCompat ? "list mots-coop" : "list jk1-coop");
@@ -1140,21 +1147,31 @@ int stdComm_JKZone_ListReady()
 int stdComm_JKZone_Open(int idx, char16_t* pwPassword)
 {
     stdComm_JKZone_EnumSessions2();
-
-    stdComm_dword_8321E8 = 0;
-    stdComm_dword_8321E0 = 1;
-    stdComm_dplayIdSelf = 1;
-    stdComm_bIsServer = 0;
     J.joinErrorText.clear();
 
-    if (idx < 0 || idx >= J.numShown)
+    // Room IDs belong to one endpoint and game. The shortcut only admits
+    // campaigns, while Multiplayer can join either mode on this same socket.
+    if (!ConfigureLobby() || idx < 0 || idx >= J.numShown ||
+        J.listMots != !!Main_bMotsCompat || J.listCoopMode != J.coopMode)
+        return 0x80004005;
+    const int room = J.shownRooms[idx];
+    const jkMultiEntry& listed = jkGuiMultiplayer_aEntries[idx];
+    const bool expectedCoop = (listed.multiModeFlags & MULTIMODEFLAG_COOP) != 0;
+    if ((J.coopMode && !expectedCoop) || expectedCoop != J.shownHasCoop[idx] ||
+        (expectedCoop && !jkCoop_CanJoin(&J.shownCoop[idx], Main_bMotsCompat)))
+        return STDCOMM_JKZONE_COOP_VERSION;
+    if (listed.sessionFlags & SESSIONFLAG_20)
+        return 0x80004005;
+    const bool sendPassword = J.shownPw[idx] && (listed.sessionFlags & SESSIONFLAG_PASSWORD);
+
+    if (!EnsureOpen(JKZONE_CONNECT_MS) || idx >= J.numShown || J.shownRooms[idx] != room)
         return 0x80004005;
 
-    jkGuiMultiplayer_checksumSeed = jkGuiMultiplayer_aEntries[idx].checksumSeed;
-
-    if (!EnsureOpen(JKZONE_CONNECT_MS))
-        return 0x80004005;
-
+    stdComm_dword_8321E8 = 0;
+    // A refusal or a stale listing must not mark the session as joined.
+    stdComm_dword_8321E0 = 0;
+    stdComm_dplayIdSelf = 0;
+    stdComm_bIsServer = 0;
     ResetSession();
     Net& net = Net::Get();
     net.BeginSession(false);
@@ -1162,8 +1179,8 @@ int stdComm_JKZone_Open(int idx, char16_t* pwPassword)
 
     // A lobby that checks passwords gets the one typed, as the hex of its
     // UTF-16LE units, for a game it listed with the password box.
-    std::string joinLine = "join " + std::to_string(J.shownRooms[idx]);
-    if (J.shownPw[idx] && (jkGuiMultiplayer_aEntries[idx].sessionFlags & SESSIONFLAG_PASSWORD) && pwPassword && pwPassword[0])
+    std::string joinLine = "join " + std::to_string(room);
+    if (sendPassword && pwPassword && pwPassword[0])
     {
         std::string pwHex;
         int n = 0;
@@ -1205,25 +1222,32 @@ int stdComm_JKZone_Open(int idx, char16_t* pwPassword)
     // A room can change between the listing and the welcome. Do not
     // start content transfer or change gameplay settings on a mismatch.
     const bool isCoop = !!(J.storedEntryEnum.multiModeFlags & MULTIMODEFLAG_COOP);
-    if (isCoop != J.coopMode ||
-        (isCoop && (!J.joinedHasCoop || !jkCoop_CanJoin(&J.joinedCoop, Main_bMotsCompat))))
+    if (isCoop != expectedCoop || isCoop != J.joinedHasCoop ||
+        (isCoop && !jkCoop_CanJoin(&J.joinedCoop, Main_bMotsCompat)))
     {
-        Logf("JKZone: room %d has incompatible or missing Co-op settings.", J.shownRooms[idx]);
+        Logf("JKZone: room %d changed mode or has incompatible Co-op settings.", room);
         net.SendText("leave");
         ResetSession();
         return STDCOMM_JKZONE_COOP_VERSION;
     }
 
+    if (J.storedEntryEnum.sessionFlags & SESSIONFLAG_20)
+    {
+        net.SendText("leave");
+        ResetSession();
+        return 0x80004005;
+    }
+
     // The host has no player slot for us: told now, before the level loads.
     if (J.storedEntryEnum.maxPlayers > 0 && J.storedEntryEnum.numPlayers >= J.storedEntryEnum.maxPlayers)
     {
-        Logf("JKZone: room %d is full.", J.shownRooms[idx]);
+        Logf("JKZone: room %d is full.", room);
         net.SendText("leave");
         ResetSession();
         return 0x8877014A; // GUINET_GAMEFULL
     }
 
-    J.room = J.shownRooms[idx];
+    J.room = room;
     rtc::Begin(false, J.id);
     rtc::OfferHost();
 
@@ -1251,11 +1275,15 @@ int stdComm_JKZone_Open(int idx, char16_t* pwPassword)
     {
         stdComm_JKZone_SetHitRules(STDCOMM_JKZONE_HITS_CLASSIC, STDCOMM_JKZONE_REACH_DEFAULT);
         jkCoop_ApplySessionConfig(&J.joinedCoop);
-        jkGuiMultiplayer_aEntries[idx] = J.storedEntryEnum;
-        jkGuiMultiplayer_checksumSeed = J.storedEntryEnum.checksumSeed;
     }
     else
         TakeEntryHits(&J.storedEntryEnum);
+
+    // The menu loads the map and tick rate from this slot. Commit the
+    // validated welcome only after the host's content is ready.
+    stdComm_dword_8321E0 = 1;
+    jkGuiMultiplayer_aEntries[idx] = J.storedEntryEnum;
+    jkGuiMultiplayer_checksumSeed = J.storedEntryEnum.checksumSeed;
     sithMulti_multiModeFlags = J.storedEntryEnum.multiModeFlags;
     sithNet_MultiModeFlags = J.storedEntryEnum.multiModeFlags;
     stdComm_JKZone_ResetClients();

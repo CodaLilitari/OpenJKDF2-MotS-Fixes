@@ -13,6 +13,7 @@
 #include "Gui/jkGUIRend.h"
 #include "Gui/jkGUI.h"
 #include "Gui/jkGUIBuildMulti.h"
+#include "Gui/jkGUICoop.h"
 #include "Gui/jkGUINetHost.h"
 #include "Gui/jkGUIDialog.h"
 #include "Main/jkStrings.h"
@@ -28,12 +29,18 @@ static int jkGuiMultiplayer_numShown = 0;
 static int32_t jkGuiMultiplayer_aElements2_aIdk[2] = {0xd, 0xe};
 static int32_t jkGuiMultiplayer_aElements3_aIdk[2] = {0xd, 0xe};
 
-static jkGuiElement jkGuiMultiplayer_aElements[6] = {
+enum { ROOM_ALL, ROOM_COMPETITIVE, ROOM_COOP, ROOM_FILTER_COUNT };
+static int jkGuiMultiplayer_roomFilter;
+static void jkGuiMultiplayer_ShowRooms(void);
+static int jkGuiMultiplayer_FilterClicked(jkGuiElement*, jkGuiMenu*, int32_t, int32_t, int);
+
+static jkGuiElement jkGuiMultiplayer_aElements[] = {
     {ELEMENT_TEXT,  0,  6, "GUI_MULTIPLAYER",  3, {0x4, 20, 0x258, 0x28},  1,  0,  0,  0,  0,  0, {0},  0},
     {ELEMENT_TEXTBUTTON, 0x64,  2, "GUI_JOINGAME",  3, {0x50, 0x50, 0xC8, 0x28},  1,  0,  0,  0,  0,  0, {0},  0},
     {ELEMENT_TEXTBUTTON, 0x65,  2, "GUI_STARTGAME",  3, {0x168, 0x50, 0xC8, 0x28},  1,  0,  0,  0,  0,  0, {0},  0},
-    {ELEMENT_TEXTBUTTON, 0x66,  2, "GUI_MULTIPLAYER_CHARACTERS",  3, {170, 0x78, 300, 0x28},  1,  0,  0,  0,  0,  0, {0},  0},
+    {ELEMENT_TEXTBUTTON, 0x66,  2, "GUI_MULTIPLAYER_CHARACTERS",  3, {170, 165, 300, 0x28},  1,  0,  0,  0,  0,  0, {0},  0},
     {ELEMENT_TEXTBUTTON, -1,  2, "GUI_CANCEL",  3, {20, 0x1AE, 0xC8, 0x28},  1,  0,  0,  0,  0,  0, {0},  0},
+    {ELEMENT_TEXTBUTTON, 103, 2, "GUIEXT_COOP_HOST", 3, {170, 120, 300, 40}, 1, 0, 0, 0, 0, 0, {0}, 0},
     {ELEMENT_END,  0,  0,  0,  0, {0},  0,  0,  0,  0,  0,  0, {0},  0},
 };
 
@@ -47,12 +54,8 @@ static jkGuiElement jkGuiMultiplayer_aElements2[7] = {
     {ELEMENT_END,  0,  0,  0,  0, {0},  0,  0,  0,  0,  0,  0, {0},  0},
 };
 
-#ifdef PLATFORM_JKZONE
-#define JKGUIMULTIPLAYER_JKZONE_LOBBY_IDX (12) // Added: "Lobby and chat", while JK Zone is the connection
-static jkGuiElement jkGuiMultiplayer_aElements3[14] = {
-#else
-static jkGuiElement jkGuiMultiplayer_aElements3[13] = {
-#endif
+// The last three controls precede ELEMENT_END in every provider build.
+static jkGuiElement jkGuiMultiplayer_aElements3[] = {
     {ELEMENT_TEXT,  0,  0,  0,  3, { 0, 0x19A, 0x280, 20},  1,  0,  0,  0,  0,  0, {0},  0},
     {ELEMENT_TEXT,  0,  6, "GUI_MULTIPLAYER",  3, {20, 20, 0x258, 0x28},  1,  0,  0,  0,  0,  0, {0},  0},
     {ELEMENT_TEXT,  0,  0, "GUI_CHOOSEAGAME",  2, {170, 0x82, 0x1C2, 20},  1,  0,  0,  0,  0,  0, {0},  0},
@@ -75,7 +78,15 @@ static jkGuiElement jkGuiMultiplayer_aElements3[13] = {
 #ifdef PLATFORM_JKZONE
     {ELEMENT_TEXTBUTTON, JKZONEGUI_LOBBY_BUTTON,  2, NULL,  3, {0xDC, 0x1AE, 0xC8, 0x28},  0,  0,  0,  0,  0,  0, {0},  0},
 #endif
+    {ELEMENT_CHECKBOX, 0, 0, NULL, 1, {150, 90, 105, 22}, 1, 0, NULL, NULL, jkGuiMultiplayer_FilterClicked, NULL, {0}, 0},
+    {ELEMENT_CHECKBOX, 0, 0, NULL, 0, {255, 90, 140, 22}, 1, 0, NULL, NULL, jkGuiMultiplayer_FilterClicked, NULL, {0}, 0},
+    {ELEMENT_CHECKBOX, 0, 0, NULL, 0, {395, 90, 110, 22}, 1, 0, NULL, NULL, jkGuiMultiplayer_FilterClicked, NULL, {0}, 0},
     {ELEMENT_END,  0,  0,  0,  0, {0},  0,  0,  0,  0,  0,  0, {0},  0},
+};
+
+enum {
+    JKGUIMULTIPLAYER_FILTER_IDX = sizeof(jkGuiMultiplayer_aElements3) / sizeof(jkGuiElement) - 1 - ROOM_FILTER_COUNT,
+    JKGUIMULTIPLAYER_JKZONE_LOBBY_IDX = JKGUIMULTIPLAYER_FILTER_IDX - 1
 };
 
 static jkGuiElement jkGuiMultiplayer_aElements4[4] = {
@@ -103,6 +114,9 @@ void jkGuiMultiplayer_Startup()
 #ifdef PLATFORM_JKZONE
     jkGuiMultiplayer_aElements3[JKGUIMULTIPLAYER_JKZONE_LOBBY_IDX].wstr = u"Lobby and chat"; // Added
 #endif
+    jkGuiMultiplayer_aElements3[JKGUIMULTIPLAYER_FILTER_IDX + ROOM_ALL].wstr = u"All games";
+    jkGuiMultiplayer_aElements3[JKGUIMULTIPLAYER_FILTER_IDX + ROOM_COMPETITIVE].wstr = u"Competitive";
+    jkGuiMultiplayer_aElements3[JKGUIMULTIPLAYER_FILTER_IDX + ROOM_COOP].wstr = u"Co-op";
     jkGuiMultiplayer_bInitted = 1;
 
 #ifdef QOL_IMPROVEMENTS
@@ -154,7 +168,7 @@ int jkGuiMultiplayer_Show()
     char16_t *v5; // eax
     char16_t *v6; // eax
     int v7; // esi
-    BOOL v8; // ecx
+    int joiningCoop;
     HRESULT v10; // eax
     char16_t *v11; // eax
     int v12; // esi
@@ -242,6 +256,13 @@ LABEL_1:
                     jkGuiRend_DarrayFree(&a1);
                     if ( v3 != 1 )
                         continue;
+                    jkGuiMultiplayer_roomFilter = ROOM_ALL;
+                    for (int i = 0; i < ROOM_FILTER_COUNT; ++i)
+                        jkGuiMultiplayer_aElements3[JKGUIMULTIPLAYER_FILTER_IDX + i].selectedTextEntry = (i == ROOM_ALL);
+                    dplay_dword_55D618 = 0;
+                    jkGuiMultiplayer_numShown = 0;
+                    jkGuiMultiplayer_aElements3[3].selectedTextEntry = -1;
+                    jkGuiMultiplayer_dword_5564E8 = stdPlatform_GetTimeMsec() - 5001u;
                     _memset(&v35, 0, sizeof(v35));
                     _memset(&jkGuiMultiplayer_stru_556168, 0, sizeof(jkGuiMultiplayer_stru_556168));
                     memset(&jkGui_guid_556040, 0, sizeof(GUID));
@@ -350,6 +371,10 @@ LABEL_1:
 LABEL_51:
                     stdComm_CloseConnection();
                     continue;
+                case 103:
+                    if (jkGuiCoop_ShowHostScreen() == 1)
+                        return 1;
+                    continue;
                 case 102:
                     jkGuiBuildMulti_Show();
                     continue;
@@ -360,17 +385,22 @@ LABEL_51:
         }
         while ( 1 )
         {
-            stdString_SafeWStrCopy(v35.sessionName, jkGuiMultiplayer_aElements3[5].wstr, 0x20);
             int selRow = jkGuiMultiplayer_aElements3[3].selectedTextEntry;
-            if ( selRow < 0 || selRow >= jkGuiMultiplayer_numShown )
-                v8 = 0;
-            else
-            {
-                v7 = jkGuiMultiplayer_aEntryMap[selRow];
-                v8 = (v7 >= 0 && v7 <= dplay_dword_55D618 - 1 && !(jkGuiMultiplayer_aEntries[v7].multiModeFlags & MULTIMODEFLAG_COOP));
-            }
-            if ( !v8 )
-                goto LABEL_51;
+            if (selRow < 0 || selRow >= jkGuiMultiplayer_numShown)
+                goto LABEL_28;
+            v7 = jkGuiMultiplayer_aEntryMap[selRow];
+            if (v7 < 0 || v7 >= dplay_dword_55D618 || v7 >= 32)
+                goto LABEL_28;
+            jkMultiEntry* game = &jkGuiMultiplayer_aEntries[v7];
+            if ((game->sessionFlags & SESSIONFLAG_20) ||
+                memcmp(&jkGui_guid_556040, &game->guidInstance, sizeof(GUID)))
+                goto LABEL_28;
+            joiningCoop = !!(game->multiModeFlags & MULTIMODEFLAG_COOP);
+            if (joiningCoop && !jkGuiCoop_DescribeRoom(v7, NULL, 0))
+                goto LABEL_28;
+            v35.sessionName[0] = 0;
+            if (game->sessionFlags & SESSIONFLAG_PASSWORD)
+                stdString_SafeWStrCopy(v35.sessionName, jkGuiMultiplayer_aElements3[5].wstr, 0x20);
             if ( jkGuiMultiplayer_aEntries[v7].field_E0 == 10 )
                 break;
             jkGuiDialog_ErrorDialog(jkStrings_GetUniStringWithFallback("GUINET_JOINERROR"), jkStrings_GetUniStringWithFallback("GUINET_WRONGVERSION"));
@@ -380,12 +410,13 @@ LABEL_28:
             if ( JKGUIMULTIPLAYER_DISPLAY_JOIN() != 1 )
             {
 LABEL_29:
+                jkGuiRend_DarrayFree(&jkGuiMultiplayer_stru_5564A8);
                 stdComm_EnumSessions2();
                 stdComm_CloseConnection();
                 goto LABEL_1;
             }
         }
-        if ( jkGuiBuildMulti_ShowLoad(
+        if ( !joiningCoop && jkGuiBuildMulti_ShowLoad(
                  &jkGuiMultiplayer_mpcInfo,
                  jkGuiMultiplayer_aEntries[v7].episodeGobName,
                  jkGuiMultiplayer_aEntries[v7].mapJklFname,
@@ -395,7 +426,8 @@ LABEL_29:
             goto LABEL_28;
 #ifdef QOL_IMPROVEMENTS
         // HACK: Actually do passwords correctly
-        int check = __wcscmp((const char16_t*)jkGuiMultiplayer_aEntries[v7].wPassword, (const char16_t*)jkGuiMultiplayer_stru_556168.field_300);
+        int check = (jkGuiMultiplayer_aEntries[v7].sessionFlags & SESSIONFLAG_PASSWORD)
+                 && __wcscmp(jkGuiMultiplayer_aEntries[v7].wPassword, v35.sessionName);
 #ifdef PLATFORM_JKZONE
         // Added: a JK Zone lobby that checks passwords lists none to check the
         // one typed against; it gets the one typed (stdComm_JKZone_Open).
@@ -432,6 +464,8 @@ LABEL_29:
                 stdComm_CloseConnection();
                 return -1;
             }
+            else if ( v10 == STDCOMM_JKZONE_COOP_VERSION )
+                stdString_SafeWStrCopy(wJKZoneErr, u"Game mode or campaign settings changed. Refresh the list and try again.", 256);
             else if ( v10 == STDCOMM_JKZONE_NEWER )
                 jk_snwprintf(wJKZoneErr, 256, u"This game's host plays a newer JK Zone netcode than this build (%d). Update OpenJKDF2-MotS-Fixes to join it.", STDCOMM_JKZONE_NETCODE);
             else if ( v10 == STDCOMM_JKZONE_OLDER )
@@ -472,6 +506,8 @@ LABEL_29:
             jkGuiDialog_ErrorDialog(v11, v27);
             goto LABEL_28;
         }
+        if (joiningCoop)
+            jkGuiCoop_ApplyCharacterToEngine();
         v12 = v7;
 #ifdef QOL_IMPROVEMENTS
         sithMulti_multiModeFlags = jkGuiMultiplayer_aEntries[v12].multiModeFlags; // TODO: why?
@@ -483,7 +519,10 @@ LABEL_29:
         jkGuiRend_DarrayFree(&jkGuiMultiplayer_stru_5564A8);
         sithMulti_InitTick(v35.tickRateMs);
         if ( !jkMain_loadFile2(v35.episodeGobName, v35.mapJklFname) )
+        {
+            sithMulti_Shutdown();
             continue;
+        }
         return 1;
     }
 }
@@ -552,58 +591,60 @@ LABEL_9:
     return 1;
 }
 
-#ifdef PLATFORM_JKZONE
-// Added: puts jkGuiMultiplayer_aEntries up in the join screen's list, as the
-// refresh below does after stdComm_EnumSessions, for JK Zone's lists that
-// come in later. Filters out Co-op rooms (shown in jkGUICoop instead).
-static void jkGuiMultiplayer_JKZoneShowList(void)
+// Both the immediate provider result and the asynchronous lobby update
+// use this mapping. Filtering never changes the provider's room indices.
+static void jkGuiMultiplayer_ShowRooms(void)
 {
-    int v2 = -1;
-    int realSel = -1;
+    int selected = -1;
+    jkGuiElement* list = &jkGuiMultiplayer_aElements3[3];
     jkGuiMultiplayer_numShown = 0;
     jkGuiRend_DarrayFreeEntry(&jkGuiMultiplayer_stru_5564A8);
-    for (int v5 = 0; v5 < dplay_dword_55D618 && jkGuiMultiplayer_numShown < 32; v5++)
+    for (int i = 0; i < dplay_dword_55D618 && i < 32; ++i)
     {
-        if ( jkGuiMultiplayer_aEntries[v5].multiModeFlags & MULTIMODEFLAG_COOP )
+        jkMultiEntry* game = &jkGuiMultiplayer_aEntries[i];
+        int coop = !!(game->multiModeFlags & MULTIMODEFLAG_COOP);
+        if ((jkGuiMultiplayer_roomFilter == ROOM_COOP && !coop) ||
+            (jkGuiMultiplayer_roomFilter == ROOM_COMPETITIVE && coop))
             continue;
-        jkGuiMultiplayer_aEntryMap[jkGuiMultiplayer_numShown] = v5;
-        jkGuiRend_DarrayReallocStr(&jkGuiMultiplayer_stru_5564A8, jkGuiMultiplayer_aEntries[v5].serverName, 0);
-        if ( !memcmp(&jkGui_guid_556040, &jkGuiMultiplayer_aEntries[v5].guidInstance, sizeof(GUID)) )
-        {
-            v2 = jkGuiMultiplayer_numShown;
-            realSel = v5;
-        }
-        jkGuiMultiplayer_numShown++;
+
+        char16_t label[64];
+        jk_snwprintf(label, 64, u"[%ls] %ls", coop ? u"Co-op" : u"MP", game->serverName);
+        if (!jkGuiRend_DarrayReallocStr(&jkGuiMultiplayer_stru_5564A8, label, 0))
+            break;
+        if (!memcmp(&jkGui_guid_556040, &game->guidInstance, sizeof(GUID)))
+            selected = jkGuiMultiplayer_numShown;
+        jkGuiMultiplayer_aEntryMap[jkGuiMultiplayer_numShown++] = i;
     }
-    if ( jkGuiMultiplayer_numShown > 0 )
-    {
-        jkGuiMultiplayer_aElements3[3].enableHover = 0;
-    }
-    else
-    {
+    if (!jkGuiMultiplayer_numShown)
         jkGuiRend_DarrayReallocStr(&jkGuiMultiplayer_stru_5564A8, jkStrings_GetUniStringWithFallback("GUI_NOGAMESTOJOIN"), 0);
-        jkGuiMultiplayer_aElements3[3].enableHover = 1;
-    }
-    jkGuiRend_DarrayReallocStr(&jkGuiMultiplayer_stru_5564A8, 0, 0);
-    jkGuiRend_SetClickableString(&jkGuiMultiplayer_aElements3[3], &jkGuiMultiplayer_stru_5564A8);
-    jkGuiMultiplayer_aElements3[3].selectedTextEntry = v2;
-    jkGuiMultiplayer_sub_413E50(realSel);
-    jkGuiRend_UpdateAndDrawClickable(&jkGuiMultiplayer_aElements3[3], &jkGuiMultiplayer_menu3, 1);
+    else if (selected < 0)
+        selected = 0;
+    jkGuiRend_DarrayReallocStr(&jkGuiMultiplayer_stru_5564A8, NULL, 0);
+    jkGuiRend_SetClickableString(list, &jkGuiMultiplayer_stru_5564A8);
+    list->enableHover = !jkGuiMultiplayer_numShown;
+    list->selectedTextEntry = selected;
+    jkGuiMultiplayer_sub_413E50(selected < 0 ? -1 : jkGuiMultiplayer_aEntryMap[selected]);
+    jkGuiRend_UpdateAndDrawClickable(list, &jkGuiMultiplayer_menu3, 1);
 }
-#endif
+
+static int jkGuiMultiplayer_FilterClicked(jkGuiElement* element, jkGuiMenu* menu, int32_t x, int32_t y, int redraw)
+{
+    jkGuiElement* buttons = &jkGuiMultiplayer_aElements3[JKGUIMULTIPLAYER_FILTER_IDX];
+    jkGuiMultiplayer_roomFilter = (int)(element - buttons);
+    for (int i = 0; i < ROOM_FILTER_COUNT; ++i)
+    {
+        buttons[i].selectedTextEntry = (i == jkGuiMultiplayer_roomFilter);
+        jkGuiRend_UpdateAndDrawClickable(&buttons[i], menu, 1);
+    }
+    jkGuiMultiplayer_ShowRooms();
+    return 0;
+}
 
 void jkGuiMultiplayer_sub_4140B0(jkGuiMenu *pMenu)
 {
     uint32_t v1; // eax
-    int v2; // esi
-    HRESULT v3; // eax
-    char16_t *v4; // eax
-    int v5; // ebp
-    jkMultiEntry *v6; // ebx
-    char16_t *v7; // eax
-    int v8; // [esp-14h] [ebp-18h]
-    char16_t *v9; // [esp-14h] [ebp-18h]
-    int v10; // [esp+0h] [ebp-4h]
+    HRESULT v3;
+    char16_t *v7, *v9;
 
 #ifdef PLATFORM_JKZONE
     // Added: JK Zone's games come in some time after they're asked for
@@ -629,65 +670,18 @@ void jkGuiMultiplayer_sub_4140B0(jkGuiMenu *pMenu)
         }
         stdComm_JKZone_Idle();
         if ( stdComm_JKZone_ListReady() )
-            jkGuiMultiplayer_JKZoneShowList();
+            jkGuiMultiplayer_ShowRooms();
     }
 #endif
     if ( g_app_suspended )
     {
         v1 = stdPlatform_GetTimeMsec();
-        if ( v1 > jkGuiMultiplayer_dword_5564E8 + 5000 )
+        if ( v1 - jkGuiMultiplayer_dword_5564E8 > 5000u )
         {
-            v2 = -1;
             jkGuiMultiplayer_dword_5564E8 = v1;
-            v10 = -1;
             v3 = stdComm_EnumSessions(1, (char16_t *)jkGuiMultiplayer_aElements3[5].wstr);
-            if ( !v3 )
-            {
-                int realSel = -1;
-                jkGuiMultiplayer_numShown = 0;
-                jkGuiRend_DarrayFreeEntry(&jkGuiMultiplayer_stru_5564A8);
-                if ( dplay_dword_55D618 > 0 )
-                {
-                    v5 = 0;
-                    v6 = jkGuiMultiplayer_aEntries;
-                    do
-                    {
-                        if ( !(v6->multiModeFlags & MULTIMODEFLAG_COOP) && jkGuiMultiplayer_numShown < 32 )
-                        {
-                            jkGuiMultiplayer_aEntryMap[jkGuiMultiplayer_numShown] = v5;
-                            jkGuiRend_DarrayReallocStr(&jkGuiMultiplayer_stru_5564A8, v6->serverName, 0);
-                            if ( !memcmp(&jkGui_guid_556040, &v6->guidInstance, sizeof(GUID)) )
-                            {
-                                v10 = jkGuiMultiplayer_numShown;
-                                realSel = v5;
-                            }
-                            jkGuiMultiplayer_numShown++;
-                        }
-                        ++v5;
-                        ++v6;
-                    }
-                    while ( v5 < dplay_dword_55D618 );
-                    v2 = v10;
-                }
-                if ( jkGuiMultiplayer_numShown > 0 )
-                {
-                    jkGuiRend_DarrayReallocStr(&jkGuiMultiplayer_stru_5564A8, 0, 0);
-                    jkGuiRend_SetClickableString(&jkGuiMultiplayer_aElements3[3], &jkGuiMultiplayer_stru_5564A8);
-                    jkGuiMultiplayer_aElements3[3].enableHover = 0;
-                }
-                else
-                {
-                    v8 = 0;
-                    v4 = jkStrings_GetUniStringWithFallback("GUI_NOGAMESTOJOIN");
-                    jkGuiRend_DarrayReallocStr(&jkGuiMultiplayer_stru_5564A8, v4, v8);
-                    jkGuiRend_DarrayReallocStr(&jkGuiMultiplayer_stru_5564A8, 0, 0);
-                    jkGuiRend_SetClickableString(&jkGuiMultiplayer_aElements3[3], &jkGuiMultiplayer_stru_5564A8);
-                    jkGuiMultiplayer_aElements3[3].enableHover = 1;
-                }
-                jkGuiMultiplayer_aElements3[3].selectedTextEntry = v2;
-                jkGuiMultiplayer_sub_413E50(realSel);
-                v3 = 0;
-            }
+            if (!v3)
+                jkGuiMultiplayer_ShowRooms();
             if ( v3 == 0x88770118 )
             {
                 pMenu->lastClicked = -1;
@@ -717,8 +711,14 @@ void jkGuiMultiplayer_sub_413E50(int idx)
     int v9; // [esp-4h] [ebp-2Ch]
     char v10[32]; // [esp+8h] [ebp-20h] BYREF
 
-    if ( idx >= 0 )
+    if (idx < 0 || idx >= dplay_dword_55D618 || idx >= 32 ||
+        memcmp(&jkGui_guid_556040, &jkGuiMultiplayer_aEntries[idx].guidInstance, sizeof(GUID)))
+        memset(jkGuiMultiplayer_stru_556168.field_300, 0, sizeof(jkGuiMultiplayer_stru_556168.field_300));
+
+    if (idx >= 0 && idx < dplay_dword_55D618 && idx < 32)
     {
+        int isCoop = !!(jkGuiMultiplayer_aEntries[idx].multiModeFlags & MULTIMODEFLAG_COOP);
+        int compatible = 1;
         v1 = jkStrings_GetUniStringWithFallback("GUI_LEVEL");
         jk_snwprintf(
             jkGuiMultiplayer_stru_556168.field_0,
@@ -737,7 +737,10 @@ void jkGuiMultiplayer_sub_413E50(int idx)
         }
         v6 = jkGuiMultiplayer_aEntries[idx].numPlayers;
         v2 = jkStrings_GetUniStringWithFallback("GUI_NUM_PLAYERS");
-        jk_snwprintf(jkGuiMultiplayer_stru_556168.field_100, 0x80u, v2, v6, v7, v8, v9);
+        if (isCoop)
+            jk_snwprintf(jkGuiMultiplayer_stru_556168.field_100, 0x80u, u"Players  %d / %d", v6, v7);
+        else
+            jk_snwprintf(jkGuiMultiplayer_stru_556168.field_100, 0x80u, v2, v6, v7, v8, v9);
         jkGui_guid_556040 = jkGuiMultiplayer_aEntries[idx].guidInstance;
         if ( (jkGuiMultiplayer_aEntries[idx].sessionFlags & SESSIONFLAG_PASSWORD) != 0 )
         {
@@ -756,11 +759,14 @@ void jkGuiMultiplayer_sub_413E50(int idx)
             v4 = jkStrings_GetUniStringWithFallback("GUINET_GAMETEAM");
             __wcscat(jkGuiMultiplayer_stru_556168.field_100, v4);
         }
+        if (isCoop)
+            compatible = jkGuiCoop_DescribeRoom(idx, (char16_t*)jkGuiMultiplayer_stru_556168.field_200, 0x80);
 #ifdef PLATFORM_JKZONE
-        // Added: a JK Zone game's mod and hit rules, on the third line
-        if ( stdComm_JKZone_bActive )
-            stdComm_JKZone_DescribeEntry(idx, (char16_t*)jkGuiMultiplayer_stru_556168.field_200, 0x80); // 0x100 bytes of wide text
+        else if (stdComm_JKZone_bActive)
+            stdComm_JKZone_DescribeEntry(idx, (char16_t*)jkGuiMultiplayer_stru_556168.field_200, 0x80);
 #endif
+        else
+            memset(jkGuiMultiplayer_stru_556168.field_200, 0, sizeof(jkGuiMultiplayer_stru_556168.field_200));
         if ( (jkGuiMultiplayer_aEntries[idx].sessionFlags & SESSIONFLAG_20) != 0 )
         {
             v5 = jkStrings_GetUniStringWithFallback("GUINET_GAMECLOSED");
@@ -769,7 +775,7 @@ void jkGuiMultiplayer_sub_413E50(int idx)
         }
         else
         {
-            jkGuiRend_SetVisibleAndDraw(&jkGuiMultiplayer_aElements3[9], &jkGuiMultiplayer_menu3, 1);
+            jkGuiRend_SetVisibleAndDraw(&jkGuiMultiplayer_aElements3[9], &jkGuiMultiplayer_menu3, compatible);
         }
     }
     else

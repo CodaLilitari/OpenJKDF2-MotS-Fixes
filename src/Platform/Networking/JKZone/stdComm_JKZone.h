@@ -39,7 +39,7 @@ extern "C" {
 // stdComm_Open: the engine restarts into the host's mod first (g_should_exit
 // is set), then the player joins again.
 #define STDCOMM_JKZONE_RESTART (0x4A4B5752)
-// stdComm_Open: the Co-op room advertises an incompatible "JKCP" protocol version.
+// stdComm_Open rejects a room that changed modes or lacks compatible JKCP settings.
 #define STDCOMM_JKZONE_COOP_VERSION (0x4A4B4356)
 
 struct jkCoopSessionConfig;
@@ -72,12 +72,15 @@ void stdComm_JKZone_ResetClients();
 void stdComm_JKZone_SetLobby(const char16_t* pwUrl);
 void stdComm_JKZone_GetLobby(char16_t* pwOut, int maxChars);
 
-// Co-op mode isolation & configurable self-hosted Co-op relay URL
-// ("jkzoneCoopLobby" in registry.json; OPENJKDF2_COOP_RELAY overrides it).
+// 0 browses the shared Multiplayer list. 1 selects the Co-op shortcut,
+// including its private lobby setting and a campaign-only list. Keep this
+// choice fixed during a join. The selected room determines the game mode.
+// OPENJKDF2_COOP_RELAY overrides jkzoneCoopLobby in registry.json.
 void stdComm_JKZone_SetCoopMode(int bCoop);
 int stdComm_JKZone_IsCoopMode(void);
 void stdComm_JKZone_SetCoopLobby(const char16_t* pwUrl);
 void stdComm_JKZone_GetCoopLobby(char16_t* pwOut, int maxChars);
+// Both browsers use the provider index in jkGuiMultiplayer_aEntries.
 int stdComm_JKZone_GetEntryCoopMeta(int idx, struct jkCoopSessionConfig* pOut);
 int stdComm_JKZone_GetJoinedCoopMeta(struct jkCoopSessionConfig* pOut);
 

@@ -4,6 +4,18 @@ This file records behavior, compatibility, build, and validation changes made
 for this fork.  Upstream history remains available in Git; this log describes
 the fork-specific delta and the evidence used to justify it.
 
+## 2026-12-19 · Shared multiplayer lobby (`mots-fixes-2026.12.19.3`)
+
+- Host campaigns from Multiplayer or the main-menu Co-op shortcut. The
+  shared Join Game list labels both modes, filters locally and keeps the
+  provider's room IDs. The shortcut still lists campaigns only.
+- Reject incompatible campaigns and mode changes before loading content.
+  Report a failed GNS listener or unconfirmed JK Zone co-op room in the menu.
+- Local Linux checks covered both campaigns through the mixed list and
+  campaign shortcut, WebSocket relay play, routed direct IP and failed host
+  starts. Public JK Zone compatibility and browser campaign play remain
+  unverified. The MCP 1.1.0 package is built from this release's source.
+
 ## 2026-12-19 · MotS co-op weapons and MCP 1.1.0 (`mots-fixes-2026.12.19.2`)
 
 - Initialize the starting inventory for the active Kyle or Mara class in

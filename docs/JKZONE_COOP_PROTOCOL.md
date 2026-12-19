@@ -69,7 +69,7 @@ Because classification is derived from `MULTIMODEFLAG_COOP` (`0x10000`) inside t
 When a relay does **not** advertise `coop` in `lobby ...`:
 
 1. Desktop clients send standard `list jk1` or `list mots`.
-2. **Normal Multiplayer Join (`jkGUIMultiplayer.c`)** filters **out** any listed room where `(entry.multiModeFlags & MULTIMODEFLAG_COOP) != 0`.
+2. **Multiplayer Join (`jkGUIMultiplayer.c`)** displays both modes with a local filter. Selecting a campaign skips the competitive character picker. The selected room ID and mode are checked before opening it and the live welcome must agree before content transfer.
 3. **Co-op Join (`jkGUICoop.c`)** lists **only** rooms where `(entry.multiModeFlags & MULTIMODEFLAG_COOP) != 0`.
 4. **Browser clients** depend on the relay and browser implementation. Desktop filtering cannot hide a room from another client. Filter by the mode flag in the browser or use relay-side filtering.
 

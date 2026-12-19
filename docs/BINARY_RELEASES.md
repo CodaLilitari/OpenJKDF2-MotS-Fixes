@@ -100,8 +100,13 @@ Jedi Knight and Mysteries of the Sith. Start with a fresh mission.
 5. At **Mission Complete**, finish choosing Jedi powers and click **Ready**.
    If you reopen **Jedi Powers**, click **Ready** again afterwards.
 
-For a lobby test, choose **JK Zone Online** on both desktops and use the
-same compatible relay. Co-op can share the regular JK and MotS room lists
+**Multiplayer → Host Co-op** opens the same host settings. For a lobby test,
+pick **JK Zone Online** as host. Join through **Multiplayer → Join Game →
+JK Zone** on the same relay and select the **[Co-op]** row. The **All games**,
+**Competitive** and **Co-op** filters change only which rows are visible.
+The main-menu **Co-op → Join Co-op** shortcut still shows campaigns only.
+If the shortcut uses a separate relay or the lobby offers isolated lists,
+use the shortcut on both desktops. Co-op can share the regular JK and MotS room lists
 if the relay passes the [campaign settings](JKZONE_COOP_PROTOCOL.md) through
 intact. Compatibility with the public lobby is unconfirmed. Browser clients
 without campaign support cannot play these missions.

@@ -11,6 +11,22 @@ and macOS builds include it by default, with its direct links. The
 ([Playing a release build](BINARY_RELEASES.md)); on a Mac,
 [build it](DESKTOP_SOURCE_RELEASE.md).
 
+## Campaign rooms
+
+**Multiplayer → Join Game** shows **[MP]** and **[Co-op]** rooms together on
+compatible lobbies. Choose **All games**, **Competitive** or **Co-op** to
+filter the current list. A selected campaign shows its difficulty, friendly
+fire setting and player count. The **OK** button is unavailable when the room
+is closed or its campaign settings are missing or incompatible.
+
+Choose **Multiplayer → Host Co-op** or **Co-op → Host Co-op** to start a
+campaign. Both open the same settings. **Co-op → Join Co-op** keeps its
+campaign-only list and optional separate relay address. On a relay that
+advertises separate co-op lists, use that shortcut for campaign discovery.
+Make sure both players select the same game and relay. The desktop clients
+were tested on a local relay. Public campaign hosting and browser campaign
+play are unverified. See [campaign setup](BINARY_RELEASES.md#experimental-campaign-co-op).
+
 ## Playing
 
 [Joining jediknight.zone games, step by step](JKZONE_JOINING.md) walks

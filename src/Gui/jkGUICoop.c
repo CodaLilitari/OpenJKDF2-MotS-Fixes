@@ -215,7 +215,7 @@ static void jkGuiCoop_FormatRulesSummary(uint32_t rules, char* pOut, size_t outC
     stdString_SafeStrCopy(pOut, buf, (int)outCap);
 }
 
-static void jkGuiCoop_ApplyCharacterToEngine(void)
+void jkGuiCoop_ApplyCharacterToEngine(void)
 {
     jkCoop_SetUseCampaignDefaultSkin(jkGuiCoop_useCampaignDefault);
     jkCoop_SetSelectedSkinModel(jkGuiCoop_skinModel, jkGuiCoop_skinSnd);
@@ -812,6 +812,31 @@ static int jkGuiCoop_GetEntryMeta(int realIdx, jkCoopSessionConfig* pOut)
 #endif
 }
 
+// The mixed lobby uses the same eligibility check as Join Co-op. Never apply
+// a listing's settings here. Only the live welcome can configure a campaign.
+int jkGuiCoop_DescribeRoom(int idx, char16_t* detail, int capacity)
+{
+    jkCoopSessionConfig cfg = {0};
+    int compatible = jkGuiCoop_GetEntryMeta(idx, &cfg) && jkCoop_CanJoin(&cfg, Main_bMotsCompat);
+    if (detail && capacity > 0)
+    {
+        if (!compatible)
+            stdString_SafeWStrCopy(detail, u"Missing or incompatible Co-op settings", capacity);
+        else
+        {
+            char difficulty[16];
+            char line[128];
+            jkGuiCoop_FormatDifficultyName(cfg.difficulty, difficulty, sizeof(difficulty));
+            snprintf(line, sizeof(line), "Campaign Co-op  /  %s  /  Friendly fire %s%s", difficulty,
+                     (cfg.rules & JK_COOP_RULE_FRIENDLY_FIRE) ? "on" : "off",
+                     (cfg.metaFlags & JK_COOP_METAFLAG_FROMSAVE) ? "  /  Saved game" : "");
+            stdString_CharToWchar(detail, line, capacity - 1);
+            detail[capacity - 1] = 0;
+        }
+    }
+    return compatible;
+}
+
 static void jkGuiCoop_UpdateJoinDetails(int rowIdx, int bRedraw)
 {
     jkGuiCoop_wDetail1[0] = 0;
@@ -880,6 +905,9 @@ static void jkGuiCoop_UpdateJoinDetails(int rowIdx, int bRedraw)
         }
 #endif
 
+        if (memcmp(&jkGuiCoop_selectedGuid, &pE->guidInstance, sizeof(GUID_idk)) ||
+            !(pE->sessionFlags & SESSIONFLAG_PASSWORD))
+            jkGuiCoop_wJoinPassword[0] = 0;
         jkGuiCoop_selectedGuid = pE->guidInstance;
 
         int bNeedPw = !!(pE->sessionFlags & SESSIONFLAG_PASSWORD);
@@ -906,6 +934,7 @@ static void jkGuiCoop_UpdateJoinDetails(int rowIdx, int bRedraw)
     else
     {
         memset(&jkGuiCoop_selectedGuid, 0, sizeof(jkGuiCoop_selectedGuid));
+        jkGuiCoop_wJoinPassword[0] = 0;
         if (bRedraw)
         {
             jkGuiRend_SetVisibleAndDraw(&jkGuiCoop_aJoinElements[COOPJOIN_PW_LBL], &jkGuiCoop_menuJoin, 0);
@@ -1740,7 +1769,7 @@ int jkGuiCoop_ShowStoryVote(void)
 // ---------------------------------------------------------------------------
 // Host & Join Flows
 
-static int jkGuiCoop_ShowHostScreen(void)
+int jkGuiCoop_ShowHostScreen(void)
 {
     jkGuiCoop_LoadSettings();
     jkGuiCoop_bHasLoadedSave = 0;
@@ -1935,8 +1964,7 @@ static int jkGuiCoop_ShowHostScreen(void)
             launched = 1;
             break;
         }
-        sithMulti_ClearCoopFlags();
-        stdComm_CloseConnection();
+        sithMulti_Shutdown();
     }
 
     jkGuiCoop_FreeLevelIds(&jkGuiCoop_dArrayLevels);
@@ -2107,8 +2135,7 @@ static int jkGuiCoop_ShowJoinScreen(void)
         if (jkMain_loadFile2(epGob, mapJkl))
             return 1;
 
-        sithMulti_ClearCoopFlags();
-        stdComm_CloseConnection();
+        sithMulti_Shutdown();
         return -1;
     }
 
