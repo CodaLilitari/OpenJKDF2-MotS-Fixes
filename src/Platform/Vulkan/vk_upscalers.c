@@ -265,22 +265,6 @@ void vk_upscalers_get_jitter(uint32_t frameIndex, uint32_t renderW, uint32_t ren
     if (outNdcY) *outNdcY = (renderH > 0) ? (2.0f * py / (float)renderH) : 0.0f;
 }
 
-static int vk_is_dlss_mode(int upscaler)
-{
-    return (upscaler == STD3D_UPSCALER_DLAA ||
-            upscaler == STD3D_UPSCALER_DLSS_QUALITY ||
-            upscaler == STD3D_UPSCALER_DLSS_BALANCED ||
-            upscaler == STD3D_UPSCALER_DLSS_PERF);
-}
-
-static int vk_is_fsr_mode(int upscaler)
-{
-    return (upscaler == STD3D_UPSCALER_FSR3_NATIVE_AA ||
-            upscaler == STD3D_UPSCALER_FSR3_QUALITY ||
-            upscaler == STD3D_UPSCALER_FSR3_BALANCED ||
-            upscaler == STD3D_UPSCALER_FSR3_PERF);
-}
-
 static void vk_update_latency_mode(vk_upscalers_state_t* state, vk_context_t* ctx,
                                    const std3D_modernConfig_t* cfg)
 {
@@ -289,6 +273,9 @@ static void vk_update_latency_mode(vk_upscalers_state_t* state, vk_context_t* ct
     state->status.lowLatencyActive = 0;
     state->status.lowLatencyBoost = 0;
 
+    /* Offscreen frames end in an OpenGL blit. No Vulkan presentation
+     * takes place, so neither latency provider can complete a present. */
+    if (ctx->headless || ctx->swapchain.handle == VK_NULL_HANDLE) return;
     int mode = cfg->lowLatency;
     if (mode == STD3D_LATENCY_OFF) {
         if (ctx->caps.hasNvLowLatency2 && ctx->fn.SetLatencySleepModeNV &&
@@ -303,37 +290,21 @@ static void vk_update_latency_mode(vk_upscalers_state_t* state, vk_context_t* ct
         return;
     }
 
-    if ((mode == STD3D_LATENCY_REFLEX || mode == STD3D_LATENCY_REFLEX_BOOST) &&
-        ctx->caps.hasNvLowLatency2) {
-        state->status.activeLatencyProvider = VK_LATENCY_PROVIDER_VK_NV_LOW_LATENCY2;
-        state->status.lowLatencyActive = 1;
-        state->status.lowLatencyBoost = (mode == STD3D_LATENCY_REFLEX_BOOST) ? 1 : 0;
-
-        if (ctx->fn.SetLatencySleepModeNV && ctx->swapchain.handle != VK_NULL_HANDLE) {
-            VkLatencySleepModeInfoNV info;
-            memset(&info, 0, sizeof(info));
-            info.sType = VK_STRUCTURE_TYPE_LATENCY_SLEEP_MODE_INFO_NV;
-            info.lowLatencyMode = VK_TRUE;
-            info.lowLatencyBoost = state->status.lowLatencyBoost ? VK_TRUE : VK_FALSE;
-            info.minimumIntervalUs = 0;
-            ctx->fn.SetLatencySleepModeNV(ctx->device, ctx->swapchain.handle, &info);
+    if (ctx->caps.hasNvLowLatency2 && ctx->fn.SetLatencySleepModeNV &&
+        ctx->fn.LatencySleepNV && state->nvSleepSemaphore != VK_NULL_HANDLE) {
+        VkLatencySleepModeInfoNV info;
+        memset(&info, 0, sizeof(info));
+        info.sType = VK_STRUCTURE_TYPE_LATENCY_SLEEP_MODE_INFO_NV;
+        info.lowLatencyMode = VK_TRUE;
+        info.lowLatencyBoost = (mode == STD3D_LATENCY_REFLEX_BOOST) ? VK_TRUE : VK_FALSE;
+        if (ctx->fn.SetLatencySleepModeNV(ctx->device, ctx->swapchain.handle, &info) == VK_SUCCESS) {
+            state->status.activeLatencyProvider = VK_LATENCY_PROVIDER_VK_NV_LOW_LATENCY2;
+            state->status.lowLatencyActive = 1;
+            state->status.lowLatencyBoost = info.lowLatencyBoost;
+            return;
         }
-        return;
     }
-
-    if (mode == STD3D_LATENCY_ANTILAG2 && ctx->caps.hasAmdAntiLag) {
-        state->status.activeLatencyProvider = VK_LATENCY_PROVIDER_VK_AMD_ANTI_LAG2;
-        state->status.lowLatencyActive = 1;
-        return;
-    }
-
-    /* Cross-vendor convenience fallback: if user selected Reflex on AMD or Anti-Lag 2 on NVIDIA,
-     * still enable the native Vulkan low-latency extension available on that silicon. */
-    if (ctx->caps.hasNvLowLatency2) {
-        state->status.activeLatencyProvider = VK_LATENCY_PROVIDER_VK_NV_LOW_LATENCY2;
-        state->status.lowLatencyActive = 1;
-        state->status.lowLatencyBoost = (mode == STD3D_LATENCY_REFLEX_BOOST) ? 1 : 0;
-    } else if (ctx->caps.hasAmdAntiLag) {
+    if (ctx->caps.hasAmdAntiLag && ctx->fn.AntiLagUpdateAMD) {
         state->status.activeLatencyProvider = VK_LATENCY_PROVIDER_VK_AMD_ANTI_LAG2;
         state->status.lowLatencyActive = 1;
     }
@@ -358,9 +329,11 @@ void vk_upscalers_reconfigure(vk_upscalers_state_t* state, vk_context_t* ctx,
     st->fidelityFxDllLoaded = state->ffx.loaded;
     st->displayWidth  = displayW ? displayW : ctx->renderWidth;
     st->displayHeight = displayH ? displayH : ctx->renderHeight;
-    std3D_modernGetUpscalerScale(localCfg.upscaler, &st->renderScaleX, &st->renderScaleY);
-    vk_upscalers_compute_render_extent(&localCfg, st->displayWidth, st->displayHeight,
-                                       &st->renderWidth, &st->renderHeight);
+    /* vk_upscalers_evaluate currently delegates every frame to the
+     * built-in full-resolution passes, even if SDK libraries are present. */
+    st->renderScaleX = st->renderScaleY = 1.0f;
+    st->renderWidth = st->displayWidth;
+    st->renderHeight = st->displayHeight;
 
     /* Hardware capability detection for RTX 50-series Blackwell & AMD RDNA 4 */
     st->dlss4TransformerSupported =
@@ -378,44 +351,6 @@ void vk_upscalers_reconfigure(vk_upscalers_state_t* state, vk_context_t* ctx,
     st->activeDenoiserProvider = VK_UPSCALER_PROVIDER_BUILTIN_0BSD;
     st->usingBuiltinFallback = 1;
     st->frameGenMultiplier = 1;
-
-    /* Select NVIDIA Streamline when loaded on NVIDIA hardware */
-    if (state->sl.loaded && ctx->caps.vendor == VK_GPU_VENDOR_NVIDIA) {
-        if (vk_is_dlss_mode(localCfg.upscaler)) {
-            st->activeUpscalerProvider = VK_UPSCALER_PROVIDER_STREAMLINE;
-            st->usingBuiltinFallback = 0;
-        }
-        if (localCfg.rayReconstruction && state->sl.pfnDLSSDSetOptions) {
-            st->activeDenoiserProvider = VK_UPSCALER_PROVIDER_STREAMLINE;
-            st->rayReconstructionActive = 1;
-        }
-        if (localCfg.frameGen >= STD3D_FRAMEGEN_DLSS_FG &&
-            localCfg.frameGen <= STD3D_FRAMEGEN_DLSS_MFG_4X &&
-            state->sl.pfnDLSSGSetOptions) {
-            if (ctx->caps.arch == VK_GPU_ARCH_NVIDIA_BLACKWELL) {
-                st->frameGenActive = 1;
-                if (localCfg.frameGen == STD3D_FRAMEGEN_DLSS_MFG_4X) st->frameGenMultiplier = 4;
-                else if (localCfg.frameGen == STD3D_FRAMEGEN_DLSS_MFG_3X) st->frameGenMultiplier = 3;
-                else st->frameGenMultiplier = 2;
-            } else if (ctx->caps.arch == VK_GPU_ARCH_NVIDIA_ADA &&
-                       (localCfg.frameGen == STD3D_FRAMEGEN_DLSS_FG ||
-                        localCfg.frameGen == STD3D_FRAMEGEN_DLSS_MFG_2X)) {
-                st->frameGenActive = 1;
-                st->frameGenMultiplier = 2;
-            }
-        }
-    }
-    /* Select AMD FidelityFX (cross-vendor FSR 3.1, auto-upgradeable to FSR 4 on RDNA 4) */
-    else if (state->ffx.loaded && (vk_is_fsr_mode(localCfg.upscaler) || localCfg.frameGen == STD3D_FRAMEGEN_FSR3_FG)) {
-        if (vk_is_fsr_mode(localCfg.upscaler)) {
-            st->activeUpscalerProvider = VK_UPSCALER_PROVIDER_FIDELITYFX;
-            st->usingBuiltinFallback = 0;
-        }
-        if (localCfg.frameGen == STD3D_FRAMEGEN_FSR3_FG) {
-            st->frameGenActive = 1;
-            st->frameGenMultiplier = 2;
-        }
-    }
 
     vk_update_latency_mode(state, ctx, &localCfg);
 
@@ -437,14 +372,12 @@ int vk_upscalers_init(vk_upscalers_state_t* state, vk_context_t* ctx,
     if (!state || !ctx) return 0;
     memset(state, 0, sizeof(*state));
 
-    /* Opportunistically probe runtime plugin DLLs (never fails if absent!) */
-    if (ctx->caps.vendor == VK_GPU_VENDOR_NVIDIA) {
-        vk_upscalers_try_load_streamline(&state->sl);
-    }
-    vk_upscalers_try_load_fidelityfx(&state->ffx);
+    /* The explicit SDK probes remain available to diagnostics. Avoid loading
+     * plugins during normal startup until the renderer can actually use them. */
 
     /* Create timeline semaphore for native VK_NV_low_latency2 Reflex sleep when supported */
-    if (ctx->caps.hasNvLowLatency2 && ctx->caps.hasTimelineSemaphore && ctx->fn.CreateSemaphore) {
+    if (!ctx->headless && ctx->caps.hasNvLowLatency2 &&
+        ctx->caps.hasTimelineSemaphore && ctx->fn.CreateSemaphore) {
         VkSemaphoreTypeCreateInfo stci;
         memset(&stci, 0, sizeof(stci));
         stci.sType = VK_STRUCTURE_TYPE_SEMAPHORE_TYPE_CREATE_INFO;

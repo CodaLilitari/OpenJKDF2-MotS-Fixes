@@ -131,7 +131,7 @@ typedef struct vk_rt_scene_s {
     /* Optional VK_EXT_opacity_micromap for static alpha-cutout geometry */
     vk_omm_t          staticOmm;
 
-    /* 2048x2048 2D RGBA8 texture atlas (32x32 = 1024 cached 64x64 level textures) */
+    /* 4096x4096 RGBA8 atlas of 1024 128x128 tiles */
     vk_image_t        albedoAtlasImg;
     VkSampler         albedoAtlasSampler;
     vk_buffer_t       atlasStagingBuf;

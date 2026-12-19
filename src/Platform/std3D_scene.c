@@ -274,6 +274,10 @@ void std3D_sceneResetHistory(std3D_sceneFrame_t* frame)
 void std3D_sceneNotifyLevelChange(std3D_sceneFrame_t* frame)
 {
     if (!frame) return;
+    /* Materials hold non-owning references into the departing level. */
+    frame->frameValid = 0;
+    frame->triCount = frame->staticTriCount = frame->dynamicTriCount = 0;
+    frame->materialCount = frame->lightCount = 0;
     frame->levelRevision++;
     std3D_sceneResetHistory(frame);
 }
@@ -293,13 +297,6 @@ void std3D_sceneBeginFrame(std3D_sceneFrame_t* frame, uint32_t frameIndex)
             frame->camera.prevJitterXY[1] = frame->camera.jitterXY[1];
             frame->camera.hasPrevViewProj = 1;
             memcpy(frame->internal->prevObjs, frame->internal->curObjs, sizeof(frame->internal->prevObjs));
-        } else if (frame->frameValid && !frame->internal->hasPrevFrame) {
-            memcpy(frame->camera.prevViewProj, frame->camera.viewProjUnjittered, sizeof(frame->camera.prevViewProj));
-            frame->camera.prevJitterXY[0] = frame->camera.jitterXY[0];
-            frame->camera.prevJitterXY[1] = frame->camera.jitterXY[1];
-            frame->camera.hasPrevViewProj = 1;
-            memcpy(frame->internal->prevObjs, frame->internal->curObjs, sizeof(frame->internal->prevObjs));
-            frame->internal->hasPrevFrame = 1;
         } else {
             frame->camera.hasPrevViewProj = 0;
             memset(frame->internal->prevObjs, 0, sizeof(frame->internal->prevObjs));
@@ -329,6 +326,17 @@ void std3D_sceneEndFrame(std3D_sceneFrame_t* frame)
     if (!frame->camera.hasPrevViewProj) {
         memcpy(frame->camera.prevViewProj, frame->camera.viewProjUnjittered, sizeof(frame->camera.prevViewProj));
     }
+}
+
+std3D_sceneFrame_t* std3D_sceneFrameForPresentation(uint32_t frameIndex)
+{
+    std3D_sceneFrame_t* frame = std3D_sceneGetCurrentFrame();
+    if (frame->camera.frameIndex != frameIndex ||
+        (!frame->triCount && !frame->lightCount))
+        return NULL;
+    if (!frame->frameValid)
+        std3D_sceneEndFrame(frame);
+    return frame;
 }
 
 void std3D_sceneSetCamera(std3D_sceneFrame_t* frame,

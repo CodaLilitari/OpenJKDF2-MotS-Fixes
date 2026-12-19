@@ -11,11 +11,22 @@ set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 REPO_ROOT="$(cd "$SCRIPT_DIR/.." && pwd)"
-BUILD_LINUX="${OPENJKDF2_GFX_BUILD_LINUX:-/root/.gemini/antigravity/scratch/openjkdf2-gfx-build}"
-BUILD_WIN64="${OPENJKDF2_GFX_BUILD_WIN64:-/root/.gemini/antigravity/scratch/openjkdf2-gfx-build-win64}"
+BUILD_LINUX="${OPENJKDF2_GFX_BUILD_LINUX:-${REPO_ROOT}/../openjkdf2-gfx-build}"
+BUILD_WIN64="${OPENJKDF2_GFX_BUILD_WIN64:-${REPO_ROOT}/../openjkdf2-gfx-build-win64}"
 WORK_DIR="${OPENJKDF2_GFX_TEST_TMP:-$(mktemp -d -t openjkdf2-gfx-test-XXXXXX)}"
+mkdir -p "$WORK_DIR"
 CC_BIN="${CC:-clang}"
 CXX_BIN="${CXX:-clang++}"
+
+# Explicit scope also covers committed files and worktrees without a local main.
+# Avoid scanning the entire checkout or trusting an empty Git status as evidence.
+GFX_ENGINE=(
+    src/Engine/sithRender.c src/Gameplay/jkSaber.c src/Main/{Main,jkMain}.c
+    src/Platform/GL/{gl_modern_pbr,gl_modern_post,std3D}.c src/Platform/GL/jkgm.cpp
+    src/Platform/SDL2/jkGUIDisplay.c src/Platform/std3D_{modern,scene}.c
+    src/Platform/Vulkan/vk_{backend,dispatch,pathtrace,rt,upscalers}.c
+    src/Raster/rdCache.c src/World/jkPlayer.c
+)
 
 RUN_UNIT=0
 RUN_EGL=0
@@ -128,8 +139,8 @@ if [ "$RUN_SPIRV" -eq 1 ]; then
         echo "  [OK] $base -> ${base%.glsl}.spv ($sz bytes)"
         SPV_COUNT=$((SPV_COUNT + 1))
     done
-    if [ "$SPV_COUNT" -lt 7 ]; then
-        echo "[FAIL] Expected at least 7 Vulkan shaders, found $SPV_COUNT" >&2
+    if [ "$SPV_COUNT" -lt 9 ]; then
+        echo "[FAIL] Expected at least 9 Vulkan shaders, found $SPV_COUNT" >&2
         exit 1
     fi
     echo "[PASS] Compiled $SPV_COUNT Vulkan shaders to SPIR-V 1.6 with 0 warnings/errors"
@@ -204,23 +215,25 @@ fi
 if [ "$RUN_LINUX_BUILD" -eq 1 ]; then
     section "5. Linux x64 GL+Vulkan Build & glibc wcs* ABI Audit"
     mkdir -p "$BUILD_LINUX"
-    OPENJKDF2_RELEASE_COMMIT="$(git -C "$REPO_ROOT" rev-parse HEAD)" \
-    OPENJKDF2_RELEASE_COMMIT_SHORT="$(git -C "$REPO_ROOT" rev-parse --short=8 HEAD)" \
+    OPENJKDF2_RELEASE_COMMIT="$(timeout 10 git -C "$REPO_ROOT" rev-parse HEAD)" \
+    OPENJKDF2_RELEASE_COMMIT_SHORT="$(timeout 10 git -C "$REPO_ROOT" rev-parse --short=8 HEAD)" \
     TARGET_BUILD_TESTS=1 \
     cmake -S "$REPO_ROOT" -B "$BUILD_LINUX" -G Ninja \
         -DCMAKE_BUILD_TYPE=Release \
         -DCMAKE_C_COMPILER="$CC_BIN" \
         -DCMAKE_CXX_COMPILER="$CXX_BIN" \
         -DOPENJKDF2_ENABLE_VULKAN=ON
-    cmake --build "$BUILD_LINUX" --target openjkdf2 -j "$(nproc)"
+    cmake --build "$BUILD_LINUX" --target openjkdf2 -j "${CMAKE_BUILD_PARALLEL_LEVEL:-4}"
 
-    echo "Checking branch-touched engine object files for forbidden glibc 4-byte wcs* imports..."
-    TOUCHED_OBJS="$(git -C "$REPO_ROOT" status --porcelain src/ | awk '{print $2}' | grep -E '\.(c|cpp)$' || true)"
+    echo "Checking graphics engine objects for glibc 4-byte wcs* imports..."
     WCS_HITS=""
-    for src_rel in $TOUCHED_OBJS; do
+    checked=0
+    for src_rel in "${GFX_ENGINE[@]}"; do
         obj="$BUILD_LINUX/CMakeFiles/sith_engine.dir/${src_rel}.o"
         [ -f "$obj" ] || continue
-        hit="$(nm -u "$obj" 2>/dev/null | grep -E '\b(wcslen|wcscpy|wcsncpy|wcscat|wcsncat|wcscmp|wcsncmp|wcschr|wcsrchr|wcsstr|swprintf|vswprintf)\b' || true)"
+        checked=$((checked + 1))
+        symbols="$(nm -u "$obj")"
+        hit="$(printf '%s\n' "$symbols" | grep -E '\b(wcslen|wcscpy|wcsncpy|wcscat|wcsncat|wcscmp|wcsncmp|wcschr|wcsrchr|wcsstr|swprintf|vswprintf)\b' || true)"
         if [ -n "$hit" ]; then
             WCS_HITS="${WCS_HITS}${src_rel}: ${hit}\n"
         fi
@@ -230,20 +243,24 @@ if [ "$RUN_LINUX_BUILD" -eq 1 ]; then
         printf "%b" "$WCS_HITS" >&2
         exit 1
     fi
-    echo "[PASS] ENGINE_WCS_UNDEF=0 across all branch-touched sith_engine objects"
+    if [ "$checked" -eq 0 ]; then
+        echo "[FAIL] No graphics engine objects found" >&2
+        exit 1
+    fi
+    echo "[PASS] ENGINE_WCS_UNDEF=0 in $checked graphics engine objects"
 fi
 
 # 6. MinGW Win64 Cross-Compile
 if [ "$RUN_WIN64_BUILD" -eq 1 ]; then
     section "6. MinGW Win64 Cross-Compile (GL + Vulkan)"
     mkdir -p "$BUILD_WIN64"
-    OPENJKDF2_RELEASE_COMMIT="$(git -C "$REPO_ROOT" rev-parse HEAD)" \
-    OPENJKDF2_RELEASE_COMMIT_SHORT="$(git -C "$REPO_ROOT" rev-parse --short=8 HEAD)" \
+    OPENJKDF2_RELEASE_COMMIT="$(timeout 10 git -C "$REPO_ROOT" rev-parse HEAD)" \
+    OPENJKDF2_RELEASE_COMMIT_SHORT="$(timeout 10 git -C "$REPO_ROOT" rev-parse --short=8 HEAD)" \
     cmake -S "$REPO_ROOT" -B "$BUILD_WIN64" -G Ninja \
         -DCMAKE_BUILD_TYPE=Release \
         --toolchain "$REPO_ROOT/cmake_modules/toolchain_mingw.cmake" \
         -DOPENJKDF2_ENABLE_VULKAN=ON
-    cmake --build "$BUILD_WIN64" --target openjkdf2-64 -j "$(nproc)"
+    cmake --build "$BUILD_WIN64" --target openjkdf2-64 -j "${CMAKE_BUILD_PARALLEL_LEVEL:-4}"
     ls -lh "$BUILD_WIN64/openjkdf2-64.exe"
 fi
 
@@ -306,26 +323,38 @@ if [ "$RUN_REGRESSIONS" -eq 1 ]; then
         --output "$WORK_DIR/host_regressions"
 fi
 
-# 9. License & Clean-Room Audit
+# 9. Targeted text search only. This does not certify licensing or provenance.
 if [ "$RUN_AUDIT" -eq 1 ]; then
-    section "9. 0BSD Clean-Room & License Audit"
-    # Scan only newly added/modified files in this branch for GPL/LGPL or proprietary NVIDIA SDK headers
-    TOUCHED="$(git -C "$REPO_ROOT" status --porcelain | awk '{print $2}')"
+    section "9. Graphics source notice checks"
     BAD_LIC=0
-    for f in $TOUCHED; do
-        [ -f "$REPO_ROOT/$f" ] || continue
-        case "$f" in
-            docs/*|scripts/test_gfx_modern.sh) continue ;;
-        esac
+    GFX_FILES=(
+        "${GFX_ENGINE[@]}" CMakeLists.txt cmake_modules/{config_platform_deps,plat_vulkan}.cmake
+        src/Engine/sithRender.h src/Gameplay/jkSaber.h src/World/jkPlayer.h
+        src/Platform/GL/{gl_modern_pbr,gl_modern_post,jkgm}.h src/Platform/std3D_{modern,scene}.h
+        src/Platform/Vulkan/vk_{backend,dispatch,pathtrace,rt,upscalers}.h
+        tests/{gfx_modern_tests,gl_pbr_draw,gl_scene_history}.c
+        resource/shaders/{bloom_down,bloom_up,cas,default,gtao_blur,gtao,smaa,ssgi,ssr,taa,texfbo}_f.glsl
+        resource/shaders/{modern_world,shadow_depth}_{v,f}.glsl
+        resource/shaders/vulkan/{cas_tonemap,pathtrace,rt_hybrid,svgf_atrous,svgf_temporal}.comp.glsl
+        resource/shaders/vulkan/{gbuffer,ui_overlay}.{vert,frag}.glsl
+    )
+    for f in "${GFX_FILES[@]}"; do
+        if [ ! -r "$REPO_ROOT/$f" ]; then
+            echo "[FAIL] Missing or unreadable graphics source $f" >&2
+            exit 1
+        fi
         if grep -inE 'GNU General Public License|GPLv[23]|LGPL|NVIDIA CORPORATION.*All rights reserved|Proprietary and Confidential' "$REPO_ROOT/$f"; then
             echo "[FAIL] Forbidden license / proprietary header text in $f" >&2
             BAD_LIC=1
+        elif [ "$?" -ne 1 ]; then
+            echo "[FAIL] Unable to scan $f" >&2
+            exit 1
         fi
     done
     if [ "$BAD_LIC" -ne 0 ]; then
         exit 1
     fi
-    echo "[PASS] 0BSD clean-room audit passed on all touched source/shader/cmake files"
+    echo "[PASS] No matching notices in ${#GFX_FILES[@]} graphics files"
 fi
 
 echo ""

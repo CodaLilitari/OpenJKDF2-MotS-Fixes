@@ -127,7 +127,7 @@ static int vk_create_render_targets(vk_pathtrace_t* pt, vk_context_t* ctx, uint3
         vk_backend_cmd_transition_image(ctx, cmd, clearImgs[i], VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_ASPECT_COLOR_BIT);
         ctx->fn.CmdClearColorImage(cmd, clearImgs[i]->image, VK_IMAGE_LAYOUT_GENERAL, &zeroClear, 1, &colorRange);
     }
-    vk_backend_cmd_transition_image(ctx, cmd, &pt->depthImg, VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL, VK_IMAGE_ASPECT_DEPTH_BIT);
+    vk_backend_cmd_transition_image(ctx, cmd, &pt->depthImg, VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL, VK_IMAGE_ASPECT_DEPTH_BIT);
     vk_backend_cmd_transition_image(ctx, cmd, &ctx->offscreenHdr, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_ASPECT_COLOR_BIT);
     vk_backend_cmd_transition_image(ctx, cmd, &ctx->offscreenDisplay, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_ASPECT_COLOR_BIT);
 
@@ -501,14 +501,14 @@ static int vk_create_rt_and_compute_pipelines(vk_pathtrace_t* pt, vk_context_t* 
             plci.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
             plci.setLayoutCount = 1;
             plci.pSetLayouts = &pt->rtHybridSetLayout;
-            ctx->fn.CreatePipelineLayout(ctx->device, &plci, NULL, &pt->rtHybridPipeLayout);
+            VkResult layoutH = ctx->fn.CreatePipelineLayout(ctx->device, &plci, NULL, &pt->rtHybridPipeLayout);
 
             plci.pSetLayouts = &pt->pathtraceSetLayout;
-            ctx->fn.CreatePipelineLayout(ctx->device, &plci, NULL, &pt->pathtracePipeLayout);
+            VkResult layoutP = ctx->fn.CreatePipelineLayout(ctx->device, &plci, NULL, &pt->pathtracePipeLayout);
 
-            int okH = vk_create_compute_pipe(ctx, vk_spv_rt_hybrid_comp, vk_spv_rt_hybrid_comp_size,
+            int okH = layoutH == VK_SUCCESS && vk_create_compute_pipe(ctx, vk_spv_rt_hybrid_comp, vk_spv_rt_hybrid_comp_size,
                                              pt->rtHybridPipeLayout, &pt->rtHybridPipeline);
-            int okP = vk_create_compute_pipe(ctx, vk_spv_pathtrace_comp, vk_spv_pathtrace_comp_size,
+            int okP = layoutP == VK_SUCCESS && vk_create_compute_pipe(ctx, vk_spv_pathtrace_comp, vk_spv_pathtrace_comp_size,
                                              pt->pathtracePipeLayout, &pt->pathtracePipeline);
             pt->stats.rtPipelinesCompiled = (okH && okP) ? 1 : 0;
         }
@@ -598,11 +598,13 @@ static int vk_allocate_descriptors(vk_pathtrace_t* pt, vk_context_t* ctx)
 
     if (pt->rtHybridSetLayout != VK_NULL_HANDLE) {
         dsai.pSetLayouts = &pt->rtHybridSetLayout;
-        ctx->fn.AllocateDescriptorSets(ctx->device, &dsai, &pt->rtHybridDescSet);
+        if (ctx->fn.AllocateDescriptorSets(ctx->device, &dsai, &pt->rtHybridDescSet) != VK_SUCCESS)
+            pt->stats.rtPipelinesCompiled = 0;
     }
     if (pt->pathtraceSetLayout != VK_NULL_HANDLE) {
         dsai.pSetLayouts = &pt->pathtraceSetLayout;
-        ctx->fn.AllocateDescriptorSets(ctx->device, &dsai, &pt->pathtraceDescSet);
+        if (ctx->fn.AllocateDescriptorSets(ctx->device, &dsai, &pt->pathtraceDescSet) != VK_SUCCESS)
+            pt->stats.rtPipelinesCompiled = 0;
     }
 
     dsai.pSetLayouts = &pt->svgfTempSetLayout;
@@ -1088,7 +1090,7 @@ int vk_pathtrace_render_frame(vk_pathtrace_t* pt, vk_context_t* ctx,
 
     ubo.counts[0] = rt->stats.totalTriCount;
     ubo.counts[1] = rt->stats.staticTriCount;
-    ubo.counts[2] = rt->stats.lightCount ? rt->stats.lightCount : 1u;
+    ubo.counts[2] = rt->stats.lightCount;
     ubo.counts[3] = rt->stats.materialCount ? rt->stats.materialCount : 1u;
 
     ubo.rtParams[0] = (uint32_t)effMode;
@@ -1102,7 +1104,10 @@ int vk_pathtrace_render_frame(vk_pathtrace_t* pt, vk_context_t* ctx,
     ubo.flags[3] = canRt ? 1u : 0u;
 
     ubo.postParams[0] = (float)localCfg.tonemapMode;
-    ubo.postParams[1] = (float)localCfg.hdrDisplay;
+    /* The game's headless bridge uploads RGBA8 to an SDR OpenGL texture.
+     * PQ / scRGB are meaningful only on a negotiated native HDR swapchain. */
+    ubo.postParams[1] = (!ctx->headless && ctx->swapchain.handle != VK_NULL_HANDLE)
+                            ? (float)ctx->swapchain.activeHdrMode : (float)VK_HDR_MODE_SDR;
     ubo.postParams[2] = localCfg.hdrPaperWhiteNits > 0.0f ? localCfg.hdrPaperWhiteNits : 200.0f;
     ubo.postParams[3] = localCfg.hdrPeakNits > 0.0f ? localCfg.hdrPeakNits : 1000.0f;
 
@@ -1117,8 +1122,8 @@ int vk_pathtrace_render_frame(vk_pathtrace_t* pt, vk_context_t* ctx,
     int prevSlot = 1 - curSlot;
 
     uint32_t frameSlot = ctx->frameSlot;
-    ctx->fn.WaitForFences(ctx->device, 1, &ctx->frameFences[frameSlot], VK_TRUE, UINT64_MAX);
-    ctx->fn.ResetFences(ctx->device, 1, &ctx->frameFences[frameSlot]);
+    if (ctx->fn.WaitForFences(ctx->device, 1, &ctx->frameFences[frameSlot], VK_TRUE, UINT64_MAX) != VK_SUCCESS)
+        return 0;
 
     vk_update_descriptors(pt, ctx, rt, curSlot, prevSlot, effMode);
 
@@ -1133,7 +1138,7 @@ int vk_pathtrace_render_frame(vk_pathtrace_t* pt, vk_context_t* ctx,
     }
 
     VkCommandBuffer cmd = ctx->frameCmds[frameSlot];
-    ctx->fn.ResetCommandBuffer(cmd, 0);
+    if (ctx->fn.ResetCommandBuffer(cmd, 0) != VK_SUCCESS) return 0;
 
     VkCommandBufferBeginInfo bi;
     memset(&bi, 0, sizeof(bi));
@@ -1151,7 +1156,7 @@ int vk_pathtrace_render_frame(vk_pathtrace_t* pt, vk_context_t* ctx,
         vk_backend_cmd_transition_image(ctx, cmd, &pt->normalRough[curSlot],   VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_ASPECT_COLOR_BIT);
         vk_backend_cmd_transition_image(ctx, cmd, &pt->worldPosDepth[curSlot], VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_ASPECT_COLOR_BIT);
         vk_backend_cmd_transition_image(ctx, cmd, &pt->motionVectors,          VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL, VK_IMAGE_ASPECT_COLOR_BIT);
-        vk_backend_cmd_transition_image(ctx, cmd, &pt->depthImg,               VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL, VK_IMAGE_ASPECT_DEPTH_BIT);
+        vk_backend_cmd_transition_image(ctx, cmd, &pt->depthImg,               VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL, VK_IMAGE_ASPECT_DEPTH_BIT);
 
         VkRenderingAttachmentInfo colorAtts[5];
         memset(colorAtts, 0, sizeof(colorAtts));
@@ -1179,7 +1184,7 @@ int vk_pathtrace_render_frame(vk_pathtrace_t* pt, vk_context_t* ctx,
         memset(&depthAtt, 0, sizeof(depthAtt));
         depthAtt.sType = VK_STRUCTURE_TYPE_RENDERING_ATTACHMENT_INFO;
         depthAtt.imageView = pt->depthImg.view;
-        depthAtt.imageLayout = VK_IMAGE_LAYOUT_DEPTH_ATTACHMENT_OPTIMAL;
+        depthAtt.imageLayout = VK_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL;
         depthAtt.loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
         depthAtt.storeOp = VK_ATTACHMENT_STORE_OP_STORE;
         depthAtt.clearValue.depthStencil.depth = 1.0f;
@@ -1346,7 +1351,7 @@ int vk_pathtrace_render_frame(vk_pathtrace_t* pt, vk_context_t* ctx,
         vk_upscalers_mark_render_submit_start(upscalers, ctx);
     }
 
-    VkPipelineStageFlags waitStage = VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT;
+    VkPipelineStageFlags waitStage = VK_PIPELINE_STAGE_TRANSFER_BIT;
     VkSubmitInfo si;
     memset(&si, 0, sizeof(si));
     si.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO;
@@ -1360,6 +1365,7 @@ int vk_pathtrace_render_frame(vk_pathtrace_t* pt, vk_context_t* ctx,
         si.pSignalSemaphores = &ctx->renderDoneSem[frameSlot];
     }
 
+    if (ctx->fn.ResetFences(ctx->device, 1, &ctx->frameFences[frameSlot]) != VK_SUCCESS) return 0;
     VkResult subRes = ctx->fn.QueueSubmit(ctx->graphicsQueue, 1, &si, ctx->frameFences[frameSlot]);
     if (upscalers) {
         vk_upscalers_mark_render_submit_end(upscalers, ctx);
@@ -1378,10 +1384,11 @@ int vk_pathtrace_render_frame(vk_pathtrace_t* pt, vk_context_t* ctx,
         pi.pImageIndices = &swapIdx;
         ctx->fn.QueuePresentKHR(ctx->presentQueue, &pi);
         if (upscalers) vk_upscalers_mark_present_end(upscalers, ctx);
-    } else {
-        /* Headless/offscreen mode: wait for completion so immediate PNG/pixel readback is exact */
-        ctx->fn.WaitForFences(ctx->device, 1, &ctx->frameFences[frameSlot], VK_TRUE, UINT64_MAX);
     }
+    /* The UBO, geometry, descriptors and render targets are shared by all
+     * slots. Finish their use before the next scene upload or readback. */
+    if (ctx->fn.WaitForFences(ctx->device, 1, &ctx->frameFences[frameSlot], VK_TRUE, UINT64_MAX) != VK_SUCCESS)
+        return 0;
 
     pt->historySlot = prevSlot;
     pt->historyValid = 1;

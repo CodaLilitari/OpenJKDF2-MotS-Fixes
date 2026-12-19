@@ -105,7 +105,6 @@ void jkPlayer_SyncModernGraphicsConfig(void)
     cfg->casSharpness = (float)jkPlayer_r_casSharpness;
     cfg->hdrPaperWhiteNits = (float)jkPlayer_r_hdrPaperWhiteNits;
     cfg->hdrPeakNits = (float)jkPlayer_r_hdrPeakNits;
-    std3D_modernReapplyProcessOverrides(cfg);
     std3D_modernSanitize(cfg);
     jkPlayer_r_casSharpness = cfg->casSharpness;
     jkPlayer_r_hdrPaperWhiteNits = cfg->hdrPaperWhiteNits;
@@ -308,7 +307,7 @@ void jkPlayer_StartupVars()
         sithCvar_RegisterInt("r_frameGen",               STD3D_FRAMEGEN_OFF,        &mcfg->frameGen,                    CVARFLAG_LOCAL);
         sithCvar_RegisterInt("r_lowLatency",             STD3D_LATENCY_OFF,         &mcfg->lowLatency,                  CVARFLAG_LOCAL);
 
-        /* Re-apply explicit CLI flags & OPENJKDF2_* env overrides after cvar registration */
+        /* The linked values are persistent. Launch overrides belong to the renderer only. */
         jkPlayer_SyncModernGraphicsConfig();
     }
 #endif

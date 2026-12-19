@@ -7,6 +7,8 @@
 #include "Platform/std3D_modern.h"
 
 #include <ctype.h>
+#include <limits.h>
+#include <errno.h>
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
@@ -19,6 +21,7 @@ static int g_std3D_modernInitialized = 0;
 static char* g_std3D_cliArgs[STD3D_MODERN_MAX_CLI_CAPTURE];
 static int   g_std3D_cliArgCount = 0;
 static int   g_std3D_hasProcessOverrides = 0;
+static int   g_std3D_overridesDirty = 1;
 
 static int std3D_stricmp_local(const char* a, const char* b)
 {
@@ -89,8 +92,9 @@ static int std3D_parseIntStrict(const char* s, int* outVal)
 {
     if (!s || !*s || !outVal) return 0;
     char* end = NULL;
+    errno = 0;
     long v = strtol(s, &end, 10);
-    if (end == s || *end != '\0') return 0;
+    if (end == s || *end != '\0' || errno == ERANGE || v < INT_MIN || v > INT_MAX) return 0;
     *outVal = (int)v;
     return 1;
 }
@@ -100,7 +104,7 @@ static int std3D_parseFloatStrict(const char* s, float* outVal)
     if (!s || !*s || !outVal) return 0;
     char* end = NULL;
     float v = strtof(s, &end);
-    if (end == s || *end != '\0') return 0;
+    if (end == s || *end != '\0' || !isfinite(v)) return 0;
     *outVal = v;
     return 1;
 }
@@ -304,7 +308,19 @@ std3D_modernConfig_t* std3D_modernGetConfig(void)
 
 const std3D_modernConfig_t* std3D_modernGetActiveConfig(void)
 {
-    return std3D_modernGetConfig();
+    const std3D_modernConfig_t* profile = std3D_modernGetConfig();
+    if (!g_std3D_hasProcessOverrides) return profile;
+
+    // Console cvars can edit the linked fields without calling SetConfig.
+    // Rebuild only when those fields or the launch options change.
+    static std3D_modernConfig_t previous, active;
+    if (g_std3D_overridesDirty || memcmp(&previous, profile, sizeof(previous)) != 0) {
+        previous = *profile;
+        active = *profile;
+        std3D_modernReapplyProcessOverrides(&active);
+        g_std3D_overridesDirty = 0;
+    }
+    return &active;
 }
 
 void std3D_modernSetConfig(const std3D_modernConfig_t* cfg)
@@ -730,7 +746,8 @@ static int std3D_matchFlag(const char* arg, const char* flagName,
         *outConsumedNext = 0;
         return 1;
     }
-    if (arg[len] == '\0' && nextArg && nextArg[0] != '\0') {
+    if (arg[len] == '\0' && nextArg && nextArg[0] != '\0' &&
+        !(nextArg[0] == '-' && !isdigit((unsigned char)nextArg[1]))) {
         *outVal = nextArg;
         *outConsumedNext = 1;
         return 1;
@@ -860,7 +877,7 @@ void std3D_modernApplyCliArgs(std3D_modernConfig_t* cfg, int argc, char** argv)
                            (argv[i][0] == '-') ? (argv[i] + 1) : NULL;
         if (norm && std3D_strnicmp_local(norm, "gfx-preset", 10) == 0 &&
             (norm[10] == '=' || norm[10] == '\0')) {
-            if (norm[10] == '\0' && i + 1 < argc) ++i;
+            if (norm[10] == '\0' && i + 1 < argc && argv[i+1] && argv[i+1][0] != '-') ++i;
             continue;
         }
         int consumed = 0;
@@ -1043,7 +1060,7 @@ void std3D_modernCaptureProcessOverrides(int argc, char** argv)
         }
     }
 
-    std3D_modernReapplyProcessOverrides(std3D_modernGetConfig());
+    g_std3D_overridesDirty = 1;
 }
 
 void std3D_modernReapplyProcessOverrides(std3D_modernConfig_t* cfg)

@@ -336,6 +336,24 @@ static void test_phase1_cli_env_and_strings(void)
     std3D_modernCaptureProcessOverrides(1, emptyCli);
     CHECK(std3D_modernHasProcessOverrides() == 0, "Cleared process overrides reset cleanly");
 
+    std3D_modernSetConfig(NULL);
+    char* temporary[] = {"openjkdf2", "--gfx-preset=pathtrace", "--rt-spp=4"};
+    std3D_modernCaptureProcessOverrides(3, temporary);
+    CHECK(std3D_modernGetActiveConfig()->rtSpp == 4, "Renderer sees temporary sample count");
+    CHECK(std3D_modernIsClassicDefault(std3D_modernGetConfig()), "Trial preset leaves saved profile classic");
+    std3D_modernCaptureProcessOverrides(1, emptyCli);
+    CHECK(std3D_modernIsClassicDefault(std3D_modernGetActiveConfig()), "Removing launch options restores profile");
+    char* partial[] = {"openjkdf2", "--gfx-preset", "--renderer=vulkan", "--anisotropy=4294967297", "--cas-sharpness=inf"};
+    std3D_modernCaptureProcessOverrides(5, partial);
+    std3D_modernGetConfig()->anisotropy = 8;
+    CHECK(std3D_modernGetActiveConfig()->rendererBackend == STD3D_BACKEND_VULKAN, "Missing preset value leaves next option intact");
+    CHECK(std3D_modernGetActiveConfig()->anisotropy == 8, "Overflow cannot replace a profile setting");
+    CHECK(std3D_modernGetActiveConfig()->casSharpness == 0, "Reject infinite sharpening");
+    std3D_modernGetConfig()->anisotropy = 4;
+    CHECK(std3D_modernGetActiveConfig()->anisotropy == 4, "Renderer follows edits to settings without overrides");
+    std3D_modernCaptureProcessOverrides(1, emptyCli);
+    std3D_modernSetConfig(NULL);
+
     /* Halton(2,3) deterministic 16-sample jitter check */
     float sumX = 0.0f, sumY = 0.0f;
     float px0 = 0.0f, py0 = 0.0f, px16 = 0.0f, py16 = 0.0f;
@@ -1149,8 +1167,16 @@ static void build_synthetic_corridor_scene(std3D_sceneFrame_t* frame)
     std3D_sceneEndFrame(frame);
 }
 
+static VKAPI_ATTR VkResult VKAPI_CALL fail_test_map(VkDevice device, VkDeviceMemory memory,
+        VkDeviceSize offset, VkDeviceSize size, VkMemoryMapFlags flags, void** data)
+{
+    (void)device; (void)memory; (void)offset; (void)size; (void)flags; (void)data;
+    return VK_ERROR_MEMORY_MAP_FAILED;
+}
+
 static void test_phase3_vulkan_headless_and_upscalers(void)
 {
+    int failedBefore = g_checksFailed;
     vk_context_t vk;
     memset(&vk, 0, sizeof(vk));
 
@@ -1181,6 +1207,17 @@ static void test_phase3_vulkan_headless_and_upscalers(void)
     CHECK(vk.caps.deviceName[0] != '\0', "Vulkan capability report populated deviceName");
     CHECK(vk.caps.apiVersion >= VK_MAKE_API_VERSION(0, 1, 3, 0), "Vulkan device API >= 1.3");
     CHECK(vk.caps.hasAccelStruct && vk.caps.hasRayQuery, "Lavapipe/GPU supports AS + ray query");
+
+    PFN_vkMapMemory realMap = vk.fn.MapMemory;
+    vk.fn.MapMemory = fail_test_map;
+    vk_buffer_t failedBuffer = {0};
+    CHECK(!vk_backend_create_buffer(&vk, 64, VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
+                                    VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
+                                    0, &failedBuffer) &&
+          !failedBuffer.buffer && !failedBuffer.memory && !failedBuffer.mapped,
+          "A mapping failure releases the allocation and never returns an unusable buffer");
+    vk.fn.MapMemory = realMap;
+    vk_backend_destroy_buffer(&vk, &failedBuffer);
 
     /* Verify HDR10 ST2084 metadata builder */
     VkHdrMetadataEXT hdrMeta;
@@ -1215,8 +1252,34 @@ static void test_phase3_vulkan_headless_and_upscalers(void)
     CHECK(vk_upscalers_init(&upscaler, &vk, &ptCfg, params.width, params.height) != 0,
           "vk_upscalers_init succeeded cleanly");
     const vk_upscaler_status_t* upSt = vk_upscalers_get_status(&upscaler);
-    CHECK(upSt != NULL && (upSt->usingBuiltinFallback != 0 || upSt->streamlineDllLoaded != 0 || upSt->fidelityFxDllLoaded != 0),
-          "Upscaler selects built-in 0BSD TAA+CAS+SVGF fallback when proprietary DLLs absent");
+    CHECK(upSt && upSt->usingBuiltinFallback && !upSt->streamlineDllLoaded && !upSt->fidelityFxDllLoaded,
+          "Normal renderer initialization uses built-in processing without loading SDK plugins");
+
+    /* DLL discovery alone cannot activate an SDK, and this path has no native present. */
+    vk_upscalers_state_t probe = {0};
+    vk_context_t bridge = {0};
+    bridge.headless = 1;
+    bridge.caps.vendor = VK_GPU_VENDOR_NVIDIA;
+    bridge.caps.arch = VK_GPU_ARCH_NVIDIA_BLACKWELL;
+    bridge.caps.hasNvLowLatency2 = 1;
+    probe.sl.loaded = 1;
+    ptCfg.lowLatency = STD3D_LATENCY_REFLEX;
+    vk_upscalers_reconfigure(&probe, &bridge, &ptCfg, params.width, params.height);
+    CHECK(probe.status.streamlineDllLoaded && probe.status.usingBuiltinFallback &&
+          probe.status.renderWidth == params.width && probe.status.renderHeight == params.height &&
+          !probe.status.lowLatencyActive && probe.status.frameGenMultiplier == 1,
+          "Headless bridge reports the actual full-resolution built-in path");
+    bridge.caps.vendor = VK_GPU_VENDOR_AMD;
+    bridge.caps.hasNvLowLatency2 = 0;
+    bridge.caps.hasAmdAntiLag = 1;
+    probe.ffx.loaded = 1;
+    std3D_modernConfig_t fsrCfg = ptCfg;
+    fsrCfg.upscaler = STD3D_UPSCALER_FSR3_QUALITY;
+    fsrCfg.frameGen = STD3D_FRAMEGEN_FSR3_FG;
+    vk_upscalers_reconfigure(&probe, &bridge, &fsrCfg, params.width, params.height);
+    CHECK(probe.status.fidelityFxDllLoaded && probe.status.usingBuiltinFallback &&
+          !probe.status.frameGenActive && !probe.status.lowLatencyActive,
+          "FidelityFX detection alone does not execute FSR or frame generation");
 
     /* Low-latency probes must return cleanly (no-op when extension absent on Lavapipe) */
     ptCfg.lowLatency = STD3D_LATENCY_REFLEX;
@@ -1226,7 +1289,8 @@ static void test_phase3_vulkan_headless_and_upscalers(void)
     vk_upscalers_begin_frame_latency(&upscaler, &vk, &ptCfg);
     vk_upscalers_mark_render_submit_start(&upscaler, &vk);
     vk_upscalers_mark_render_submit_end(&upscaler, &vk);
-    CHECK(1, "Reflex / Anti-Lag 2 latency hooks execute cleanly without crashing");
+    CHECK(!upscaler.status.lowLatencyActive && upscaler.status.activeLatencyProvider == VK_LATENCY_PROVIDER_NONE,
+          "No native presentation latency provider is active in headless mode");
 
     /* Build synthetic scene -> BLAS/TLAS + render all 3 modes (Raster, RT-Hybrid, Path-Traced GI) */
     std3D_sceneFrame_t scene;
@@ -1242,7 +1306,7 @@ static void test_phase3_vulkan_headless_and_upscalers(void)
           "vk_rt_update_scene built static+dynamic BLAS and TLAS");
     const vk_rt_stats_t* rtSt = vk_rt_get_stats(&rt);
     CHECK(rtSt != NULL && rtSt->tlasReady != 0 && rt.tlas.handle != VK_NULL_HANDLE,
-          "TLAS handle built and ready on Lavapipe");
+          "TLAS handle built and ready");
     CHECK(rtSt->staticTriCount == 4u && rtSt->dynamicTriCount == 2u,
           "RT scene uploaded static (4) + dynamic (2) tris");
 
@@ -1252,6 +1316,16 @@ static void test_phase3_vulkan_headless_and_upscalers(void)
           "vk_pathtrace_init created pipelines from embedded SPIR-V");
 
     uint8_t* rgba = (uint8_t*)calloc((size_t)(params.width * params.height * 4u), 1);
+    CHECK(rgba != NULL, "Allocated Vulkan output frame");
+    if (!rgba || !pt.initialized || !rt.initialized || scene.triCount != 6 || scene.materialCount < 2) {
+        free(rgba);
+        vk_pathtrace_shutdown(&pt, &vk);
+        vk_rt_shutdown(&rt, &vk);
+        vk_upscalers_shutdown(&upscaler, &vk);
+        vk_backend_shutdown(&vk);
+        std3D_sceneShutdown(&scene);
+        return;
+    }
     const int modes[3] = {STD3D_RT_OFF, STD3D_RT_HYBRID, STD3D_RT_PATHTRACED_GI};
     const char* modeNames[3] = {
         "Vulkan Raster (rtMode=0)",
@@ -1269,7 +1343,8 @@ static void test_phase3_vulkan_headless_and_upscalers(void)
 
         memset(rgba, 0, (size_t)(params.width * params.height * 4u));
         int ok = vk_pathtrace_render_frame(&pt, &vk, &rt, &upscaler, &scene, &cfg);
-        CHECK(ok != 0, modeNames[m]);
+        CHECK(ok != 0 && pt.stats.lastEffectiveRtMode == modes[m] && !pt.stats.lastRtFallback,
+              modeNames[m]);
         uint32_t outW = 0, outH = 0;
         int rbOk = vk_backend_readback_rgba8(&vk, rgba, (size_t)(params.width * params.height * 4u), &outW, &outH);
         CHECK(rbOk != 0 && outW == params.width && outH == params.height,
@@ -1295,6 +1370,74 @@ static void test_phase3_vulkan_headless_and_upscalers(void)
         CHECK(distinctRuns > 16u, "Vulkan rendered non-uniform shaded geometry");
     }
 
+    /* The GL bridge consumes SDR RGBA8. An HDR request cannot change that encoding. */
+    const size_t frameBytes = (size_t)params.width * params.height * 4u;
+    uint8_t* reference = (uint8_t*)malloc(frameBytes);
+    CHECK(reference != NULL, "Allocated Vulkan comparison frame");
+    if (reference) {
+        std3D_modernConfig_t raster = ptCfg;
+        raster.rtMode = STD3D_RT_OFF;
+        uint64_t prevBuilds = rt.stats.tlasBuilds;
+        scene.lightCount = 0;
+        CHECK(vk_rt_update_scene(&rt, &vk, &scene, &raster) && !rt.stats.tlasReady &&
+              rt.stats.tlasBuilds == prevBuilds, "Raster mode skips ray-tracing builds");
+        CHECK(vk_pathtrace_render_frame(&pt, &vk, &rt, NULL, &scene, &raster) &&
+              vk_backend_readback_rgba8(&vk, reference, frameBytes, NULL, NULL),
+              "Read SDR reference");
+        CHECK(((vk_scene_ubo_t*)pt.uboBuf.mapped)->counts[2] == 0,
+              "An unlit sector has no synthetic sunlight");
+        raster.hdrDisplay = STD3D_HDR_HDR10_ST2084;
+        CHECK(vk_pathtrace_render_frame(&pt, &vk, &rt, NULL, &scene, &raster) &&
+              vk_backend_readback_rgba8(&vk, rgba, frameBytes, NULL, NULL) &&
+              memcmp(reference, rgba, frameBytes) == 0, "Headless HDR request stays SDR");
+
+        CHECK(vk_pathtrace_render_frame(&pt, &vk, &rt, NULL, &scene, &ptCfg) &&
+              pt.stats.lastRtFallback && pt.stats.lastEffectiveRtMode == STD3D_RT_OFF &&
+              vk_backend_readback_rgba8(&vk, rgba, frameBytes, NULL, NULL) &&
+              memcmp(reference, rgba, frameBytes) == 0,
+              "Missing TLAS falls back to the same raster image");
+
+        /* An alpha-zero panel should be indistinguishable from no panel for primary,
+         * shadow and AO rays, even with OMM requested. Keep the frame seed fixed. */
+        scene.lightCount = 2;
+        scene.materials[0].albedoFactor[3] = 0.0f;
+        scene.tris[4].surfaceFlags = scene.tris[5].surfaceFlags = STD3D_SURF_FLAG_ALPHA_TEST;
+        for (int m = 1; m <= 2; ++m) {
+            std3D_modernConfig_t cfg = ptCfg;
+            cfg.rtMode = modes[m];
+            scene.triCount = 4;
+            CHECK(vk_rt_update_scene(&rt, &vk, &scene, &cfg) &&
+                  vk_pathtrace_render_frame(&pt, &vk, &rt, NULL, &scene, &cfg) &&
+                  vk_backend_readback_rgba8(&vk, reference, frameBytes, NULL, NULL),
+                  "Read reference without panel");
+            scene.triCount = 6;
+            CHECK(vk_rt_update_scene(&rt, &vk, &scene, &cfg) &&
+                  vk_pathtrace_render_frame(&pt, &vk, &rt, NULL, &scene, &cfg) &&
+                  pt.stats.lastEffectiveRtMode == modes[m] &&
+                  vk_backend_readback_rgba8(&vk, rgba, frameBytes, NULL, NULL) &&
+                  memcmp(reference, rgba, frameBytes) == 0, "Cutout does not occlude ray queries");
+            CHECK(rt.stats.ommActive == vk.caps.hasOpacityMicromap && !rt.stats.serEnabled,
+                  "Cutout uses OMM when supported, compute rays do not report SER");
+        }
+        printf("[INFO] Hybrid and PT cutout test, OMM active=%d\n",
+               rt.stats.ommActive);
+
+        /* At 2048 static triangles the old sampled hash skipped odd indices. */
+        std3D_sceneTri_t extra = scene.tris[0];
+        for (int i = 6; i < 2048; ++i) {
+            if (!std3D_sceneAddTriangle(&scene, &extra)) break;
+        }
+        CHECK(scene.triCount == 2048 && vk_rt_update_scene(&rt, &vk, &scene, &ptCfg),
+              "Build large static geometry");
+        prevBuilds = rt.stats.staticBlasBuilds;
+        CHECK(vk_rt_update_scene(&rt, &vk, &scene, &ptCfg) &&
+              rt.stats.staticBlasBuilds == prevBuilds, "Unchanged static BLAS reused");
+        scene.tris[1].v[0].pos[0] += 0.125f;
+        CHECK(vk_rt_update_scene(&rt, &vk, &scene, &ptCfg) &&
+              rt.stats.staticBlasBuilds == prevBuilds + 1, "Odd-index geometry invalidates BLAS");
+        scene.triCount = 6;
+    }
+    free(reference);
     free(rgba);
     vk_pathtrace_shutdown(&pt, &vk);
     vk_rt_shutdown(&rt, &vk);
@@ -1305,17 +1448,24 @@ static void test_phase3_vulkan_headless_and_upscalers(void)
     CHECK(vk_dispatch_is_compiled() == 1, "vk_dispatch reports compiled=1");
     CHECK(vk_dispatch_ensure_initialized(160, 90, NULL, &ptCfg) == 1,
           "vk_dispatch headless init succeeded");
+    CHECK(!vk_dispatch_ensure_initialized(0, 90, NULL, &ptCfg) &&
+          vk_dispatch_ensure_initialized(160, 90, NULL, &ptCfg),
+          "Invalid resize is reported and the original targets remain usable");
+    CHECK(vk_dispatch_ensure_initialized(129, 73, NULL, &ptCfg) == 1,
+          "Recreate targets at a non-workgroup-aligned size");
     CHECK(vk_dispatch_render_frame(&scene, &ptCfg) == 1,
           "vk_dispatch_render_frame succeeded");
     vk_dispatch_telemetry_t tel;
     memset(&tel, 0, sizeof(tel));
-    CHECK(vk_dispatch_get_telemetry(&tel) == 1 && tel.initialized == 1 && tel.framesRendered >= 1u,
+    CHECK(vk_dispatch_get_telemetry(&tel) == 1 && tel.initialized == 1 && tel.framesRendered >= 1u &&
+          tel.renderWidth == 129 && tel.renderHeight == 73 && !tel.lastRtFallback,
           "vk_dispatch_get_telemetry reports active initialized backend");
     vk_dispatch_shutdown();
     CHECK(vk_dispatch_is_active() == 0, "vk_dispatch_shutdown deactivates cleanly");
 
     std3D_sceneShutdown(&scene);
-    printf("[PASS] Phase 3: Vulkan headless Lavapipe, RT AS, Raster/Hybrid/PT GI, upscalers, dispatch, HDR10\n");
+    if (g_checksFailed == failedBefore)
+        printf("[PASS] Phase 3: headless Vulkan raster, hybrid, PT GI, cutouts, fallback, resize and HDR metadata\n");
 }
 #endif
 

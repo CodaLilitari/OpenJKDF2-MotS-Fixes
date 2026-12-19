@@ -231,7 +231,7 @@ void main()
         if (max(hueSrgb.r, max(hueSrgb.g, hueSrgb.b)) < 0.05)
             hueSrgb = vec3(0.25, 0.95, 0.35);
         vec3 hueLin = srgbToLinear(hueSrgb);
-        float coreT = smoothstep(0.28, 0.08, d);
+        float coreT = 1.0 - smoothstep(0.08, 0.28, d);
         float rimT  = clamp((d - 0.20) / 0.34, 0.0, 1.0);
         vec3 rimHdr  = hueLin * mix(2.75, 1.50, rimT);
         vec3 coreHdr = vec3(1.0, 0.99, 0.94) * 4.8 + hueLin * 1.8;

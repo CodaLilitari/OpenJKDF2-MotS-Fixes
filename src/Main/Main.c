@@ -872,8 +872,15 @@ void Main_ParseCmdLine(char *cmdline)
             }
             else if (std3D_modernParseCliArg(&probeCfg, pArgTok, "0", &consumedNext) && consumedNext)
             {
-                /* Two-token modern graphics flag (--flag value), consume value token */
-                (void)_strtok(0, " \t");
+                // A missing value must not silently eat the next engine
+                // switch (for example, -motsCompat).
+                char* value = _strtok(0, " \t");
+                if (!value || value[0] == '/' ||
+                    !std3D_modernParseCliArg(&probeCfg, pArgTok, value, &consumedNext))
+                {
+                    pHS->errorPrint("Missing graphics option value.\n");
+                    Main_ShowHelp();
+                }
             }
             else
             {

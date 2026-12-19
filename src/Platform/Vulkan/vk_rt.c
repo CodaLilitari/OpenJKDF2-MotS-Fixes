@@ -21,13 +21,18 @@ static VkDeviceAddress vk_align_up(VkDeviceAddress addr, VkDeviceSize align)
     return (addr + (align - 1)) & ~(align - 1);
 }
 
-static uint64_t vk_fnv1a_update(uint64_t h, const void* data, size_t len)
+/* Hash every position in BLAS order, directly from CPU memory. Avoid reading
+ * the mapped upload buffer, which can be write-combined on discrete GPUs. */
+static uint64_t vk_hash_triangle(uint64_t h, const std3D_sceneTri_t* tri, int useOmm)
 {
-    const uint8_t* p = (const uint8_t*)data;
-    for (size_t i = 0; i < len; ++i) {
-        h ^= (uint64_t)p[i];
-        h *= 1099511628211ull;
+    for (int v = 0; v < 3; ++v) {
+        uint32_t pos[3];
+        memcpy(pos, tri->v[v].pos, sizeof(pos));
+        for (int i = 0; i < 3; ++i)
+            h = (h ^ pos[i]) * 1099511628211ull;
     }
+    if (useOmm)
+        h = (h ^ (tri->surfaceFlags & STD3D_SURF_FLAG_ALPHA_TEST)) * 1099511628211ull;
     return h;
 }
 
@@ -89,8 +94,10 @@ static int vk_build_static_omm(vk_rt_scene_t* rt, vk_context_t* ctx,
         return 0;
     }
 
-    /* 2-state subdivision level 0: 1 bit per alpha-tested triangle (opaque vs transparent) */
-    uint32_t dataBytes = (alphaTestCount + 7u) / 8u;
+    /* Each subdivision-0 entry starts at a byte offset. A vertex average
+     * cannot determine texture coverage. Keep cutouts in the 4-state
+     * unknown-opaque state for per-hit shader testing. */
+    uint32_t dataBytes = alphaTestCount;
     if (dataBytes < 16u) dataBytes = 16u;
 
     vk_buffer_t dataBuf, triArrayBuf;
@@ -128,13 +135,10 @@ static int vk_build_static_omm(vk_rt_scene_t* rt, vk_context_t* ctx,
         uint32_t sFlags = 0;
         memcpy(&sFlags, &tris[i].n1[3], sizeof(sFlags));
         if ((sFlags & STD3D_SURF_FLAG_ALPHA_TEST) != 0u && alphaIdx < alphaTestCount) {
-            float avgA = (tris[i].c0[3] + tris[i].c1[3] + tris[i].c2[3]) * (1.0f / 3.0f);
-            if (avgA >= 0.5f) {
-                bits[alphaIdx >> 3] |= (uint8_t)(1u << (alphaIdx & 7u));
-            }
+            bits[alphaIdx] = 3u; /* 0b11 = unknown opaque */
             ommTris[alphaIdx].dataOffset = alphaIdx;
             ommTris[alphaIdx].subdivisionLevel = 0;
-            ommTris[alphaIdx].format = (uint16_t)VK_OPACITY_MICROMAP_FORMAT_2_STATE_EXT;
+            ommTris[alphaIdx].format = (uint16_t)VK_OPACITY_MICROMAP_FORMAT_4_STATE_EXT;
             idxMap[i] = (int32_t)alphaIdx;
             alphaIdx++;
         } else {
@@ -145,7 +149,7 @@ static int vk_build_static_omm(vk_rt_scene_t* rt, vk_context_t* ctx,
     VkMicromapUsageEXT usage;
     usage.count = alphaTestCount;
     usage.subdivisionLevel = 0;
-    usage.format = VK_OPACITY_MICROMAP_FORMAT_2_STATE_EXT;
+    usage.format = VK_OPACITY_MICROMAP_FORMAT_4_STATE_EXT;
 
     VkMicromapBuildInfoEXT buildInfo;
     memset(&buildInfo, 0, sizeof(buildInfo));
@@ -246,7 +250,7 @@ static int vk_build_blas(vk_rt_scene_t* rt, vk_context_t* ctx,
     if (omm && omm->handle != VK_NULL_HANDLE && omm->triCount > 0) {
         ommUsage.count = omm->triCount;
         ommUsage.subdivisionLevel = 0;
-        ommUsage.format = VK_OPACITY_MICROMAP_FORMAT_2_STATE_EXT;
+        ommUsage.format = VK_OPACITY_MICROMAP_FORMAT_4_STATE_EXT;
 
         ommLink.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_TRIANGLES_OPACITY_MICROMAP_EXT;
         ommLink.indexType = VK_INDEX_TYPE_UINT32;
@@ -263,8 +267,8 @@ static int vk_build_blas(vk_rt_scene_t* rt, vk_context_t* ctx,
     memset(&geom, 0, sizeof(geom));
     geom.sType = VK_STRUCTURE_TYPE_ACCELERATION_STRUCTURE_GEOMETRY_KHR;
     geom.geometryType = VK_GEOMETRY_TYPE_TRIANGLES_KHR;
-    /* Leave non-opaque when alpha-tested geometry is present without OMM so candidate shader runs */
-    geom.flags = (omm && omm->handle != VK_NULL_HANDLE) ? VK_GEOMETRY_OPAQUE_BIT_KHR : 0;
+    /* Unknown coverage must reach the ray-query candidate shader. */
+    geom.flags = 0;
     geom.geometry.triangles = triData;
 
     VkAccelerationStructureBuildGeometryInfoKHR bgi;
@@ -635,13 +639,8 @@ int vk_rt_init(vk_rt_scene_t* rt, vk_context_t* ctx)
                                ctx->fn.CmdBuildAccelerationStructuresKHR) ? 1 : 0;
     rt->stats.rtPipelineAvailable = ctx->caps.hasRayTracingPipeline;
 
-    /* Create minimal initial GPU SSBOs so descriptor sets can always bind valid handles */
-    vk_ensure_host_buffer(ctx, &rt->triBuf, sizeof(vk_gpu_tri_t), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, 0);
-    vk_ensure_host_buffer(ctx, &rt->matBuf, sizeof(vk_gpu_material_t), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, 0);
-    vk_ensure_host_buffer(ctx, &rt->lightBuf, sizeof(vk_gpu_light_t), VK_BUFFER_USAGE_STORAGE_BUFFER_BIT, 0);
-    vk_ensure_host_buffer(ctx, &rt->rasterVertBuf, sizeof(vk_raster_vertex_t) * 3u, VK_BUFFER_USAGE_VERTEX_BUFFER_BIT, 0);
-
-    /* Create 2048x2048 2D RGBA8 texture atlas (32x32 = 1024 64x64 cached level textures) */
+    /* vk_rt_update_scene allocates SSBOs, including placeholders for empty scenes. */
+    /* 4096x4096 RGBA8 atlas of 1024 128x128 tiles. */
     if (!vk_backend_create_image(ctx, VK_RT_ATLAS_SIZE, VK_RT_ATLAS_SIZE, VK_FORMAT_R8G8B8A8_UNORM,
                                  VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT,
                                  VK_IMAGE_ASPECT_COLOR_BIT, &rt->albedoAtlasImg)) {
@@ -663,7 +662,7 @@ int vk_rt_init(vk_rt_scene_t* rt, vk_context_t* ctx)
         return 0;
     }
 
-    /* Staging buffer for batched 64x64 RGBA tile uploads (up to 64 tiles = 1 MB per batch) */
+    /* Staging buffer for batched 128x128 RGBA tile uploads (up to 64 tiles = 4 MiB per batch) */
     if (!vk_backend_create_buffer(ctx, (VkDeviceSize)64u * VK_RT_ATLAS_TILE * VK_RT_ATLAS_TILE * 4u,
                                   VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
                                   VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
@@ -683,7 +682,13 @@ int vk_rt_init(vk_rt_scene_t* rt, vk_context_t* ctx)
                                    &whiteClear, 1, &rng);
         vk_backend_cmd_transition_image(ctx, cmd, &rt->albedoAtlasImg,
                                         VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_IMAGE_ASPECT_COLOR_BIT);
-        vk_backend_end_oneshot(ctx, cmd);
+        if (!vk_backend_end_oneshot(ctx, cmd)) {
+            vk_rt_shutdown(rt, ctx);
+            return 0;
+        }
+    } else {
+        vk_rt_shutdown(rt, ctx);
+        return 0;
     }
 
     rt->initialized = 1;
@@ -776,7 +781,10 @@ int vk_rt_update_scene(vk_rt_scene_t* rt, vk_context_t* ctx,
                     rt->atlasSlots[tileIdx].srcH   = m->cpuAlbedoH;
 
                     if (batchCount >= 64u) {
-                        vk_atlas_flush_batch(rt, ctx, batchRegions, batchCount);
+                        if (!vk_atlas_flush_batch(rt, ctx, batchRegions, batchCount)) {
+                            rt->atlasSlotCount = 0;
+                            return 0;
+                        }
                         batchCount = 0;
                     }
                     vk_atlas_resample_tile(m->cpuAlbedoRgba, m->cpuAlbedoW, m->cpuAlbedoH,
@@ -809,8 +817,9 @@ int vk_rt_update_scene(vk_rt_scene_t* rt, vk_context_t* ctx,
             gpuMats[i].metalFlags[3]    = vk_u32_to_f32_bits(tileIdx);
         }
 
-        if (batchCount > 0) {
-            vk_atlas_flush_batch(rt, ctx, batchRegions, batchCount);
+        if (batchCount > 0 && !vk_atlas_flush_batch(rt, ctx, batchRegions, batchCount)) {
+            rt->atlasSlotCount = 0;
+            return 0;
         }
     }
     rt->stats.atlasTilesCached = rt->atlasSlotCount;
@@ -824,14 +833,6 @@ int vk_rt_update_scene(vk_rt_scene_t* rt, vk_context_t* ctx,
     vk_gpu_light_t* gpuLights = (vk_gpu_light_t*)rt->lightBuf.mapped;
     if (lightCount == 0) {
         memset(&gpuLights[0], 0, sizeof(vk_gpu_light_t));
-        gpuLights[0].posAType[0] = 0.35f;
-        gpuLights[0].posAType[1] = 0.25f;
-        gpuLights[0].posAType[2] = 0.90f;
-        gpuLights[0].posAType[3] = (float)STD3D_LIGHT_DIRECTIONAL_SKY;
-        gpuLights[0].colorIntensity[0] = 0.8f;
-        gpuLights[0].colorIntensity[1] = 0.85f;
-        gpuLights[0].colorIntensity[2] = 0.95f;
-        gpuLights[0].colorIntensity[3] = 0.6f;
     } else {
         for (uint32_t i = 0; i < lightCount; ++i) {
             const std3D_sceneLight_t* l = &scene->lights[i];
@@ -877,6 +878,9 @@ int vk_rt_update_scene(vk_rt_scene_t* rt, vk_context_t* ctx,
         }
     }
     uint32_t dynamicCount = dynWorldCount + povCount;
+    int buildRt = rt->stats.hwRtAvailable && triCount && cfg && cfg->rtMode != STD3D_RT_OFF;
+    int useOmm = buildRt && cfg->rtOpacityMicromaps && ctx->caps.hasOpacityMicromap && staticAlphaCount;
+    uint64_t staticHash = 14695981039346656037ull ^ (uint64_t)useOmm;
 
     uint32_t effTriCount = triCount ? triCount : 1u;
     if (!vk_ensure_host_buffer(ctx, &rt->triBuf, (VkDeviceSize)effTriCount * sizeof(vk_gpu_tri_t),
@@ -902,6 +906,8 @@ int vk_rt_update_scene(vk_rt_scene_t* rt, vk_context_t* ctx,
             uint32_t sf = t->surfaceFlags;
             int isNonSaberPov = ((sf & STD3D_SURF_FLAG_POV_MODEL) != 0u) && ((sf & STD3D_SURF_FLAG_SABER_BLADE) == 0u);
             uint32_t dstIdx = isNonSaberPov ? (pIdx++) : (((sf & STD3D_SURF_FLAG_DYNAMIC_3DO) != 0u) ? (dIdx++) : (sIdx++));
+            if (buildRt && dstIdx < staticCount)
+                staticHash = vk_hash_triangle(staticHash, t, useOmm);
             vk_pack_gpu_tri(t, &gpuTris[dstIdx]);
             vk_pack_raster_verts(t, &rasterVerts[dstIdx * 3u]);
         }
@@ -914,10 +920,11 @@ int vk_rt_update_scene(vk_rt_scene_t* rt, vk_context_t* ctx,
     rt->stats.alphaTestTriCount = staticAlphaCount;
     rt->stats.lightCount = lightCount;
     rt->stats.materialCount = matCount;
-    rt->stats.serEnabled = (ctx->caps.hasSER && cfg && cfg->rtSER) ? 1 : 0;
+    /* Ray-query compute shaders do not execute invocation reorder instructions. */
+    rt->stats.serEnabled = 0;
 
     /* 4. Build Hardware Acceleration Structures (only when device supports AS + RayQuery) */
-    if (!rt->stats.hwRtAvailable || triCount == 0) {
+    if (!buildRt) {
         rt->stats.tlasReady = 0;
         rt->stats.ommActive = 0;
         return 1;
@@ -926,20 +933,10 @@ int vk_rt_update_scene(vk_rt_scene_t* rt, vk_context_t* ctx,
     VkBufferUsageFlags posUsage = VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR |
                                   VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT;
 
-    /* Compute static geometry hash to cache Static Sector BLAS across frames */
-    uint64_t staticHash = 14695981039346656037ull;
-    uint32_t levelRev = scene ? scene->levelRevision : 0u;
-    staticHash = vk_fnv1a_update(staticHash, &levelRev, sizeof(levelRev));
-    staticHash = vk_fnv1a_update(staticHash, &staticCount, sizeof(staticCount));
-    uint32_t hashStep = (staticCount > 1024u) ? (staticCount / 1024u) : 1u;
-    for (uint32_t i = 0; i < staticCount; i += hashStep) {
-        staticHash = vk_fnv1a_update(staticHash, gpuTris[i].v0, sizeof(float) * 3u);
-        staticHash = vk_fnv1a_update(staticHash, gpuTris[i].v1, sizeof(float) * 3u);
-        staticHash = vk_fnv1a_update(staticHash, gpuTris[i].v2, sizeof(float) * 3u);
-    }
-
+    uint32_t levelRev = scene->levelRevision;
     int needStaticRebuild = (staticCount > 0) &&
                             (rt->staticBlas.handle == VK_NULL_HANDLE ||
+                             rt->staticBlas.primitiveCount != staticCount ||
                              staticHash != rt->lastStaticHash ||
                              levelRev != rt->lastLevelRevision);
 
@@ -959,7 +956,7 @@ int vk_rt_update_scene(vk_rt_scene_t* rt, vk_context_t* ctx,
             memcpy(posPtr + (size_t)i * 9u + 6u, gpuTris[i].v2, sizeof(float) * 3u);
         }
 
-        int useOmm = (cfg && cfg->rtOpacityMicromaps && ctx->caps.hasOpacityMicromap && staticAlphaCount > 0);
+        if (!useOmm) vk_destroy_omm(ctx, &rt->staticOmm);
         rt->stats.ommActive = useOmm ? vk_build_static_omm(rt, ctx, gpuTris, staticCount, staticAlphaCount) : 0;
 
         if (!vk_build_blas(rt, ctx, &rt->staticPosBuf, staticCount, 1,
@@ -970,6 +967,8 @@ int vk_rt_update_scene(vk_rt_scene_t* rt, vk_context_t* ctx,
         rt->lastStaticHash = staticHash;
         rt->lastLevelRevision = levelRev;
         rt->stats.staticBlasBuilds++;
+    } else {
+        rt->stats.ommActive = rt->staticOmm.handle != VK_NULL_HANDLE;
     }
 
     if (dynWorldCount == 0) {

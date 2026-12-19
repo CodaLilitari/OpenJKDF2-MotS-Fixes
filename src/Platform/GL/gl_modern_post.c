@@ -142,6 +142,7 @@ static glModern_TexTarget_t s_ldrPong;
 static glModern_TexTarget_t s_taaHist[2];
 static int s_taaHistIdx = 0;
 static int s_taaHistValid = 0;
+static uint32_t s_taaLastFrame = 0;
 static int s_taaW = 0;
 static int s_taaH = 0;
 
@@ -361,7 +362,9 @@ void glModern_Init(void)
     glGetIntegerv(GL_MAX_COLOR_ATTACHMENTS, &maxAttach);
     if (glGetError() != GL_NO_ERROR || maxAttach < 4)
         maxAttach = 4;
-    s_caps.maxColorAttachments = (int)maxAttach;
+    GLint maxDraw = 0;
+    glGetIntegerv(GL_MAX_DRAW_BUFFERS, &maxDraw);
+    s_caps.maxColorAttachments = maxDraw < maxAttach ? maxDraw : maxAttach;
 
     s_caps.hasFloatFbo = 1;
     s_caps.hasRG16F = 1;
@@ -1098,7 +1101,9 @@ int glModern_ExecutePostPipeline(const glModern_PostPassInput_t* in,
     /* ---- 3. Phase 2 TAA (motion-vector-driven temporal AA in HDR) ---- */
     if (cfg->aaMode == STD3D_AA_TAA && !in->isCharPreview && in->texVelocity && s_stageTaa.program)
     {
-        if (s_taaW != in->sceneW || s_taaH != in->sceneH)
+        /* Classic rendering, Vulkan and skipped frames bypass this pass.
+         * Their images cannot serve as the preceding GL TAA history. */
+        if (s_taaW != in->sceneW || s_taaH != in->sceneH || in->frameIndex != s_taaLastFrame + 1u)
         {
             s_taaHistValid = 0;
             s_taaW = in->sceneW;
@@ -1117,7 +1122,12 @@ int glModern_ExecutePostPipeline(const glModern_PostPassInput_t* in,
                                    in->compactPositionZ, NULL);
             curColorTex = s_taaHist[dstIdx].tex;
             s_taaHistIdx = dstIdx;
+            s_taaLastFrame = in->frameIndex;
             s_taaHistValid = 1;
+        }
+        else
+        {
+            s_taaHistValid = 0;
         }
     }
     else
@@ -1130,9 +1140,10 @@ int glModern_ExecutePostPipeline(const glModern_PostPassInput_t* in,
     int    aoMixEnabled = 0;
     float  aoMixScale = 1.0f;
 
-    int wantGtao = (cfg->aoMode == STD3D_AO_GTAO) && !in->isCharPreview && in->texPosDepth;
-    int wantLegacySsao = (cfg->aoMode == STD3D_AO_LEGACY_SSAO || (cfg->aoMode == STD3D_AO_OFF && in->drawAO))
-                         && !in->isCharPreview && in->texPosDepth && in->texNormal;
+    /* Respect the engine's Force Blind and player preview suppression. */
+    int allowAO = in->drawAO && !in->isCharPreview && in->texPosDepth && in->texNormal;
+    int wantGtao = allowAO && cfg->aoMode == STD3D_AO_GTAO;
+    int wantLegacySsao = allowAO && cfg->aoMode != STD3D_AO_GTAO;
 
     if (wantGtao && s_stageGtao.program && s_stageGtaoBlur.program &&
         glModern_EnsureGtaoTargets(in->sceneW, in->sceneH, in->scalarAO))

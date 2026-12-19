@@ -171,6 +171,8 @@ void std3D_modernInitDefaults(std3D_modernConfig_t* cfg);
 void std3D_modernApplyPreset(std3D_modernConfig_t* cfg, std3D_modernPreset_t preset);
 void std3D_modernSanitize(std3D_modernConfig_t* cfg);
 
+// The editable profile backs the local cvars. The renderer reads the
+// effective settings including temporary CLI and environment overrides.
 std3D_modernConfig_t* std3D_modernGetConfig(void);
 const std3D_modernConfig_t* std3D_modernGetActiveConfig(void);
 void std3D_modernSetConfig(const std3D_modernConfig_t* cfg);

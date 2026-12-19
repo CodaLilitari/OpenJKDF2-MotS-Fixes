@@ -204,6 +204,9 @@ void std3D_sceneInit(std3D_sceneFrame_t* frame);
 void std3D_sceneShutdown(std3D_sceneFrame_t* frame);
 void std3D_sceneBeginFrame(std3D_sceneFrame_t* frame, uint32_t frameIndex);
 void std3D_sceneEndFrame(std3D_sceneFrame_t* frame);
+/* Share the completed capture between early presentation and rdCache_FinishFrame.
+ * Returns NULL for a skipped frame or an empty capture. */
+std3D_sceneFrame_t* std3D_sceneFrameForPresentation(uint32_t frameIndex);
 void std3D_sceneResetHistory(std3D_sceneFrame_t* frame);
 void std3D_sceneNotifyLevelChange(std3D_sceneFrame_t* frame);
 

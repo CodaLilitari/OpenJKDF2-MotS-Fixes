@@ -29,6 +29,19 @@ typedef struct vk_dispatch_state_s {
 
 static vk_dispatch_state_t g_vkDispatch;
 
+/* Tear down partially initialized or lost targets before returning to GL.
+ * Retrying a lost submission can block forever on its unsignaled fence. */
+static int vk_dispatch_fail(const char* reason)
+{
+    char error[sizeof(g_vkDispatch.lastError)];
+    snprintf(error, sizeof(error), "%s", reason);
+    vk_dispatch_shutdown();
+    g_vkDispatch.initAttempted = 1;
+    g_vkDispatch.initFailed = 1;
+    snprintf(g_vkDispatch.lastError, sizeof(g_vkDispatch.lastError), "%s", error);
+    return 0;
+}
+
 int vk_dispatch_is_compiled(void)
 {
     return 1;
@@ -68,37 +81,16 @@ int vk_dispatch_init(int width, int height, void* sdlWindowOrNull, const std3D_m
     params.vsync = 0;
 
     if (!vk_backend_init(&g_vkDispatch.ctx, &params)) {
-        snprintf(g_vkDispatch.lastError, sizeof(g_vkDispatch.lastError), "%s",
-                 g_vkDispatch.ctx.lastError[0] ? g_vkDispatch.ctx.lastError : "vk_backend_init failed");
-        g_vkDispatch.initFailed = 1;
-        return 0;
+        return vk_dispatch_fail(g_vkDispatch.ctx.lastError[0] ? g_vkDispatch.ctx.lastError : "vk_backend_init failed");
     }
-
-    if (!vk_rt_init(&g_vkDispatch.rt, &g_vkDispatch.ctx)) {
-        snprintf(g_vkDispatch.lastError, sizeof(g_vkDispatch.lastError), "vk_rt_init failed");
-        vk_dispatch_shutdown();
-        g_vkDispatch.initAttempted = 1;
-        g_vkDispatch.initFailed = 1;
-        return 0;
-    }
-
+    if (!vk_rt_init(&g_vkDispatch.rt, &g_vkDispatch.ctx))
+        return vk_dispatch_fail("vk_rt_init failed");
     if (!vk_upscalers_init(&g_vkDispatch.upscalers, &g_vkDispatch.ctx, &localCfg,
-                           g_vkDispatch.ctx.renderWidth, g_vkDispatch.ctx.renderHeight)) {
-        snprintf(g_vkDispatch.lastError, sizeof(g_vkDispatch.lastError), "vk_upscalers_init failed");
-        vk_dispatch_shutdown();
-        g_vkDispatch.initAttempted = 1;
-        g_vkDispatch.initFailed = 1;
-        return 0;
-    }
-
+                           g_vkDispatch.ctx.renderWidth, g_vkDispatch.ctx.renderHeight))
+        return vk_dispatch_fail("vk_upscalers_init failed");
     if (!vk_pathtrace_init(&g_vkDispatch.pt, &g_vkDispatch.ctx,
-                           g_vkDispatch.ctx.renderWidth, g_vkDispatch.ctx.renderHeight)) {
-        snprintf(g_vkDispatch.lastError, sizeof(g_vkDispatch.lastError), "vk_pathtrace_init failed");
-        vk_dispatch_shutdown();
-        g_vkDispatch.initAttempted = 1;
-        g_vkDispatch.initFailed = 1;
-        return 0;
-    }
+                           g_vkDispatch.ctx.renderWidth, g_vkDispatch.ctx.renderHeight))
+        return vk_dispatch_fail("vk_pathtrace_init failed");
 
     g_vkDispatch.active = 1;
     g_vkDispatch.initFailed = 0;
@@ -109,16 +101,13 @@ int vk_dispatch_init(int width, int height, void* sdlWindowOrNull, const std3D_m
 int vk_dispatch_ensure_initialized(int width, int height, void* sdlWindowOrNull, const std3D_modernConfig_t* cfg)
 {
     const std3D_modernConfig_t* useCfg = cfg ? cfg : std3D_modernGetActiveConfig();
-    if (!useCfg || useCfg->rendererBackend != STD3D_BACKEND_VULKAN) {
+    if (!useCfg || useCfg->rendererBackend != STD3D_BACKEND_VULKAN || width <= 0 || height <= 0) {
         return 0;
     }
     if (g_vkDispatch.active) {
         if ((uint32_t)width != g_vkDispatch.ctx.renderWidth ||
             (uint32_t)height != g_vkDispatch.ctx.renderHeight) {
-            vk_dispatch_resize(width, height, useCfg);
-        } else {
-            vk_upscalers_reconfigure(&g_vkDispatch.upscalers, &g_vkDispatch.ctx, useCfg,
-                                     (uint32_t)width, (uint32_t)height);
+            return vk_dispatch_resize(width, height, useCfg);
         }
         return 1;
     }
@@ -141,11 +130,11 @@ int vk_dispatch_resize(int width, int height, const std3D_modernConfig_t* cfg)
                            (vk_hdr_mode_t)localCfg.hdrDisplay,
                            localCfg.hdrPaperWhiteNits > 0.0f ? localCfg.hdrPaperWhiteNits : 200.0f,
                            localCfg.hdrPeakNits > 0.0f ? localCfg.hdrPeakNits : 1000.0f, 0)) {
-        return 0;
+        return vk_dispatch_fail("vk_backend_resize failed");
     }
     if (!vk_pathtrace_resize(&g_vkDispatch.pt, &g_vkDispatch.ctx,
                              g_vkDispatch.ctx.renderWidth, g_vkDispatch.ctx.renderHeight)) {
-        return 0;
+        return vk_dispatch_fail("vk_pathtrace_resize failed");
     }
     vk_upscalers_reconfigure(&g_vkDispatch.upscalers, &g_vkDispatch.ctx, &localCfg,
                              g_vkDispatch.ctx.renderWidth, g_vkDispatch.ctx.renderHeight);
@@ -185,9 +174,11 @@ int vk_dispatch_render_frame(const std3D_sceneFrame_t* scene, const std3D_modern
     if (!vk_rt_update_scene(&g_vkDispatch.rt, &g_vkDispatch.ctx, scene, useCfg)) {
         return 0;
     }
-    return vk_pathtrace_render_frame(&g_vkDispatch.pt, &g_vkDispatch.ctx,
-                                     &g_vkDispatch.rt, &g_vkDispatch.upscalers,
-                                     scene, useCfg);
+    if (!vk_pathtrace_render_frame(&g_vkDispatch.pt, &g_vkDispatch.ctx,
+                                   &g_vkDispatch.rt, &g_vkDispatch.upscalers,
+                                   scene, useCfg))
+        return vk_dispatch_fail("vk_pathtrace_render_frame failed");
+    return 1;
 }
 
 int vk_dispatch_upload_ui_rgba(const uint8_t* rgba, uint32_t width, uint32_t height)

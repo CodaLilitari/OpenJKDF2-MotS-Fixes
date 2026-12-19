@@ -610,7 +610,7 @@ int glModernPbr_RenderScene(const std3D_sceneFrame_t* scene,
 
     float skyDir[3]   = { 0.35f, 0.25f, 0.90f };
     float skyColor[3] = { 0.0f, 0.0f, 0.0f };
-    int   hasSkyLight = 0;
+    int   skyCastsShadows = 0;
 
     int   primaryLightIsCapsule = 0;
     float primaryLightPos[3] = { 0.0f, 0.0f, 0.0f };
@@ -627,7 +627,7 @@ int glModernPbr_RenderScene(const std3D_sceneFrame_t* scene,
             skyColor[0] = l->colorRGB[0] * l->intensity;
             skyColor[1] = l->colorRGB[1] * l->intensity;
             skyColor[2] = l->colorRGB[2] * l->intensity;
-            hasSkyLight = 1;
+            skyCastsShadows = l->castShadows;
         }
         else if (l->type == STD3D_LIGHT_CAPSULE_SABER && numCapsules < GLMOD_MAX_CAPSULE_LIGHTS)
         {
@@ -651,6 +651,8 @@ int glModernPbr_RenderScene(const std3D_sceneFrame_t* scene,
                 primaryLightPos[1] = 0.5f * (l->posA[1] + l->posB[1]);
                 primaryLightPos[2] = 0.5f * (l->posA[2] + l->posB[2]);
                 primaryLightRadius = dst->p1Range[3];
+                /* One-based indices reserve zero for "no shadow caster" in each list. */
+                lightsUbo.lightCounts[3] = (float)(numCapsules + 1);
                 primaryLightIsCapsule = 1;
                 hasPrimaryShadowLight = 1;
             }
@@ -672,6 +674,7 @@ int glModernPbr_RenderScene(const std3D_sceneFrame_t* scene,
             {
                 memcpy(primaryLightPos, l->posA, sizeof(float) * 3);
                 primaryLightRadius = dst->posRadius[3];
+                lightsUbo.lightCounts[2] = (float)(numPoints + 1);
                 primaryLightIsCapsule = 0;
                 hasPrimaryShadowLight = 1;
             }
@@ -693,10 +696,9 @@ int glModernPbr_RenderScene(const std3D_sceneFrame_t* scene,
 
     int shadowMode = cfg->shadows;
     int activeShadowMaps = 0;
-    if (shadowMode != STD3D_SHADOWS_OFF && s_progShadow)
+    if (shadowMode != STD3D_SHADOWS_OFF && s_progShadow && (hasPrimaryShadowLight || skyCastsShadows))
     {
-        int mapRes = (shadowMode >= STD3D_SHADOWS_PCSS) ? 1024 : 1024;
-        if (glModernPbr_EnsureShadows(mapRes))
+        if (glModernPbr_EnsureShadows(1024))
         {
             const float upZ[3] = { 0.0f, 0.0f, 1.0f };
             float focus[3] = {
@@ -726,7 +728,7 @@ int glModernPbr_RenderScene(const std3D_sceneFrame_t* scene,
                 activeShadowMaps = 1;
             }
 
-            if (hasSkyLight)
+            if (skyCastsShadows)
             {
                 float skyCenter[3] = {
                     scene->camera.camPos[0] + scene->camera.camForward[0] * 10.0f,
@@ -758,8 +760,8 @@ int glModernPbr_RenderScene(const std3D_sceneFrame_t* scene,
     camUbo.cameraPos[2] = scene->camera.camPos[2];
     camUbo.cameraPos[3] = (scene->camera.farPlane > 1.0f) ? scene->camera.farPlane : 64.0f;
 
-    camUbo.jitterResolution[0] = (cfg->aaMode == STD3D_AA_TAA) ? scene->camera.jitterXY[0] : 0.0f;
-    camUbo.jitterResolution[1] = (cfg->aaMode == STD3D_AA_TAA) ? scene->camera.jitterXY[1] : 0.0f;
+    camUbo.jitterResolution[0] = (ctx->hasVelocityMrt && cfg->aaMode == STD3D_AA_TAA) ? scene->camera.jitterXY[0] : 0.0f;
+    camUbo.jitterResolution[1] = (ctx->hasVelocityMrt && cfg->aaMode == STD3D_AA_TAA) ? scene->camera.jitterXY[1] : 0.0f;
     camUbo.jitterResolution[2] = (float)ctx->targetW;
     camUbo.jitterResolution[3] = (float)ctx->targetH;
 
@@ -828,6 +830,7 @@ int glModernPbr_RenderScene(const std3D_sceneFrame_t* scene,
             glDrawBuffers(mrtCount, bufs);
     }
 
+    glDepthMask(GL_TRUE);
     glClearColor(0.0f, 0.0f, 0.0f, 1.0f);
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
 
@@ -879,8 +882,9 @@ int glModernPbr_RenderScene(const std3D_sceneFrame_t* scene,
             }
             else /* bucket == 2: POV weapon / first-person lightsaber */
             {
-                glClear(GL_DEPTH_BUFFER_BIT);
+                /* glClear honors the depth write mask left by translucent geometry. */
                 glDepthMask(GL_TRUE);
+                glClear(GL_DEPTH_BUFFER_BIT);
                 glEnable(GL_BLEND);
                 glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
             }

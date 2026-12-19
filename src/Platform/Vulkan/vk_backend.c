@@ -352,6 +352,16 @@ static int vk_query_device_caps(vk_context_t* ctx, VkPhysicalDevice phys, vk_gpu
         ctx->fn.GetPhysicalDeviceFeatures2(phys, &feats2);
     }
 
+    /* The bundled SPIR-V 1.6 shaders use dynamic rendering with five color
+     * attachments and the SVGF pass binds ten storage images, including RG16F.
+     * Skip unsuitable adapters before ranking them or creating pipelines. */
+    if (caps->apiVersion < VK_API_VERSION_1_3 || !f13.dynamicRendering ||
+        !feats2.features.shaderStorageImageExtendedFormats ||
+        props2.properties.limits.maxColorAttachments < 5 ||
+        props2.properties.limits.maxFragmentOutputAttachments < 5 ||
+        props2.properties.limits.maxPerStageDescriptorStorageImages < 10 ||
+        props2.properties.limits.maxDescriptorSetStorageImages < 10) return 0;
+
     caps->hasDynamicRendering      = (f13.dynamicRendering == VK_TRUE) ? 1 : 0;
     caps->hasSync2                 = (f13.synchronization2 == VK_TRUE) ? 1 : 0;
     caps->hasBufferDeviceAddress   = (f12.bufferDeviceAddress == VK_TRUE) ? 1 : 0;
@@ -405,11 +415,7 @@ static int vk_query_device_caps(vk_context_t* ctx, VkPhysicalDevice phys, vk_gpu
             }
         }
     }
-    if (gfxQ == UINT32_MAX) {
-        for (uint32_t i = 0; i < qCount; ++i) {
-            if (qProps[i].queueFlags & VK_QUEUE_GRAPHICS_BIT) { gfxQ = i; break; }
-        }
-    }
+    /* Compute passes are submitted in the same command buffer as graphics. */
     if (cmpQ == UINT32_MAX) cmpQ = gfxQ;
     if (prsQ == UINT32_MAX) prsQ = gfxQ;
     free(qProps);
@@ -476,10 +482,10 @@ int vk_backend_create_buffer(vk_context_t* ctx, VkDeviceSize size, VkBufferUsage
     ctx->fn.GetBufferMemoryRequirements(ctx->device, outBuf->buffer, &req);
 
     uint32_t memType = vk_backend_find_memory_type(ctx, req.memoryTypeBits, memProps);
-    if (memType == UINT32_MAX) {
-        /* Fallback: drop COHERENT or DEVICE_LOCAL if unavailable */
-        memType = vk_backend_find_memory_type(ctx, req.memoryTypeBits, VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT);
-        if (memType == UINT32_MAX) memType = vk_backend_find_memory_type(ctx, req.memoryTypeBits, 0);
+    if (memType == UINT32_MAX && (memProps & VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT)) {
+        /* Device locality is optional. Callers directly access mapped memory
+         * without explicit flush/invalidate, so visibility and coherence are required. */
+        memType = vk_backend_find_memory_type(ctx, req.memoryTypeBits, memProps & ~VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
     }
     if (memType == UINT32_MAX) {
         ctx->fn.DestroyBuffer(ctx->device, outBuf->buffer, NULL);
@@ -517,6 +523,8 @@ int vk_backend_create_buffer(vk_context_t* ctx, VkDeviceSize size, VkBufferUsage
     if ((memProps & VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT) != 0) {
         if (ctx->fn.MapMemory(ctx->device, outBuf->memory, 0, size, 0, &outBuf->mapped) != VK_SUCCESS) {
             outBuf->mapped = NULL;
+            vk_backend_destroy_buffer(ctx, outBuf);
+            return 0;
         }
     }
     if ((usage & VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT) && ctx->fn.GetBufferDeviceAddress) {
@@ -1312,8 +1320,8 @@ int vk_backend_init(vk_context_t* ctx, const vk_init_params_t* params)
         ctx->fn.EnumerateInstanceVersion(&instApiVersion);
     }
     uint32_t requestedApi = (instApiVersion >= VK_API_VERSION_1_3) ? VK_API_VERSION_1_3 : instApiVersion;
-    if (requestedApi < VK_API_VERSION_1_1) {
-        vk_set_error(ctx, "Vulkan instance API version < 1.1");
+    if (requestedApi < VK_API_VERSION_1_3) {
+        vk_set_error(ctx, "Vulkan instance API version < 1.3");
         vk_backend_shutdown(ctx);
         return 0;
     }
@@ -1604,6 +1612,7 @@ int vk_backend_init(vk_context_t* ctx, const vk_init_params_t* params)
     VkPhysicalDeviceFeatures2 enFeats2;
     memset(&enFeats2, 0, sizeof(enFeats2));
     enFeats2.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
+    enFeats2.features.shaderStorageImageExtendedFormats = VK_TRUE;
 
     VkPhysicalDeviceVulkan12Features en12;
     memset(&en12, 0, sizeof(en12));
@@ -1895,5 +1904,9 @@ void vk_backend_shutdown(vk_context_t* ctx)
         vk_dl_close(ctx->loaderLib);
     }
 
+    /* Initialization failures call shutdown before reporting their cause. */
+    char error[sizeof(ctx->lastError)];
+    memcpy(error, ctx->lastError, sizeof(error));
     memset(ctx, 0, sizeof(*ctx));
+    memcpy(ctx->lastError, error, sizeof(error));
 }

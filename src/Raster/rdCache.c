@@ -58,21 +58,14 @@ void rdCache_AdvanceFrame()
 #endif
         std3D_StartScene();
 
-    if (std3D_modernNeedsSceneCapture(std3D_modernGetActiveConfig())) {
-        std3D_sceneGetCurrentFrame()->frameValid = 0;
-    }
+    /* sceneBeginFrame needs the previous capture intact to transfer camera
+     * and object transforms. Presentation checks the frame number instead. */
 }
 
 void rdCache_FinishFrame()
 {
-    if (std3D_modernNeedsSceneCapture(std3D_modernGetActiveConfig())) {
-        std3D_sceneFrame_t* scene = std3D_sceneGetCurrentFrame();
-        if (!scene->frameValid &&
-            scene->camera.frameIndex == (uint32_t)rdroid_frameTrue &&
-            (scene->triCount > 0 || scene->lightCount > 0)) {
-            std3D_sceneEndFrame(scene);
-        }
-    }
+    if (std3D_modernNeedsSceneCapture(std3D_modernGetActiveConfig()))
+        std3D_sceneFrameForPresentation((uint32_t)rdroid_frameTrue);
 #if !defined(SDL2_RENDER) && !defined(TARGET_RETRO_HOMEBREW)
     if ( rdroid_curAcceleration > 0 )
 #endif

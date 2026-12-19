@@ -39,7 +39,7 @@ struct CapsuleLight
 
 layout(std140) uniform ModernLightsUBO
 {
-    vec4 u_lightCounts; // x = numPointLights, y = numCapsuleLights, z = unused, w = unused
+    vec4 u_lightCounts; // xy = point/capsule counts, zw = one-based shadow caster indices (zero if none)
     PointLight u_pointLights[MAX_POINT_LIGHTS];
     CapsuleLight u_capsuleLights[MAX_CAPSULE_LIGHTS];
 };
@@ -83,7 +83,7 @@ layout(location = 0) out vec4 fragColor;
 layout(location = 1) out vec4 fragColorEmiss;
 layout(location = 2) out vec4 fragColorPos;
 layout(location = 3) out vec4 fragColorNormal;
-layout(location = 4) out vec2 fragColorVelocity;
+layout(location = 4) out vec4 fragColorVelocity;
 
 const float PBR_PI = 3.14159265359;
 
@@ -473,7 +473,7 @@ void main(void)
             continue;
         vec3 L = Lvec / dist;
         float atten = pbr_attenuate(dist, radius);
-        float shadow = (i == 0 && numShadows >= 1)
+        float shadow = (numShadows >= 1 && i + 1 == int(u_lightCounts.z))
             ? pbr_sampleShadow(u_shadowMap0, u_shadowViewProj[0], v_worldPos, N, L, shadowMode)
             : 1.0;
         Lo += pbr_evalDirectBRDF(N, V, L, albedoLin, roughness, metallic, F0, 1.0)
@@ -486,7 +486,7 @@ void main(void)
     {
         if (i >= numCapsules)
             break;
-        float shadow = (i == 0 && numPoints == 0 && numShadows >= 1)
+        float shadow = (numShadows >= 1 && i + 1 == int(u_lightCounts.w))
             ? pbr_sampleShadow(u_shadowMap0, u_shadowViewProj[0], v_worldPos, N,
                 normalize(0.5 * (u_capsuleLights[i].p0Radius.xyz + u_capsuleLights[i].p1Range.xyz) - v_worldPos), shadowMode)
             : 1.0;
@@ -521,7 +521,7 @@ void main(void)
         if (d >= 1.0)
             discard;
 
-        float core = smoothstep(0.42, 0.10, d);
+        float core = 1.0 - smoothstep(0.10, 0.42, d);
         float corona = pow(clamp(1.0 - d, 0.0, 1.0), 1.85);
         vec3 hueSrgb = u_saberRgbColor;
         if (max(hueSrgb.r, max(hueSrgb.g, hueSrgb.b)) < 0.05)
@@ -543,8 +543,9 @@ void main(void)
 
     // Color effects (damage tint, force filter, fade, flash add)
     vec3 colorOut = Lo;
-    colorOut *= u_colorFilter.rgb;
-    colorOut *= max(u_colorTint.w, 0.0);
+    vec3 visibility = u_colorFilter.rgb * max(u_colorTint.w, 0.0);
+    colorOut *= visibility;
+    emissiveLin *= visibility;
     colorOut += pow(max(u_colorAdd.rgb, vec3(0.0)), vec3(2.2));
 
     // Per-pixel depth fog (linear or exp2)
@@ -569,14 +570,17 @@ void main(void)
             fogFactor = min(fogFactor, u_fogParams.z);
         }
         vec3 fogLin = pow(max(u_fogColor.rgb, vec3(0.0)), vec3(2.2));
-        colorOut = mix(colorOut, fogLin, fogFactor);
+        colorOut = mix(colorOut, fogLin * visibility, fogFactor);
         emissiveLin *= (1.0 - fogFactor);
     }
 
     // Premultiply translucent faces to match JK GL_ONE / GL_ONE_MINUS_SRC_ALPHA contract
     // (analytic saber output is already premultiplied: opaque white core + additive colored corona)
     if (u_blendMode == 6 && u_saberRgbEnabled == 0)
+    {
         colorOut *= alpha;
+        emissiveLin *= alpha;
+    }
 
     fragColor = vec4(max(colorOut, vec3(0.0)), alpha);
     fragColorEmiss = vec4(max(emissiveLin, vec3(0.0)), alpha);
@@ -596,5 +600,7 @@ void main(void)
     // Per-pixel unjittered screen UV motion vector: curUv - prevUv
     vec2 curNdc = v_curClipNoJitter.xy / max(abs(v_curClipNoJitter.w), 1e-5);
     vec2 prevNdc = v_prevClipNoJitter.xy / max(abs(v_prevClipNoJitter.w), 1e-5);
-    fragColorVelocity = (curNdc - prevNdc) * 0.5;
+    // RG16F stores only xy, but blending still needs source alpha. Transparent
+    // glass and the additive corona must not erase the background motion.
+    fragColorVelocity = vec4((curNdc - prevNdc) * (0.5 * gbufWeight), 0.0, alpha);
 }

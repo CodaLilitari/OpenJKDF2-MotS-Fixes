@@ -192,17 +192,6 @@ vec3 evalSky(vec3 dir, bool isSecondary)
     return (isSecondary ? baseSky * 0.35 : baseSky) + sunContrib;
 }
 
-bool traceShadowVisible(vec3 origin, vec3 dir, float tMin, float tMax)
-{
-    rayQueryEXT rq;
-    /* Mask 0x01 excludes 1st-person POV weapon (0x02) from self-shadowing */
-    rayQueryInitializeEXT(rq, topLevelAS,
-                          gl_RayFlagsTerminateOnFirstHitEXT | gl_RayFlagsOpaqueEXT,
-                          0x01, origin, tMin, dir, tMax);
-    while (rayQueryProceedEXT(rq)) {}
-    return rayQueryGetIntersectionTypeEXT(rq, true) == gl_RayQueryCommittedIntersectionNoneEXT;
-}
-
 float evalSaberProfileDist(vec2 uv)
 {
     float taper = mix(1.0, 0.62, clamp(uv.y, 0.0, 1.0));
@@ -220,9 +209,52 @@ vec3 evalSaberBladeHdr(vec3 hueSrgb, float d)
     if (max(hueSrgb.r, max(hueSrgb.g, hueSrgb.b)) < 0.05)
         hueSrgb = vec3(0.25, 0.95, 0.35);
     vec3 hueLin = srgbToLinear(hueSrgb);
-    float coreT = smoothstep(0.28, 0.08, d);
+    float coreT = 1.0 - smoothstep(0.08, 0.28, d);
     float rimT  = clamp((d - 0.20) / 0.34, 0.0, 1.0);
     return mix(hueLin * mix(2.75, 1.50, rimT), vec3(1.0, 0.99, 0.94) * 4.8 + hueLin * 1.8, coreT);
+}
+
+/* Match G-buffer cutouts in all ray types, including shadow and AO rays. */
+bool candidateVisible(uint ti, vec2 b)
+{
+    if (ti >= ubo.counts.x) return false;
+    GpuTri tri = tris[ti];
+    uint sf = floatBitsToUint(tri.n1.w);
+    if ((sf & (SURF_ALPHA_TEST | SURF_SABER_BLADE)) == 0u) return true;
+
+    float b0 = 1.0 - b.x - b.y;
+    vec2 uv = vec2(tri.v0.w, tri.pv0.w) * b0 +
+              vec2(tri.v1.w, tri.pv1.w) * b.x +
+              vec2(tri.v2.w, tri.pv2.w) * b.y;
+    if ((sf & SURF_SABER_BLADE) != 0u && evalSaberProfileDist(uv) > 0.54) return false;
+    if ((sf & SURF_ALPHA_TEST) == 0u) return true;
+
+    float a = tri.c0.a * b0 + tri.c1.a * b.x + tri.c2.a * b.y;
+    uint mid = floatBitsToUint(tri.n0.w);
+    if (mid < ubo.counts.w) {
+        a *= materials[mid].albedoFactor.a;
+        uint tile = floatBitsToUint(materials[mid].metalFlags.w);
+        if (tile != ATLAS_INVALID) a *= sampleAtlas(tile, uv, 0.25).a;
+    }
+    return a >= 0.5;
+}
+
+bool traceShadowVisible(vec3 origin, vec3 dir, float tMin, float tMax)
+{
+    rayQueryEXT rq;
+    /* Mask 0x01 excludes 1st-person POV weapon (0x02) from self-shadowing */
+    rayQueryInitializeEXT(rq, topLevelAS,
+                          gl_RayFlagsTerminateOnFirstHitEXT,
+                          0x01, origin, tMin, dir, tMax);
+    while (rayQueryProceedEXT(rq)) {
+        if (rayQueryGetIntersectionTypeEXT(rq, false) == gl_RayQueryCandidateIntersectionTriangleEXT) {
+            uint ti = uint(rayQueryGetIntersectionInstanceCustomIndexEXT(rq, false)) +
+                      uint(rayQueryGetIntersectionPrimitiveIndexEXT(rq, false));
+            if (candidateVisible(ti, rayQueryGetIntersectionBarycentricsEXT(rq, false)))
+                rayQueryConfirmIntersectionEXT(rq);
+        }
+    }
+    return rayQueryGetIntersectionTypeEXT(rq, true) == gl_RayQueryCommittedIntersectionNoneEXT;
 }
 
 struct HitInfo {
@@ -264,38 +296,10 @@ HitInfo traceScene(vec3 ro, vec3 rd, uint cullMask, bool isPrimaryRay)
     rayQueryInitializeEXT(rq, topLevelAS, gl_RayFlagsNoneEXT, cullMask, ro, 0.004, rd, 500.0);
     while (rayQueryProceedEXT(rq)) {
         if (rayQueryGetIntersectionTypeEXT(rq, false) == gl_RayQueryCandidateIntersectionTriangleEXT) {
-            uint ci = uint(rayQueryGetIntersectionInstanceCustomIndexEXT(rq, false));
-            uint pi = uint(rayQueryGetIntersectionPrimitiveIndexEXT(rq, false));
-            uint ti = ci + pi;
-            if (ti < ubo.counts.x) {
-                GpuTri tri = tris[ti];
-                uint sf = floatBitsToUint(tri.n1.w);
-                if ((sf & SURF_SABER_BLADE) != 0u) {
-                    vec2 b = rayQueryGetIntersectionBarycentricsEXT(rq, false);
-                    float b0 = 1.0 - b.x - b.y;
-                    vec2 uv = vec2(tri.v0.w, tri.pv0.w) * b0 + vec2(tri.v1.w, tri.pv1.w) * b.x + vec2(tri.v2.w, tri.pv2.w) * b.y;
-                    if (evalSaberProfileDist(uv) <= 0.54) {
-                        rayQueryConfirmIntersectionEXT(rq);
-                    }
-                } else if ((sf & SURF_ALPHA_TEST) != 0u) {
-                    vec2 b = rayQueryGetIntersectionBarycentricsEXT(rq, false);
-                    float b0 = 1.0 - b.x - b.y;
-                    float a = tri.c0.a * b0 + tri.c1.a * b.x + tri.c2.a * b.y;
-                    uint mid = floatBitsToUint(tri.n0.w);
-                    if (mid < ubo.counts.w) {
-                        uint tile = floatBitsToUint(materials[mid].metalFlags.w);
-                        if (tile != ATLAS_INVALID) {
-                            vec2 uv = vec2(tri.v0.w, tri.pv0.w) * b0 + vec2(tri.v1.w, tri.pv1.w) * b.x + vec2(tri.v2.w, tri.pv2.w) * b.y;
-                            a *= sampleAtlas(tile, uv, 0.25).a;
-                        }
-                    }
-                    if (a >= 0.5) {
-                        rayQueryConfirmIntersectionEXT(rq);
-                    }
-                } else {
-                    rayQueryConfirmIntersectionEXT(rq);
-                }
-            }
+            uint ti = uint(rayQueryGetIntersectionInstanceCustomIndexEXT(rq, false)) +
+                      uint(rayQueryGetIntersectionPrimitiveIndexEXT(rq, false));
+            if (candidateVisible(ti, rayQueryGetIntersectionBarycentricsEXT(rq, false)))
+                rayQueryConfirmIntersectionEXT(rq);
         }
     }
 
