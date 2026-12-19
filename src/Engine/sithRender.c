@@ -729,6 +729,7 @@ typedef struct sithRender_cpuAlbedoEntry_t
     uint32_t    width;
     uint32_t    height;
     uint8_t*    rgba;
+    uint8_t*    emission;
 } sithRender_cpuAlbedoEntry_t;
 
 static sithRender_cpuAlbedoEntry_t sithRender_cpuAlbedoCache[SITHRENDER_CPU_ALBEDO_CACHE_CAP];
@@ -740,6 +741,8 @@ static void sithRender_FreeCpuAlbedoCache(void)
             free(sithRender_cpuAlbedoCache[i].rgba);
             sithRender_cpuAlbedoCache[i].rgba = NULL;
         }
+        free(sithRender_cpuAlbedoCache[i].emission);
+        sithRender_cpuAlbedoCache[i].emission = NULL;
         sithRender_cpuAlbedoCache[i].vbufKey = NULL;
         sithRender_cpuAlbedoCache[i].palKey = NULL;
         sithRender_cpuAlbedoCache[i].width = 0;
@@ -756,11 +759,14 @@ static uint8_t sithRender_ExpandChannelBits(uint32_t v, uint32_t bits)
 
 static const uint8_t* sithRender_GetCpuAlbedoRgba(tVBuffer* vbuf,
                                                   const rdColor24* pal,
+                                                  const uint8_t* lightTable,
+                                                  const uint8_t** outEmission,
                                                   int alphaEn,
                                                   uint32_t transparentIdx,
                                                   uint32_t* outW,
                                                   uint32_t* outH)
 {
+    *outEmission = NULL;
     if (outW) *outW = 0;
     if (outH) *outH = 0;
     if (!vbuf || vbuf->format.width <= 0 || vbuf->format.height <= 0)
@@ -856,6 +862,21 @@ static const uint8_t* sithRender_GetCpuAlbedoRgba(tVBuffer* vbuf,
                             outRow[x * 4u + 2u] = idx;
                         }
                         outRow[x * 4u + 3u] = (alphaEn && idx == tIdx) ? 0u : 255u;
+                        /* Match the GL palette expansion: surviving row-zero colors
+                         * carry their own light. Ordinary dark colors stay unlit. */
+                        if (lightTable && usePal && idx && outRow[x * 4u + 3u]) {
+                            rdColor24 base = usePal[idx], dark = usePal[lightTable[idx]];
+                            float luma = .2126f * base.r + .7152f * base.g + .0722f * base.b;
+                            float glow = .2126f * dark.r + .7152f * dark.g + .0722f * dark.b;
+                            if (glow > 40.0f && glow >= .75f * luma) {
+                                if (!e->emission)
+                                    e->emission = (uint8_t*)calloc((size_t)w * h, 4);
+                                if (e->emission) {
+                                    uint8_t* px = e->emission + 4u * (y * w + x);
+                                    px[0] = dark.r; px[1] = dark.g; px[2] = dark.b; px[3] = 255;
+                                }
+                            }
+                        }
                     }
                 }
             }
@@ -869,6 +890,7 @@ static const uint8_t* sithRender_GetCpuAlbedoRgba(tVBuffer* vbuf,
             e->width          = w;
             e->height         = h;
             e->rgba           = dst;
+            *outEmission = e->emission;
             if (outW) *outW = w;
             if (outH) *outH = h;
             return dst;
@@ -877,15 +899,12 @@ static const uint8_t* sithRender_GetCpuAlbedoRgba(tVBuffer* vbuf,
             e->alphaEn == alphaEn && e->transparentIdx == transparentIdx) {
             if (outW) *outW = e->width;
             if (outH) *outH = e->height;
+            *outEmission = e->emission;
             return e->rgba;
         }
     }
     return NULL;
 }
-
-/* Track actor-only SITH_AF_HEADLIGHT fill lights so GPU world lighting never turns the player's
- * 3DO visibility fill light into a 4m neutral-white world flashlight on foreground walls. */
-static uint8_t sithRender_aThingLightIsHeadlight[SITHREND_NUM_LIGHTS];
 
 static uint32_t sithRender_CaptureMaterialToScene(std3D_sceneFrame_t* scene,
                                                   rdMaterial* mat,
@@ -968,7 +987,11 @@ static uint32_t sithRender_CaptureMaterialToScene(std3D_sceneFrame_t* scene,
                     /* Decode CPU RGBA8 texels on demand for Phase 3 Vulkan texture atlas */
                     if (mcfg && mcfg->rendererBackend == STD3D_BACKEND_VULKAN) {
                         sm.cpuAlbedoRgba = sithRender_GetCpuAlbedoRgba(
-                            tex->texture_struct[0], pal, alphaEn, tex->color_transparent,
+                            tex->texture_struct[0], pal,
+                            pSectorColormap ? (const uint8_t*)pSectorColormap->lightlevel :
+                                (sithWorld_g_pCurrentWorld && sithWorld_g_pCurrentWorld->colormaps ?
+                                 (const uint8_t*)sithWorld_g_pCurrentWorld->colormaps->lightlevel : NULL),
+                            &sm.cpuEmissiveRgba, alphaEn, tex->color_transparent,
                             &sm.cpuAlbedoW, &sm.cpuAlbedoH);
                     }
                 }
@@ -1448,6 +1471,16 @@ static void sithRender_CaptureModernSceneGeometryAndLights(void)
     SithSector* camSec = sithCamera_g_pCurCamera ? sithCamera_g_pCurCamera->sector : NULL;
     float worldFlash = sithRender_GetModernWorldFlash();
 
+    /* Preserve the corner lighting designed into large polygons, keeping a
+     * per-pixel share for local falloff and traced contact shadows. Coloured
+     * weapon lights stay analytical so a blade never supplies both terms. */
+    float cornerShare = mcfg->lightBalance == 1 ? 1.0f : mcfg->lightBalance == 2 ? 0.0f : 0.70f;
+    if (!(sithRender_renderflags & 2) || !world->aVertDynamicLights || !world->alloc_unk9c ||
+        !rdCamera_g_pCurCamera || !rdCamera_g_pCurCamera->numLights || scene->lightCount)
+        cornerShare = 0.0f;
+    if (!mcfg->gpuLighting && mcfg->rendererBackend != STD3D_BACKEND_VULKAN)
+        cornerShare = 0.0f;
+
     /* 1. Capture visible world-space sector geometry (static walls/floors/ceilings/water/sky) */
     for (int si = 0; si < sithRender_g_numVisibleSectors; ++si) {
         SithSector* sec = sithRender_aVisibleSectors[si];
@@ -1570,12 +1603,28 @@ static void sithRender_CaptureModernSceneGeometryAndLights(void)
                         } else {
                             r = g = b = faceExtra;
                         }
+                        if (cornerShare > 0 && world->alloc_unk9c[vIdx] == sithRender_lastRenderTick) {
+                            float red = (float)world->aVertDynamicLights[vIdx], green = red, blue = red;
+#ifdef JKM_LIGHTING
+                            if (sithRender_bColoredWorld) {
+                                red = (float)sithRender_aVertDynamicRGB[vIdx];
+                                green = (float)sithRender_aVertDynamicRGB[world->numVertices + vIdx];
+                                blue = (float)sithRender_aVertDynamicRGB[2 * world->numVertices + vIdx];
+                            }
+#endif
+                            sFlags |= cornerShare == 1.0f ? STD3D_SURF_FLAG_LIGHT_VERTEX : STD3D_SURF_FLAG_LIGHT_BLEND;
+                            /* Split the contribution after the original per-corner
+                             * clamp. Saturated corners must not leak extra light. */
+                            r += cornerShare * fminf(red, 1.0f - r);
+                            g += cornerShare * fminf(green, 1.0f - g);
+                            b += cornerShare * fminf(blue, 1.0f - b);
+                        }
                         if (r < 0.0f) { r = 0.0f; }
-                        if (r > 1.5f) { r = 1.5f; }
+                        if (r > 1.0f) { r = 1.0f; }
                         if (g < 0.0f) { g = 0.0f; }
-                        if (g > 1.5f) { g = 1.5f; }
+                        if (g > 1.0f) { g = 1.0f; }
                         if (b < 0.0f) { b = 0.0f; }
-                        if (b > 1.5f) { b = 1.5f; }
+                        if (b > 1.0f) { b = 1.0f; }
                         if (r < secExtraFloor) { r = secExtraFloor; }
                         if (g < secExtraFloor) { g = secExtraFloor; }
                         if (b < secExtraFloor) { b = secExtraFloor; }
@@ -1595,11 +1644,20 @@ static void sithRender_CaptureModernSceneGeometryAndLights(void)
 
                 if (!validPoly) continue;
 
-                for (int k = 1; k + 1 < nVerts; ++k) {
+                /* Match the Classic world strip in sithRender_RenderSectors.
+                 * Its first diagonal joins corners 1 and n-1. A fan from 0
+                 * changes the interpolation of baked light across the face,
+                 * especially on quads with two opposite bright corners. */
+                int pivot = 0, left = 1, right = nVerts - 1;
+                for (int k = 0; k < nVerts - 2; ++k) {
                     std3D_sceneTri_t tri;
-                    tri.v[0] = polyVerts[0];
-                    tri.v[1] = polyVerts[k];
-                    tri.v[2] = polyVerts[k + 1];
+                    tri.v[0] = polyVerts[pivot];
+                    tri.v[1] = polyVerts[left];
+                    tri.v[2] = polyVerts[right];
+                    if (k & 1)
+                        pivot = right--;
+                    else
+                        pivot = left++;
                     tri.matId = matId;
                     tri.surfaceFlags = sFlags;
                     tri.sectorId = (int32_t)sec->id;
@@ -1675,19 +1733,8 @@ static void sithRender_CaptureModernSceneGeometryAndLights(void)
             rdLight* rl = rdCamera_g_pCurCamera->aLights[li];
             if (!rl || rl->intensity <= 0.0) continue;
 
-            /* Skip SITH_AF_HEADLIGHT actor-visibility fill lights (Classic Sith applies these
-             * only to 3DO models, never to world sector walls/floors). */
-            {
-                int isHeadlight = 0;
-                for (int ti = 0; ti < SITHREND_NUM_LIGHTS; ++ti) {
-                    if (rl == &sithRender_aThingLights[ti] && sithRender_aThingLightIsHeadlight[ti]) {
-                        isHeadlight = 1;
-                        break;
-                    }
-                }
-                if (isHeadlight) continue;
-            }
-
+            /* Models, specular and unbaked faces need the whole light.
+             * World shaders apportion only the diffuse component. */
             float lp[3] = {
                 (float)rdCamera_g_pCurCamera->aLightPositions[li].x,
                 (float)rdCamera_g_pCurCamera->aLightPositions[li].y,
@@ -1714,8 +1761,8 @@ static void sithRender_CaptureModernSceneGeometryAndLights(void)
                 col[0] = col[1] = col[2] = 1.0f;
             }
             float radius = (float)rl->maxRadius;
-            if (radius < 0.25f) radius = 0.8f;
-            std3D_sceneAddPointLight(scene, lp, col, (float)rl->intensity * 0.85f,
+            if (radius <= 0.0f) continue;
+            std3D_sceneAddPointLight(scene, lp, col, (float)rl->intensity,
                                      radius, (li < 4) ? 1 : 0, -1, -1);
         }
     }
@@ -1857,7 +1904,6 @@ void sithRender_Draw()
     sithRender_bColoredWorld = 0;
     for (int i = 0; i < SITHREND_NUM_LIGHTS; i++) {
         rdVector_Set3(&sithRender_aThingLights[i].rgb, 1.0, 1.0, 1.0);
-        sithRender_aThingLightIsHeadlight[i] = 0;
     }
     sithRender_numAlphaAdjoins = 0;
     sithRender_numSpritesToDraw = 0;
@@ -2195,7 +2241,6 @@ void sithRender_BuildVisibleSectorList(SithSector *pSector, rdClipFrustum *pFrus
                     {
                         rdMatrix_TransformPoint34(&vertex_out, &thing->actorParams.lightOffset, &thing->orient);
                         rdVector_Add3Acc(&vertex_out, &thing->position);
-                        sithRender_aThingLightIsHeadlight[sithRender_numThingLights] = 1;
                         sithRender_aThingLights[sithRender_numThingLights].intensity = thing->actorParams.lightIntensity;
                         rdCamera_AddLight(rdCamera_g_pCurCamera, &sithRender_aThingLights[sithRender_numThingLights], &vertex_out);
                         lightIdx = ++sithRender_numThingLights;
@@ -2544,7 +2589,6 @@ void sithRender_NoClip(SithSector *sector, rdClipFrustum *frustumArg, flex_t pre
                     {
                         rdMatrix_TransformPoint34(&vertex_out, &thing->actorParams.lightOffset, &thing->orient);
                         rdVector_Add3Acc(&vertex_out, &thing->position);
-                        sithRender_aThingLightIsHeadlight[sithRender_numThingLights] = 1;
                         sithRender_aThingLights[sithRender_numThingLights].intensity = thing->actorParams.lightIntensity;
                         rdCamera_AddLight(rdCamera_g_pCurCamera, &sithRender_aThingLights[sithRender_numThingLights], &vertex_out);
                         lightIdx = ++sithRender_numThingLights;
@@ -2769,7 +2813,6 @@ void sithRender_KindaClipAssignFrustum(SithSector *sector, rdClipFrustum *frustu
                 {
                     rdMatrix_TransformPoint34(&vertex_out, &thing->actorParams.lightOffset, &thing->orient);
                     rdVector_Add3Acc(&vertex_out, &thing->position);
-                    sithRender_aThingLightIsHeadlight[sithRender_numThingLights] = 1;
                     sithRender_aThingLights[sithRender_numThingLights].intensity = thing->actorParams.lightIntensity;
                     rdCamera_AddLight(rdCamera_g_pCurCamera, &sithRender_aThingLights[sithRender_numThingLights], &vertex_out);
                     lightIdx = ++sithRender_numThingLights;
@@ -4036,7 +4079,6 @@ void sithRender_BuildSectorThingList(SithSector *pSector, flex_t curDistance, fl
                         rdMatrix_TransformPoint34(&vertex_out, &i->actorParams.lightOffset, &i->orient);
                         rdVector_Add3Acc(&vertex_out, &i->position);
                         
-                        sithRender_aThingLightIsHeadlight[sithRender_numThingLights] = 1;
                         sithRender_aThingLights[sithRender_numThingLights].intensity = i->actorParams.lightIntensity;
                         rdCamera_AddLight(rdCamera_g_pCurCamera, &sithRender_aThingLights[sithRender_numThingLights], &vertex_out);
                         ++sithRender_numThingLights;

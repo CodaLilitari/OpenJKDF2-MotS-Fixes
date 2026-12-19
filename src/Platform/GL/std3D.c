@@ -23,6 +23,7 @@
 #include "Platform/GL/shader_utils.h"
 #include "Platform/GL/jkgm.h"
 #include "Platform/GL/std3D_readback.h"
+#include "Platform/SDL2/stdHdrDisplay.h"
 #include "Platform/std3D_modern.h"
 #include "Platform/std3D_scene.h"
 #include "Platform/GL/gl_modern_post.h"
@@ -539,6 +540,11 @@ void std3D_deleteIntermediateFbo(std3DIntermediateFbo* pFbo)
     glDeleteTextures(1, &pFbo->tex);
     glDeleteRenderbuffers(1, &pFbo->rbo);
 }
+
+#if STD_HDR_DISPLAY
+#include "Platform/GL/stdHdrCompose.inc"
+static int std3D_vkScenePresented;
+#endif
 
 static void std3D_SetSceneDrawBuffers()
 {
@@ -1189,6 +1195,9 @@ void std3D_FreeResources()
     free(std3D_vkBlitRaw);  std3D_vkBlitRaw = NULL;
     free(std3D_vkBlitFlip); std3D_vkBlitFlip = NULL;
     std3D_vkBlitCap = 0;
+#if STD_HDR_DISPLAY
+    stdHdrCompose_Free();
+#endif
     vk_dispatch_shutdown();
 #endif
     glModernPbr_Shutdown();
@@ -1937,6 +1946,25 @@ static void std3D_LoadPngMenuBackground(void)
 #endif
 }
 
+static GLuint std3D_OverlayTarget(void)
+{
+#if STD_HDR_DISPLAY
+    if (stdHdrGl.active) return stdHdrGl.ui.fbo;
+#endif
+    return std3D_windowFbo;
+}
+
+static void std3D_OverlayBlend(void)
+{
+#if STD_HDR_DISPLAY
+    if (stdHdrGl.active) {
+        glBlendFuncSeparate(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
+        return;
+    }
+#endif
+    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+}
+
 void std3D_DrawMenu()
 {
     if (Main_bHeadless) return;
@@ -1952,7 +1980,13 @@ void std3D_DrawMenu()
     }
 
     //printf("Draw menu\n");
+#if STD_HDR_DISPLAY
+    std3D_vkScenePresented = 0;
+#endif
     std3D_DrawSceneFbo();
+#if STD_HDR_DISPLAY
+    if (std3D_vkScenePresented) stdHdrCompose_Begin();
+#endif
     //glFlush();
 
     // When the software renderer presented the world this frame, its buffer already contains the HUD
@@ -1964,10 +1998,10 @@ void std3D_DrawMenu()
     std3D_PresentSWWorld();
 #endif
 
-    glBindFramebuffer(GL_FRAMEBUFFER, std3D_windowFbo);
+    glBindFramebuffer(GL_FRAMEBUFFER, std3D_OverlayTarget());
     glDepthMask(GL_TRUE);
     glCullFace(GL_FRONT);
-    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    std3D_OverlayBlend();
     glDepthFunc(GL_ALWAYS);
     glUseProgram(programMenu);
 
@@ -2527,6 +2561,9 @@ void std3D_DrawMenu()
 
     std3D_DrawMapOverlay();
     std3D_DrawUIRenderList();
+#if STD_HDR_DISPLAY
+    stdHdrCompose_End();
+#endif
 
     last_flags = 0;
 }
@@ -2537,10 +2574,10 @@ void std3D_DrawMapOverlay()
 
     //glFlush();
 
-    glBindFramebuffer(GL_FRAMEBUFFER, std3D_windowFbo);
+    glBindFramebuffer(GL_FRAMEBUFFER, std3D_OverlayTarget());
     glDepthMask(GL_TRUE);
     glCullFace(GL_FRONT);
-    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    std3D_OverlayBlend();
     glDepthFunc(GL_ALWAYS);
     glUseProgram(programMenu);
     
@@ -2937,7 +2974,7 @@ void std3D_DrawUIRenderList()
     //glFlush();
 
     //printf("Draw render list\n");
-    glBindFramebuffer(GL_FRAMEBUFFER, std3D_windowFbo);
+    glBindFramebuffer(GL_FRAMEBUFFER, std3D_OverlayTarget());
     glDepthMask(GL_TRUE);
     glCullFace(GL_FRONT);
     glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
@@ -3384,12 +3421,16 @@ void std3D_DrawSceneFbo()
         !jkGuiBuildMulti_bRendering && jkGame_isDDraw &&
         std3D_TryPresentVulkanScene(sceneFrame, mcfg))
     {
+#if STD_HDR_DISPLAY
+        std3D_vkScenePresented = 1;
+#endif
         if (stdCapture_IsActive()) {
             vk_dispatch_telemetry_t telemetry;
             if (vk_dispatch_get_telemetry(&telemetry))
-                fprintf(stderr, "capture: frame=%u renderer=vulkan rt=%d device=%s triangles=%u\n",
+                fprintf(stderr, "capture: frame=%u renderer=vulkan rt=%d device=%s triangles=%u scene=%ux%u fsr=%d\n",
                         (unsigned)rdroid_frameTrue, telemetry.lastEffectiveRtMode, telemetry.deviceName,
-                        (unsigned)sceneFrame->triCount);
+                        (unsigned)sceneFrame->triCount, telemetry.renderWidth, telemetry.renderHeight,
+                        telemetry.fidelityFxDllLoaded && !telemetry.usingBuiltinFallback);
         }
         glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
         return;

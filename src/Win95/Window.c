@@ -45,6 +45,7 @@
 //#include <stropts.h>
 
 #include "SDL2_helper.h"
+#include "Platform/SDL2/stdHdrDisplay.h"
 #if !defined(TARGET_ANDROID) && !defined(TARGET_IOS) && !defined(ARCH_WASM) && !defined(RENDER_GL11)
 #include "Platform/SDL2/stdCaptureGraphics.h"
 #include "Platform/SDL2/stdCaptureGlLoader.h"
@@ -527,6 +528,17 @@ void Window_HandleWindowEvent(SDL_Event* event)
     // SDL3 flattened window sub-events into top-level SDL_EVENT_WINDOW_* types
     // (no more nested event->window.event); this dispatches on event->type,
     // called for the whole SDL_EVENT_WINDOW_FIRST..LAST range.
+#if STD_HDR_DISPLAY
+    if (displayWindow && event->window.windowID == SDL_GetWindowID(displayWindow)) {
+        if (event->type == SDL_EVENT_WINDOW_HDR_STATE_CHANGED ||
+            event->type == SDL_EVENT_WINDOW_DISPLAY_CHANGED ||
+            event->type == SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED)
+            stdHdrDisplay_Shutdown();
+        else if (event->type == SDL_EVENT_WINDOW_FOCUS_LOST ||
+                 event->type == SDL_EVENT_WINDOW_MINIMIZED || event->type == SDL_EVENT_WINDOW_HIDDEN)
+            stdHdrDisplay_Hide();
+    }
+#endif
     switch (event->type)
     {
         case SDL_EVENT_WINDOW_SHOWN:
@@ -853,6 +865,7 @@ void Window_SdlUpdate()
         }
         if (!jkGame_isDDraw) {
             std3D_StartScene(); std3D_DrawMenu(); std3D_EndScene();
+            stdHdrDisplay_Hide();
             SDL_GL_SwapWindow(displayWindow);
         }
         if (SDL_GetTicks() - Window_probeStarted > 120000) {
@@ -1399,6 +1412,7 @@ void Window_SdlUpdate()
 #ifdef OPENJKDF2_AGENT_HOOKS
             stdAgent_BeforeSwap();
 #endif
+            stdHdrDisplay_Hide();
             SDL_GL_SwapWindow(displayWindow);
         }
         else {
@@ -1409,6 +1423,7 @@ void Window_SdlUpdate()
 #ifdef OPENJKDF2_AGENT_HOOKS
             stdAgent_BeforeSwap();
 #endif
+            stdHdrDisplay_Hide();
             SDL_GL_SwapWindow(displayWindow);
             //menu_framelimit_amt_ms = 64;
         }
@@ -1503,7 +1518,8 @@ void Window_SdlVblank()
 #ifdef ARCH_WASM
     if (!jkGuiBuildMulti_bRendering)
 #endif
-    SDL_GL_SwapWindow(displayWindow);
+    if (!stdHdrDisplay_Present())
+        SDL_GL_SwapWindow(displayWindow);
     //uint32_t after = stdPlatform_GetTimeMsec();
     //printf("%u %u\n", after-before, before-roundtrip);
 
@@ -1549,9 +1565,11 @@ void Window_RecreateSDL2Window()
     Window_needsRecreate = 0;
 
     if (displayWindow) {
+        stdHdrDisplay_Shutdown();
         std3D_FreeResources();
         SDL_GL_DestroyContext(glWindowContext);
         SDL_DestroyWindow(displayWindow);
+        displayWindow = NULL;
     }
 
     // HACK: side-step the json stuff
@@ -1561,15 +1579,6 @@ void Window_RecreateSDL2Window()
     }
 
     SDL_WindowFlags flags = SDL_WINDOW_OPENGL | SDL_WINDOW_RESIZABLE;
-
-    if (displayWindow && !Window_bRenderProbe) {
-        flags = SDL_GetWindowFlags(displayWindow);
-        //std3D_FreeResources();
-        //SDL_GL_DestroyContext(glWindowContext);
-        //SDL_DestroyWindow(displayWindow);
-
-        flags |= SDL_WINDOW_OPENGL | SDL_WINDOW_RESIZABLE;
-    }
 
 #ifdef WIN64_STANDALONE
     // SDL_HINT_WINDOWS_DPI_AWARENESS has no SDL3 equivalent (removed) -- SDL3
@@ -1938,6 +1947,7 @@ int Window_Main_Linux(int argc, char** argv)
     if (Main_bHeadless && !stdCapture_IsActive())
     {
         if (displayWindow) {
+            stdHdrDisplay_Shutdown();
             std3D_FreeResources();
             SDL_GL_DestroyContext(glWindowContext);
             SDL_DestroyWindow(displayWindow);
@@ -1987,6 +1997,7 @@ int Window_Main_Linux(int argc, char** argv)
     _Exit(0);
 #endif
 
+    stdHdrDisplay_Shutdown();
     Main_Shutdown();
 #ifdef OPENJKDF2_AGENT_HOOKS
     stdAgent_Shutdown();
@@ -2132,3 +2143,7 @@ void Window_GetDrawHandlers(WindowDrawHandler_t *a1, WindowDrawHandler_t *a2)
     *a1 = Window_drawAndFlip;
     *a2 = Window_setCooperativeLevel;
 }
+
+#if STD_HDR_DISPLAY
+#include "Platform/SDL2/stdHdrDisplayWin32.inc"
+#endif

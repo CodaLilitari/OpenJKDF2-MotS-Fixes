@@ -143,6 +143,7 @@ typedef struct std3D_modernConfig_t
     float casSharpness;        /* 0.0 .. 1.0 */
 
     /* ---- Phase 2: GPU World-Space Lighting, Shadows & PBR ---- */
+    int   lightBalance;        /* 0 = balanced, 1 = vertex, 2 = per pixel */
     int   gpuLighting;         /* 0/1 world-space GPU dynamic lighting + capsule sabers */
     int   shadows;             /* std3D_shadowMode_t (0=Off, 1=PCF, 2=PCSS) */
     int   pbrMaterials;        /* 0/1 JKGM PBR maps + smart stock PBR fallback */

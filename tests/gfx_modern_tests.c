@@ -149,6 +149,10 @@ static void test_graphics_menu(void)
           !jkGraphics_MatchingPreset(&draft), "HDR, dithering, lighting and PBR can be set independently");
     jkGraphics_Change(&draft, GFX_SHADOWS, 1);
     CHECK(cfg->shadows == STD3D_SHADOWS_PCF && cfg->gpuLighting, "Enabling shadows enables lighting");
+    for (int i = 1; i <= 3; ++i) {
+        jkGraphics_Change(&draft, GFX_BALANCE, 0);
+        CHECK(cfg->lightBalance == i % 3, "Shared light blend cycles even without Vulkan");
+    }
     jkGraphics_Change(&draft, GFX_LIGHTS, 1);
     CHECK(!cfg->shadows && !cfg->gpuLighting && cfg->pbrMaterials, "Lighting off also stops shadows");
     draft.legacyBloom = draft.legacySsao = 1;
@@ -159,6 +163,19 @@ static void test_graphics_menu(void)
     }
     CHECK(!jkGraphics_Bloom(&draft) && !jkGraphics_AO(&draft), "Off also disables legacy passes");
     jkGraphics_Change(&draft, GFX_BACKEND, 1);
+    jkGraphics_Change(&draft, GFX_UPSCALER, 0);
+    CHECK(!cfg->upscaler, "Unavailable renderer leaves scaling untouched");
+    for (int i = 5; i <= 9; ++i) {
+        jkGraphics_Change(&draft, GFX_UPSCALER, 1);
+        CHECK(cfg->upscaler == (i == 9 ? 0 : i), "FSR modes wrap directly to Off");
+    }
+    jkGraphics_Change(&draft, GFX_DISPLAY, 1);
+    cfg->hdrPaperWhiteNits = 393;
+    cfg->hdrPeakNits = 2000;
+    jkGraphics_Change(&draft, GFX_WHITE, 1);
+    jkGraphics_Change(&draft, GFX_PEAK, 1);
+    CHECK(cfg->hdrDisplay == STD3D_HDR_SCRGB && cfg->hdrPaperWhiteNits == 80 && cfg->hdrPeakNits == 400,
+          "scRGB controls wrap at the profile bounds");
     jkGraphics_Change(&draft, GFX_AA, 1);
     CHECK(cfg->aaMode == STD3D_AA_TAA && cfg->pbrMaterials && cfg->hdrPipeline, "Vulkan raster toggles TAA and keeps customization");
     jkGraphics_Change(&draft, GFX_RT, 1);
@@ -236,10 +253,10 @@ static void test_phase1_defaults_and_presets(void)
     CHECK(cfg.rendererBackend == STD3D_BACKEND_VULKAN, "PATHTRACE switches backend to Vulkan");
     CHECK(cfg.rtMode == STD3D_RT_PATHTRACED_GI && cfg.rtBounces == 3 && cfg.rtSpp == 2,
           "PATHTRACE configures PT GI 3 bounces 2 spp");
-    CHECK(cfg.rtOpacityMicromaps == 1 && cfg.rtSER == 1, "PATHTRACE enables OMM & SER");
-    CHECK(cfg.upscaler == STD3D_UPSCALER_DLSS_QUALITY && cfg.rayReconstruction == 1 &&
-              cfg.lowLatency == STD3D_LATENCY_REFLEX,
-          "PATHTRACE enables DLSS Quality + RR + Reflex");
+    CHECK(cfg.rtOpacityMicromaps == 1 && cfg.rtSER == 0, "PATHTRACE enables OMM without dormant SER");
+    CHECK(cfg.upscaler == STD3D_UPSCALER_OFF && cfg.rayReconstruction == 0 &&
+              cfg.lowLatency == STD3D_LATENCY_OFF,
+          "PATHTRACE keeps native resolution without vendor requests");
     CHECK(std3D_modernNeedsSceneCapture(&cfg) == 1 && std3D_modernNeedsMotionVectors(&cfg) == 1,
           "PATHTRACE requires scene capture & motion vectors");
 
@@ -954,6 +971,63 @@ static GLuint compile_gl_shader_with_preamble(const char* path, GLenum stage, co
     return sh;
 }
 
+/* Two rows in opposite storage orders, as in stdHdrCompose_End. The upper
+ * overlay texel is premultiplied half-alpha white over scRGB red. */
+static void check_gl_scrgb_composite(GLuint prog)
+{
+    const GLfloat vertices[] = { -1,-1, 0,0,  1,-1, 1,0,  -1,1, 0,1,  1,1, 1,1 };
+    const GLfloat identity[] = { 1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1 };
+    const GLubyte overlay[] = { 0,0,0,0, 128,128,128,128 };
+    const GLfloat scene[] = { 4,0,0,1, 0,0,3,1 };
+    GLint pos = glGetAttribLocation(prog, "coord3d");
+    GLint uv = glGetAttribLocation(prog, "v_uv");
+    CHECK(pos >= 0 && uv >= 0, "scRGB compositor has position and texture inputs");
+    if (pos < 0 || uv < 0) return;
+
+    GLuint vao, vbo, fbo, tex[3];
+    glGenVertexArrays(1, &vao);
+    glBindVertexArray(vao);
+    glGenBuffers(1, &vbo);
+    glBindBuffer(GL_ARRAY_BUFFER, vbo);
+    glBufferData(GL_ARRAY_BUFFER, sizeof(vertices), vertices, GL_STATIC_DRAW);
+    glVertexAttribPointer(pos, 2, GL_FLOAT, GL_FALSE, 4 * sizeof(GLfloat), NULL);
+    glVertexAttribPointer(uv, 2, GL_FLOAT, GL_FALSE, 4 * sizeof(GLfloat), (void*)(2 * sizeof(GLfloat)));
+    glEnableVertexAttribArray(pos);
+    glEnableVertexAttribArray(uv);
+    glGenTextures(3, tex);
+    for (int i = 0; i < 3; ++i) {
+        glActiveTexture(GL_TEXTURE0 + i);
+        glBindTexture(GL_TEXTURE_2D, tex[i]);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+        glTexImage2D(GL_TEXTURE_2D, 0, i ? GL_RGBA16F : GL_RGBA8, 1, 2, 0, GL_RGBA,
+                     i ? GL_FLOAT : GL_UNSIGNED_BYTE, i ? (i == 1 ? scene : NULL) : (const void*)overlay);
+    }
+    glGenFramebuffers(1, &fbo);
+    glBindFramebuffer(GL_FRAMEBUFFER, fbo);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, tex[2], 0);
+    glViewport(0, 0, 1, 2);
+    glUseProgram(prog);
+    glUniformMatrix4fv(glGetUniformLocation(prog, "mvp"), 1, GL_FALSE, identity);
+    glUniform1i(glGetUniformLocation(prog, "tex"), 0);
+    glUniform1i(glGetUniformLocation(prog, "tex2"), 1);
+    glUniform1f(glGetUniformLocation(prog, "scRGBPaperWhite"), 160.0f);
+    glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+    GLfloat result[8] = {0};
+    glReadPixels(0, 0, 1, 2, GL_RGBA, GL_FLOAT, result);
+    CHECK_NEAR(result[0], 4.0f - 2.0f * 128.0f / 255.0f, 0.003f, "scRGB mixes a bright scene in linear light");
+    CHECK_NEAR(result[1], 2.0f * 128.0f / 255.0f, 0.002f, "scRGB restores premultiplied HUD white");
+    CHECK(result[4] == 0 && result[5] == 0 && result[6] == 3 && result[7] == 1,
+          "scRGB keeps the transparent row and top-down scene orientation");
+    glUseProgram(0);
+    glActiveTexture(GL_TEXTURE0);
+    glBindFramebuffer(GL_FRAMEBUFFER, 0);
+    glDeleteFramebuffers(1, &fbo);
+    glDeleteTextures(3, tex);
+    glDeleteBuffers(1, &vbo);
+    glDeleteVertexArrays(1, &vao);
+}
+
 static void check_gl_program(const char* shaderDir, const char* vName, const char* fName,
                              const char* versionLine, int required)
 {
@@ -992,6 +1066,7 @@ static void check_gl_program(const char* shaderDir, const char* vName, const cha
         }
     }
     CHECK(linked == GL_TRUE, "GLSL program linked cleanly");
+    if (linked && strcmp(fName, "texfbo_f.glsl") == 0) check_gl_scrgb_composite(prog);
     glDeleteProgram(prog);
     glDeleteShader(vs);
     glDeleteShader(fs);
@@ -1446,6 +1521,43 @@ static void test_phase3_vulkan_headless_and_upscalers(void)
         CHECK(vk_pathtrace_render_frame(&pt, &vk, &rt, NULL, &scene, &raster) &&
               vk_backend_readback_rgba8(&vk, rgba, frameBytes, NULL, NULL) &&
               memcmp(reference, rgba, frameBytes) == 0, "Headless HDR request stays SDR");
+        std3D_modernConfig_t dual = raster;
+        dual.hdrDisplay = STD3D_HDR_SCRGB;
+        dual.hdrPaperWhiteNits = 160.0f;
+        dual.hdrPeakNits = 1000.0f;
+        uint16_t* half = (uint16_t*)calloc(frameBytes, sizeof(uint16_t));
+        CHECK(half != NULL, "Allocated scRGB comparison frame");
+        if (half) {
+            uint32_t rw = 0, rh = 0;
+            vk.fn.MapMemory = fail_test_map;
+            int failedGrow = vk_backend_readback_rgba16f(&vk, half, frameBytes * 2u, NULL, NULL);
+            vk.fn.MapMemory = realMap;
+            CHECK(!failedGrow && vk_backend_readback_rgba8(&vk, rgba, frameBytes, NULL, NULL) &&
+                  memcmp(reference, rgba, frameBytes) == 0,
+                  "Failed HDR staging growth keeps the SDR readback intact");
+            CHECK(vk_pathtrace_render_frame(&pt, &vk, &rt, NULL, &scene, &dual) &&
+                  !vk_backend_readback_rgba16f(&vk, half, frameBytes * 2u - 1u, NULL, NULL) &&
+                  vk_backend_readback_rgba16f(&vk, half, frameBytes * 2u, &rw, &rh) &&
+                  rw == params.width && rh == params.height &&
+                  vk_backend_readback_rgba8(&vk, rgba, frameBytes, NULL, NULL) &&
+                  memcmp(reference, rgba, frameBytes) == 0,
+                  "Dual scRGB readback checks capacity and preserves the SDR frame");
+            /* At 160 nits, an opaque white texel is 2.0 scRGB (binary16 0x4000).
+             * The SDR side remains white and all the other pixels are untouched. */
+            memset(rgba, 0, frameBytes);
+            memset(rgba, 255, 4);
+            CHECK(vk_pathtrace_upload_ui_rgba(&pt, &vk, rgba, params.width, params.height) &&
+                  vk_pathtrace_render_frame(&pt, &vk, &rt, NULL, &scene, &dual) &&
+                  vk_backend_readback_rgba16f(&vk, half, frameBytes * 2u, NULL, NULL) &&
+                  half[0] == 0x4000 && half[1] == 0x4000 && half[2] == 0x4000 && half[3] == 0x3c00 &&
+                  vk_backend_readback_rgba8(&vk, rgba, frameBytes, NULL, NULL) &&
+                  rgba[0] >= 254 && rgba[1] >= 254 && rgba[2] >= 254 &&
+                  memcmp(reference + 4, rgba + 4, frameBytes - 4) == 0,
+                  "Linear scRGB retains values above 1.0 alongside SDR");
+            vk_pathtrace_clear_ui(&pt);
+            free(half);
+        }
+
 
         CHECK(vk_pathtrace_render_frame(&pt, &vk, &rt, NULL, &scene, &ptCfg) &&
               pt.stats.lastRtFallback && pt.stats.lastEffectiveRtMode == STD3D_RT_OFF &&
@@ -1506,6 +1618,9 @@ static void test_phase3_vulkan_headless_and_upscalers(void)
         std3D_sceneFrame_t panel = scene;
         std3D_sceneTri_t faces[4] = { scene.tris[2], scene.tris[3] };
         std3D_sceneMaterial_t matte = scene.materials[faces[0].matId];
+        /* Use a neutral factor so this tests the fine marks themselves,
+         * independent of the corridor wall's added 0.75 tint. */
+        matte.albedoFactor[0] = matte.albedoFactor[1] = matte.albedoFactor[2] = 1.0f;
         matte.cpuAlbedoRgba = console;
         matte.cpuAlbedoW = matte.cpuAlbedoH = 64;
         panel.materials = &matte;
@@ -1551,7 +1666,33 @@ static void test_phase3_vulkan_headless_and_upscalers(void)
         static uint8_t neutral[64 * 64 * 4];
         memset(neutral, 140, sizeof(neutral));
         for (int i = 3; i < (int)sizeof(neutral); i += 4) neutral[i] = 255;
+        memcpy(matte.albedoFactor, scene.materials[scene.tris[2].matId].albedoFactor, sizeof(matte.albedoFactor));
         matte.cpuAlbedoRgba = neutral;
+        /* A stationary wall goes from black to lit. Motion/depth agree
+         * with the previous frame but its lighting history is obsolete. */
+        panel.camera.hasPrevViewProj = 1;
+        memcpy(panel.camera.prevViewProj, panel.camera.viewProjUnjittered, sizeof(panel.camera.prevViewProj));
+        vk_pathtrace_reset_history(&pt);
+        for (int tick = 0; tick < 18; ++tick) {
+            for (int f = 0; f < 2; ++f)
+                for (int v = 0; v < 3; ++v)
+                    for (int c = 0; c < 3; ++c)
+                        faces[f].v[v].colorRGBA[c] = tick == 17 ? 0.8f : 0.0f;
+            CHECK(vk_rt_update_scene(&rt, &vk, &panel, &detail) &&
+                  vk_pathtrace_render_frame(&pt, &vk, &rt, NULL, &panel, &detail),
+                  "Render stationary wall through a lighting change");
+            if (tick >= 16)
+                CHECK(vk_backend_readback_rgba8(&vk, tick == 16 ? reference : rgba, frameBytes, NULL, NULL),
+                      "Read wall across switch");
+        }
+        int mid = (45 * 160 + 80) * 4;
+        CHECK(reference[mid] < 3 && rgba[mid] >= 76 && rgba[mid] <= 87,
+              "Lit wall responds immediately at 140 x 0.75 x 0.8, without prolonged black history");
+        panel.camera.hasPrevViewProj = 0;
+        faces[0] = scene.tris[2];
+        faces[1] = scene.tris[3];
+        faces[0].matId = faces[1].matId = 0;
+
         for (int f = 0; f < 2; ++f) {
             faces[f+2] = faces[f];
             for (int v = 0; v < 3; ++v) {

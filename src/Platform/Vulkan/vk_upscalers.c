@@ -19,19 +19,8 @@
 #include <dlfcn.h>
 #endif
 
-#ifdef OPENJKDF2_HAS_STREAMLINE_SDK
-#include <sl.h>
-#include <sl_dlss.h>
-#include <sl_dlss_d.h>
-#include <sl_dlss_g.h>
-#include <sl_reflex.h>
-#endif
-
-#ifdef OPENJKDF2_HAS_FIDELITYFX_SDK
-#include <ffx_api/ffx_api.h>
-#include <ffx_api/ffx_upscale.h>
-#include <ffx_api/ffx_framegeneration.h>
-#include <ffx_api/vk/ffx_api_vk.h>
+#if defined(OPENJKDF2_FFX)
+#include "vk_fsr.inc"
 #endif
 
 static void* vk_up_dlopen(const char* path)
@@ -68,7 +57,7 @@ const char* vk_upscalers_provider_name(vk_upscaler_provider_t provider)
 {
     switch (provider) {
         case VK_UPSCALER_PROVIDER_STREAMLINE: return "NVIDIA Streamline (DLSS 4 / RR / MFG)";
-        case VK_UPSCALER_PROVIDER_FIDELITYFX: return "AMD FidelityFX (FSR 3.1 / FSR 4 Ready)";
+        case VK_UPSCALER_PROVIDER_FIDELITYFX: return "AMD FidelityFX (FSR 3.1)";
         default:                              return "Built-in 0BSD (SVGF + TAA + CAS)";
     }
 }
@@ -323,14 +312,17 @@ void vk_upscalers_reconfigure(vk_upscalers_state_t* state, vk_context_t* ctx,
     }
 
     vk_upscaler_status_t* st = &state->status;
+#if defined(OPENJKDF2_FFX)
+    vk_fsr_destroy(&state->fsrContext);
+#endif
+    state->lastTick = 0;
     memset(st, 0, sizeof(*st));
 
     st->streamlineDllLoaded = state->sl.loaded;
     st->fidelityFxDllLoaded = state->ffx.loaded;
     st->displayWidth  = displayW ? displayW : ctx->renderWidth;
     st->displayHeight = displayH ? displayH : ctx->renderHeight;
-    /* vk_upscalers_evaluate currently delegates every frame to the
-     * built-in full-resolution passes, even if SDK libraries are present. */
+    /* Stay at native size unless the provider can allocate its context. */
     st->renderScaleX = st->renderScaleY = 1.0f;
     st->renderWidth = st->displayWidth;
     st->renderHeight = st->displayHeight;
@@ -352,6 +344,23 @@ void vk_upscalers_reconfigure(vk_upscalers_state_t* state, vk_context_t* ctx,
     st->usingBuiltinFallback = 1;
     st->frameGenMultiplier = 1;
 
+#if defined(OPENJKDF2_FFX)
+    if (localCfg.upscaler >= STD3D_UPSCALER_FSR3_NATIVE_AA && ctx->device &&
+        ctx->caps.apiVersion >= VK_API_VERSION_1_3) {
+        uint32_t w, h;
+        vk_upscalers_compute_render_extent(&localCfg, st->displayWidth, st->displayHeight, &w, &h);
+        if (vk_fsr_prepare(&state->fsrContext, ctx, w, h, st->displayWidth, st->displayHeight)) {
+            st->fidelityFxDllLoaded = 1;
+            st->renderWidth = w;
+            st->renderHeight = h;
+            st->renderScaleX = (float)w / st->displayWidth;
+            st->renderScaleY = (float)h / st->displayHeight;
+        } else {
+            vk_fsr_destroy(&state->fsrContext);
+            fprintf(stderr, "Vulkan: FSR unavailable, retaining native %ux%u.\n", st->displayWidth, st->displayHeight);
+        }
+    }
+#endif
     vk_update_latency_mode(state, ctx, &localCfg);
 
     snprintf(st->statusSummary, sizeof(st->statusSummary),
@@ -372,8 +381,8 @@ int vk_upscalers_init(vk_upscalers_state_t* state, vk_context_t* ctx,
     if (!state || !ctx) return 0;
     memset(state, 0, sizeof(*state));
 
-    /* The explicit SDK probes remain available to diagnostics. Avoid loading
-     * plugins during normal startup until the renderer can actually use them. */
+    /* Probing a library is not a capability check. Only an explicit FSR
+     * request creates a provider context in reconfigure. */
 
     /* Create timeline semaphore for native VK_NV_low_latency2 Reflex sleep when supported */
     if (!ctx->headless && ctx->caps.hasNvLowLatency2 &&
@@ -404,6 +413,9 @@ void vk_upscalers_shutdown(vk_upscalers_state_t* state, vk_context_t* ctx)
     if (ctx && ctx->device != VK_NULL_HANDLE && state->nvSleepSemaphore != VK_NULL_HANDLE) {
         ctx->fn.DestroySemaphore(ctx->device, state->nvSleepSemaphore, NULL);
     }
+#if defined(OPENJKDF2_FFX)
+    vk_fsr_destroy(&state->fsrContext);
+#endif
     vk_upscalers_unload_streamline(&state->sl);
     vk_upscalers_unload_fidelityfx(&state->ffx);
     memset(state, 0, sizeof(*state));
@@ -535,24 +547,40 @@ int vk_upscalers_evaluate(vk_upscalers_state_t* state, vk_context_t* ctx,
 {
     if (!state || !ctx || !inputs || !cfg) return 0;
 
-#ifdef OPENJKDF2_HAS_STREAMLINE_SDK
-    if (state->status.activeUpscalerProvider == VK_UPSCALER_PROVIDER_STREAMLINE &&
-        state->sl.initialized && state->sl.pfnEvaluateFeature) {
-        /* Full Streamline SDK dispatch path when compiled with OPENJKDF2_ENABLE_STREAMLINE=ON */
-        (void)cmd;
-        /* Caller's SDK build integrates slSetTag + slEvaluateFeature here */
+#if defined(OPENJKDF2_FFX)
+    if (state->fsrContext && cfg->upscaler >= STD3D_UPSCALER_FSR3_NATIVE_AA) {
+        vk_upscaler_inputs_t frame = *inputs;
+        LARGE_INTEGER now, freq;
+        frame.deltaTimeMs = 16.67f;
+        if (QueryPerformanceFrequency(&freq) && QueryPerformanceCounter(&now)) {
+            if (state->lastTick)
+                frame.deltaTimeMs = (float)(1000.0 * (now.QuadPart - state->lastTick) / freq.QuadPart);
+            state->lastTick = now.QuadPart;
+        }
+        vk_upscaler_status_t* st = &state->status;
+        if (vk_fsr_dispatch(&state->fsrContext, ctx, cmd, &frame)) {
+            if (st->activeUpscalerProvider != VK_UPSCALER_PROVIDER_FIDELITYFX) {
+                st->usingBuiltinFallback = 0;
+                st->activeUpscalerProvider = VK_UPSCALER_PROVIDER_FIDELITYFX;
+                snprintf(st->statusSummary, sizeof(st->statusSummary),
+                         "FSR %ux%u -> %ux%u, SVGF denoiser, fg=1x", st->renderWidth, st->renderHeight,
+                         st->displayWidth, st->displayHeight);
+                fprintf(stderr, "Vulkan: %s\n", st->statusSummary);
+            }
+            return 1;
+        }
+        /* Keep all resources alive until this command buffer has completed.
+         * The next frame reverts to native resolution. */
+        st->usingBuiltinFallback = 1;
+        st->activeUpscalerProvider = VK_UPSCALER_PROVIDER_BUILTIN_0BSD;
+        st->fidelityFxDllLoaded = 0;
+        st->renderWidth = st->displayWidth;
+        st->renderHeight = st->displayHeight;
+        st->renderScaleX = st->renderScaleY = 1.0f;
+        snprintf(st->statusSummary, sizeof(st->statusSummary), "FSR dispatch failed, using native resolution");
+        fprintf(stderr, "Vulkan: %s\n", st->statusSummary);
     }
 #endif
-
-#ifdef OPENJKDF2_HAS_FIDELITYFX_SDK
-    if (state->status.activeUpscalerProvider == VK_UPSCALER_PROVIDER_FIDELITYFX &&
-        state->ffx.initialized && state->ffx.pfnDispatch) {
-        /* Full FidelityFX SDK dispatch path when compiled with OPENJKDF2_ENABLE_FIDELITYFX=ON */
-        (void)cmd;
-    }
-#endif
-
-    /* Default 0BSD path: instruct vk_pathtrace to execute built-in SVGF + TAA + CAS compute */
     (void)cmd;
     return 0;
 }

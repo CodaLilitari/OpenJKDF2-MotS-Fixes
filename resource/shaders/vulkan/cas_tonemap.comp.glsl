@@ -24,7 +24,7 @@ layout(std140, set = 0, binding = 0) uniform SceneUBO {
     uvec4 counts;
     uvec4 rtParams;
     uvec4 flags;
-    vec4 postParams;   /* x=tonemapMode, y=hdrDisplay(0=SDR,1=HDR10,2=scRGB), z=paperWhiteNits, w=peakNits */
+    vec4 postParams;   /* x=tonemapMode, y=hdrDisplay(0=SDR,1=HDR10,2=scRGB,3=SDR+scRGB), z=paperWhiteNits, w=peakNits */
     vec4 postParams2;  /* x=casSharpness, y=ditherOutput, z=gamma, w=hasUiOverlay */
 } ubo;
 
@@ -37,16 +37,13 @@ layout(set = 0, binding = 6, rgba16f) uniform readonly  image2D imgWorldPosDepth
 
 vec3 fetchRemodulatedHdr(ivec2 pix)
 {
-    vec3 v = max(imageLoad(imgDenoisedHdr, pix).rgb, vec3(0.0));
-    /* rtMode > 0 (RT Hybrid & Path-Traced GI) denoises albedo-demodulated irradiance */
-    if (ubo.rtParams.x > 0u) {
-        float linZ = imageLoad(imgWorldPosDepth, pix).w;
-        if (linZ > 0.0) {
-            vec3 alb = max(imageLoad(imgAlbedoMetallic, pix).rgb, vec3(0.15));
-            v *= alb;
-        }
-    }
-    return v;
+    // A dispatch failure can leave one frame at the internal resolution.
+    // Sample within bounds while the next frame returns to native resolution.
+    ivec2 src = imageSize(imgDenoisedHdr);
+    ivec2 dst = imageSize(imgOutDisplay);
+    if (any(notEqual(src, dst)))
+        pix = min(ivec2((vec2(pix) + 0.5) * vec2(src) / vec2(dst)), src - 1);
+    return max(imageLoad(imgDenoisedHdr, pix).rgb, vec3(0.0));
 }
 
 /* Contrast Adaptive Sharpening (0BSD clean-room implementation of CAS algorithm) */
@@ -185,8 +182,8 @@ float interleavedGradientNoise(vec2 p)
 void main()
 {
     ivec2 pix = ivec2(gl_GlobalInvocationID.xy);
-    int w = int(ubo.flags.x);
-    int h = int(ubo.flags.y);
+    int w = imageSize(imgOutDisplay).x;
+    int h = imageSize(imgOutDisplay).y;
     if (pix.x >= w || pix.y >= h) return;
 
     vec3 hdr = applyCAS(pix, w, h, ubo.postParams2.x);
@@ -220,6 +217,11 @@ void main()
 
         float gamma = max(ubo.postParams2.z, 0.25);
         outHdrLinear = mapped;
+        if (hdrDisp == 3) {
+            float peakRatio = peakN / paperW;
+            vec3 scene = max(hdr, vec3(0.0));
+            outHdrLinear = (scene * peakRatio) / (scene + peakRatio) * (paperW / 80.0);
+        }
         /* Exact pow(1 / (2.2 * gamma)) inverse of srgbToLinear pow(2.2) so dark corridors preserve 1:1 exposure */
         outDisplay = pow(max(mapped, vec3(0.0)), vec3(1.0 / (2.2 * gamma)));
     }
@@ -232,7 +234,7 @@ void main()
         }
     }
 
-    if (ubo.postParams2.y > 0.5 && hdrDisp == 0) {
+    if (ubo.postParams2.y > 0.5 && (hdrDisp == 0 || hdrDisp == 3)) {
         float n1 = interleavedGradientNoise(vec2(pix) + float(ubo.rtParams.w & 63u) * 5.588238);
         float n2 = interleavedGradientNoise(vec2(pix) + vec2(17.0, 31.0) + float(ubo.rtParams.w & 63u) * 5.588238);
         float tri = (n1 - n2) / 255.0;

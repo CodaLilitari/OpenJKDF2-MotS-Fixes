@@ -125,6 +125,9 @@ void main()
     }
 
     vec3 outColor = sumColor / max(sumW, 1e-5);
+    // Reconstruct scene color before temporal upscaling or display-space CAS.
+    if (pc.iterIndex == 2)
+        outColor *= max(imageLoad(imgAlbedoMetallic, pix).rgb, vec3(0.15));
     float outVar  = sumVar / max(sumW * sumW, 1e-5);
     imageStore(imgOutColorVar, pix, vec4(outColor, outVar));
 }

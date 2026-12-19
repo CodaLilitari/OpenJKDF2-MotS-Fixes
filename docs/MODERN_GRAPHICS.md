@@ -38,15 +38,19 @@ The experimental graphics branch supports JK and MotS. Classic OpenGL is the def
                 ├─ vk_pathtrace.c   : rtMode=0 Raster PBR, rtMode=1 RT Hybrid, rtMode=2 Multi-Bounce PT GI,
                 │                     albedo-demodulated SVGF (temporal + 3x à-trous),
                 │                     contiguous 11x11 Gaussian chromatic HDR emissive bloom, CAS, SDR output, 2D UI
-                ├─ vk_upscalers.c   : Optional library detection and native-resolution fallback
+                ├─ vk_upscalers.c   : Optional FSR 3.1 dispatch and native-resolution fallback
                 └─ vk_dispatch.c    : Offscreen frames read back to OpenGL for display
 ```
 
 ### Backend limits
 
-The current game presents SDR frames through OpenGL. Internal HDR buffers allow lighting and bloom before tone mapping. The display receives 8-bit color. The Vulkan path includes a GPU readback and a texture upload, which may limit performance.
+Classic remains the default. The newer world renderers follow the Classic alternating triangle split and the sector's stored RGB values. This preserves the gradient between authored corners. The Vulkan atlas can also carry palette emission. Traced lighting clamps stale history when illumination changes without camera motion.
 
-Vendor library probing and GPU capability flags describe what is available. The frame path uses the built-in passes at native resolution. It does not execute DLSS, FSR, vendor ray reconstruction, frame generation, shader execution reordering, Reflex or Anti-Lag presentation. Optional SDK build flags alone do not enable these features.
+The game normally presents SDR through OpenGL. Vulkan renders offscreen and uses a GPU readback and upload. Windows x64 also has experimental scRGB presentation for Vulkan gameplay. This uses a separate linear RGBA16F output and a D3D11 child swapchain on an HDR-enabled display. Enable HDR in Windows first. Menus, captures, exclusive fullscreen, unsupported displays and failed presentation use SDR. The extra transfers can be expensive. Capture files do not establish live HDR output.
+
+The Windows build can use AMD FSR 3.1 before the HUD and final output. Build with `-DOPENJKDF2_ENABLE_FIDELITYFX=ON -DOPENJKDF2_FIDELITYFX_SDK_DIR=/path/to/Kits/FidelityFX` against the [2.4.0 SDK](https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK/tree/v2.4.0/Kits/FidelityFX). Place the signed `amd_fidelityfx_loader_vk.dll` and `amd_fidelityfx_upscaler_vk.dll` from its signedbin folder beside the executable and retain the SDK license. No SDK is needed for the built-in renderer. Only a selected FSR mode requests these DLLs. Failed setup keeps native resolution. A failed dispatch falls back for that frame and returns to native size on the next frame.
+
+The offscreen Vulkan path has no Vulkan swapchain for presentation hooks. DLSS, DLAA, vendor ray reconstruction, frame generation, Reflex, Anti-Lag and HDR10 output remain inactive. Ray queries in compute shaders do not use SER. Stored legacy requests are retained for compatibility. Selecting a fresh preset clears them.
 
 ## 2. Graphics Presets
 
@@ -57,13 +61,14 @@ Use **Setup → Display** for saved preferences. Choose a page in the second row
 | Screen | FOV, aspect ratio, frame limit, VSync, fullscreen, HiDPI, texture filtering, saber and projectile glow, supersampling, gamma and HUD scale |
 | Renderers | Classic, Modern or Ultra OpenGL, Vulkan Raster, Vulkan Hybrid or Vulkan Path Tracing. Desktop builds also offer Software (CPU). |
 | Image | Anti-aliasing, anisotropy, 8-bit filtering, HDR scene buffer, tone mapping, dithering, bloom, ambient occlusion and the CAS sharpness slider |
-| Lighting | GPU lighting, shadows, PBR materials, reflections, indirect light, motion vectors, JKGM texture replacements, precaching and level fog where built |
-| Vulkan | Raster, Hybrid or Path tracing, raster TAA, path bounces (1–4), samples per pixel (1–8), and opacity micromaps when supported |
+| Lighting | Light blend, GPU lighting, shadows, PBR materials, reflections, indirect light, motion vectors, JKGM texture replacements, precaching and level fog where built |
+| Vulkan | Raster, Hybrid or Path tracing, raster TAA, path bounces (1–4), samples per pixel (1–8), opacity micromaps, FSR 3.1 and Windows scRGB output with paper white and peak brightness where supported |
 
 - Click a preset to replace the advanced settings and clear any legacy bloom, SSAO and software overrides. Vulkan Raster and Hybrid start with Modern settings. The GPU backend switch keeps custom image and lighting settings. Switching to OpenGL clears the RT mode. Software keeps the GPU configuration for later.
 - Click an option to cycle values. OpenGL shadows turn on GPU lighting. Turning GPU lighting off disables shadows. PBR stays independent. OpenGL may allocate HDR and motion buffers automatically for effects that need them.
-- Vulkan renders at window resolution with fixed scene gamma and bloom. Its raster AA switch and the Image page share the AA setting. RT also uses temporal denoising. OpenGL-specific settings are kept for OpenGL and fallback. With no Vulkan backend in the build, the Vulkan choices are hidden.
-- SDR is the current display output. Vendor upscaling, frame generation, ray reconstruction, SER, low-latency SDK modes and HDR display metadata are experimental requests without working output in this path. The menu exposes working controls only. A stored upscaler request cannot force jitter when Vulkan raster AA is off.
+- **Lighting → Light blend** controls point light on smooth world surfaces. Balanced uses 70% vertex lighting and 30% per-pixel diffuse. Vertex uses the original corner samples. Per pixel favors local falloff and sharper traced shadows. Models and highlights retain per-pixel light. Scenes with analytical saber capsules use per-pixel lighting to avoid doubling those emitters. OpenGL needs GPU lighting enabled.
+- **Vulkan → FSR 3.1** cycles Off, Native AA, Quality, Balanced and Performance. FSR replaces raster TAA. Hybrid and Path Tracing denoise first. FSR uses native, roughly 67%, 59% and 50% of each output dimension, respectively. The HUD stays at display size. The active renderer reports the scene dimensions in capture logs. No frame generation is performed.
+- **Vulkan → HDR output** cycles Off and Auto scRGB on Windows. With Auto selected, adjust paper white in 20-nit steps and peak brightness in 100-nit steps. These affect the linear display path only. The Image page HDR buffer controls internal OpenGL precision.
 - Launch overrides affect the session. The menu edits the saved player profile and warns when overrides are active. To test the saved choice, restart without graphics flags or environment overrides.
 
 The `r_gfxPreset` field records the selected preset. Writing that field alone does not expand the table into the other cvars. Values below are configuration requests. Backend support and fallback determine the result.
@@ -85,9 +90,9 @@ The `r_gfxPreset` field records the selected preset. Writing that field alone do
 | SSR / SSGI / Motion Vectors | `0 / 0 / 0` | `0 / 0 / 0` | `1 / 1 / 1` | `1 / 1 / 1` |
 | Renderer Backend | `gl` | `gl` | `gl` | `vulkan` |
 | Ray Tracing Mode | `off` | `off` | `off` | `pathtrace` (3 bounces, 2 spp) |
-| OMM / SER requests | `0 / 0` | `0 / 0` | `0 / 0` | `1 / 1` |
-| Upscaler / Ray Reconstruction requests | `off / 0` | `off / 0` | `off / 0` | `dlss_quality / 1` |
-| Low latency request | `off` | `off` | `off` | `reflex` |
+| OMM / SER requests | `0 / 0` | `0 / 0` | `0 / 0` | `1 / 0` |
+| Upscaler / Ray Reconstruction requests | `off / 0` | `off / 0` | `off / 0` | `off / 0` |
+| Low latency request | `off` | `off` | `off` | `off` |
 
 ---
 
@@ -114,6 +119,7 @@ The engine starts with the player profile, applies environment values, then appl
 
 | Cvar | CLI Flag | Environment Variable | Default | Valid Values |
 | :--- | :--- | :--- | :---: | :--- |
+| `r_lightBalance` | — | — | `0` | Balanced (0), Vertex (1), Per pixel (2) |
 | `r_gpuLighting` | `--gpu-lighting` | `OPENJKDF2_GPU_LIGHTING` | `0` | `0` / `1` (GPU dynamic RGB lights + single/dual capsule sabers) |
 | `r_shadows` | `--shadows` | `OPENJKDF2_SHADOWS` | `0` | `off` (0), `pcf` (1), `pcss` (2) |
 | `r_pbrMaterials` | `--pbr-materials` | `OPENJKDF2_PBR_MATERIALS` | `0` | `0` / `1` (JKGM PBR maps + stock 1997 heuristic fallback) |
@@ -123,7 +129,7 @@ The engine starts with the player profile, applies environment values, then appl
 
 ### Phase 3 Vulkan and experimental requests
 
-`r_rtSER`, display HDR controls, upscaler, ray reconstruction, frame generation and latency values are accepted for configuration compatibility. See the backend limits above. Only a device and build supporting the requested ray features can use them.
+The table includes legacy requests for profile compatibility. See Backend limits above for what runs in this build.
 
 | Cvar | CLI Flag | Environment Variable | Default | Valid Values |
 | :--- | :--- | :--- | :---: | :--- |

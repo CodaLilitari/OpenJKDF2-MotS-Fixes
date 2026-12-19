@@ -305,7 +305,7 @@ typedef struct vk_context_s {
     uint32_t         renderHeight;
     vk_image_t       offscreenHdr;     /* VK_FORMAT_R16G16B16A16_SFLOAT */
     vk_image_t       offscreenDisplay; /* VK_FORMAT_R8G8B8A8_UNORM */
-    vk_buffer_t      readbackStaging;  /* Host-visible RGBA8 readback buffer */
+    vk_buffer_t      readbackStaging;  /* Host-visible RGBA8 / RGBA16F staging buffer */
 
     /* Command execution */
     VkCommandPool    cmdPool;
@@ -351,6 +351,8 @@ void vk_backend_build_hdr_metadata(vk_hdr_mode_t mode, float paperWhiteNits, flo
 int  vk_backend_create_offscreen_targets(vk_context_t* ctx, uint32_t width, uint32_t height);
 void vk_backend_destroy_offscreen_targets(vk_context_t* ctx);
 int  vk_backend_readback_rgba8(vk_context_t* ctx, uint8_t* outRgba, size_t outBytes,
+                               uint32_t* outW, uint32_t* outH);
+int  vk_backend_readback_rgba16f(vk_context_t* ctx, uint16_t* outRgba, size_t outBytes,
                                uint32_t* outW, uint32_t* outH);
 int  vk_backend_readback_rgb8(vk_context_t* ctx, uint8_t* outRgb, size_t outBytes,
                               int flipVertical, uint32_t* outW, uint32_t* outH);

@@ -18,6 +18,7 @@
 
 #if OPENJKDF2_VULKAN_BACKEND
 #define HAS_VULKAN 1
+#include "Platform/Vulkan/vk_dispatch.h"
 #else
 #define HAS_VULKAN 0
 #endif
@@ -32,7 +33,7 @@ enum jkGuiDisplayId
 
 static char16_t profileText[64];
 static char16_t sharpnessText[32];
-static char16_t optionText[GFX_RASTER_TAA - GFX_CLASSIC + 1][64];
+static char16_t optionText[GFX_END - GFX_CLASSIC][64];
 
 static char16_t render_level[256] = {0};
 static char16_t gamma_level[256] = {0};
@@ -121,9 +122,12 @@ static jkGuiElement jkGuiDisplay_aElements[] = {
     {ELEMENT_CHECKBOX, GUI_FOG, 0, "GUIEXT_EN_LEVEL_FOG", 0, {35, 328, 290, 30}, 1, 0, "GUIEXT_EN_LEVEL_FOG_HINT"},
 #endif
 
-    OPTION(GFX_RT, 15, 180), OPTION(GFX_RASTER_TAA, 325, 180),
-    OPTION(GFX_BOUNCES, 15, 226), OPTION(GFX_SAMPLES, 325, 226),
-    OPTION(GFX_MICROMAPS, 170, 272),
+    OPTION(GFX_BALANCE, 325, 328),
+    OPTION(GFX_RT, 15, 155), OPTION(GFX_RASTER_TAA, 325, 155),
+    OPTION(GFX_BOUNCES, 15, 194), OPTION(GFX_SAMPLES, 325, 194),
+    OPTION(GFX_MICROMAPS, 15, 233), OPTION(GFX_UPSCALER, 325, 233),
+    OPTION(GFX_DISPLAY, 15, 272), OPTION(GFX_WHITE, 325, 272),
+    OPTION(GFX_PEAK, 325, 311),
 
     { ELEMENT_END,         0,            0, NULL,                   0, {0},                 0, 0, NULL,                        0, 0, 0, {0}, 0},
 };
@@ -229,6 +233,8 @@ static void jkGuiDisplay_Page(int page, const jkGraphicsDraft *draft)
     static const char *const bloom[] = {"Off", "Legacy", "Dual Kawase"};
     static const char *const tone[] = {"Off", "AgX", "ACES", "Neutral"};
     static const char *const shadows[] = {"Off", "PCF", "PCSS"};
+    static const char *const balance[] = {"Balanced", "Vertex", "Per pixel"};
+    static const char *const fsr[] = {"Native AA", "Quality", "Balanced", "Performance"};
     static const char *const rt[] = {"Raster", "Hybrid", "Path tracing"};
     const std3D_modernConfig_t *c = &draft->config;
     int vk = HAS_VULKAN && c->rendererBackend == STD3D_BACKEND_VULKAN;
@@ -252,10 +258,18 @@ static void jkGuiDisplay_Page(int page, const jkGraphicsDraft *draft)
             e->bIsVisible = page == GUI_RENDERERS && (HAS_VULKAN || id < GFX_RASTER);
         else if ((id >= GFX_AA && id <= GFX_DITHER) || id == GUI_SHARPNESS || id == GUI_SHARPNESS_LABEL)
             e->bIsVisible = page == GUI_IMAGE;
-        else if ((id >= GFX_LIGHTS && id <= GFX_VELOCITY) || (id >= GUI_JKGM && id <= GUI_FOG))
+        else if (id == GFX_BALANCE || (id >= GFX_LIGHTS && id <= GFX_VELOCITY) || (id >= GUI_JKGM && id <= GUI_FOG))
             e->bIsVisible = page == GUI_LIGHTING;
         else if (id >= GFX_RT && id <= GFX_RASTER_TAA)
             e->bIsVisible = page == GUI_VULKAN && HAS_VULKAN && (vk || id == GFX_RT);
+#if defined(OPENJKDF2_FFX)
+        else if (id == GFX_UPSCALER) e->bIsVisible = page == GUI_VULKAN && vk;
+#endif
+#if defined(_WIN64)
+        else if (id >= GFX_DISPLAY && id <= GFX_PEAK)
+            e->bIsVisible = page == GUI_VULKAN && vk && (id == GFX_DISPLAY || c->hdrDisplay == STD3D_HDR_SCRGB);
+#endif
+        else if (id >= GFX_UPSCALER && id <= GFX_PEAK) e->bIsVisible = 0;
         else if (id == GUI_VULKAN) e->bIsVisible = HAS_VULKAN;
     }
 
@@ -304,9 +318,10 @@ static void jkGuiDisplay_Page(int page, const jkGraphicsDraft *draft)
             jkGuiDisplay_Option(GFX_SSR, "Reflections (SSR)", c->ssrMode ? "On" : "Off");
             jkGuiDisplay_Option(GFX_SSGI, "Indirect light (SSGI)", c->ssgiMode ? "On" : "Off");
             jkGuiDisplay_Option(GFX_VELOCITY, "Motion vectors", c->motionVectors ? "On" : "Auto");
-            note->wstr = u"OpenGL shadows require GPU lighting.";
-            note2->wstr = vk ? u"These light and material settings apply to OpenGL."
-                             : u"TAA generates motion vectors automatically.";
+            jkGuiDisplay_Option(GFX_BALANCE, "Light blend", balance[c->lightBalance]);
+            note->wstr = u"Balanced blends original vertex light with per-pixel light.";
+            note2->wstr = vk ? u"Light blend also applies to Vulkan. Top three rows are OpenGL."
+                             : u"OpenGL shadows require GPU lighting.";
             break;
         case GUI_VULKAN:
             jkGuiDisplay_Option(GFX_RT, vk ? "Vulkan mode" : "Select Vulkan", vk ? rt[c->rtMode] : NULL);
@@ -316,14 +331,38 @@ static void jkGuiDisplay_Page(int page, const jkGraphicsDraft *draft)
             stdString_snprintf(value, sizeof(value), "%d", c->rtSpp);
             jkGuiDisplay_Option(GFX_SAMPLES, "Samples per pixel", value);
             jkGuiDisplay_Option(GFX_MICROMAPS, "Opacity micromaps", c->rtOpacityMicromaps ? "If supported" : "Off");
+            jkGuiDisplay_Option(GFX_UPSCALER, "FSR 3.1", c->upscaler >= STD3D_UPSCALER_FSR3_NATIVE_AA
+                ? fsr[c->upscaler - STD3D_UPSCALER_FSR3_NATIVE_AA] : "Off");
+            jkGuiDisplay_Option(GFX_DISPLAY, "HDR output", c->hdrDisplay == STD3D_HDR_SCRGB ? "Auto scRGB" : "Off");
+            stdString_snprintf(value, sizeof(value), "%.0f nits", (double)c->hdrPaperWhiteNits);
+            jkGuiDisplay_Option(GFX_WHITE, "Paper white", value);
+            stdString_snprintf(value, sizeof(value), "%.0f nits", (double)c->hdrPeakNits);
+            jkGuiDisplay_Option(GFX_PEAK, "Peak", value);
             note->wstr = vk ? u"Only path tracing uses the bounce and sample counts."
                             : u"Select Vulkan first, then click the mode to cycle.";
             note2->wstr = u"Ray tracing needs hardware support. Fallback is raster or OpenGL.";
+            if (vk && c->upscaler >= STD3D_UPSCALER_FSR3_NATIVE_AA)
+                note->wstr = u"FSR replaces raster TAA. Missing runtime uses native resolution.";
+#if defined(_WIN64)
+            if (vk && c->hdrDisplay == STD3D_HDR_SCRGB)
+                note2->wstr = u"Enable HDR in Windows. Other displays stay in SDR.";
+#endif
+#if HAS_VULKAN
+            /* Only report a running provider, never infer it from a profile. */
+            if (vk && c->upscaler >= STD3D_UPSCALER_FSR3_NATIVE_AA && vk_dispatch_is_active() &&
+                c->upscaler == std3D_modernGetActiveConfig()->upscaler) {
+                vk_dispatch_telemetry_t tel;
+                if (vk_dispatch_get_telemetry(&tel) && tel.framesRendered)
+                    note->wstr = tel.fidelityFxDllLoaded && !tel.usingBuiltinFallback
+                        ? u"Last Vulkan frame used FSR 3.1."
+                        : u"Last Vulkan frame used native resolution without FSR.";
+            }
+#endif
             break;
     }
     if (page == GUI_SCREEN && vk && !draft->software) {
         note2->bIsVisible = 1;
-        note2->wstr = u"Vulkan renders at window size with fixed scene gamma.";
+        note2->wstr = u"Vulkan outputs at window size with fixed scene gamma.";
     }
     if (draft->software && page != GUI_SCREEN)
         note2->wstr = u"Software is on. Choose a GPU preset to use hardware effects.";
@@ -399,7 +438,7 @@ int jkGuiDisplay_Show()
             draft.config.casSharpness = slider->selectedTextEntry / 100.0f;
         if (result >= GUI_RENDERERS && result <= GUI_SCREEN)
             page = result;
-        else if (result >= GFX_CLASSIC && result <= GFX_RASTER_TAA)
+        else if (result >= GFX_CLASSIC && result < GFX_END)
             jkGraphics_Change(&draft, result, HAS_VULKAN);
         else
             break;

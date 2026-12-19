@@ -22,7 +22,8 @@ enum jkGraphicsAction
     GFX_AA, GFX_AF, GFX_PALETTE, GFX_HDR, GFX_BLOOM, GFX_AO,
     GFX_TONEMAP, GFX_DITHER,
     GFX_LIGHTS, GFX_SHADOWS, GFX_PBR, GFX_SSR, GFX_SSGI, GFX_VELOCITY,
-    GFX_RT, GFX_BOUNCES, GFX_SAMPLES, GFX_MICROMAPS, GFX_RASTER_TAA
+    GFX_RT, GFX_BOUNCES, GFX_SAMPLES, GFX_MICROMAPS, GFX_RASTER_TAA,
+    GFX_UPSCALER, GFX_DISPLAY, GFX_WHITE, GFX_PEAK, GFX_BALANCE, GFX_END
 };
 
 static inline int jkGraphics_Bloom(const jkGraphicsDraft *draft)
@@ -64,7 +65,7 @@ static inline int jkGraphics_MatchingPreset(const jkGraphicsDraft *draft)
 static inline void jkGraphics_Change(jkGraphicsDraft *draft, int id, int hasVulkan)
 {
     std3D_modernConfig_t *c = &draft->config;
-    if (!hasVulkan && ((id >= GFX_RASTER && id <= GFX_BACKEND) || id >= GFX_RT)) return;
+    if (!hasVulkan && ((id >= GFX_RASTER && id <= GFX_BACKEND) || (id >= GFX_RT && id < GFX_BALANCE))) return;
     if (id >= GFX_CLASSIC && id <= GFX_PATH) {
         draft->software = draft->legacyBloom = draft->legacySsao = 0;
         jkGraphics_ChoosePreset(c, id);
@@ -122,6 +123,16 @@ static inline void jkGraphics_Change(jkGraphicsDraft *draft, int id, int hasVulk
         case GFX_BOUNCES: c->rtBounces = c->rtBounces % 4 + 1; break;
         case GFX_SAMPLES: c->rtSpp = c->rtSpp % 8 + 1; break;
         case GFX_MICROMAPS: c->rtOpacityMicromaps = !c->rtOpacityMicromaps; break;
+        case GFX_BALANCE: c->lightBalance = (c->lightBalance + 1) % 3; break;
+        case GFX_UPSCALER:
+            if (c->upscaler == STD3D_UPSCALER_OFF) c->upscaler = STD3D_UPSCALER_FSR3_NATIVE_AA;
+            else if (c->upscaler >= STD3D_UPSCALER_FSR3_NATIVE_AA && c->upscaler < STD3D_UPSCALER_FSR3_PERF)
+                ++c->upscaler;
+            else c->upscaler = STD3D_UPSCALER_OFF;
+            break;
+        case GFX_DISPLAY: c->hdrDisplay = c->hdrDisplay == STD3D_HDR_SDR ? STD3D_HDR_SCRGB : STD3D_HDR_SDR; break;
+        case GFX_WHITE: c->hdrPaperWhiteNits = c->hdrPaperWhiteNits > 380 ? 80 : c->hdrPaperWhiteNits + 20; break;
+        case GFX_PEAK: c->hdrPeakNits = c->hdrPeakNits > 1900 ? 400 : c->hdrPeakNits + 100; break;
         case GFX_RASTER_TAA: c->aaMode = c->aaMode == STD3D_AA_TAA ? STD3D_AA_OFF : STD3D_AA_TAA; break;
     }
 }

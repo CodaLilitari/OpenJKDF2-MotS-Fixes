@@ -760,61 +760,74 @@ int vk_rt_update_scene(vk_rt_scene_t* rt, vk_context_t* ctx,
         uint8_t* stagePtr = (uint8_t*)rt->atlasStagingBuf.mapped;
         const size_t tileBytes = (size_t)VK_RT_ATLAS_TILE * VK_RT_ATLAS_TILE * 4u;
 
-        for (uint32_t i = 0; i < matCount; ++i) {
-            const std3D_sceneMaterial_t* m = &scene->materials[i];
-            uint32_t tileIdx = VK_RT_ATLAS_INVALID;
+        // Keep the existing atlas and descriptor layout. Allocate the
+        // frame's base colors first, then optional palette emission maps.
+        for (int emission = 0; emission <= 1; ++emission) {
+            for (uint32_t i = 0; i < matCount; ++i) {
+                const std3D_sceneMaterial_t* m = &scene->materials[i];
+                const uint8_t* src = emission ? m->cpuEmissiveRgba : m->cpuAlbedoRgba;
+                if (emission && (!src || !m->cpuAlbedoRgba)) continue;
+                uint32_t tileIdx = VK_RT_ATLAS_INVALID;
 
-            if (m->cpuAlbedoRgba && m->cpuAlbedoW > 0 && m->cpuAlbedoH > 0 && stagePtr) {
-                /* Search cached slots for this level */
-                for (uint32_t s = 0; s < rt->atlasSlotCount; ++s) {
-                    if (rt->atlasSlots[s].srcPtr == m->cpuAlbedoRgba &&
-                        rt->atlasSlots[s].srcW == m->cpuAlbedoW &&
-                        rt->atlasSlots[s].srcH == m->cpuAlbedoH) {
-                        tileIdx = s;
-                        break;
-                    }
-                }
-                if (tileIdx == VK_RT_ATLAS_INVALID && rt->atlasSlotCount < VK_RT_ATLAS_MAX_TILES) {
-                    tileIdx = rt->atlasSlotCount++;
-                    rt->atlasSlots[tileIdx].srcPtr = m->cpuAlbedoRgba;
-                    rt->atlasSlots[tileIdx].srcW   = m->cpuAlbedoW;
-                    rt->atlasSlots[tileIdx].srcH   = m->cpuAlbedoH;
-
-                    if (batchCount >= 64u) {
-                        if (!vk_atlas_flush_batch(rt, ctx, batchRegions, batchCount)) {
-                            rt->atlasSlotCount = 0;
-                            return 0;
+                if (src && m->cpuAlbedoW > 0 && m->cpuAlbedoH > 0 && stagePtr) {
+                    /* Search cached slots for this level */
+                    for (uint32_t s = 0; s < rt->atlasSlotCount; ++s) {
+                        if (rt->atlasSlots[s].srcPtr == src &&
+                            rt->atlasSlots[s].srcW == m->cpuAlbedoW &&
+                            rt->atlasSlots[s].srcH == m->cpuAlbedoH) {
+                            tileIdx = s;
+                            break;
                         }
-                        batchCount = 0;
                     }
-                    vk_atlas_resample_tile(m->cpuAlbedoRgba, m->cpuAlbedoW, m->cpuAlbedoH,
-                                           stagePtr + (size_t)batchCount * tileBytes);
+                    if (tileIdx == VK_RT_ATLAS_INVALID && rt->atlasSlotCount < VK_RT_ATLAS_MAX_TILES) {
+                        tileIdx = rt->atlasSlotCount++;
+                        rt->atlasSlots[tileIdx].srcPtr = src;
+                        rt->atlasSlots[tileIdx].srcW   = m->cpuAlbedoW;
+                        rt->atlasSlots[tileIdx].srcH   = m->cpuAlbedoH;
 
-                    uint32_t tx = tileIdx % VK_RT_ATLAS_GRID;
-                    uint32_t ty = tileIdx / VK_RT_ATLAS_GRID;
-                    VkBufferImageCopy* r = &batchRegions[batchCount];
-                    memset(r, 0, sizeof(*r));
-                    r->bufferOffset = (VkDeviceSize)batchCount * (VkDeviceSize)tileBytes;
-                    r->imageSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
-                    r->imageSubresource.layerCount = 1;
-                    r->imageOffset.x = (int32_t)(tx * VK_RT_ATLAS_TILE);
-                    r->imageOffset.y = (int32_t)(ty * VK_RT_ATLAS_TILE);
-                    r->imageExtent.width  = VK_RT_ATLAS_TILE;
-                    r->imageExtent.height = VK_RT_ATLAS_TILE;
-                    r->imageExtent.depth  = 1;
-                    batchCount++;
+                        if (batchCount >= 64u) {
+                            if (!vk_atlas_flush_batch(rt, ctx, batchRegions, batchCount)) {
+                                rt->atlasSlotCount = 0;
+                                return 0;
+                            }
+                            batchCount = 0;
+                        }
+                        vk_atlas_resample_tile(src, m->cpuAlbedoW, m->cpuAlbedoH,
+                                               stagePtr + (size_t)batchCount * tileBytes);
+
+                        uint32_t tx = tileIdx % VK_RT_ATLAS_GRID;
+                        uint32_t ty = tileIdx / VK_RT_ATLAS_GRID;
+                        VkBufferImageCopy* r = &batchRegions[batchCount];
+                        memset(r, 0, sizeof(*r));
+                        r->bufferOffset = (VkDeviceSize)batchCount * (VkDeviceSize)tileBytes;
+                        r->imageSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+                        r->imageSubresource.layerCount = 1;
+                        r->imageOffset.x = (int32_t)(tx * VK_RT_ATLAS_TILE);
+                        r->imageOffset.y = (int32_t)(ty * VK_RT_ATLAS_TILE);
+                        r->imageExtent.width  = VK_RT_ATLAS_TILE;
+                        r->imageExtent.height = VK_RT_ATLAS_TILE;
+                        r->imageExtent.depth  = 1;
+                        batchCount++;
+                    }
                 }
-            }
 
-            memcpy(gpuMats[i].albedoFactor, m->albedoFactor, sizeof(float) * 4u);
-            gpuMats[i].emissiveRough[0] = m->emissiveFactor[0];
-            gpuMats[i].emissiveRough[1] = m->emissiveFactor[1];
-            gpuMats[i].emissiveRough[2] = m->emissiveFactor[2];
-            gpuMats[i].emissiveRough[3] = m->roughnessFactor;
-            gpuMats[i].metalFlags[0]    = m->metallicFactor;
-            gpuMats[i].metalFlags[1]    = m->displacementFactor;
-            gpuMats[i].metalFlags[2]    = vk_u32_to_f32_bits(m->flags);
-            gpuMats[i].metalFlags[3]    = vk_u32_to_f32_bits(tileIdx);
+                if (emission) {
+                    // Low 16 bits keep the material flags. A zero high half
+                    // means no map. Keep alpha testing on the albedo tile.
+                    if (tileIdx != VK_RT_ATLAS_INVALID)
+                        gpuMats[i].metalFlags[2] = vk_u32_to_f32_bits(m->flags | ((tileIdx + 1u) << 16));
+                    continue;
+                }
+                memcpy(gpuMats[i].albedoFactor, m->albedoFactor, sizeof(float) * 4u);
+                gpuMats[i].emissiveRough[0] = m->emissiveFactor[0];
+                gpuMats[i].emissiveRough[1] = m->emissiveFactor[1];
+                gpuMats[i].emissiveRough[2] = m->emissiveFactor[2];
+                gpuMats[i].emissiveRough[3] = m->roughnessFactor;
+                gpuMats[i].metalFlags[0]    = m->metallicFactor;
+                gpuMats[i].metalFlags[1]    = m->displacementFactor;
+                gpuMats[i].metalFlags[2]    = vk_u32_to_f32_bits(m->flags);
+                gpuMats[i].metalFlags[3]    = vk_u32_to_f32_bits(tileIdx);
+            }
         }
 
         if (batchCount > 0 && !vk_atlas_flush_batch(rt, ctx, batchRegions, batchCount)) {

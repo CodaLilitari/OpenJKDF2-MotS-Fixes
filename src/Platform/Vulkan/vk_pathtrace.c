@@ -51,6 +51,8 @@ static void vk_destroy_render_targets(vk_pathtrace_t* pt, vk_context_t* ctx)
     vk_backend_destroy_image(ctx, &pt->svgfAccum[1]);
     vk_backend_destroy_image(ctx, &pt->svgfMoments[0]);
     vk_backend_destroy_image(ctx, &pt->svgfMoments[1]);
+    vk_backend_destroy_image(ctx, &pt->upscaled);
+    vk_backend_destroy_image(ctx, &pt->deviceDepth);
     vk_backend_destroy_image(ctx, &pt->atrousPing);
     vk_backend_destroy_image(ctx, &pt->atrousPong);
     vk_backend_destroy_image(ctx, &pt->uiOverlayImg);
@@ -92,8 +94,11 @@ static int vk_create_render_targets(vk_pathtrace_t* pt, vk_context_t* ctx, uint3
     ok &= vk_backend_create_image(ctx, w, h, VK_FORMAT_R16G16B16A16_SFLOAT, storUsage, VK_IMAGE_ASPECT_COLOR_BIT, &pt->svgfMoments[1]);
     ok &= vk_backend_create_image(ctx, w, h, VK_FORMAT_R16G16B16A16_SFLOAT, storUsage, VK_IMAGE_ASPECT_COLOR_BIT, &pt->atrousPing);
     ok &= vk_backend_create_image(ctx, w, h, VK_FORMAT_R16G16B16A16_SFLOAT, storUsage, VK_IMAGE_ASPECT_COLOR_BIT, &pt->atrousPong);
-    ok &= vk_backend_create_image(ctx, w, h, VK_FORMAT_R8G8B8A8_UNORM,      uiUsage,   VK_IMAGE_ASPECT_COLOR_BIT, &pt->uiOverlayImg);
-    ok &= vk_backend_create_buffer(ctx, (VkDeviceSize)w * (VkDeviceSize)h * 4u,
+    ok &= vk_backend_create_image(ctx, w, h, VK_FORMAT_R32_SFLOAT, storUsage, VK_IMAGE_ASPECT_COLOR_BIT, &pt->deviceDepth);
+    /* UI always uses the final display grid. */
+    uint32_t dw = ctx->renderWidth, dh = ctx->renderHeight;
+    ok &= vk_backend_create_image(ctx, dw, dh, VK_FORMAT_R8G8B8A8_UNORM, uiUsage, VK_IMAGE_ASPECT_COLOR_BIT, &pt->uiOverlayImg);
+    ok &= vk_backend_create_buffer(ctx, (VkDeviceSize)dw * (VkDeviceSize)dh * 4u,
                                    VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
                                    VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
                                    0, &pt->uiStagingBuf);
@@ -113,7 +118,7 @@ static int vk_create_render_targets(vk_pathtrace_t* pt, vk_context_t* ctx, uint3
     memset(&zeroClear, 0, sizeof(zeroClear));
     VkImageSubresourceRange colorRange = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1 };
 
-    vk_image_t* clearImgs[15] = {
+    vk_image_t* clearImgs[16] = {
         &pt->directHdr, &pt->rtRaw, &pt->albedoMetallic,
         &pt->normalRough[0], &pt->normalRough[1],
         &pt->worldPosDepth[0], &pt->worldPosDepth[1],
@@ -121,9 +126,9 @@ static int vk_create_render_targets(vk_pathtrace_t* pt, vk_context_t* ctx, uint3
         &pt->svgfAccum[0], &pt->svgfAccum[1],
         &pt->svgfMoments[0], &pt->svgfMoments[1],
         &pt->atrousPing, &pt->atrousPong,
-        &pt->uiOverlayImg
+        &pt->deviceDepth, &pt->uiOverlayImg
     };
-    for (int i = 0; i < 15; ++i) {
+    for (int i = 0; i < 16; ++i) {
         vk_backend_cmd_transition_image(ctx, cmd, clearImgs[i], VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_ASPECT_COLOR_BIT);
         ctx->fn.CmdClearColorImage(cmd, clearImgs[i]->image, VK_IMAGE_LAYOUT_GENERAL, &zeroClear, 1, &colorRange);
     }
@@ -514,15 +519,15 @@ static int vk_create_rt_and_compute_pipelines(vk_pathtrace_t* pt, vk_context_t* 
         }
     }
 
-    /* SVGF Temporal: 1 UBO + 10 storage images */
+    /* SVGF Temporal: 1 UBO + 11 storage images */
     {
-        VkDescriptorSetLayoutBinding sb[11];
+        VkDescriptorSetLayoutBinding sb[12];
         memset(sb, 0, sizeof(sb));
         sb[0].binding = 0; sb[0].descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER; sb[0].descriptorCount = 1; sb[0].stageFlags = VK_SHADER_STAGE_COMPUTE_BIT;
-        for (uint32_t i = 1; i < 11; ++i) {
+        for (uint32_t i = 1; i < 12; ++i) {
             sb[i].binding = i; sb[i].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE; sb[i].descriptorCount = 1; sb[i].stageFlags = VK_SHADER_STAGE_COMPUTE_BIT;
         }
-        VkDescriptorSetLayoutCreateInfo dslci = { VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO, NULL, 0, 11, sb };
+        VkDescriptorSetLayoutCreateInfo dslci = { VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO, NULL, 0, 12, sb };
         if (ctx->fn.CreateDescriptorSetLayout(ctx->device, &dslci, NULL, &pt->svgfTempSetLayout) != VK_SUCCESS) return 0;
         VkPipelineLayoutCreateInfo plci = { VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO, NULL, 0, 1, &pt->svgfTempSetLayout, 0, NULL };
         if (ctx->fn.CreatePipelineLayout(ctx->device, &plci, NULL, &pt->svgfTempPipeLayout) != VK_SUCCESS) return 0;
@@ -740,7 +745,7 @@ int vk_pathtrace_upload_ui_rgba(vk_pathtrace_t* pt, vk_context_t* ctx,
                                 const uint8_t* rgba, uint32_t width, uint32_t height)
 {
     if (!pt || !pt->initialized || !ctx || !rgba || width == 0 || height == 0) return 0;
-    if (width != pt->width || height != pt->height || !pt->uiStagingBuf.mapped) return 0;
+    if (width != pt->uiOverlayImg.width || height != pt->uiOverlayImg.height || !pt->uiStagingBuf.mapped) return 0;
 
     size_t bytes = (size_t)width * (size_t)height * 4u;
     memcpy(pt->uiStagingBuf.mapped, rgba, bytes);
@@ -801,8 +806,8 @@ int vk_pathtrace_draw_ui_quads(vk_pathtrace_t* pt, vk_context_t* ctx,
     VkRenderingInfo ri;
     memset(&ri, 0, sizeof(ri));
     ri.sType = VK_STRUCTURE_TYPE_RENDERING_INFO;
-    ri.renderArea.extent.width = pt->width;
-    ri.renderArea.extent.height = pt->height;
+    ri.renderArea.extent.width = pt->uiOverlayImg.width;
+    ri.renderArea.extent.height = pt->uiOverlayImg.height;
     ri.layerCount = 1;
     ri.colorAttachmentCount = 1;
     ri.pColorAttachments = &att;
@@ -811,8 +816,8 @@ int vk_pathtrace_draw_ui_quads(vk_pathtrace_t* pt, vk_context_t* ctx,
     ctx->fn.CmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pt->uiPipeline);
     ctx->fn.CmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pt->uiPipeLayout, 0, 1, &pt->uiDescSet, 0, NULL);
 
-    VkViewport vp = { 0.0f, 0.0f, (float)pt->width, (float)pt->height, 0.0f, 1.0f };
-    VkRect2D sc = { { 0, 0 }, { pt->width, pt->height } };
+    VkViewport vp = { 0.0f, 0.0f, (float)pt->uiOverlayImg.width, (float)pt->uiOverlayImg.height, 0.0f, 1.0f };
+    VkRect2D sc = { { 0, 0 }, { pt->uiOverlayImg.width, pt->uiOverlayImg.height } };
     ctx->fn.CmdSetViewport(cmd, 0, 1, &vp);
     ctx->fn.CmdSetScissor(cmd, 0, 1, &sc);
 
@@ -923,7 +928,7 @@ static void vk_update_descriptors(vk_pathtrace_t* pt, vk_context_t* ctx, vk_rt_s
     /* 3. SVGF Temporal descriptors */
     {
         VkImageView rawView = (effMode == STD3D_RT_OFF) ? pt->directHdr.view : pt->rtRaw.view;
-        VkDescriptorImageInfo imgs[10] = {
+        VkDescriptorImageInfo imgs[11] = {
             { VK_NULL_HANDLE, rawView,                           VK_IMAGE_LAYOUT_GENERAL },
             { VK_NULL_HANDLE, pt->svgfAccum[prevSlot].view,      VK_IMAGE_LAYOUT_GENERAL },
             { VK_NULL_HANDLE, pt->svgfMoments[prevSlot].view,    VK_IMAGE_LAYOUT_GENERAL },
@@ -933,12 +938,13 @@ static void vk_update_descriptors(vk_pathtrace_t* pt, vk_context_t* ctx, vk_rt_s
             { VK_NULL_HANDLE, pt->worldPosDepth[prevSlot].view,  VK_IMAGE_LAYOUT_GENERAL },
             { VK_NULL_HANDLE, pt->motionVectors.view,            VK_IMAGE_LAYOUT_GENERAL },
             { VK_NULL_HANDLE, pt->svgfAccum[curSlot].view,       VK_IMAGE_LAYOUT_GENERAL },
-            { VK_NULL_HANDLE, pt->svgfMoments[curSlot].view,     VK_IMAGE_LAYOUT_GENERAL }
+            { VK_NULL_HANDLE, pt->svgfMoments[curSlot].view,     VK_IMAGE_LAYOUT_GENERAL },
+            { VK_NULL_HANDLE, pt->deviceDepth.view,              VK_IMAGE_LAYOUT_GENERAL }
         };
-        VkWriteDescriptorSet ws[11];
+        VkWriteDescriptorSet ws[12];
         memset(ws, 0, sizeof(ws));
         ws[0].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET; ws[0].dstSet = pt->svgfTempDescSet; ws[0].dstBinding = 0; ws[0].descriptorCount = 1; ws[0].descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER; ws[0].pBufferInfo = &uboInfo;
-        for (uint32_t i = 0; i < 10; ++i) {
+        for (uint32_t i = 0; i < 11; ++i) {
             ws[1 + i].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
             ws[1 + i].dstSet = pt->svgfTempDescSet;
             ws[1 + i].dstBinding = 1 + i;
@@ -946,7 +952,7 @@ static void vk_update_descriptors(vk_pathtrace_t* pt, vk_context_t* ctx, vk_rt_s
             ws[1 + i].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
             ws[1 + i].pImageInfo = &imgs[i];
         }
-        ctx->fn.UpdateDescriptorSets(ctx->device, 11, ws, 0, NULL);
+        ctx->fn.UpdateDescriptorSets(ctx->device, 12, ws, 0, NULL);
     }
 
     /* 4. SVGF À-Trous 3-pass ping-pong descriptors */
@@ -1011,11 +1017,19 @@ int vk_pathtrace_render_frame(vk_pathtrace_t* pt, vk_context_t* ctx,
     if (cfg) localCfg = *cfg;
     else std3D_modernInitDefaults(&localCfg);
 
-    /* Ensure internal targets match backend offscreen dimensions */
-    if (pt->width != ctx->renderWidth || pt->height != ctx->renderHeight) {
-        if (!vk_pathtrace_resize(pt, ctx, ctx->renderWidth, ctx->renderHeight)) return 0;
+    /* Reduce only the scene grid. Readback, HUD and presentation remain native. */
+    int external = upscalers && upscalers->fsrContext && upscalers->status.fidelityFxDllLoaded;
+    uint32_t rw = external ? upscalers->status.renderWidth : ctx->renderWidth;
+    uint32_t rh = external ? upscalers->status.renderHeight : ctx->renderHeight;
+    if (pt->width != rw || pt->height != rh) {
+        if (!vk_pathtrace_resize(pt, ctx, rw, rh)) return 0;
     }
-
+    if (external && !pt->upscaled.image) {
+        if (!vk_backend_create_image(ctx, ctx->renderWidth, ctx->renderHeight, VK_FORMAT_R16G16B16A16_SFLOAT,
+                                     VK_IMAGE_USAGE_STORAGE_BIT | VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_SRC_BIT,
+                                     VK_IMAGE_ASPECT_COLOR_BIT, &pt->upscaled)) return 0;
+        pt->historyValid = 0;
+    }
     if (upscalers) {
         vk_upscalers_begin_frame_latency(upscalers, ctx, &localCfg);
     }
@@ -1037,7 +1051,7 @@ int vk_pathtrace_render_frame(vk_pathtrace_t* pt, vk_context_t* ctx,
 
     /* Raster with AA off must stay steady even if RT fell back, motion
      * vectors are requested or a dormant upscaler request is stored. */
-    int temporal = effMode != STD3D_RT_OFF || localCfg.aaMode == STD3D_AA_TAA;
+    int temporal = external || effMode != STD3D_RT_OFF || localCfg.aaMode == STD3D_AA_TAA;
 
     /* Populate Scene UBO */
     vk_scene_ubo_t ubo;
@@ -1077,8 +1091,15 @@ int vk_pathtrace_render_frame(vk_pathtrace_t* pt, vk_context_t* ctx,
 
         ubo.fogEndDensity[0] = scene->fogEnd;
         ubo.fogEndDensity[1] = scene->fogDensity;
-        ubo.fogEndDensity[2] = temporal ? scene->camera.jitterXY[0] : 0.0f;
-        ubo.fogEndDensity[3] = temporal ? scene->camera.jitterXY[1] : 0.0f;
+        if (external) {
+            float jx, jy;
+            std3D_modernGetHaltonJitter(scene->camera.frameIndex, rw, rh, &jx, &jy);
+            ubo.proj[8] = jx;
+            ubo.proj[9] = jy;
+            std3D_sceneMat4Multiply(ubo.viewProj, ubo.proj, ubo.view);
+        }
+        ubo.fogEndDensity[2] = temporal ? ubo.proj[8] : 0.0f;
+        ubo.fogEndDensity[3] = temporal ? ubo.proj[9] : 0.0f;
     } else {
         std3D_sceneMat4Identity(ubo.view);
         std3D_sceneMat4Identity(ubo.proj);
@@ -1105,13 +1126,14 @@ int vk_pathtrace_render_frame(vk_pathtrace_t* pt, vk_context_t* ctx,
     ubo.flags[0] = pt->width;
     ubo.flags[1] = pt->height;
     ubo.flags[2] = useTemporal ? 1u : 0u;
-    ubo.flags[3] = canRt ? 1u : 0u;
+    ubo.flags[3] = (canRt ? 1u : 0u) | (external ? 2u : 0u);
 
     ubo.postParams[0] = (float)localCfg.tonemapMode;
-    /* The game's headless bridge uploads RGBA8 to an SDR OpenGL texture.
-     * PQ / scRGB are meaningful only on a negotiated native HDR swapchain. */
+    /* Private mode 3 writes scRGB to RGBA16F while preserving the SDR RGBA8
+     * bridge exactly for screenshots, ordinary windows and fallback. */
     ubo.postParams[1] = (!ctx->headless && ctx->swapchain.handle != VK_NULL_HANDLE)
-                            ? (float)ctx->swapchain.activeHdrMode : (float)VK_HDR_MODE_SDR;
+                            ? (float)ctx->swapchain.activeHdrMode
+                            : (localCfg.hdrDisplay == STD3D_HDR_SCRGB ? 3.0f : (float)VK_HDR_MODE_SDR);
     ubo.postParams[2] = localCfg.hdrPaperWhiteNits > 0.0f ? localCfg.hdrPaperWhiteNits : 200.0f;
     ubo.postParams[3] = localCfg.hdrPeakNits > 0.0f ? localCfg.hdrPeakNits : 1000.0f;
 
@@ -1178,10 +1200,7 @@ int vk_pathtrace_render_frame(vk_pathtrace_t* pt, vk_context_t* ctx,
             colorAtts[i].loadOp = VK_ATTACHMENT_LOAD_OP_CLEAR;
             colorAtts[i].storeOp = VK_ATTACHMENT_STORE_OP_STORE;
         }
-        /* Clear directHdr to sky/ambient horizon so skybox pixels are never pure black */
-        colorAtts[0].clearValue.color.float32[0] = ubo.skyFog1[0] * 0.45f + 0.02f;
-        colorAtts[0].clearValue.color.float32[1] = ubo.skyFog1[1] * 0.45f + 0.03f;
-        colorAtts[0].clearValue.color.float32[2] = ubo.skyFog1[2] * 0.45f + 0.05f;
+        /* Missing indoor geometry must stay black. The sky is drawn by sky faces. */
         colorAtts[0].clearValue.color.float32[3] = 1.0f;
 
         VkRenderingAttachmentInfo depthAtt;
@@ -1245,39 +1264,9 @@ int vk_pathtrace_render_frame(vk_pathtrace_t* pt, vk_context_t* ctx,
         vk_cmd_compute_barrier(ctx, cmd);
     }
 
-    /* ---- PASS B: External Upscaler / Ray Reconstruction OR Built-in 0BSD SVGF + TAA ---- */
-    int externalRan = 0;
-    if (upscalers) {
-        vk_upscaler_inputs_t upIn;
-        memset(&upIn, 0, sizeof(upIn));
-        upIn.colorHdr           = (effMode == STD3D_RT_OFF) ? pt->directHdr.image : pt->rtRaw.image;
-        upIn.colorHdrView       = (effMode == STD3D_RT_OFF) ? pt->directHdr.view  : pt->rtRaw.view;
-        upIn.outputHdr          = pt->atrousPing.image;
-        upIn.outputHdrView      = pt->atrousPing.view;
-        upIn.depth              = pt->depthImg.image;
-        upIn.depthView          = pt->depthImg.view;
-        upIn.motionVectors      = pt->motionVectors.image;
-        upIn.motionVectorsView  = pt->motionVectors.view;
-        upIn.albedoMetallic     = pt->albedoMetallic.image;
-        upIn.albedoMetallicView = pt->albedoMetallic.view;
-        upIn.normalRoughness    = pt->normalRough[curSlot].image;
-        upIn.normalRoughnessView= pt->normalRough[curSlot].view;
-        upIn.worldPosDepth      = pt->worldPosDepth[curSlot].image;
-        upIn.worldPosDepthView  = pt->worldPosDepth[curSlot].view;
-        upIn.renderWidth        = pt->width;
-        upIn.renderHeight       = pt->height;
-        upIn.displayWidth       = pt->width;
-        upIn.displayHeight      = pt->height;
-        upIn.jitterX            = ubo.fogEndDensity[2];
-        upIn.jitterY            = ubo.fogEndDensity[3];
-        upIn.sharpness          = localCfg.casSharpness;
-        upIn.resetHistory       = !useTemporal;
-        upIn.frameIndex         = ubo.rtParams[3];
-        externalRan = vk_upscalers_evaluate(upscalers, ctx, cmd, &upIn, &localCfg);
-    }
-
+    /* ---- PASS B: denoise at render size, then reconstruct full-resolution color ---- */
     int svgfPasses = 0;
-    if (!externalRan) {
+    {
         /* SVGF Temporal accumulation + variance estimation */
         ctx->fn.CmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pt->svgfTempPipeline);
         ctx->fn.CmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pt->svgfTempPipeLayout, 0, 1, &pt->svgfTempDescSet, 0, NULL);
@@ -1306,13 +1295,50 @@ int vk_pathtrace_render_frame(vk_pathtrace_t* pt, vk_context_t* ctx,
     }
     pt->stats.svgfPassesExecuted = svgfPasses;
 
+    if (external) {
+        vk_image_t* source = effMode == STD3D_RT_OFF ? &pt->directHdr : &pt->atrousPing;
+        vk_backend_cmd_transition_image(ctx, cmd, &pt->upscaled, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_ASPECT_COLOR_BIT);
+        vk_upscaler_inputs_t in = {0};
+        in.colorHdr = source->image;
+        in.colorHdrView = source->view;
+        in.outputHdr = pt->upscaled.image;
+        in.outputHdrView = pt->upscaled.view;
+        in.depth = pt->deviceDepth.image;
+        in.depthView = pt->deviceDepth.view;
+        in.motionVectors = pt->motionVectors.image;
+        in.motionVectorsView = pt->motionVectors.view;
+        in.renderWidth = rw;
+        in.renderHeight = rh;
+        in.displayWidth = ctx->renderWidth;
+        in.displayHeight = ctx->renderHeight;
+        in.jitterX = -0.5f * rw * ubo.fogEndDensity[2];
+        in.jitterY =  0.5f * rh * ubo.fogEndDensity[3];
+        in.cameraNear = ubo.camPos[3];
+        in.cameraFar = scene ? scene->camera.farPlane : 100.0f;
+        in.cameraFovY = scene ? scene->camera.fovY : 1.0f;
+        in.resetHistory = !useTemporal;
+        in.frameIndex = ubo.rtParams[3];
+        if (vk_upscalers_evaluate(upscalers, ctx, cmd, &in, &localCfg)) {
+            vk_cmd_compute_barrier(ctx, cmd);
+            VkDescriptorImageInfo src = { VK_NULL_HANDLE, pt->upscaled.view, VK_IMAGE_LAYOUT_GENERAL };
+            VkWriteDescriptorSet write = {0};
+            write.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
+            write.dstSet = pt->casDescSet;
+            write.dstBinding = 1;
+            write.descriptorCount = 1;
+            write.descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
+            write.pImageInfo = &src;
+            ctx->fn.UpdateDescriptorSets(ctx->device, 1, &write, 0, NULL);
+        }
+    }
+
     /* ---- PASS C: CAS Sharpening + HDR10 PQ / scRGB / AgX / ACES Tonemap + Dither + UI Composite ---- */
     vk_backend_cmd_transition_image(ctx, cmd, &ctx->offscreenHdr,     VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_ASPECT_COLOR_BIT);
     vk_backend_cmd_transition_image(ctx, cmd, &ctx->offscreenDisplay, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_ASPECT_COLOR_BIT);
 
     ctx->fn.CmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pt->casPipeline);
     ctx->fn.CmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pt->casPipeLayout, 0, 1, &pt->casDescSet, 0, NULL);
-    ctx->fn.CmdDispatch(cmd, gx, gy, 1);
+    ctx->fn.CmdDispatch(cmd, (ctx->renderWidth + 7u) / 8u, (ctx->renderHeight + 7u) / 8u, 1);
     vk_cmd_compute_barrier(ctx, cmd);
 
     /* ---- PASS D: Optional Swapchain Present Blit (SDR / HDR10 ST2084 / scRGB) ---- */

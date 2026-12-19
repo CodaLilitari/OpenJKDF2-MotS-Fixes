@@ -235,14 +235,14 @@ void std3D_modernApplyPreset(std3D_modernConfig_t* cfg, std3D_modernPreset_t pre
         cfg->rtBounces           = 3;
         cfg->rtSpp               = 2;
         cfg->rtOpacityMicromaps  = 1;
-        cfg->rtSER               = 1;
+        cfg->rtSER               = 0;
         cfg->hdrDisplay          = STD3D_HDR_SDR;
         cfg->hdrPaperWhiteNits   = 200.0f;
         cfg->hdrPeakNits         = 1000.0f;
-        cfg->upscaler            = STD3D_UPSCALER_DLSS_QUALITY;
-        cfg->rayReconstruction   = 1;
+        cfg->upscaler            = STD3D_UPSCALER_OFF;
+        cfg->rayReconstruction   = 0;
         cfg->frameGen            = STD3D_FRAMEGEN_OFF;
-        cfg->lowLatency          = STD3D_LATENCY_REFLEX;
+        cfg->lowLatency          = STD3D_LATENCY_OFF;
         break;
 
     default:
@@ -271,6 +271,7 @@ void std3D_modernSanitize(std3D_modernConfig_t* cfg)
     cfg->casSharpness        = std3D_clampf(cfg->casSharpness, 0.0f, 1.0f);
 
     /* Phase 2 */
+    cfg->lightBalance        = std3D_clampi(cfg->lightBalance, 0, 2);
     cfg->gpuLighting         = cfg->gpuLighting ? 1 : 0;
     cfg->shadows             = std3D_clampi(cfg->shadows, STD3D_SHADOWS_OFF, STD3D_SHADOWS_PCSS);
     cfg->pbrMaterials        = cfg->pbrMaterials ? 1 : 0;

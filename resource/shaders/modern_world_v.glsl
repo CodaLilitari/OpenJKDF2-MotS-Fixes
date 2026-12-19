@@ -17,8 +17,8 @@ layout(std140) uniform ModernCameraUBO
     vec4 u_jitterResolution;  // xy = TAA subpixel jitter (NDC), zw = viewport resolution
     vec4 u_ambientSkyDir;     // xyz = directional sky light dir (towards light), w = shadowMode
     vec4 u_ambientSkyColor;   // xyz = directional sky light RGB, w = ambientScale
-    vec4 u_colorTint;         // xyz = colorEffects tint, w = colorEffects fade
-    vec4 u_colorFilter;       // xyz = colorEffects filter, w = pbrStrength
+    vec4 u_colorTint;         // xyz = linear world and fog gain, w = colorEffects fade
+    vec4 u_colorFilter;       // xyz = linear glow gain, w = pbrStrength
     vec4 u_colorAdd;          // xyz = colorEffects add, w = hdrEmissiveBoost
     vec4 u_fogColor;          // xyz = fog RGB, w = fogMode
     vec4 u_fogParams;         // (start, invRangeOrDensity, maxOpacity, skyFogFactor)

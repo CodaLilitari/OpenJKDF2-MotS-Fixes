@@ -57,6 +57,9 @@ int main(void)
     assert(sithCvar_RegisterBool("r_enableFog", 0, &fog, CVARFLAG_LOCAL));
     std3D_modernConfig_t* cfg = std3D_modernGetConfig();
     jkPlayer_ApplyModernGraphicsPreset(STD3D_PRESET_PATHTRACE);
+    assert(sithCvar_SetFromString("r_lightBalance", "2"));
+    assert(sithCvar_SetFromString("r_upscaler", "6"));
+    assert(sithCvar_SetFromString("r_hdrDisplay", "2"));
     assert(sithCvar_SetFromString("r_casSharpness", "0.625"));
     assert(sithCvar_SetFromString("r_hdrPaperWhiteNits", "280"));
     assert(sithCvar_SetFromString("r_hdrPeakNits", "2400"));
@@ -86,6 +89,8 @@ int main(void)
     jkPlayer_SyncModernGraphicsConfig();
     assert(cfg->preset == STD3D_PRESET_PATHTRACE && cfg->casSharpness == 0.625f);
     assert(cfg->hdrPaperWhiteNits == 280 && cfg->hdrPeakNits == 2000);
+    assert(cfg->lightBalance == 2 && cfg->upscaler == STD3D_UPSCALER_FSR3_QUALITY);
+    assert(cfg->hdrDisplay == STD3D_HDR_SCRGB);
     assert(std3D_modernIsClassicDefault(std3D_modernGetActiveConfig()));
     std3D_modernCaptureProcessOverrides(0, NULL);
     for (int i = 0; i < sithCvar_numRegistered; ++i)

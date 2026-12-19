@@ -289,6 +289,7 @@ void jkPlayer_StartupVars()
         sithCvar_RegisterInt("r_aaMode",                 STD3D_AA_OFF,              &mcfg->aaMode,                      gfxFlags);
         sithCvar_RegisterFlex("r_casSharpness",          0.0,                       &jkPlayer_r_casSharpness,           gfxFlags);
         /* Phase 2 */
+        sithCvar_RegisterInt("r_lightBalance",           0,                         &mcfg->lightBalance,                gfxFlags);
         sithCvar_RegisterBool("r_gpuLighting",           0,                         &mcfg->gpuLighting,                 gfxFlags);
         sithCvar_RegisterInt("r_shadows",                STD3D_SHADOWS_OFF,         &mcfg->shadows,                     gfxFlags);
         sithCvar_RegisterBool("r_pbrMaterials",          0,                         &mcfg->pbrMaterials,                gfxFlags);

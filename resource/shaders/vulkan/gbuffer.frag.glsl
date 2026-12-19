@@ -41,7 +41,7 @@ layout(std140, set = 0, binding = 0) uniform SceneUBO {
 struct GpuMaterial {
     vec4 albedoFactor;
     vec4 emissiveRough;
-    vec4 metalFlags; /* x=metallic, y=disp, z=matFlags, w=atlasTileIdx (0xFFFFFFFF if untextured) */
+    vec4 metalFlags; /* x=metallic, y=disp, z=matFlags + emission tile, w=atlasTileIdx (0xFFFFFFFF if untextured) */
 };
 
 struct GpuLight {
@@ -114,6 +114,7 @@ void main()
     float roughness = 0.65;
     float metallic = 0.05;
     uint atlasTile = ATLAS_INVALID;
+    uint emitTile = ATLAS_INVALID;
 
     if (matId < ubo.counts.w) {
         GpuMaterial m = materials[matId];
@@ -122,6 +123,7 @@ void main()
         roughness = clamp(m.emissiveRough.w, 0.04, 1.0);
         metallic = clamp(m.metalFlags.x, 0.0, 1.0);
         atlasTile = floatBitsToUint(m.metalFlags.w);
+        emitTile = emissionTile(m.metalFlags);
     }
 
     if ((sFlags & SURF_METAL) != 0u) {
@@ -135,21 +137,15 @@ void main()
 
     bool hasTex = (atlasTile != ATLAS_INVALID);
     vec4 texSample = hasTex ? sampleAtlas(atlasTile, inUv) : vec4(1.0);
+    if (emitTile != ATLAS_INVALID)
+        matEmissive += paletteEmission(sampleAtlas(emitTile, inUv).rgb);
     float alpha = texSample.a * inColor.a * matAlbedo.a;
     if ((sFlags & SURF_ALPHA_TEST) != 0u && alpha < 0.5) {
         discard;
     }
 
-    /* Convert authored sRGB texture albedo and JK1/MotS vertex lighting into linear space */
-    vec3 albedo;
-    vec3 bakedLight;
-    if (hasTex) {
-        albedo = srgbToLinear(texSample.rgb) * matAlbedo.rgb;
-        bakedLight = srgbToLinear(clamp(inColor.rgb, vec3(0.0), vec3(2.0)));
-    } else {
-        albedo = srgbToLinear(max(inColor.rgb * matAlbedo.rgb, vec3(0.0)));
-        bakedLight = vec3(0.0);
-    }
+    // The atlas and the material multiplier are both display-referred.
+    vec3 albedo = srgbToLinear(texSample.rgb * matAlbedo.rgb);
 
     vec3 N = normalize(inNormal);
     vec3 V = normalize(ubo.camPos.xyz - inWorldPos);
@@ -193,7 +189,7 @@ void main()
         outWorldPosDepth = vec4(inWorldPos, 0.0);
     } else if ((sFlags & SURF_SKY) != 0u) {
         if (hasTex) {
-            directHdr = albedo * 1.15 + emissive;
+            directHdr = albedo + emissive;
         } else {
             vec3 skyDir = normalize(inWorldPos - ubo.camPos.xyz);
             float h = clamp(skyDir.z * 0.5 + 0.5, 0.0, 1.0);
@@ -205,28 +201,27 @@ void main()
         directHdr = albedo + emissive;
         outWorldPosDepth = vec4(inWorldPos, hybrid ? 0.0 : inLinearDepth);
     } else {
-        /* Pure baked JK1/MotS sector lighting (zero additive ambient double-counting!) */
-        vec3 ambLin = srgbToLinear(max(ubo.ambientFog0.rgb, vec3(0.0)));
-        float metalAtten = (ubo.rtParams.x == 0u) ? (1.0 - metallic * 0.25) : 1.0;
-        directHdr = hasTex ? (albedo * metalAtten * bakedLight + emissive)
-                           : (albedo * ambLin * 0.65 + emissive);
-
-        float skyGate = hasTex ? smoothstep(0.25, 0.80, max(inColor.r, max(inColor.g, inColor.b))) : 1.0;
-        // Only Hybrid uses the spare HDR alpha channel. A negative value
-        // defers untextured ambient to the AO pass. Textures carry their sky gate.
+        directHdr = authoredBase(albedo, inColor.rgb, emissive);
+        float skyGate = hasTex ? sceneSkyGate(inColor.rgb) : 1.0;
         if (hybrid) {
-            lightingHint = hasTex ? skyGate : -1.0;
-            if (!hasTex) directHdr = emissive;
+            // Defer all lights so ray visibility is applied before the common
+            // diffuse clamp. Negative hints identify untextured surfaces,
+            // with -2 excluding emissive solids from ambient occlusion.
+            lightingHint = hasTex ? skyGate : (any(greaterThan(emissive, vec3(0.0))) ? -2.0 : -1.0);
+            // Pack corner mode above the [-2,1] hint in the existing FP16 attachment.
+            lightingHint += 4.0 * float((sFlags >> 11) & 3u);
+        } else {
+            vec3 points = vec3(0.0);
+            vec3 highlights = vec3(0.0);
+            uint lightCount = min(ubo.counts.z, 64u);
+            for (uint i = 0u; i < lightCount; ++i) {
+                vec3 point;
+                highlights += evalSceneLight(lights[i], inWorldPos, N, V, albedo,
+                                              roughness, metallic, hasTex, skyGate, point);
+                points += point;
+            }
+            directHdr = applySceneFog(addPointDiffuse(directHdr, albedo, points * pointShare(sFlags)) + highlights, inLinearDepth);
         }
-        uint lightCount = min(ubo.counts.z, 64u);
-        for (uint i = 0u; i < lightCount; ++i) {
-            GpuLight l = lights[i];
-            if (hybrid && deferShadow(i, l)) continue;
-            directHdr += evalSceneLight(l, inWorldPos, N, V, albedo, roughness,
-                                       metallic, hasTex, skyGate);
-        }
-
-        if (!hybrid) directHdr = applySceneFog(directHdr, inLinearDepth);
         outWorldPosDepth = vec4(inWorldPos, inLinearDepth);
     }
 

@@ -79,6 +79,7 @@ static int std3D_matEquals(const std3D_sceneMaterial_t* a, const std3D_sceneMate
         a->flags != b->flags ||
         a->surfacePtr != b->surfacePtr ||
         a->cpuAlbedoRgba != b->cpuAlbedoRgba ||
+        a->cpuEmissiveRgba != b->cpuEmissiveRgba ||
         a->cpuAlbedoW != b->cpuAlbedoW ||
         a->cpuAlbedoH != b->cpuAlbedoH) {
         return 0;

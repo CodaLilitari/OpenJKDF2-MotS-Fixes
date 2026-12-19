@@ -1,4 +1,5 @@
 #version 460
+#extension GL_GOOGLE_include_directive : require
 #extension GL_EXT_ray_query : require
 /*
  * OpenJKDF2 Phase 3 — Multi-Bounce Hardware Path-Traced GI Compute Shader (rtMode = 2)
@@ -20,6 +21,7 @@ const uint SURF_WATER       = (1u << 3);
 const uint SURF_METAL       = (1u << 4);
 const uint SURF_FULLBRIGHT  = (1u << 5);
 const uint SURF_SABER_BLADE = (1u << 9);
+const uint SURF_UNLIT       = (1u << 10);
 const uint ATLAS_INVALID    = 0xFFFFFFFFu;
 const uint ATLAS_GRID       = 32u;
 const int  ATLAS_TILE_I     = 128;
@@ -159,38 +161,7 @@ vec3 sampleGgxReflect(vec3 N, vec3 V, float roughness, float u1, float u2)
     return normalize(reflect(-V, H));
 }
 
-vec3 fresnelSchlick(float cosTheta, vec3 F0)
-{
-    return F0 + (1.0 - F0) * pow(clamp(1.0 - cosTheta, 0.0, 1.0), 5.0);
-}
-
-vec3 evalSky(vec3 dir, bool isSecondary)
-{
-    float h = clamp(dir.z * 0.5 + 0.5, 0.0, 1.0);
-    vec3 ambLin = srgbToLinear(max(ubo.ambientFog0.rgb, vec3(0.0)));
-    vec3 skyLin = srgbToLinear(max(ubo.skyFog1.rgb, vec3(0.0)));
-
-    bool hasSkySun = false;
-    vec3 sunContrib = vec3(0.0);
-    uint lc = min(ubo.counts.z, 16u);
-    for (uint i = 0u; i < lc; ++i) {
-        if (int(lights[i].posAType.w + 0.5) == 2) {
-            hasSkySun = true;
-            if (!isSecondary) {
-                vec3 sunDir = normalize(lights[i].posAType.xyz);
-                float s = pow(max(dot(dir, sunDir), 0.0), 64.0);
-                sunContrib += lights[i].colorIntensity.rgb * lights[i].colorIntensity.w * s * 0.25;
-            }
-        }
-    }
-
-    /* Closed indoor levels use linearized dim indoor ambient fallback so sector gaps never blow out rooms */
-    if (!hasSkySun) {
-        return ambLin * (isSecondary ? 0.05 : 0.15);
-    }
-    vec3 baseSky = mix(ambLin * 0.20, skyLin * 0.55, h);
-    return (isSecondary ? baseSky * 0.35 : baseSky) + sunContrib;
-}
+#include "direct_lighting.inc"
 
 float evalSaberProfileDist(vec2 uv)
 {
@@ -266,7 +237,6 @@ struct HitInfo {
     vec3  prevPos;
     vec3  normal;
     vec3  albedo;
-    vec3  matAlbSrgb;
     vec3  bakedLight;
     vec3  emissive;
     float roughness;
@@ -285,7 +255,6 @@ HitInfo traceScene(vec3 ro, vec3 rd, uint cullMask, bool isPrimaryRay)
     info.prevPos = vec3(0.0);
     info.normal = vec3(0.0, 0.0, 1.0);
     info.albedo = vec3(0.0);
-    info.matAlbSrgb = vec3(1.0);
     info.bakedLight = vec3(0.0);
     info.emissive = vec3(0.0);
     info.roughness = 0.7;
@@ -343,6 +312,7 @@ HitInfo traceScene(vec3 ro, vec3 rd, uint cullMask, bool isPrimaryRay)
     float rough = 0.65;
     float metal = 0.05;
     uint atlasTile = ATLAS_INVALID;
+    uint emitTile = ATLAS_INVALID;
     if (matId < ubo.counts.w) {
         GpuMaterial m = materials[matId];
         matAlb = m.albedoFactor.rgb;
@@ -350,8 +320,8 @@ HitInfo traceScene(vec3 ro, vec3 rd, uint cullMask, bool isPrimaryRay)
         rough  = clamp(m.emissiveRough.w, 0.04, 1.0);
         metal  = clamp(m.metalFlags.x, 0.0, 1.0);
         atlasTile = floatBitsToUint(m.metalFlags.w);
+        emitTile = emissionTile(m.metalFlags);
     }
-    info.matAlbSrgb = matAlb;
     if ((sFlags & SURF_METAL) != 0u) {
         metal = max(metal, 0.40);
         rough = min(rough, 0.54);
@@ -363,6 +333,7 @@ HitInfo traceScene(vec3 ro, vec3 rd, uint cullMask, bool isPrimaryRay)
 
     bool hasTex = (atlasTile != ATLAS_INVALID);
     info.hasTex = hasTex;
+    info.bakedLight = vcol.rgb;
     if (hasTex) {
         float fw = 1.0;
         if (isPrimaryRay) {
@@ -377,11 +348,11 @@ HitInfo traceScene(vec3 ro, vec3 rd, uint cullMask, bool isPrimaryRay)
             fw = clamp(pixWorld * texelsPerUnit, 0.02, 1.0);
         }
         vec4 texSample = sampleAtlas(atlasTile, uv, fw);
-        info.albedo     = srgbToLinear(texSample.rgb) * matAlb;
-        info.bakedLight = srgbToLinear(clamp(vcol.rgb, vec3(0.0), vec3(2.0)));
+        info.albedo = srgbToLinear(texSample.rgb * matAlb);
+        if (emitTile != ATLAS_INVALID)
+            matEmi += paletteEmission(sampleAtlas(emitTile, uv, fw).rgb);
     } else {
-        info.albedo     = srgbToLinear(max(vcol.rgb * matAlb, vec3(0.0)));
-        info.bakedLight = vec3(0.0);
+        info.albedo = srgbToLinear(matAlb);
     }
 
     info.emissive  = tri.emissive.rgb * (hasTex ? info.albedo : vec3(1.0)) + matEmi;
@@ -397,24 +368,27 @@ HitInfo traceScene(vec3 ro, vec3 rd, uint cullMask, bool isPrimaryRay)
     return info;
 }
 
-vec3 evalDirectNEE(HitInfo h, vec3 V, inout uint rng)
+vec3 evalDirectNEE(HitInfo h, vec3 V, inout uint rng, out vec3 points)
 {
-    uint lc = min(ubo.counts.z, 24u);
-    if (lc == 0u) return vec3(0.0);
-
     vec3 origin = h.pos + h.normal * 0.012;
     vec3 direct = vec3(0.0);
-    vec3 F0 = mix(vec3(0.04), h.albedo, h.metallic);
-
+    points = vec3(0.0);
+    float skyGate = h.hasTex ? sceneSkyGate(h.bakedLight) : 1.0;
+    uint lc = min(ubo.counts.z, 64u);
     for (uint i = 0u; i < lc; ++i) {
         GpuLight l = lights[i];
+        vec3 point;
+        vec3 contribution = evalSceneLight(l, h.pos, h.normal, V, h.albedo, h.roughness,
+                                           h.metallic, h.hasTex, skyGate, point);
+        if (i >= 24u || l.extra.y <= 0.5) {
+            direct += contribution;
+            points += point;
+            continue;
+        }
+        if (!any(greaterThan(contribution + point, vec3(0.0)))) continue;
         int ltype = int(l.posAType.w + 0.5);
-        vec3 lCol = l.colorIntensity.rgb * l.colorIntensity.w * (h.hasTex ? 0.55 : 1.0);
-        float lRad = max(l.posBRadius.w, 0.1);
-
         vec3 L;
         float dist = 200.0;
-        float atten = 1.0;
 
         if (ltype == 2) {
             vec3 sunDir = normalize(l.posAType.xyz);
@@ -423,7 +397,6 @@ vec3 evalDirectNEE(HitInfo h, vec3 V, inout uint rng)
             float ang = 2.0 * PI * rand01(rng);
             float r = 0.03 * sqrt(rand01(rng));
             L = normalize(sunDir + (T * cos(ang) + B * sin(ang)) * r);
-            if (h.hasTex) lCol *= 0.65;
         } else if (ltype == 1) {
             float segT = rand01(rng);
             vec3 segP = mix(l.posAType.xyz, l.posBRadius.xyz, segT);
@@ -432,34 +405,17 @@ vec3 evalDirectNEE(HitInfo h, vec3 V, inout uint rng)
             vec3 toL = (segP + offset) - h.pos;
             dist = length(toL);
             L = toL / max(dist, 1e-4);
-            float win = clamp(1.0 - pow(dist / lRad, 4.0), 0.0, 1.0);
-            atten = (win * win) / (1.0 + dist * dist);
         } else {
             vec3 offset = (vec3(rand01(rng), rand01(rng), rand01(rng)) - 0.5) * 0.10;
             vec3 toL = (l.posAType.xyz + offset) - h.pos;
             dist = length(toL);
             L = toL / max(dist, 1e-4);
-            float win = clamp(1.0 - pow(dist / lRad, 4.0), 0.0, 1.0);
-            atten = (win * win) / (1.0 + dist * dist);
         }
 
-        float NdotL = max(dot(h.normal, L), 0.0);
-        if (NdotL <= 0.0 || atten <= 1e-4) continue;
-
         float shadowCutoff = (ltype == 1) ? 0.045 : 0.025;
-        if (l.extra.y <= 0.5 || traceShadowVisible(origin, L, 0.012, max(dist - shadowCutoff, 0.02))) {
-            vec3 H = normalize(V + L);
-            float effR = max(h.roughness, 0.08);
-            float a = effR * effR;
-            float a2 = a * a;
-            float NdotH = max(dot(h.normal, H), 0.0);
-            float denom = NdotH * NdotH * (a2 - 1.0) + 1.0;
-            float D = a2 / max(PI * denom * denom, 1e-4);
-            vec3  F = fresnelSchlick(max(dot(H, V), 0.0), F0);
-            float NdotV = max(dot(h.normal, V), 0.02);
-            vec3  spec = min((D * F) / max(4.0 * NdotV * NdotL + 0.08, 0.08), vec3(4.5));
-            vec3  diff = (vec3(1.0) - F) * (1.0 - h.metallic) * h.albedo / PI;
-            direct += (diff + spec) * lCol * NdotL * atten;
+        if (traceShadowVisible(origin, L, 0.012, max(dist - shadowCutoff, 0.02))) {
+            direct += contribution;
+            points += point;
         }
     }
     return direct;
@@ -484,7 +440,7 @@ void main()
     bool primaryIsSky  = true;
 
     for (uint s = 0u; s < spp; ++s) {
-        vec2 sub = (s == 0u) ? vec2(0.5 + ubo.fogEndDensity.z * 0.5, 0.5 + ubo.fogEndDensity.w * 0.5)
+        vec2 sub = (s == 0u) ? vec2(0.5) + vec2(0.5 * float(w), -0.5 * float(h)) * ubo.fogEndDensity.zw
                              : vec2(rand01(rng), rand01(rng));
         vec2 uv = (vec2(pix) + sub) / vec2(float(w), float(h));
         vec2 ndcGL = vec2(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0);
@@ -497,13 +453,14 @@ void main()
 
         vec3 throughput = vec3(1.0);
         vec3 sampleRad  = vec3(0.0);
+        bool includeBaked = true;
 
         for (uint bounce = 0u; bounce <= maxBounces; ++bounce) {
             /* Primary camera rays (0x03) render world + sabers (0x01) + 1st-person POV weapon (0x02);
              * secondary GI bounces (0x01) ignore the floating POV weapon to prevent self-occlusion. */
             HitInfo hit = traceScene(ro, rd, (bounce == 0u) ? 0x03u : 0x01u, bounce == 0u);
             if (!hit.hit) {
-                vec3 skyContrib = throughput * evalSky(rd, bounce > 0u);
+                vec3 skyContrib = throughput * raySky(rd, bounce > 0u);
                 if (bounce > 0u) skyContrib = min(skyContrib, vec3(2.2));
                 sampleRad += skyContrib;
                 break;
@@ -514,7 +471,7 @@ void main()
                 guideAlbMet   = isSaber ? vec4(1.0, 1.0, 1.0, 0.0) : vec4(hit.albedo, hit.metallic);
                 guideNrmRough = vec4(hit.normal, hit.roughness);
                 vec4 eyeP     = ubo.view * vec4(hit.pos, 1.0);
-                primaryIsSky  = ((hit.surfaceFlags & SURF_SKY) != 0u) || isSaber;
+                primaryIsSky  = ((hit.surfaceFlags & (SURF_SKY | SURF_UNLIT)) != 0u) || isSaber;
                 float linZ    = primaryIsSky ? 0.0 : max(-eyeP.z, 0.001);
                 guideWpDepth  = vec4(hit.pos, linZ);
 
@@ -537,31 +494,31 @@ void main()
             }
 
             if ((hit.surfaceFlags & SURF_SKY) != 0u) {
-                vec3 skyVal = hit.hasTex ? (hit.albedo * (bounce == 0u ? 1.15 : 0.40)) : evalSky(rd, bounce > 0u);
+                vec3 skyVal = hit.hasTex ? hit.albedo : raySky(rd, bounce > 0u);
                 vec3 skyContrib = throughput * (skyVal + hit.emissive);
                 if (bounce > 0u) skyContrib = min(skyContrib, vec3(2.2));
                 sampleRad += skyContrib;
                 break;
             }
 
-            /* Emissive + JK1/MotS baked sector light baseline (keeps indoor rooms faithful to authored darkness) */
-            vec3 emiContrib = (bounce == 0u) ? hit.emissive : min(hit.emissive, vec3(1.8));
-            vec3 bakedTerm  = hit.hasTex ? (hit.albedo * hit.bakedLight * (bounce == 0u ? 0.90 : 0.18)) : vec3(0.0);
-            vec3 directBounce = throughput * (emiContrib + bakedTerm);
-            if (bounce > 0u) directBounce = min(directBounce, vec3(2.2));
-            sampleRad += directBounce;
-
-            /* Next-Event Estimation (capsule sabers, blasters/point lights, sky sun) */
-            vec3 V = -rd;
-            vec3 nee = throughput * evalDirectNEE(hit, V, rng);
-            if (bounce > 0u) nee = min(nee, vec3(2.2));
-            sampleRad += nee;
-
-            if (bounce == maxBounces) {
-                vec3 ambLin = srgbToLinear(max(ubo.ambientFog0.rgb, vec3(0.0)));
-                sampleRad += min(throughput * hit.albedo * ambLin * (hit.hasTex ? 0.03 : 0.35), vec3(0.5));
+            if ((hit.surfaceFlags & SURF_UNLIT) != 0u) {
+                sampleRad += throughput * (hit.albedo + hit.emissive);
                 break;
             }
+
+            // Baked sector light already represents the static diffuse solution.
+            // Show it to the camera and in reflections, but do not re-emit it
+            // on every diffuse bounce. Dynamic light and emission still bounce.
+            vec3 V = -rd;
+            vec3 points;
+            vec3 direct = evalDirectNEE(hit, V, rng, points);
+            vec3 base = authoredBase(hit.albedo, hit.bakedLight, hit.emissive);
+            vec3 lit = addPointDiffuse(base, hit.albedo, points * pointShare(hit.surfaceFlags));
+            vec3 reflected = includeBaked ? lit : (lit - base + hit.emissive);
+            vec3 contribution = throughput * (reflected + direct);
+            if (bounce > 0u) contribution = min(contribution, vec3(2.2));
+            sampleRad += contribution;
+            if (bounce == maxBounces) break;
 
             /* Roughness-attenuated Fresnel & specular selection (eliminates 1-spp grazing fireflies on matte walls) */
             vec3 F0 = mix(vec3(0.04), hit.albedo, hit.metallic);
@@ -571,7 +528,8 @@ void main()
                 ? 0.0
                 : clamp(max(F_rough.r, max(F_rough.g, F_rough.b)) * 0.65 + (1.0 - hit.roughness) * 0.25, 0.12, 0.85);
             vec3 nextDir;
-            if (specProb > 0.0 && rand01(rng) < specProb) {
+            includeBaked = specProb > 0.0 && rand01(rng) < specProb;
+            if (includeBaked) {
                 nextDir = sampleGgxReflect(hit.normal, V, max(hit.roughness, 0.10), rand01(rng), rand01(rng));
                 if (dot(nextDir, hit.normal) <= 0.005) break;
                 vec3 H = normalize(V + nextDir);
@@ -596,6 +554,7 @@ void main()
     }
 
     vec3 meanHdr = accumRadiance / float(spp);
+    if (!primaryIsSky) meanHdr = applySceneFog(meanHdr, guideWpDepth.w);
 
     /* Demodulate by linear albedo (0.15 floor prevents dark-texel noise amplification) */
     vec3 storeVal = primaryIsSky ? meanHdr : (meanHdr / max(guideAlbMet.rgb, vec3(0.15)));

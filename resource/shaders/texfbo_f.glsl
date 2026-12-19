@@ -5,6 +5,7 @@ uniform vec2 iResolution;
 uniform float param1;
 uniform float param2;
 uniform float param3;
+uniform float scRGBPaperWhite; // positive only for the Windows scRGB overlay pass
 
 // Phase 1/2 Modern HDR Composite, Tonemapping & Dithering uniforms.
 // All default to 0 so Classic mode produces bit-identical legacy output.
@@ -95,6 +96,17 @@ vec3 dither_triangular(vec2 fragCoord, float seed)
 
 void main(void)
 {
+    if (scRGBPaperWhite > 0.0)
+    {
+        vec4 overlay = texture(tex, vec2(f_uv.x, 1.0 - f_uv.y));
+        vec3 scene = texture(tex2, f_uv).rgb;
+        vec3 ui = clamp(overlay.rgb / max(overlay.a, 1.0 / 255.0), 0.0, 1.0);
+        vec3 linearUI = mix(ui / 12.92, pow((ui + 0.055) / 1.055, vec3(2.4)),
+                            step(vec3(0.04045), ui));
+        linearUI *= clamp(scRGBPaperWhite, 80.0, 400.0) / 80.0;
+        fragColor = vec4(mix(scene, linearUI, overlay.a), 1.0);
+        return;
+    }
     vec4 sampled_color = texture(tex, f_uv);
     vec4 vertex_color = f_color;
     vec4 blend = vec4(param2, param2, param2, param1);

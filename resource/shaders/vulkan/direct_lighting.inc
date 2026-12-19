@@ -1,9 +1,62 @@
 /* SPDX-License-Identifier: 0BSD
- * Shared by Vulkan raster and hybrid so toggling shadow visibility cannot
+ * Shared by raster, hybrid and path tracing so changing visibility cannot
  * change a light's falloff, BRDF or the level's authored lighting. */
-bool deferShadow(uint index, GpuLight light)
+// vk_rt.c packs an optional emission tile plus one above the material flags.
+uint emissionTile(vec4 metalFlags)
 {
-    return index < 16u && light.extra.y > 0.5;
+    return (floatBitsToUint(metalFlags.z) >> 16u) - 1u;
+}
+
+vec3 paletteEmission(vec3 color)
+{
+    return srgbToLinear(color) * 0.85;
+}
+
+// Classic applies the light to the palette color before gamma decoding.
+// Sector and 3DO vertex RGB already include the appropriate ambient floor.
+vec3 authoredBase(vec3 albedo, vec3 vertexRGB, vec3 emission)
+{
+    return albedo * srgbToLinear(vertexRGB) + emission;
+}
+
+// Surface bits 11 and 12 describe point diffuse already present at corners.
+// Keep specular, models and saber capsules at full strength.
+float pointShare(uint flags)
+{
+    return (flags & (1u << 12)) != 0u ? 0.0 :
+           (flags & (1u << 11)) != 0u ? 0.30 : 1.0;
+}
+
+float sceneSkyGate(vec3 vertexRGB)
+{
+    return smoothstep(0.25, 0.80, max(vertexRGB.r, max(vertexRGB.g, vertexRGB.b)));
+}
+
+// rdCamera sets radius = intensity / attenuationMax. Accumulate point
+// lights in the same display space as rdCache, then clamp diffuse once.
+// Keep existing emission and HDR highlights above diffuse white intact.
+vec3 addPointDiffuse(vec3 base, vec3 albedo, vec3 points)
+{
+    if (!any(greaterThan(points, vec3(0.0)))) return base;
+    vec3 displayBase = pow(max(base, vec3(0.0)), vec3(1.0 / 2.2));
+    vec3 displayAlbedo = pow(max(albedo, vec3(0.0)), vec3(1.0 / 2.2));
+    return max(base, min(albedo, srgbToLinear(displayBase + displayAlbedo * points)));
+}
+
+// A ray through a gap in the visible sector set is not a light source.
+// Actual sky polygons are shaded independently, including through portals.
+vec3 raySky(vec3 dir, bool secondary)
+{
+    uint lc = min(ubo.counts.z, 64u);
+    for (uint i = 0u; i < lc; ++i) {
+        GpuLight l = lights[i];
+        if (int(l.posAType.w + 0.5) != 2) continue;
+        vec3 sky = srgbToLinear(ubo.skyFog1.rgb);
+        if (secondary) return sky;
+        float sun = pow(max(dot(dir, normalize(l.posAType.xyz)), 0.0), 64.0);
+        return sky + l.colorIntensity.rgb * l.colorIntensity.w * sun * 0.25;
+    }
+    return vec3(0.0);
 }
 
 float distributionGGX(vec3 N, vec3 H, float roughness)
@@ -34,7 +87,7 @@ vec3 fresnelSchlick(float cosTheta, vec3 F0)
     return F0 + (1.0 - F0) * pow(clamp(1.0 - cosTheta, 0.0, 1.0), 5.0);
 }
 
-vec3 evalPbrBrdf(vec3 N, vec3 V, vec3 L, vec3 albedo, float roughness, float metallic)
+vec3 evalPbrBrdf(vec3 N, vec3 V, vec3 L, vec3 albedo, float roughness, float metallic, bool specularOnly)
 {
     float NdotL = max(dot(N, L), 0.0);
     float NdotV = max(dot(N, V), 0.001);
@@ -47,6 +100,7 @@ vec3 evalPbrBrdf(vec3 N, vec3 V, vec3 L, vec3 albedo, float roughness, float met
     vec3  F = fresnelSchlick(max(dot(H, V), 0.0), F0);
 
     vec3 spec = (D * G * F) / max(4.0 * NdotV * NdotL, 1e-4);
+    if (specularOnly) return spec * NdotL;
     vec3 kD = (vec3(1.0) - F) * (1.0 - metallic);
     vec3 diff = kD * albedo / PI;
     return (diff + spec) * NdotL;
@@ -62,15 +116,16 @@ vec3 closestPointOnSegment(vec3 P, vec3 A, vec3 B)
 }
 
 vec3 evalSceneLight(GpuLight l, vec3 P, vec3 N, vec3 V, vec3 albedo,
-                    float roughness, float metallic, bool hasTex, float skyGate)
+                    float roughness, float metallic, bool hasTex, float skyGate, out vec3 pointDiffuse)
 {
+    pointDiffuse = vec3(0.0);
     int ltype = int(l.posAType.w + 0.5);
     vec3 lCol = l.colorIntensity.rgb * l.colorIntensity.w * (hasTex ? 0.55 : 1.0);
     float lRad = max(l.posBRadius.w, 0.1);
 
     if (ltype == 2) {
         vec3 L = normalize(l.posAType.xyz);
-        return evalPbrBrdf(N, V, L, albedo, roughness, metallic) * lCol * skyGate * (hasTex ? 0.55 : 1.0);
+        return evalPbrBrdf(N, V, L, albedo, roughness, metallic, false) * lCol * skyGate * (hasTex ? 0.55 : 1.0);
     } else if (ltype == 1) {
         vec3 segP = closestPointOnSegment(P, l.posAType.xyz, l.posBRadius.xyz);
         vec3 toL = segP - P;
@@ -81,7 +136,7 @@ vec3 evalSceneLight(GpuLight l, vec3 P, vec3 N, vec3 V, vec3 albedo,
         atten *= win * win;
         float bladeLen = length(l.posBRadius.xyz - l.posAType.xyz);
         float effRough = clamp(roughness + bladeLen / max(2.0 * (dist + 0.25), 0.25) * 0.15, 0.04, 1.0);
-        return evalPbrBrdf(N, V, L, albedo, effRough, metallic) * lCol * atten;
+        return evalPbrBrdf(N, V, L, albedo, effRough, metallic, false) * lCol * atten;
     } else {
         vec3 toL = l.posAType.xyz - P;
         float dist = length(toL);
@@ -89,7 +144,8 @@ vec3 evalSceneLight(GpuLight l, vec3 P, vec3 N, vec3 V, vec3 albedo,
         float atten = 1.0 / (1.0 + dist * dist);
         float win = clamp(1.0 - pow(dist / lRad, 4.0), 0.0, 1.0);
         atten *= win * win;
-        return evalPbrBrdf(N, V, L, albedo, roughness, metallic) * lCol * atten;
+        pointDiffuse = l.colorIntensity.rgb * l.colorIntensity.w * max(1.0 - dist / lRad, 0.0);
+        return evalPbrBrdf(N, V, L, albedo, roughness, metallic, true) * lCol * atten;
     }
 }
 

@@ -158,14 +158,6 @@ vec3 sampleGgxDirection(vec3 N, vec3 V, float roughness, float u1, float u2)
 
 #include "direct_lighting.inc"
 
-vec3 evalSky(vec3 dir)
-{
-    float h = clamp(dir.z * 0.5 + 0.5, 0.0, 1.0);
-    vec3 ambLin = srgbToLinear(max(ubo.ambientFog0.rgb, vec3(0.0)));
-    vec3 skyLin = srgbToLinear(max(ubo.skyFog1.rgb, vec3(0.0)));
-    return mix(ambLin * 0.20, skyLin * 0.45, h);
-}
-
 float evalSaberProfileDist(vec2 uv)
 {
     float taper = mix(1.0, 0.62, clamp(uv.y, 0.0, 1.0));
@@ -245,13 +237,13 @@ vec3 traceReflection(vec3 origin, vec3 dir)
     }
 
     if (rayQueryGetIntersectionTypeEXT(rq, true) == gl_RayQueryCommittedIntersectionNoneEXT) {
-        return evalSky(dir);
+        return raySky(dir, true);
     }
 
     uint customIdx = uint(rayQueryGetIntersectionInstanceCustomIndexEXT(rq, true));
     uint primId    = uint(rayQueryGetIntersectionPrimitiveIndexEXT(rq, true));
     uint triIdx    = customIdx + primId;
-    if (triIdx >= ubo.counts.x) return evalSky(dir);
+    if (triIdx >= ubo.counts.x) return raySky(dir, true);
 
     vec2 bary = rayQueryGetIntersectionBarycentricsEXT(rq, true);
     float b0 = 1.0 - bary.x - bary.y;
@@ -272,28 +264,33 @@ vec3 traceReflection(vec3 origin, vec3 dir)
     if (matId < ubo.counts.w) {
         matAlb = materials[matId].albedoFactor.rgb;
         matEmi = materials[matId].emissiveRough.rgb;
+        uint emitTile = emissionTile(materials[matId].metalFlags);
+        if (emitTile != ATLAS_INVALID)
+            matEmi += paletteEmission(sampleAtlas(emitTile, hitUv).rgb);
         atlasTile = floatBitsToUint(materials[matId].metalFlags.w);
     }
 
     bool hasTex = (atlasTile != ATLAS_INVALID);
     vec4 texSample = hasTex ? sampleAtlas(atlasTile, hitUv) : vec4(1.0);
-    vec3 albedo = hasTex ? (srgbToLinear(texSample.rgb) * matAlb)
-                         : srgbToLinear(max(hitCol.rgb * matAlb, vec3(0.0)));
-    vec3 bakedL = hasTex ? srgbToLinear(clamp(hitCol.rgb, vec3(0.0), vec3(2.0))) : vec3(0.0);
+    vec3 albedo = srgbToLinear(texSample.rgb * matAlb);
     vec3 emissive = tri.emissive.rgb * (hasTex ? albedo : vec3(1.0)) + matEmi;
 
-    if ((sFlags & SURF_SKY) != 0u) return hasTex ? albedo : evalSky(dir);
+    if ((sFlags & SURF_SKY) != 0u) return hasTex ? albedo : raySky(dir, true);
     if ((sFlags & SURF_SABER_BLADE) != 0u) return evalSaberBladeHdr(matAlb, evalSaberProfileDist(hitUv));
     if ((sFlags & SURF_FULLBRIGHT) != 0u) return max(emissive, albedo * 0.90);
 
-    vec3 ambLin = srgbToLinear(max(ubo.ambientFog0.rgb, vec3(0.0)));
-    vec3 rad = hasTex ? (albedo * bakedL * 0.90 + emissive)
-                      : (albedo * ambLin * 0.55 + emissive);
-
+    vec3 base = authoredBase(albedo, hitCol.rgb, emissive);
+    vec3 points = vec3(0.0);
+    vec3 highlights = vec3(0.0);
     uint lc = min(ubo.counts.z, 16u);
     for (uint i = 0u; i < lc; ++i) {
         GpuLight l = lights[i];
         int ltype = int(l.posAType.w + 0.5);
+        if (ltype == 0) {
+            float d = length(l.posAType.xyz - hitP);
+            points += l.colorIntensity.rgb * l.colorIntensity.w * max(1.0 - d / max(l.posBRadius.w, 0.1), 0.0);
+            continue;
+        }
         vec3 lPos = (ltype == 1) ? 0.5 * (l.posAType.xyz + l.posBRadius.xyz) : l.posAType.xyz;
         vec3 L = (ltype == 2) ? normalize(l.posAType.xyz) : normalize(lPos - hitP);
         float ndl = max(dot(hitN, L), 0.0);
@@ -305,10 +302,10 @@ vec3 traceReflection(vec3 origin, vec3 dir)
                 float w = clamp(1.0 - pow(d / r, 4.0), 0.0, 1.0);
                 atten = (w * w) / (1.0 + d * d);
             }
-            rad += (albedo / PI) * l.colorIntensity.rgb * l.colorIntensity.w * (hasTex ? 0.50 : 1.0) * ndl * atten;
+            highlights += (albedo / PI) * l.colorIntensity.rgb * l.colorIntensity.w * (hasTex ? 0.50 : 1.0) * ndl * atten;
         }
     }
-    return rad;
+    return addPointDiffuse(base, albedo, points * pointShare(sFlags)) + highlights;
 }
 
 void main()
@@ -338,27 +335,36 @@ void main()
 
     // Textured surfaces already contain the level's baked occlusion.
     // Apply AO only to the untextured ambient term, never to emission.
+    uint cornerMode = uint(floor((directHdr.a + 2.0) * 0.25));
+    directHdr.a -= 4.0 * float(cornerMode);
     bool hasTex = directHdr.a >= 0.0;
     vec3 baseColor = directHdr.rgb;
-    if (!hasTex) {
+    if (!hasTex && directHdr.a > -1.5) {
         float aoSum = 0.0;
         for (int i = 0; i < 2; ++i) {
             vec3 aoDir = sampleCosineHemisphere(N, rand01(rng), rand01(rng));
             aoSum += traceVisibility(origin, aoDir, 0.012, 2.2);
         }
         float rtao = mix(0.55, 1.0, aoSum * 0.5);
-        baseColor += albedo * srgbToLinear(ubo.ambientFog0.rgb) * 0.65 * rtao;
+        baseColor *= rtao;
     }
 
-    // Shadow only the contribution of the light that cast it. All other
-    // lights, including those outside the ray budget, were shaded in raster.
-    uint lc = min(ubo.counts.z, 16u);
+    // Shadow the individual lights before combining their diffuse terms.
+    // The original ray budget applies only to visibility queries.
+    vec3 points = vec3(0.0);
+    vec3 highlights = vec3(0.0);
+    uint lc = min(ubo.counts.z, 64u);
     for (uint i = 0u; i < lc; ++i) {
         GpuLight l = lights[i];
-        if (!deferShadow(i, l)) continue;
+        vec3 point;
         vec3 contribution = evalSceneLight(l, P, N, V, albedo, rough, metal,
-                                           hasTex, hasTex ? directHdr.a : 1.0);
-        if (!any(greaterThan(contribution, vec3(0.0)))) continue;
+                                           hasTex, hasTex ? directHdr.a : 1.0, point);
+        if (i >= 16u || l.extra.y <= 0.5) {
+            points += point;
+            highlights += contribution;
+            continue;
+        }
+        if (!any(greaterThan(contribution + point, vec3(0.0)))) continue;
         int ltype = int(l.posAType.w + 0.5);
         vec3 L;
         float dist = 150.0;
@@ -386,8 +392,10 @@ void main()
 
         float shadowCutoff = (ltype == 1) ? 0.045 : 0.03;
         float vis = traceVisibility(origin, L, 0.015, max(dist - shadowCutoff, 0.02));
-        baseColor += contribution * mix(0.28, 1.0, vis);
+        points += point * vis;
+        highlights += contribution * vis;
     }
+    baseColor = addPointDiffuse(baseColor, albedo, points * pointShare(cornerMode << 11)) + highlights;
 
     /* Glossy Metal / Water RT Reflections (energy-conserving Fresnel blend with quadratic roughness fade) */
     vec3 reflContrib = vec3(0.0);

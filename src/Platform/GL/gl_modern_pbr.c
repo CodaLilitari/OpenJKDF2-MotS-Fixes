@@ -116,6 +116,7 @@ static GLint u_shadowMap0       = -1;
 static GLint u_shadowMap1       = -1;
 static GLint u_texMode          = -1;
 static GLint u_blendMode        = -1;
+static GLint u_pointShare = -1;
 static GLint u_surfaceClass     = -1;
 static GLint u_saberRgbEnabled  = -1;
 static GLint u_saberRgbColor    = -1;
@@ -317,6 +318,7 @@ static int glModernPbr_EnsureResources(void)
     u_shadowMap1      = glGetUniformLocation(s_progWorld, "u_shadowMap1");
     u_texMode         = glGetUniformLocation(s_progWorld, "u_texMode");
     u_blendMode       = glGetUniformLocation(s_progWorld, "u_blendMode");
+    u_pointShare = glGetUniformLocation(s_progWorld, "u_pointShare");
     u_surfaceClass    = glGetUniformLocation(s_progWorld, "u_surfaceClass");
     u_saberRgbEnabled = glGetUniformLocation(s_progWorld, "u_saberRgbEnabled");
     u_saberRgbColor   = glGetUniformLocation(s_progWorld, "u_saberRgbColor");
@@ -559,7 +561,8 @@ int glModernPbr_RenderScene(const std3D_sceneFrame_t* scene,
     const uint32_t stateMask = STD3D_SURF_FLAG_ALPHA_TEST | STD3D_SURF_FLAG_TRANSLUCENT |
                                STD3D_SURF_FLAG_SKY | STD3D_SURF_FLAG_SABER_BLADE |
                                STD3D_SURF_FLAG_POV_MODEL | STD3D_SURF_FLAG_WATER |
-                               STD3D_SURF_FLAG_METAL | STD3D_SURF_FLAG_FULLBRIGHT;
+                               STD3D_SURF_FLAG_METAL | STD3D_SURF_FLAG_FULLBRIGHT |
+                               STD3D_SURF_FLAG_LIGHT_BLEND | STD3D_SURF_FLAG_LIGHT_VERTEX;
 
     for (uint32_t i = 0; i < triCount; ++i)
     {
@@ -660,15 +663,18 @@ int glModernPbr_RenderScene(const std3D_sceneFrame_t* scene,
         }
         else if (l->type == STD3D_LIGHT_POINT && numPoints < GLMOD_MAX_POINT_LIGHTS)
         {
+            /* A dim light can have a very short radius. Never promote it to
+             * a room-sized source, or turn a switched-off light back on. */
+            if (!(l->radius > 0.0f && l->intensity > 0.0f)) continue;
             glModernPbr_PointLightStd140_t* dst = &lightsUbo.pointLights[numPoints];
             dst->posRadius[0] = l->posA[0];
             dst->posRadius[1] = l->posA[1];
             dst->posRadius[2] = l->posA[2];
-            dst->posRadius[3] = (l->radius > 0.25f) ? l->radius : 5.0f;
+            dst->posRadius[3] = l->radius;
             dst->colorIntensity[0] = l->colorRGB[0];
             dst->colorIntensity[1] = l->colorRGB[1];
             dst->colorIntensity[2] = l->colorRGB[2];
-            dst->colorIntensity[3] = (l->intensity > 0.0f) ? l->intensity : 1.5f;
+            dst->colorIntensity[3] = l->intensity;
 
             if (!hasPrimaryShadowLight && l->castShadows)
             {
@@ -775,14 +781,24 @@ int glModernPbr_RenderScene(const std3D_sceneFrame_t* scene,
     camUbo.ambientSkyColor[2] = skyColor[2];
     camUbo.ambientSkyColor[3] = 1.0f; /* Preserve JK baked sector light mood */
 
-    camUbo.colorTint[0]   = ctx->colorTint[0];
-    camUbo.colorTint[1]   = ctx->colorTint[1];
-    camUbo.colorTint[2]   = ctx->colorTint[2];
-    camUbo.colorTint[3]   = ctx->colorFade;
-
-    camUbo.colorFilter[0] = ctx->colorFilter[0];
-    camUbo.colorFilter[1] = ctx->colorFilter[1];
-    camUbo.colorFilter[2] = ctx->colorFilter[2];
+    /* rdCache tints the world and fog in display RGB. The separate glow
+     * pass in default_f.glsl normalizes its tint and lets filtered channels
+     * through at quarter strength. Convert both gains once per frame. */
+    const float* tint = ctx->colorTint;
+    const int tinted = tint[0] > 0.0f || tint[1] > 0.0f || tint[2] > 0.0f;
+    const float fade = fminf(fmaxf(ctx->colorFade, 0.0f), 1.0f);
+    float glow[3] = { 1.0f + tint[0], 1.0f + tint[1], 1.0f + tint[2] };
+    const float glowScale = sqrtf(3.0f / fmaxf(pbr_vec3Dot(glow, glow), 1e-12f));
+    for (int i = 0; i < 3; ++i)
+    {
+        float gain = 1.0f;
+        if (tinted)
+            gain += tint[i] - 0.5f * (tint[(i + 1) % 3] + tint[(i + 2) % 3]);
+        if (ctx->colorFilter[i] < 1.0f) gain = 0.0f;
+        camUbo.colorTint[i] = powf(fmaxf(gain * fade, 0.0f), 2.2f);
+        camUbo.colorFilter[i] = powf(fmaxf(glow[i] * glowScale * ctx->colorFilter[i] * fade, 0.0f), 2.2f);
+    }
+    camUbo.colorTint[3] = fade;
     camUbo.colorFilter[3] = cfg->gpuLighting ? 1.0f : 0.0f;
 
     camUbo.colorAdd[0]    = ctx->colorAdd[0];
@@ -1037,6 +1053,9 @@ int glModernPbr_RenderScene(const std3D_sceneFrame_t* scene,
 
         if (u_texMode >= 0)         glUniform1i(u_texMode, texMode);
         if (u_blendMode >= 0)       glUniform1i(u_blendMode, blendMode);
+        if (u_pointShare >= 0)
+            glUniform1f(u_pointShare, (b->surfaceFlags & STD3D_SURF_FLAG_LIGHT_VERTEX) ? 0.0f :
+                                     (b->surfaceFlags & STD3D_SURF_FLAG_LIGHT_BLEND) ? 0.30f : 1.0f);
         if (u_surfaceClass >= 0)    glUniform1i(u_surfaceClass, surfaceClass);
         if (u_saberRgbEnabled >= 0) glUniform1i(u_saberRgbEnabled, isSaber);
         if (u_saberRgbColor >= 0)   glUniform3f(u_saberRgbColor, saberCol[0], saberCol[1], saberCol[2]);

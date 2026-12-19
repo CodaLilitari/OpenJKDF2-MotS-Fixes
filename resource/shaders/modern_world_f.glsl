@@ -12,8 +12,8 @@ layout(std140) uniform ModernCameraUBO
     vec4 u_jitterResolution;  // xy = TAA jitter (NDC), zw = viewport resolution
     vec4 u_ambientSkyDir;     // xyz = directional sky light dir (towards light), w = shadowMode
     vec4 u_ambientSkyColor;   // xyz = directional sky light RGB, w = ambientScale
-    vec4 u_colorTint;         // xyz = colorEffects tint, w = colorEffects fade
-    vec4 u_colorFilter;       // xyz = colorEffects filter, w = pbrStrength
+    vec4 u_colorTint;         // xyz = linear world and fog gain, w = colorEffects fade
+    vec4 u_colorFilter;       // xyz = linear glow gain, w = pbrStrength
     vec4 u_colorAdd;          // xyz = colorEffects add, w = hdrEmissiveBoost
     vec4 u_fogColor;          // xyz = fog RGB, w = fogMode
     vec4 u_fogParams;         // (start, invRangeOrDensity, maxOpacity, skyFogFactor)
@@ -59,6 +59,7 @@ uniform sampler2D u_shadowMap1;
 // Per-material / per-batch parameters
 uniform int u_texMode;        // 0 = untextured, 1 = paletted R8, 2 = 16bpp BGR, 3 = RGBA expanded/JKGM
 uniform int u_blendMode;      // 2 = opaque, 5 = srcalpha cutout, 6 = translucent invsrcalpha
+uniform float u_pointShare;
 uniform int u_surfaceClass;   // 0 = normal, 1 = sky, 2 = fog exempt
 uniform int u_saberRgbEnabled;
 uniform vec3 u_saberRgbColor;
@@ -173,7 +174,7 @@ vec3 pbr_F_Schlick(float cosTheta, vec3 F0)
     return F0 + (1.0 - F0) * pow(clamp(1.0 - cosTheta, 0.0, 1.0), 5.0);
 }
 
-vec3 pbr_evalDirectBRDF(vec3 N, vec3 V, vec3 L, vec3 albedoLin, float roughness, float metallic, vec3 F0, float specNorm)
+vec3 pbr_evalDirectBRDF(vec3 N, vec3 V, vec3 L, vec3 albedoLin, float roughness, float metallic, vec3 F0, bool includeDiffuse)
 {
     float NdotL = max(dot(N, L), 0.0);
     float NdotV = max(dot(N, V), 1e-4);
@@ -185,11 +186,13 @@ vec3 pbr_evalDirectBRDF(vec3 N, vec3 V, vec3 L, vec3 albedoLin, float roughness,
     float HdotV = max(dot(H, V), 0.0);
 
     float alpha = max(roughness * roughness, 0.002);
-    float D = pbr_D_GGX(NdotH, alpha) * specNorm;
+    float D = pbr_D_GGX(NdotH, alpha);
     float G = pbr_G_Smith(NdotV, NdotL, roughness);
     vec3 F = pbr_F_Schlick(HdotV, F0);
 
     vec3 specular = (D * G * F) / max(4.0 * NdotV * NdotL, 1e-4);
+    if (!includeDiffuse)
+        return specular * NdotL;
     vec3 kD = (vec3(1.0) - F) * (1.0 - metallic);
     vec3 diffuse = kD * albedoLin * (1.0 / PBR_PI);
 
@@ -424,16 +427,14 @@ void main(void)
 
     // Linearize albedo & baked sector vertex lighting
     vec3 albedoLin = pow(max(sampledAlbedo.rgb, vec3(0.0)), vec3(2.2));
-    vec3 bakedLightLin = pow(max(v_color.rgb, vec3(0.0)), vec3(2.2));
-    if (v_light > 1.0)
-        bakedLightLin *= (1.0 + clamp(v_light - 1.0, 0.0, 1.5) * 0.75);
+    vec3 baked = max(v_color.rgb, vec3(0.0));
+    float overbright = 1.0 + clamp(v_light - 1.0, 0.0, 1.5) * 0.75;
+    vec3 bakedLightLin = pow(baked, vec3(2.2)) * overbright;
 
     vec3 F0 = mix(vec3(0.04), albedoLin, metallic);
     float pbrBlend = clamp(u_colorFilter.w, 0.0, 1.0);
 
-    // Base baked sector / MotS archlighting (preserving JK's classic mood & artistic palette!)
-    float ambientScale = (u_ambientSkyColor.w > 0.0) ? u_ambientSkyColor.w : 1.0;
-    vec3 Lo = albedoLin * bakedLightLin * ambientScale;
+    vec3 Lo = vec3(0.0);
 
     // Local-light-proportional specular IBL (zero hardcoded floor so dark rooms stay truly dark!)
     float maxVCol = max(v_color.r, max(v_color.g, v_color.b));
@@ -456,11 +457,13 @@ void main(void)
         float skyShadow = (numShadows >= 2)
             ? pbr_sampleShadow(u_shadowMap1, u_shadowViewProj[1], v_worldPos, N, sunDir, shadowMode)
             : 1.0;
-        Lo += pbr_evalDirectBRDF(N, V, sunDir, albedoLin, roughness, metallic, F0, 1.0)
+        Lo += pbr_evalDirectBRDF(N, V, sunDir, albedoLin, roughness, metallic, F0, true)
             * u_ambientSkyColor.rgb * skyShadow * skyGate * pbrBlend;
     }
 
-    // Dynamic RGB point lights (blasters, explosions, sector lights, force powers)
+    // Sith adds point light to the authored RGB intensities before modulating
+    // the texture. Keep the GGX highlight separate so diffuse is counted once.
+    vec3 pointFill = vec3(0.0);
     int numPoints = clamp(int(u_lightCounts.x + 0.5), 0, MAX_POINT_LIGHTS);
     for (int i = 0; i < MAX_POINT_LIGHTS; i++)
     {
@@ -469,16 +472,28 @@ void main(void)
         vec3 Lvec = u_pointLights[i].posRadius.xyz - v_worldPos;
         float dist = length(Lvec);
         float radius = u_pointLights[i].posRadius.w;
-        if (dist >= radius || dist < 1e-4)
+        if (dist >= radius)
             continue;
-        vec3 L = Lvec / dist;
-        float atten = pbr_attenuate(dist, radius);
+        vec3 L = Lvec / max(dist, 1e-4);
         float shadow = (numShadows >= 1 && i + 1 == int(u_lightCounts.z))
             ? pbr_sampleShadow(u_shadowMap0, u_shadowViewProj[0], v_worldPos, N, L, shadowMode)
             : 1.0;
-        Lo += pbr_evalDirectBRDF(N, V, L, albedoLin, roughness, metallic, F0, 1.0)
-            * u_pointLights[i].colorIntensity.rgb * u_pointLights[i].colorIntensity.w * atten * shadow * pbrBlend;
+        vec3 light = u_pointLights[i].colorIntensity.rgb * u_pointLights[i].colorIntensity.w * shadow * pbrBlend;
+        // rdCamera_AddLight stores radius = intensity / attenuationMax.
+        pointFill += light * (1.0 - dist / radius);
+        Lo += pbr_evalDirectBRDF(N, V, L, albedoLin, roughness, metallic, F0, false)
+            * light * pbr_attenuate(dist, radius);
     }
+
+    // Match rdCache's channel limits without clipping existing HDR lighting.
+    float ambientScale = (u_ambientSkyColor.w > 0.0) ? u_ambientSkyColor.w : 1.0;
+    vec3 diffuseLin = bakedLightLin;
+    if (any(greaterThan(pointFill, vec3(0.0))))
+    {
+        vec3 lit = max(baked, min(baked + pointFill * u_pointShare, vec3(1.0)));
+        diffuseLin = pow(lit, vec3(2.2)) * overbright;
+    }
+    Lo += albedoLin * diffuseLin * ambientScale;
 
     // Analytical Capsule / Line-Segment Lightsabers (single & dual)
     int numCapsules = clamp(int(u_lightCounts.y + 0.5), 0, MAX_CAPSULE_LIGHTS);
@@ -541,12 +556,9 @@ void main(void)
     float eBoost = (u_colorAdd.w > 0.0) ? u_colorAdd.w : 1.15;
     emissiveLin *= eBoost;
 
-    // Color effects (damage tint, force filter, fade, flash add)
-    vec3 colorOut = Lo;
-    vec3 visibility = u_colorFilter.rgb * max(u_colorTint.w, 0.0);
-    colorOut *= visibility;
-    emissiveLin *= visibility;
-    colorOut += pow(max(u_colorAdd.rgb, vec3(0.0)), vec3(2.2));
+    // Classic modulates the world and the glow pass separately.
+    vec3 colorOut = Lo * u_colorTint.rgb;
+    emissiveLin *= u_colorFilter.rgb;
 
     // Per-pixel depth fog (linear or exp2)
     int fogMode = int(u_fogColor.w + 0.5);
@@ -570,8 +582,15 @@ void main(void)
             fogFactor = min(fogFactor, u_fogParams.z);
         }
         vec3 fogLin = pow(max(u_fogColor.rgb, vec3(0.0)), vec3(2.2));
-        colorOut = mix(colorOut, fogLin * visibility, fogFactor);
+        colorOut = mix(colorOut, fogLin * u_colorTint.rgb, fogFactor);
         emissiveLin *= (1.0 - fogFactor);
+    }
+
+    // Classic adds flashes to display RGB after fog, including signed offsets.
+    if (any(notEqual(u_colorAdd.rgb, vec3(0.0))))
+    {
+        vec3 displayRgb = pow(max(colorOut, vec3(0.0)), vec3(1.0 / 2.2));
+        colorOut = pow(max(displayRgb + u_colorAdd.rgb, vec3(0.0)), vec3(2.2));
     }
 
     // Premultiply translucent faces to match JK GL_ONE / GL_ONE_MINUS_SRC_ALPHA contract

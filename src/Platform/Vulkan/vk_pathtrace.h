@@ -83,6 +83,8 @@ typedef struct vk_pathtrace_s {
     vk_image_t depthImg;           /* D32_SFLOAT */
     vk_image_t svgfAccum[2];       /* RGBA16F ping-pong history */
     vk_image_t svgfMoments[2];     /* RGBA16F ping-pong history */
+    vk_image_t deviceDepth;        /* R32F normalized device depth for upscalers */
+    vk_image_t upscaled;           /* optional separate full-resolution RGBA16F */
     vk_image_t atrousPing;         /* RGBA16F */
     vk_image_t atrousPong;         /* RGBA16F */
     vk_image_t uiOverlayImg;       /* RGBA8 */

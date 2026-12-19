@@ -89,7 +89,7 @@ int vk_dispatch_init(int width, int height, void* sdlWindowOrNull, const std3D_m
                            g_vkDispatch.ctx.renderWidth, g_vkDispatch.ctx.renderHeight))
         return vk_dispatch_fail("vk_upscalers_init failed");
     if (!vk_pathtrace_init(&g_vkDispatch.pt, &g_vkDispatch.ctx,
-                           g_vkDispatch.ctx.renderWidth, g_vkDispatch.ctx.renderHeight))
+                           g_vkDispatch.upscalers.status.renderWidth, g_vkDispatch.upscalers.status.renderHeight))
         return vk_dispatch_fail("vk_pathtrace_init failed");
 
     g_vkDispatch.active = 1;
@@ -132,12 +132,12 @@ int vk_dispatch_resize(int width, int height, const std3D_modernConfig_t* cfg)
                            localCfg.hdrPeakNits > 0.0f ? localCfg.hdrPeakNits : 1000.0f, 0)) {
         return vk_dispatch_fail("vk_backend_resize failed");
     }
-    if (!vk_pathtrace_resize(&g_vkDispatch.pt, &g_vkDispatch.ctx,
-                             g_vkDispatch.ctx.renderWidth, g_vkDispatch.ctx.renderHeight)) {
-        return vk_dispatch_fail("vk_pathtrace_resize failed");
-    }
     vk_upscalers_reconfigure(&g_vkDispatch.upscalers, &g_vkDispatch.ctx, &localCfg,
                              g_vkDispatch.ctx.renderWidth, g_vkDispatch.ctx.renderHeight);
+    if (!vk_pathtrace_resize(&g_vkDispatch.pt, &g_vkDispatch.ctx,
+                             g_vkDispatch.upscalers.status.renderWidth, g_vkDispatch.upscalers.status.renderHeight)) {
+        return vk_dispatch_fail("vk_pathtrace_resize failed");
+    }
     return 1;
 }
 
@@ -150,8 +150,9 @@ void vk_dispatch_reset_history(void)
 void vk_dispatch_shutdown(void)
 {
     if (g_vkDispatch.ctx.initialized) {
-        vk_pathtrace_shutdown(&g_vkDispatch.pt, &g_vkDispatch.ctx);
+        g_vkDispatch.ctx.fn.DeviceWaitIdle(g_vkDispatch.ctx.device);
         vk_upscalers_shutdown(&g_vkDispatch.upscalers, &g_vkDispatch.ctx);
+        vk_pathtrace_shutdown(&g_vkDispatch.pt, &g_vkDispatch.ctx);
         vk_rt_shutdown(&g_vkDispatch.rt, &g_vkDispatch.ctx);
         vk_backend_shutdown(&g_vkDispatch.ctx);
     }
@@ -167,6 +168,7 @@ int vk_dispatch_render_frame(const std3D_sceneFrame_t* scene, const std3D_modern
     /* Reconfigure upscaler/latency if settings changed */
     if (memcmp(&g_vkDispatch.lastCfg, useCfg, sizeof(std3D_modernConfig_t)) != 0) {
         g_vkDispatch.lastCfg = *useCfg;
+        vk_pathtrace_reset_history(&g_vkDispatch.pt);
         vk_upscalers_reconfigure(&g_vkDispatch.upscalers, &g_vkDispatch.ctx, useCfg,
                                  g_vkDispatch.ctx.renderWidth, g_vkDispatch.ctx.renderHeight);
     }
@@ -197,6 +199,12 @@ int vk_dispatch_readback_rgba8(uint8_t* outRgba, size_t outBytes, uint32_t* outW
 {
     if (!g_vkDispatch.active) return 0;
     return vk_backend_readback_rgba8(&g_vkDispatch.ctx, outRgba, outBytes, outW, outH);
+}
+
+int vk_dispatch_readback_rgba16f(uint16_t* outRgba, size_t outBytes, uint32_t* outW, uint32_t* outH)
+{
+    if (!g_vkDispatch.active) return 0;
+    return vk_backend_readback_rgba16f(&g_vkDispatch.ctx, outRgba, outBytes, outW, outH);
 }
 
 int vk_dispatch_readback_rgb8(uint8_t* outRgb, size_t outBytes, int flipVertical, uint32_t* outW, uint32_t* outH)
@@ -275,8 +283,8 @@ int vk_dispatch_get_telemetry(vk_dispatch_telemetry_t* outTel)
         outTel->frameGenMultiplier    = u->frameGenMultiplier;
         snprintf(outTel->upscalerSummary, sizeof(outTel->upscalerSummary), "%s", u->statusSummary);
     }
-    outTel->renderWidth  = g_vkDispatch.ctx.renderWidth;
-    outTel->renderHeight = g_vkDispatch.ctx.renderHeight;
+    outTel->renderWidth  = g_vkDispatch.pt.width;
+    outTel->renderHeight = g_vkDispatch.pt.height;
     return 1;
 }
 
@@ -302,6 +310,7 @@ int  vk_dispatch_render_frame(const std3D_sceneFrame_t* scene, const std3D_moder
 int  vk_dispatch_upload_ui_rgba(const uint8_t* rgba, uint32_t w, uint32_t h) { (void)rgba; (void)w; (void)h; return 0; }
 void vk_dispatch_clear_ui(void) {}
 int  vk_dispatch_readback_rgba8(uint8_t* outRgba, size_t outBytes, uint32_t* outW, uint32_t* outH) { (void)outRgba; (void)outBytes; (void)outW; (void)outH; return 0; }
+int  vk_dispatch_readback_rgba16f(uint16_t* outRgba, size_t outBytes, uint32_t* outW, uint32_t* outH) { (void)outRgba; (void)outBytes; (void)outW; (void)outH; return 0; }
 int  vk_dispatch_readback_rgb8(uint8_t* outRgb, size_t outBytes, int flipVertical, uint32_t* outW, uint32_t* outH) { (void)outRgb; (void)outBytes; (void)flipVertical; (void)outW; (void)outH; return 0; }
 int  vk_dispatch_write_png(const char* path) { (void)path; return 0; }
 int  vk_dispatch_get_telemetry(vk_dispatch_telemetry_t* outTel) { if (!outTel) return 0; memset(outTel, 0, sizeof(*outTel)); return 0; }

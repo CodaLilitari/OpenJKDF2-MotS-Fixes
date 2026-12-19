@@ -39,6 +39,8 @@ layout(set = 0, binding = 8, rg16f)   uniform readonly  image2D imgMotionVectors
 layout(set = 0, binding = 9, rgba16f) uniform writeonly image2D imgOutAccum;
 layout(set = 0, binding = 10, rgba16f) uniform writeonly image2D imgOutMoments;
 
+layout(set = 0, binding = 11, r32f) uniform writeonly image2D imgDeviceDepth;
+
 float luminance(vec3 c)
 {
     return dot(c, vec3(0.2126, 0.7152, 0.0722));
@@ -56,7 +58,16 @@ void main()
     vec4 currWpZ   = imageLoad(imgCurrWorldPosDepth, pix);
     float currLum  = luminance(currColor);
 
-    bool validHistory = (ubo.flags.z != 0u) && (currWpZ.w > 0.0);
+    // All three renderers provide positive view-space depth. Reproject it
+    // even in the path tracer, which never populates the raster depth buffer.
+    if ((ubo.flags.w & 2u) != 0u) {
+        vec4 clip = ubo.proj * vec4(0.0, 0.0, -currWpZ.w, 1.0);
+        float depth = clip.w > 0.0 ? clamp(0.5 * clip.z / clip.w + 0.5, 0.0, 1.0) : 1.0;
+        imageStore(imgDeviceDepth, pix, vec4(depth));
+    }
+    // An external temporal upscaler replaces the raster TAA pass. Traced
+    // irradiance still needs the variance-guided denoiser.
+    bool validHistory = (ubo.rtParams.x != 0u || (ubo.flags.w & 2u) == 0u) && (ubo.flags.z != 0u) && (currWpZ.w > 0.0);
     vec3 prevColor = currColor;
     vec4 prevMom   = vec4(currLum, currLum * currLum, 0.0, 0.0);
 
@@ -87,8 +98,10 @@ void main()
     float alpha = validHistory ? max(1.0 / histLen, 0.06) : 1.0;
     float alphaMoments = validHistory ? max(1.0 / histLen, 0.20) : 1.0;
 
-    /* Neighborhood clamping in raster TAA mode (rtMode == 0) to prevent ghosting */
-    if (validHistory && ubo.rtParams.x == 0u) {
+    /* A switch or explosion can relight a stationary surface in one tick.
+     * Limit stale irradiance to the current neighborhood in traced modes
+     * too. Leave headroom for noise between successive ray samples. */
+    if (validHistory) {
         vec3 minC = currColor;
         vec3 maxC = currColor;
         for (int dy = -1; dy <= 1; ++dy) {
@@ -99,7 +112,8 @@ void main()
                 maxC = max(maxC, nc);
             }
         }
-        prevColor = clamp(prevColor, minC, maxC);
+        vec3 pad = ubo.rtParams.x == 0u ? vec3(0.0) : maxC * 0.08 + vec3(0.001);
+        prevColor = clamp(prevColor, minC - pad, maxC + pad);
     }
 
     vec3 outColor = mix(prevColor, currColor, alpha);

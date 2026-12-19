@@ -4,9 +4,9 @@
 # + built-in SVGF/TAA/CAS compute fallback).
 
 option(OPENJKDF2_ENABLE_VULKAN "Build optional Vulkan 1.3/1.4 hardware ray-traced renderer backend" ON)
-option(OPENJKDF2_ENABLE_STREAMLINE "Compile against optional NVIDIA Streamline SDK headers (OFF uses runtime 0BSD dynamic loader)" OFF)
+option(OPENJKDF2_ENABLE_STREAMLINE "Reserved for future native Vulkan presentation support" OFF)
 set(OPENJKDF2_STREAMLINE_SDK_DIR "" CACHE PATH "Optional path to NVIDIA Streamline SDK root (only used when OPENJKDF2_ENABLE_STREAMLINE=ON)")
-option(OPENJKDF2_ENABLE_FIDELITYFX "Compile against optional AMD FidelityFX SDK headers (OFF uses runtime 0BSD dynamic loader)" OFF)
+option(OPENJKDF2_ENABLE_FIDELITYFX "Enable the optional Windows Vulkan FidelityFX adapter" OFF)
 set(OPENJKDF2_FIDELITYFX_SDK_DIR "" CACHE PATH "Optional path to AMD FidelityFX SDK root (only used when OPENJKDF2_ENABLE_FIDELITYFX=ON)")
 
 # Guard: ensure the vulkan shader subdirectory is never passed to globals.c.cog's
@@ -93,23 +93,17 @@ if(OPENJKDF2_ENABLE_VULKAN AND _OPENJKDF2_VK_TARGET_SUPPORTED)
 
         # Optional proprietary SDK compile-time opt-in (strictly OFF by default).
         if(OPENJKDF2_ENABLE_STREAMLINE)
-            if(OPENJKDF2_STREAMLINE_SDK_DIR AND EXISTS "${OPENJKDF2_STREAMLINE_SDK_DIR}/include/sl.h")
-                include_directories("${OPENJKDF2_STREAMLINE_SDK_DIR}/include")
-                add_compile_definitions(OPENJKDF2_HAS_STREAMLINE_SDK=1)
-                message(STATUS "OpenJKDF2 NVIDIA Streamline SDK headers: ENABLED (${OPENJKDF2_STREAMLINE_SDK_DIR})")
-            else()
-                message(WARNING "OPENJKDF2_ENABLE_STREAMLINE=ON but OPENJKDF2_STREAMLINE_SDK_DIR/include/sl.h not found; using 0BSD runtime dynamic loader.")
-            endif()
+            message(WARNING "Streamline requires native Vulkan presentation. This build uses the offscreen bridge and cannot activate DLSS.")
         endif()
 
         if(OPENJKDF2_ENABLE_FIDELITYFX)
-            if(OPENJKDF2_FIDELITYFX_SDK_DIR AND EXISTS "${OPENJKDF2_FIDELITYFX_SDK_DIR}/include")
-                include_directories("${OPENJKDF2_FIDELITYFX_SDK_DIR}/include")
-                add_compile_definitions(OPENJKDF2_HAS_FIDELITYFX_SDK=1)
-                message(STATUS "OpenJKDF2 AMD FidelityFX SDK headers: ENABLED (${OPENJKDF2_FIDELITYFX_SDK_DIR})")
-            else()
-                message(WARNING "OPENJKDF2_ENABLE_FIDELITYFX=ON but OPENJKDF2_FIDELITYFX_SDK_DIR/include not found; using 0BSD runtime dynamic loader.")
+            if(NOT TARGET_WIN32 OR NOT EXISTS "${OPENJKDF2_FIDELITYFX_SDK_DIR}/api/include/vk/ffx_api_vk.h"
+               OR NOT EXISTS "${OPENJKDF2_FIDELITYFX_SDK_DIR}/upscalers/include/ffx_upscale.h")
+                message(FATAL_ERROR "FidelityFX requires Win64 and OPENJKDF2_FIDELITYFX_SDK_DIR pointing to Kits/FidelityFX (SDK 2.4)")
             endif()
+            include_directories("${OPENJKDF2_FIDELITYFX_SDK_DIR}")
+            add_compile_definitions(OPENJKDF2_FFX=1)
+            message(STATUS "OpenJKDF2 optional FidelityFX Vulkan upscaling enabled")
         endif()
 
         # Compile all Vulkan GLSL shaders -> SPIR-V 1.6 (Vulkan 1.3) and generate an

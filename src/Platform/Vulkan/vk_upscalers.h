@@ -4,14 +4,9 @@
  *
  * SPDX-License-Identifier: 0BSD
  *
- * Strictly 0BSD core:
- * - Dynamically loads NVIDIA Streamline (sl.interposer.dll/.so) and AMD FidelityFX
- *   (amd_fidelityfx_vk.dll / ffx_fsr3_x64.dll / libamd_fidelityfx_vk.so) at runtime.
- * - Optional compile-time SDK header paths gated on OPENJKDF2_HAS_STREAMLINE_SDK /
- *   OPENJKDF2_HAS_FIDELITYFX_SDK (OFF by default).
- * - Native VK_NV_low_latency2 (Reflex) and VK_AMD_anti_lag (Anti-Lag 2) work even
- *   without Streamline/FidelityFX DLLs.
- * - Always falls back cleanly to built-in 0BSD SVGF + TAA + CAS compute pipeline.
+ * OPENJKDF2_FFX enables the optional Windows Vulkan FSR adapter. Diagnostic
+ * loader probes alone do not activate a provider. Native latency extensions
+ * require a native swapchain, absent in the offscreen game bridge.
  */
 #ifndef OPENJKDF2_VK_UPSCALERS_H
 #define OPENJKDF2_VK_UPSCALERS_H
@@ -84,6 +79,7 @@ typedef struct vk_upscaler_inputs_s {
     uint32_t     renderHeight;
     uint32_t     displayWidth;
     uint32_t     displayHeight;
+    float        cameraNear, cameraFar, cameraFovY, deltaTimeMs;
     float        jitterX;
     float        jitterY;
     float        sharpness;
@@ -131,6 +127,8 @@ typedef struct vk_upscalers_state_s {
     vk_streamline_api_t   sl;
     vk_fidelityfx_api_t   ffx;
     vk_upscaler_status_t  status;
+    void*                 fsrContext;
+    uint64_t              lastTick;
     VkSemaphore           nvSleepSemaphore;
     uint64_t              nvSleepCounter;
     uint64_t              presentId;

@@ -1085,20 +1085,30 @@ int vk_backend_create_offscreen_targets(vk_context_t* ctx, uint32_t width, uint3
     return 1;
 }
 
-int vk_backend_readback_rgba8(vk_context_t* ctx, uint8_t* outRgba, size_t outBytes,
-                              uint32_t* outW, uint32_t* outH)
+static int vk_backend_readback(vk_context_t* ctx, vk_image_t* image, size_t pixelBytes,
+                               void* outRgba, size_t outBytes, uint32_t* outW, uint32_t* outH)
 {
     if (!ctx || !ctx->initialized || !outRgba) return 0;
-    uint32_t w = ctx->renderWidth;
-    uint32_t h = ctx->renderHeight;
-    size_t needed = (size_t)w * (size_t)h * 4u;
-    if (w == 0 || h == 0 || outBytes < needed || !ctx->readbackStaging.mapped) return 0;
+    uint32_t w = image->width, h = image->height;
+    if (!w || !h || w > SIZE_MAX / h / pixelBytes || !image->image ||
+        image->layout == VK_IMAGE_LAYOUT_UNDEFINED) return 0;
+    size_t needed = (size_t)w * h * pixelBytes;
+    if (outBytes < needed || !ctx->readbackStaging.mapped) return 0;
+    /* Only scRGB needs a larger buffer. Keep the SDR path intact on OOM. */
+    if (ctx->readbackStaging.size < needed) {
+        vk_buffer_t staging;
+        if (!vk_backend_create_buffer(ctx, needed, VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+                                      VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
+                                      0, &staging)) return 0;
+        vk_backend_destroy_buffer(ctx, &ctx->readbackStaging);
+        ctx->readbackStaging = staging;
+    }
 
     VkCommandBuffer cmd = vk_backend_begin_oneshot(ctx);
     if (cmd == VK_NULL_HANDLE) return 0;
 
-    VkImageLayout prevLayout = ctx->offscreenDisplay.layout;
-    vk_backend_cmd_transition_image(ctx, cmd, &ctx->offscreenDisplay,
+    VkImageLayout prevLayout = image->layout;
+    vk_backend_cmd_transition_image(ctx, cmd, image,
                                     VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, VK_IMAGE_ASPECT_COLOR_BIT);
 
     VkBufferImageCopy region;
@@ -1111,14 +1121,11 @@ int vk_backend_readback_rgba8(vk_context_t* ctx, uint8_t* outRgba, size_t outByt
     region.imageExtent.height = h;
     region.imageExtent.depth = 1;
 
-    ctx->fn.CmdCopyImageToBuffer(cmd, ctx->offscreenDisplay.image,
+    ctx->fn.CmdCopyImageToBuffer(cmd, image->image,
                                  VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
                                  ctx->readbackStaging.buffer, 1, &region);
 
-    VkImageLayout restoreLayout = (prevLayout == VK_IMAGE_LAYOUT_UNDEFINED)
-                                      ? VK_IMAGE_LAYOUT_GENERAL : prevLayout;
-    vk_backend_cmd_transition_image(ctx, cmd, &ctx->offscreenDisplay,
-                                    restoreLayout, VK_IMAGE_ASPECT_COLOR_BIT);
+    vk_backend_cmd_transition_image(ctx, cmd, image, prevLayout, VK_IMAGE_ASPECT_COLOR_BIT);
 
     if (!vk_backend_end_oneshot(ctx, cmd)) return 0;
 
@@ -1126,6 +1133,18 @@ int vk_backend_readback_rgba8(vk_context_t* ctx, uint8_t* outRgba, size_t outByt
     if (outW) *outW = w;
     if (outH) *outH = h;
     return 1;
+}
+
+int vk_backend_readback_rgba8(vk_context_t* ctx, uint8_t* outRgba, size_t outBytes,
+                              uint32_t* outW, uint32_t* outH)
+{
+    return ctx && vk_backend_readback(ctx, &ctx->offscreenDisplay, 4, outRgba, outBytes, outW, outH);
+}
+
+int vk_backend_readback_rgba16f(vk_context_t* ctx, uint16_t* outRgba, size_t outBytes,
+                              uint32_t* outW, uint32_t* outH)
+{
+    return ctx && vk_backend_readback(ctx, &ctx->offscreenHdr, 8, outRgba, outBytes, outW, outH);
 }
 
 int vk_backend_readback_rgb8(vk_context_t* ctx, uint8_t* outRgb, size_t outBytes,
@@ -1659,6 +1678,25 @@ int vk_backend_init(vk_context_t* ctx, const vk_init_params_t* params)
     enAL.antiLag = VK_TRUE;
 
     void** pTail = &enFeats2.pNext;
+#if defined(OPENJKDF2_FFX)
+    /* FidelityFX selects kernels by physical-device support. Enable the
+     * corresponding optional features only when the device advertises them. */
+    VkPhysicalDeviceVulkan11Features en11 = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_FEATURES };
+    if (ctx->caps.apiVersion >= VK_API_VERSION_1_3) {
+        VkPhysicalDeviceVulkan13Features f13 = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES };
+        VkPhysicalDeviceVulkan12Features f12 = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES, &f13 };
+        VkPhysicalDeviceVulkan11Features f11 = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_1_FEATURES, &f12 };
+        VkPhysicalDeviceFeatures2 f2 = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2, &f11 };
+        ctx->fn.GetPhysicalDeviceFeatures2(ctx->physicalDevice, &f2);
+        enFeats2.features.shaderStorageImageReadWithoutFormat = f2.features.shaderStorageImageReadWithoutFormat;
+        enFeats2.features.shaderStorageImageWriteWithoutFormat = f2.features.shaderStorageImageWriteWithoutFormat;
+        en11.storageBuffer16BitAccess = f11.storageBuffer16BitAccess;
+        en12.shaderFloat16 = f12.shaderFloat16;
+        en13.subgroupSizeControl = f13.subgroupSizeControl;
+        en13.computeFullSubgroups = f13.computeFullSubgroups;
+        *pTail = &en11; pTail = &en11.pNext;
+    }
+#endif
     if (ctx->caps.apiVersion >= VK_API_VERSION_1_2) { *pTail = &en12; pTail = &en12.pNext; }
     if (ctx->caps.apiVersion >= VK_API_VERSION_1_3) { *pTail = &en13; pTail = &en13.pNext; }
     if (ctx->caps.hasAccelStruct)        { *pTail = &enAS;     pTail = &enAS.pNext; }

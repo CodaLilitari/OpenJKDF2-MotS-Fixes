@@ -37,7 +37,9 @@ enum std3D_surfaceFlags_t
     STD3D_SURF_FLAG_POV_MODEL   = (1u << 7), /* First-person viewmodel / weapon */
     STD3D_SURF_FLAG_TWO_SIDED   = (1u << 8), /* Double-sided geometry */
     STD3D_SURF_FLAG_SABER_BLADE = (1u << 9), /* Active lightsaber blade geometry */
-    STD3D_SURF_FLAG_UNLIT       = (1u << 10) /* Skip diffuse lighting */
+    STD3D_SURF_FLAG_UNLIT       = (1u << 10), /* Skip diffuse lighting */
+    STD3D_SURF_FLAG_LIGHT_BLEND = (1u << 11), /* World corners include 70% of point diffuse */
+    STD3D_SURF_FLAG_LIGHT_VERTEX = (1u << 12) /* World corners include all point diffuse */
 };
 
 /* Material bitmask flags */
@@ -154,6 +156,7 @@ typedef struct std3D_sceneMaterial_t
     uint32_t    texHeight;
     const void* surfacePtr;         /* Optional opaque rdDDrawSurface* for backend lookups */
     const uint8_t* cpuAlbedoRgba;   /* Optional non-owning RGBA8 pixels (top-to-bottom) for Vulkan atlas */
+    const uint8_t* cpuEmissiveRgba; /* Optional row-zero glow, same extent as albedo */
     uint32_t    cpuAlbedoW;         /* Width of cpuAlbedoRgba (0 if absent) */
     uint32_t    cpuAlbedoH;         /* Height of cpuAlbedoRgba (0 if absent) */
     char        matName[64];
