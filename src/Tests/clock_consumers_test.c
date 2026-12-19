@@ -9,6 +9,11 @@
 #include "types.h"
 #include "sound_constant.inc"
 static SithAIControlBlock sithAI_actors[1];
+/* Match the single actor in this fixture. These clock cases exercise
+ * ordinary play without a capture override or a co-op transport. */
+static uint32_t sithAI_aLastPosSyncMs[1],sithAI_aLastStateSyncMs[1];
+static int stdCapture_FixedStepMs(void){return 0;}
+static int sithMulti_IsCoop(void){return 0;}
 static int sithAI_inittedActors=0;
 int Main_bMotsCompat=0;
 static int sithNet_MultiModeFlags;

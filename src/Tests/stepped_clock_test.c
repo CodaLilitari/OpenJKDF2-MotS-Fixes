@@ -34,6 +34,8 @@ static flex32_t sithTime_g_secGameTime;
 static uint32_t sithTime_g_frameTime,sithTime_g_msecGameTime,sithTime_g_clockTime;
 static uint32_t sithTime_msecPauseStartTime;
 static int sithTime_g_bPaused;
+static int captureStep;
+static int stdCapture_FixedStepMs(void){return captureStep;}
 static uint32_t platformMsec;
 static uint64_t platformUsec;
 static uint32_t stdPlatform_GetTimeMsec(void){return platformMsec;}
@@ -91,7 +93,7 @@ static void sithEvent_FreeEvent(SithEvent*e){CHECK(e==&queuedEvent);++freedEvent
 
 static void reset(uint32_t start,int multi,int rate,int janky,int slow){
     sithMain_physStepMsecCarry=0;
-    platformMsec=0;platformUsec=0;sithTime_g_bPaused=0;
+    captureStep=0;platformMsec=0;platformUsec=0;sithTime_g_bPaused=0;
     sithTime_Startup();sithTime_SetGameTime(start);
     sithNet_isMulti=multi;sithNet_tickrate=rate;jkPlayer_bJankyPhysics=janky;
     g_debugmodeFlags=slow?DEBUGFLAG_SLOWMO:0;
@@ -182,7 +184,23 @@ static void irregular_frame_cases(void){
         CHECK(haveLastCog);checkCogMonotonic=0;
     }
 }
+static void capture_clock_case(void){
+    reset(0,0,0,0,0);
+    captureStep=20;
+    platformMsec=73;platformUsec=73000;
+    sithTime_SetFrameTime(73);
+    CHECK(sithTime_g_frameTime==20);
+    CHECK(sithTime_g_msecGameTime==20);
+    CHECK(sithTime_g_frameTimeFlex>0.01999 && sithTime_g_frameTimeFlex<0.02001);
+    captureStep=0;
+    platformMsec+=12;platformUsec+=12000;
+    sithTime_SetFrameTime(12);
+    CHECK(sithTime_g_frameTime==12);
+    CHECK(sithTime_g_msecGameTime==32);
+    CHECK(sithTime_g_frameTimeFlex>0.01199 && sithTime_g_frameTimeFlex<0.01201);
+}
 int main(void){
+    capture_clock_case();
     basic_cases();pulse_sleep_event_case();boundary_cases();irregular_frame_cases();
     printf("stepped clock: %d checks, %d failures\n",checks,failures);
     return failures?1:0;
