@@ -153,7 +153,7 @@ if(OPENJKDF2_ENABLE_VULKAN AND _OPENJKDF2_VK_TARGET_SUPPORTED)
                     "-fshader-stage=${_stage}"
                     "${_src}"
                     -o "${_dst}"
-                DEPENDS "${_src}"
+                DEPENDS "${_src}" "${_OPENJKDF2_VK_SHADER_SRC_DIR}/direct_lighting.inc"
                 COMMENT "Compiling Vulkan SPIR-V 1.6 shader ${_fname}"
                 VERBATIM
             )

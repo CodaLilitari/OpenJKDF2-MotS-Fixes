@@ -261,3 +261,17 @@ All 14 live captures exited `rc=0` with `prior_gl_error=0` and `capture_gl_error
 | JK1 `07yun.jkl` Duel (F16) | GL | Phase 2 `ultra` (Analytic Saber Plasma + Capsule PBR) | `0.2358` | `0.0993` | `0.2011` | `0.4614` | White-hot core + golden/emerald coronas | `0` |
 | JK1 `07yun.jkl` Duel (F16) | Vulkan | Phase 3 `rtMode=hybrid` (Analytic Saber + 11×11 Bloom) | `0.1486` (`+1.4%`) | `0.0608` | `0.1184` | `0.2880` | Crisp 1px distant green aura + RT shadows | `0` |
 | JK1 `07yun.jkl` Duel (F16) | Vulkan | Phase 3 `pathtrace` (Analytic Saber + Multi-Bounce GI) | `0.2169` | `0.0947` | `0.1723` | `0.5037` | Warm golden GI bounce + 0 ghost stripes | `0` |
+
+### Hybrid shadow and denoising regressions
+
+Hybrid shades up to 16 shadow-casting light slots in the ray-query pass.
+Raster handles the remaining lights. Both paths share the BRDF and attenuation
+in `resource/shaders/vulkan/direct_lighting.inc`. A light's shadow affects
+only that light. Textured surfaces retain their authored lighting, while
+untextured surfaces apply ambient occlusion to the ambient term. The spatial
+denoiser uses albedo edges to protect small high-contrast markings.
+
+Run `bash scripts/test_gfx_modern.sh` and check that the Vulkan section ran
+on a device with ray queries. The matte console fixture compares small marks
+against raster. The red lamp fixture requires an occluded red component and
+an unchanged baked green component on the same wall.

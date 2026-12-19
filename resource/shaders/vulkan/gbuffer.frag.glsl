@@ -1,4 +1,5 @@
 #version 460
+#extension GL_GOOGLE_include_directive : require
 /*
  * OpenJKDF2 Phase 3 — Vulkan Raster G-Buffer + PBR + Texture Atlas + Capsule Lightsaber Fragment Shader
  * SPDX-License-Identifier: 0BSD
@@ -101,60 +102,7 @@ vec3 srgbToLinear(vec3 c)
     return pow(max(c, vec3(0.0)), vec3(2.2));
 }
 
-float distributionGGX(vec3 N, vec3 H, float roughness)
-{
-    float a  = roughness * roughness;
-    float a2 = a * a;
-    float NdotH  = max(dot(N, H), 0.0);
-    float NdotH2 = NdotH * NdotH;
-    float denom  = NdotH2 * (a2 - 1.0) + 1.0;
-    return a2 / max(PI * denom * denom, 1e-5);
-}
-
-float geometrySchlickGGX(float NdotV, float roughness)
-{
-    float r = roughness + 1.0;
-    float k = (r * r) * 0.125;
-    return NdotV / max(NdotV * (1.0 - k) + k, 1e-5);
-}
-
-float geometrySmith(vec3 N, vec3 V, vec3 L, float roughness)
-{
-    return geometrySchlickGGX(max(dot(N, V), 0.0), roughness) *
-           geometrySchlickGGX(max(dot(N, L), 0.0), roughness);
-}
-
-vec3 fresnelSchlick(float cosTheta, vec3 F0)
-{
-    return F0 + (1.0 - F0) * pow(clamp(1.0 - cosTheta, 0.0, 1.0), 5.0);
-}
-
-vec3 evalPbrBrdf(vec3 N, vec3 V, vec3 L, vec3 albedo, float roughness, float metallic)
-{
-    float NdotL = max(dot(N, L), 0.0);
-    float NdotV = max(dot(N, V), 0.001);
-    if (NdotL <= 0.0) return vec3(0.0);
-
-    vec3 H = normalize(V + L);
-    vec3 F0 = mix(vec3(0.04), albedo, metallic);
-    float D = distributionGGX(N, H, roughness);
-    float G = geometrySmith(N, V, L, roughness);
-    vec3  F = fresnelSchlick(max(dot(H, V), 0.0), F0);
-
-    vec3 spec = (D * G * F) / max(4.0 * NdotV * NdotL, 1e-4);
-    vec3 kD = (vec3(1.0) - F) * (1.0 - metallic);
-    vec3 diff = kD * albedo / PI;
-    return (diff + spec) * NdotL;
-}
-
-vec3 closestPointOnSegment(vec3 P, vec3 A, vec3 B)
-{
-    vec3 AB = B - A;
-    float denom = dot(AB, AB);
-    if (denom < 1e-6) return A;
-    float t = clamp(dot(P - A, AB) / denom, 0.0, 1.0);
-    return A + AB * t;
-}
+#include "direct_lighting.inc"
 
 void main()
 {
@@ -215,6 +163,8 @@ void main()
     }
 
     vec3 directHdr = vec3(0.0);
+    bool hybrid = ubo.rtParams.x == 1u;
+    float lightingHint = 1.0;
     if ((sFlags & SURF_SABER_BLADE) != 0u) {
         float taper = mix(1.0, 0.62, clamp(inUv.y, 0.0, 1.0));
         float rx = abs(inUv.x * 2.0 - 1.0) / taper;
@@ -253,7 +203,7 @@ void main()
         outWorldPosDepth = vec4(inWorldPos, 0.0);
     } else if ((sFlags & SURF_UNLIT) != 0u) {
         directHdr = albedo + emissive;
-        outWorldPosDepth = vec4(inWorldPos, inLinearDepth);
+        outWorldPosDepth = vec4(inWorldPos, hybrid ? 0.0 : inLinearDepth);
     } else {
         /* Pure baked JK1/MotS sector lighting (zero additive ambient double-counting!) */
         vec3 ambLin = srgbToLinear(max(ubo.ambientFog0.rgb, vec3(0.0)));
@@ -262,49 +212,21 @@ void main()
                            : (albedo * ambLin * 0.65 + emissive);
 
         float skyGate = hasTex ? smoothstep(0.25, 0.80, max(inColor.r, max(inColor.g, inColor.b))) : 1.0;
+        // Only Hybrid uses the spare HDR alpha channel. A negative value
+        // defers untextured ambient to the AO pass. Textures carry their sky gate.
+        if (hybrid) {
+            lightingHint = hasTex ? skyGate : -1.0;
+            if (!hasTex) directHdr = emissive;
+        }
         uint lightCount = min(ubo.counts.z, 64u);
         for (uint i = 0u; i < lightCount; ++i) {
             GpuLight l = lights[i];
-            int ltype = int(l.posAType.w + 0.5);
-            vec3 lCol = l.colorIntensity.rgb * l.colorIntensity.w * (hasTex ? 0.55 : 1.0);
-            float lRad = max(l.posBRadius.w, 0.1);
-
-            if (ltype == 2) {
-                vec3 L = normalize(l.posAType.xyz);
-                directHdr += evalPbrBrdf(N, V, L, albedo, roughness, metallic) * lCol * skyGate * (hasTex ? 0.55 : 1.0);
-            } else if (ltype == 1) {
-                vec3 segP = closestPointOnSegment(inWorldPos, l.posAType.xyz, l.posBRadius.xyz);
-                vec3 toL = segP - inWorldPos;
-                float dist = length(toL);
-                vec3 L = toL / max(dist, 1e-4);
-                float atten = 1.0 / (1.0 + dist * dist);
-                float win = clamp(1.0 - pow(dist / lRad, 4.0), 0.0, 1.0);
-                atten *= win * win;
-                float bladeLen = length(l.posBRadius.xyz - l.posAType.xyz);
-                float effRough = clamp(roughness + bladeLen / max(2.0 * (dist + 0.25), 0.25) * 0.15, 0.04, 1.0);
-                directHdr += evalPbrBrdf(N, V, L, albedo, effRough, metallic) * lCol * atten;
-            } else {
-                vec3 toL = l.posAType.xyz - inWorldPos;
-                float dist = length(toL);
-                vec3 L = toL / max(dist, 1e-4);
-                float atten = 1.0 / (1.0 + dist * dist);
-                float win = clamp(1.0 - pow(dist / lRad, 4.0), 0.0, 1.0);
-                atten *= win * win;
-                directHdr += evalPbrBrdf(N, V, L, albedo, roughness, metallic) * lCol * atten;
-            }
+            if (hybrid && deferShadow(i, l)) continue;
+            directHdr += evalSceneLight(l, inWorldPos, N, V, albedo, roughness,
+                                       metallic, hasTex, skyGate);
         }
 
-        if (ubo.ambientFog0.w > 0.5) {
-            float fogFactor = 0.0;
-            if (ubo.skyFog1.w < 1.5) {
-                float denom = max(ubo.fogEndDensity.x - ubo.fogColorStart.w, 0.001);
-                fogFactor = clamp((inLinearDepth - ubo.fogColorStart.w) / denom, 0.0, 1.0);
-            } else {
-                float d = inLinearDepth * ubo.fogEndDensity.y;
-                fogFactor = 1.0 - exp(-d * d);
-            }
-            directHdr = mix(directHdr, srgbToLinear(ubo.fogColorStart.rgb), clamp(fogFactor, 0.0, 0.95));
-        }
+        if (!hybrid) directHdr = applySceneFog(directHdr, inLinearDepth);
         outWorldPosDepth = vec4(inWorldPos, inLinearDepth);
     }
 
@@ -319,7 +241,7 @@ void main()
         }
     }
 
-    outDirectHdr       = vec4(max(directHdr, vec3(0.0)), 1.0);
+    outDirectHdr       = vec4(max(directHdr, vec3(0.0)), lightingHint);
     outAlbedoMetallic  = vec4(albedo, metallic);
     outNormalRoughness = vec4(N, roughness);
     outMotionVectors   = mv;

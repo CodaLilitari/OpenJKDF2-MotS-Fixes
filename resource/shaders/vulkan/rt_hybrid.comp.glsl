@@ -1,4 +1,5 @@
 #version 460
+#extension GL_GOOGLE_include_directive : require
 #extension GL_EXT_ray_query : require
 /*
  * OpenJKDF2 Phase 3 — Cross-Vendor RT Hybrid Compute Shader (rtMode = 1)
@@ -155,10 +156,7 @@ vec3 sampleGgxDirection(vec3 N, vec3 V, float roughness, float u1, float u2)
     return reflect(-V, H);
 }
 
-vec3 fresnelSchlick(float cosTheta, vec3 F0)
-{
-    return F0 + (1.0 - F0) * pow(clamp(1.0 - cosTheta, 0.0, 1.0), 5.0);
-}
+#include "direct_lighting.inc"
 
 vec3 evalSky(vec3 dir)
 {
@@ -338,27 +336,32 @@ void main()
 
     uint rng = uint(pix.x) * 1973u + uint(pix.y) * 9277u + ubo.rtParams.w * 26699u + 911u;
 
-    /* 1. Hardware RT Ambient Occlusion (2 cosine-weighted rays) */
-    float aoSum = 0.0;
-    const int AO_RAYS = 2;
-    for (int i = 0; i < AO_RAYS; ++i) {
-        vec3 aoDir = sampleCosineHemisphere(N, rand01(rng), rand01(rng));
-        aoSum += traceVisibility(origin, aoDir, 0.012, 2.2);
+    // Textured surfaces already contain the level's baked occlusion.
+    // Apply AO only to the untextured ambient term, never to emission.
+    bool hasTex = directHdr.a >= 0.0;
+    vec3 baseColor = directHdr.rgb;
+    if (!hasTex) {
+        float aoSum = 0.0;
+        for (int i = 0; i < 2; ++i) {
+            vec3 aoDir = sampleCosineHemisphere(N, rand01(rng), rand01(rng));
+            aoSum += traceVisibility(origin, aoDir, 0.012, 2.2);
+        }
+        float rtao = mix(0.55, 1.0, aoSum * 0.5);
+        baseColor += albedo * srgbToLinear(ubo.ambientFog0.rgb) * 0.65 * rtao;
     }
-    float rtao = mix(0.55, 1.0, aoSum / float(AO_RAYS));
 
-    /* 2. Hardware RT Soft Area Shadows modulation */
-    float shadowNum = 0.0;
-    float shadowDen = 0.0;
+    // Shadow only the contribution of the light that cast it. All other
+    // lights, including those outside the ray budget, were shaded in raster.
     uint lc = min(ubo.counts.z, 16u);
     for (uint i = 0u; i < lc; ++i) {
         GpuLight l = lights[i];
+        if (!deferShadow(i, l)) continue;
+        vec3 contribution = evalSceneLight(l, P, N, V, albedo, rough, metal,
+                                           hasTex, hasTex ? directHdr.a : 1.0);
+        if (!any(greaterThan(contribution, vec3(0.0)))) continue;
         int ltype = int(l.posAType.w + 0.5);
-        float lRad = max(l.posBRadius.w, 0.1);
-
         vec3 L;
         float dist = 150.0;
-        float atten = 1.0;
 
         if (ltype == 2) {
             vec3 baseDir = normalize(l.posAType.xyz);
@@ -374,31 +377,19 @@ void main()
             vec3 toL = (segPt + jitter) - P;
             dist = length(toL);
             L = toL / max(dist, 1e-4);
-            float win = clamp(1.0 - pow(dist / lRad, 4.0), 0.0, 1.0);
-            atten = (win * win) / (1.0 + dist * dist);
         } else {
             vec3 jitter = vec3(rand01(rng) - 0.5, rand01(rng) - 0.5, rand01(rng) - 0.5) * 0.08;
             vec3 toL = (l.posAType.xyz + jitter) - P;
             dist = length(toL);
             L = toL / max(dist, 1e-4);
-            float win = clamp(1.0 - pow(dist / lRad, 4.0), 0.0, 1.0);
-            atten = (win * win) / (1.0 + dist * dist);
         }
 
-        float ndl = max(dot(N, L), 0.0);
-        if (ndl > 0.0 && atten > 1e-4 && l.extra.y > 0.5) {
-            float shadowCutoff = (ltype == 1) ? 0.045 : 0.03;
-            float vis = traceVisibility(origin, L, 0.015, max(dist - shadowCutoff, 0.02));
-            float w = ndl * atten * l.colorIntensity.w;
-            shadowNum += vis * w;
-            shadowDen += w;
-        }
+        float shadowCutoff = (ltype == 1) ? 0.045 : 0.03;
+        float vis = traceVisibility(origin, L, 0.015, max(dist - shadowCutoff, 0.02));
+        baseColor += contribution * mix(0.28, 1.0, vis);
     }
 
-    float shadowVis = (shadowDen > 1e-4) ? mix(0.28, 1.0, shadowNum / shadowDen) : 1.0;
-    vec3 baseColor = directHdr.rgb * rtao * shadowVis;
-
-    /* 3. Glossy Metal / Water RT Reflections (energy-conserving Fresnel blend with quadratic roughness fade) */
+    /* Glossy Metal / Water RT Reflections (energy-conserving Fresnel blend with quadratic roughness fade) */
     vec3 reflContrib = vec3(0.0);
     if (rough < 0.55 || metal > 0.25) {
         vec3 R = sampleGgxDirection(N, V, rough, rand01(rng), rand01(rng));
@@ -413,7 +404,7 @@ void main()
         }
     }
 
-    vec3 outHdr = clamp(baseColor + reflContrib, vec3(0.0), vec3(16.0));
+    vec3 outHdr = clamp(applySceneFog(baseColor + reflContrib, wpDepth.w), vec3(0.0), vec3(16.0));
     /* Albedo demodulation so SVGF denoises smooth lighting without blurring textures */
     vec3 demod = max(albedo, vec3(0.15));
     imageStore(imgRtOut, pix, vec4(outHdr / demod, 1.0));

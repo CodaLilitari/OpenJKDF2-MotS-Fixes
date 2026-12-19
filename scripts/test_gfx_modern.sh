@@ -335,7 +335,7 @@ if [ "$RUN_AUDIT" -eq 1 ]; then
         tests/{gfx_modern_tests,gl_pbr_draw,gl_scene_history}.c
         resource/shaders/{bloom_down,bloom_up,cas,default,gtao_blur,gtao,smaa,ssgi,ssr,taa,texfbo}_f.glsl
         resource/shaders/{modern_world,shadow_depth}_{v,f}.glsl
-        resource/shaders/vulkan/{cas_tonemap,pathtrace,rt_hybrid,svgf_atrous,svgf_temporal}.comp.glsl
+        resource/shaders/vulkan/direct_lighting.inc resource/shaders/vulkan/{cas_tonemap,pathtrace,rt_hybrid,svgf_atrous,svgf_temporal}.comp.glsl
         resource/shaders/vulkan/{gbuffer,ui_overlay}.{vert,frag}.glsl
     )
     for f in "${GFX_FILES[@]}"; do

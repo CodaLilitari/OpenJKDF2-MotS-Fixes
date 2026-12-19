@@ -1431,7 +1431,7 @@ static void test_phase3_vulkan_headless_and_upscalers(void)
             console[i * 4u + 3] = 255;
         }
         std3D_sceneFrame_t panel = scene;
-        std3D_sceneTri_t faces[2] = { scene.tris[2], scene.tris[3] };
+        std3D_sceneTri_t faces[4] = { scene.tris[2], scene.tris[3] };
         std3D_sceneMaterial_t matte = scene.materials[faces[0].matId];
         matte.cpuAlbedoRgba = console;
         matte.cpuAlbedoW = matte.cpuAlbedoH = 64;
@@ -1472,6 +1472,43 @@ static void test_phase3_vulkan_headless_and_upscalers(void)
                marks, maxLoss, maxBleed);
         CHECK(marks >= 16 && maxLoss <= 3 && maxBleed <= 3,
               "SVGF preserves bright console marks and dark surroundings");
+
+        /* An off-axis opaque baffle shadows a red lamp. Its shadow must
+         * reduce red on the wall, without erasing the baked green channel. */
+        static uint8_t neutral[64 * 64 * 4];
+        memset(neutral, 140, sizeof(neutral));
+        for (int i = 3; i < (int)sizeof(neutral); i += 4) neutral[i] = 255;
+        matte.cpuAlbedoRgba = neutral;
+        for (int f = 0; f < 2; ++f) {
+            faces[f+2] = faces[f];
+            for (int v = 0; v < 3; ++v) {
+                std3D_sceneVertex_t* vert = &faces[f+2].v[v];
+                vert->pos[0] = vert->pos[0] * 0.20f + 1.0f;
+                vert->pos[1] = 2.0f;
+                memcpy(vert->prevPos, vert->pos, sizeof(vert->pos));
+            }
+        }
+        panel.triCount = 4;
+        std3D_sceneLight_t lamp;
+        panel.lights = &lamp;
+        panel.lightCapacity = 1;
+        const float lampPos[] = {2.0f, 1.0f, 1.0f}, lampColor[] = {1, 0, 0};
+        CHECK(std3D_sceneAddPointLight(&panel, lampPos, lampColor, 120.0f, 8.0f, 0, -1, 0),
+              "Add red point light to matte wall");
+        for (int shadow = 0; shadow < 2; ++shadow) {
+            lamp.castShadows = shadow;
+            CHECK(vk_rt_update_scene(&rt, &vk, &panel, &detail) &&
+                  vk_pathtrace_render_frame(&pt, &vk, &rt, NULL, &panel, &detail) &&
+                  pt.stats.lastEffectiveRtMode == STD3D_RT_HYBRID &&
+                  vk_backend_readback_rgba8(&vk, shadow ? rgba : reference, frameBytes, NULL, NULL),
+                  "Render hybrid wall with red light and off-axis baffle");
+        }
+        int center = (45 * 160 + 80) * 4;
+        printf("[INFO] Red light shadow: lit=%u,%u blocked=%u,%u (8-bit red,green)\n",
+               reference[center], reference[center+1], rgba[center], rgba[center+1]);
+        CHECK(reference[center] > rgba[center] + 12, "Baffle casts a red light shadow");
+        CHECK(reference[center+1] > 30 && abs((int)reference[center+1] - rgba[center+1]) <= 2,
+              "Red light shadow leaves baked green intact");
 
         /* At 2048 static triangles the old sampled hash skipped odd indices. */
         std3D_sceneTri_t extra = scene.tris[0];
