@@ -1851,7 +1851,8 @@ int jkHud_GetWeaponAmmo(SithThing *player)
         weaponToAmmo[19] = -1;
 
         binIdxWeap = sithInventory_SelectWeaponPrior(player->actorParams.pPlayer->curWeaponID);
-        if (binIdxWeap < 0) {
+        // Altered: Extra MotS weapons have no stock HUD ammo mapping.
+        if (binIdxWeap < 0 || binIdxWeap >= (int)(sizeof(weaponToAmmo) / sizeof(weaponToAmmo[0]))) {
             return -999;
         }
         binIdx = weaponToAmmo[binIdxWeap];
