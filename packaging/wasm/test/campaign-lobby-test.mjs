@@ -75,6 +75,11 @@ assert.equal(games[8].unverified, true);
 assert.equal(p.canWatch(games[8]), false);
 assert.equal(p.joinStop(games[8]), null);
 assert.ok(p.joinStop(games[1]));
+for (const game of [undefined, 'other']) {
+    const g = p.cleanStatus({ games: [{ ...nar, game }] }).games[0];
+    assert.equal(g.campaign, true);
+    assert.equal(p.joinStop(g), 'Unsupported campaign');
+}
 for (const change of [{ map: 'other.jkl' }, { episode: 'JK1.gob' }, { mod: 'SBX' },
                       { net: p.NETCODE + 1 }, { players: rebel.max }, { id: 1e9 }]) {
     const status = lobbyLive.status;

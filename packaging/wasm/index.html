@@ -12581,13 +12581,14 @@
           // Some status endpoints omit every mode field. A stock campaign
           // episode is only a hint then. Ask the engine to check the raw list
           // on an explicit Join, never Quick Join, Watch or an automatic link.
-          var unverified = g.mode == null && g.multiModeFlags == null && (!g.live || g.live.mode == null) &&
-                           campaignEpisode(g.game, g.episode);
+          // Check the pair before the legacy game fallback to Jedi Knight.
+          var stock = campaignEpisode(g.game, g.episode);
+          var unverified = stock && g.mode == null && g.multiModeFlags == null && (!g.live || g.live.mode == null);
           return { id: num(g.id), name: str(g.name, 32), game: g.game === 'mots' ? 'mots' : 'jk1',
                    map: str(g.map, 64), title: str(g.title, 48), episode: str(g.episode, 64), mod: str(g.mod, 64),
                    locked: !!g.locked, players: num(g.players), max: num(g.max), names: names(g.names),
                    net: num(g.net), rank: g.rank === undefined ? -1 : Math.min(num(g.rank), 99), live: match,
-                   campaign: campaign || unverified, unverified: unverified,
+                   campaign: campaign || unverified, unverified: unverified, campaignEpisode: stock,
                    // Whether its match can be watched (1 or 0; -1 from a
                    // lobby that doesn't say), and by how many pages; feed: 1
                    // when its host's game sends the feed a game watches it
@@ -12972,7 +12973,7 @@
       }
       function joinStop(g) {
         if (!g.campaign) return imperialStop(g);
-        if (!g.id || g.id >= 1e9 || !campaignEpisode(g.game, g.episode) || !levelInCampaign(g.game, g.map))
+        if (!g.id || g.id >= 1e9 || !g.campaignEpisode || !levelInCampaign(g.game, g.map))
           return 'Unsupported campaign';
         if (g.mod) return 'Co-op needs the original game';
         return null;
