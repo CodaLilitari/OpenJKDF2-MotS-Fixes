@@ -7,7 +7,14 @@ Dark Forces II support.
 
 **[Download the latest release](https://github.com/CodaLilitari/OpenJKDF2-MotS-Fixes/releases/latest)** for Windows x64 or Linux x86-64. Each release has ready-to-run games built from its tag, plus the tagged source. You need your own Jedi Knight or Mysteries of the Sith game data. To build it yourself, including for macOS on Intel and Apple Silicon, the build guide has the pinned dependencies and launch commands for each platform. [Playing a release build](docs/BINARY_RELEASES.md) · [All releases](https://github.com/CodaLilitari/OpenJKDF2-MotS-Fixes/releases) · [Desktop build guide](docs/DESKTOP_SOURCE_RELEASE.md)
 
-## What's new in `mots-fixes-2026.12.19.1`
+## What's new in `mots-fixes-2026.12.19.2`
+
+In MotS co-op, both players now start with the mission's intended weapon
+and matching first-person hands. Stronghold still starts you unarmed.
+The [MCP 1.1.0 kit](docs/OPENJKDF2_MCP.md#local-co-op-and-multiplayer-pairs)
+adds control and capture of both players in local co-op and multiplayer tests.
+
+## Campaign co-op and graphics settings
 
 Vespera's experimental **campaign co-op** and **graphics options** are now
 part of the main game for both Jedi Knight and Mysteries of the Sith.

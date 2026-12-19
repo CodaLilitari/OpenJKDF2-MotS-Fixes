@@ -11,12 +11,13 @@ Forces II or Mysteries of the Sith. The Steam version works. On a Mac,
 Open the release's page (the newest is always at
 [releases/latest](https://github.com/CodaLilitari/OpenJKDF2-MotS-Fixes/releases/latest))
 and pick the file for your computer under **Assets**. `<version>` is the
-release's tag without its `mots-fixes-` prefix, such as `2026.12.19.1`:
+release's tag without its `mots-fixes-` prefix, such as `2026.12.19.2`:
 
 | File | For |
 | --- | --- |
 | `OpenJKDF2-MotS-Fixes-<version>-windows-x64.zip` | Windows 10 or 11, 64-bit |
 | `OpenJKDF2-MotS-Fixes-<version>-linux-x64.tar.gz` | 64-bit Linux, built on Ubuntu 24.04 |
+| `OpenJKDF2-MotS-Fixes-<version>-mcp.zip` | Optional developer kit for Linux or WSL, Python 3.11+ |
 
 The `.sha256` file beside each holds that file's SHA-256 checksum, and
 `SHA256SUMS.txt` inside lists every file's.
@@ -81,7 +82,7 @@ On Linux, it's `./openjkdf2 -motsCompat`.
 
 ## Experimental campaign co-op
 
-Vespera's co-op mode is included in `mots-fixes-2026.12.19.1` for both
+Vespera's co-op mode is included for both
 Jedi Knight and Mysteries of the Sith. Start with a fresh mission on a LAN.
 
 1. Everyone should run the same desktop release with the same game, episode
@@ -128,9 +129,12 @@ options on the **Vulkan** page.
 
 ## Linux developer tools
 
-Player builds keep agent hooks off. The [local MCP server](https://github.com/CodaLilitari/OpenJKDF2-MotS-Fixes/blob/mots-fixes-2026.12.19.1/docs/OPENJKDF2_MCP.md)
-uses a separate Linux build with `OPENJKDF2_AGENT_HOOKS=ON`. You can play
-co-op and change graphics settings without it.
+Player builds keep agent hooks off. The [local MCP server](https://github.com/CodaLilitari/OpenJKDF2-MotS-Fixes/blob/mots-fixes-2026.12.19.2/docs/OPENJKDF2_MCP.md)
+comes in a separate ZIP with scripts, examples and tests. Version 1.1.0
+has 15 tools, including control of both sides of a local co-op or multiplayer
+session. For paired tests, build the same tag on Linux with GameNetworkingSockets
+and `OPENJKDF2_AGENT_HOOKS=ON`. Playing co-op needs only the player download
+and your game data.
 
 ## Updating
 

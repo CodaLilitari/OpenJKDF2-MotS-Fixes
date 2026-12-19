@@ -1,0 +1,59 @@
+{
+  "schemaVersion": 1,
+  "name": "MotS Rebel Base opening",
+  "launch": {
+    "game": "mots",
+    "episode": "JKM",
+    "map": "s1l1_rebelbase.jkl"
+  },
+  "steps": [
+    {
+      "op": "wait",
+      "name": "loading-screen-visible",
+      "expect": {
+        "menuActive": true,
+        "worldLoaded": true
+      },
+      "timeout": 30,
+      "stableFor": 0.2
+    },
+    {
+      "op": "wait",
+      "name": "briefing",
+      "expect": {
+        "guiState": 15
+      },
+      "timeout": 45,
+      "retryTap": {
+        "key": "Enter",
+        "seconds": 0.1,
+        "every": 1
+      }
+    },
+    {
+      "op": "wait",
+      "name": "level-ready",
+      "expect": {
+        "levelActive": true,
+        "menuActive": false,
+        "paused": false,
+        "world": "s1l1_rebelbase.jkl",
+        "player": {
+          "notNull": true
+        },
+        "multiplayer": false
+      },
+      "timeout": 45,
+      "stableFor": 0.2,
+      "retryTap": {
+        "key": "Escape",
+        "seconds": 0.1,
+        "every": 1
+      }
+    },
+    {
+      "op": "checkpoint",
+      "name": "rebel-base"
+    }
+  ]
+}

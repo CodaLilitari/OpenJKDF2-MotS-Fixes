@@ -4,6 +4,20 @@ This file records behavior, compatibility, build, and validation changes made
 for this fork.  Upstream history remains available in Git; this log describes
 the fork-specific delta and the evidence used to justify it.
 
+## 2026-12-19 · MotS co-op weapons and MCP 1.1.0 (`mots-fixes-2026.12.19.2`)
+
+- Initialize the starting inventory for the active Kyle or Mara class in
+  MotS co-op. Both players see the hands and weapon for the mission.
+  Joining Stronghold preserves the scripted disarm. A saber blade no
+  longer appears over empty fists on the affected starts.
+- [MCP 1.1.0](docs/OPENJKDF2_MCP.md#local-co-op-and-multiplayer-pairs)
+  adds five tools to start, inspect, control, capture and stop a local
+  host and client. Both games support co-op and regular multiplayer.
+  Keep player builds separate from the Linux test engine with hooks enabled.
+- Two-process tests covered Rebel Base, Palace, Stronghold and Dark Swamp
+  in MotS, JK co-op and regular multiplayer in both games. Full campaign
+  progression and Internet play remain unverified.
+
 ## 2026-12-19 · Campaign co-op and graphics options (`mots-fixes-2026.12.19.1`)
 
 - Vespera's experimental **Co-op** menu is part of the main game for Jedi
