@@ -33,7 +33,7 @@ def production():
                           for name in ("SESSIONFLAG_PASSWORD", "SESSIONFLAG_20", "MULTIMODEFLAG_COOP"))
     return "\n".join([
         '#include <cassert>\n#include <cstring>\n#include <cstdint>\n#include <cstdlib>',
-        '#include <thread>\n#include <vector>\n#include <deque>\n#include <string>',
+        '#include <algorithm>\n#include <thread>\n#include <vector>\n#include <deque>\n#include <string>',
         '#include "Platform/Networking/jkCoopJoin.h"',
         'enum {' + constants + '};',
         extract_block(types, r"^typedef struct GUID_idk$", "GUID") + " GUID_idk;",
@@ -44,10 +44,12 @@ def production():
         unique_match(r"^#define JKZONE_HITS_ENTRY_MAGIC.*", net, "hit rules").group(),
         '#define PLATFORM_JKZONE 1\n#include "Platform/Networking/JKZone/stdComm_JKZone.h"',
         functions((ZONE / "jkzone_util.cpp").read_text(), "ToHex HexNibble FromHex IsHex"),
-        functions((SRC / "Gameplay/jkCoop.c").read_text(), "jkCoop_ReadLe16 jkCoop_ReadLe32 jkCoop_DecodeMeta"),
+        functions((SRC / "Gameplay/jkCoop.c").read_text(), "jkCoop_ReadLe16 jkCoop_ReadLe32 jkCoop_DecodeMeta "
+                  "jkCoop_WriteLe16 jkCoop_WriteLe32 jkCoop_EncodeMeta jkCoop_EncodeMetaHex"),
         functions(net, "EntryHits SplitCoopTail EntryFromHex"),
         STUBS,
-        functions(net, "HandleList ClearRoomList ConfigureLobby ShowList stdComm_JKZone_GetEntryCoopMeta "
+        functions(net, "EntryHex SendEntry Unwelcome UpdateLobby WelcomePeer HandleList HandleText stdComm_JKZone_OpenHost "
+                  "ClearRoomList ConfigureLobby ShowList stdComm_JKZone_GetEntryCoopMeta "
                   "stdComm_JKZone_EnumSessions2 stdComm_JKZone_EnumSessions stdComm_JKZone_ListReady stdComm_JKZone_Open"),
         functions(gui, "jkGuiMultiplayer_ShowRooms jkGuiMultiplayer_FilterClicked"),
         CASES,
@@ -64,7 +66,11 @@ jkMultiEntry jkGuiMultiplayer_aEntries[32];
 GUID jkGui_guid_556040;
 std::string endpoint = "test", listing, welcome, request;
 int loads, applies, leaves, clears;
-enum { NET_OPEN = 1, NET_CLOSED, STDCOMM_JKZONE_HITS_CLASSIC, STDCOMM_JKZONE_REACH_DEFAULT };
+uint32_t jkPlayer_maxPlayers;
+int stdComm_JKZone_bClassicHits, stdComm_JKZone_hitReachMs;
+std::string sentWelcome, hostEntry;
+#define JKZ_VERBOSE(...) ((void)0)
+enum { NET_OPEN = 1, NET_CLOSED, STDCOMM_JKZONE_HITS_HWYS, STDCOMM_JKZONE_HITS_CLASSIC, STDCOMM_JKZONE_REACH_DEFAULT };
 struct Net {
     std::string url = endpoint;
     int state = NET_OPEN;
@@ -81,10 +87,19 @@ struct Net {
     void Connect() { state = NET_OPEN; }
     bool LobbyCan(std::string cap) { return isolated && cap == "coop"; }
     void BeginSession(bool) {}
-    void SendText(std::string text) { if (text == "leave") ++leaves; else request = text; }
+    void EndSession() {}
+    bool DirectOpen(int) { return false; }
+    void SetHostEntry(std::string text) { hostEntry = text; }
+    void SendText(std::string text) {
+        if (text == "leave") ++leaves;
+        else if (text.find("welcome 2 ") == 0) sentWelcome = text.substr(10);
+        else request = text;
+    }
 };
 namespace content {
     enum { CONTENT_READY, CONTENT_RESTART };
+    std::string HostModTail() { return ""; }
+    void BeginHosting(const char*) {}
     bool IsDemoEpisode(const char*) { return false; }
     int JoinReady(const jkMultiEntry&, std::string, int, std::string&) { ++loads; return CONTENT_READY; }
 }
@@ -92,21 +107,36 @@ namespace rtc { void Begin(bool, int) {} void OfferHost() {} }
 void Logf(const char*, ...) {}
 void SetPresence() {}
 std::string LobbyUrl() { return endpoint; }
+int RealConnectedPlayers() { return 1; }
+bool HasFreeSlot() { return true; }
+void PeerLeft(int) {}
+void PeerLeftOnRelay(int) {}
+void jkCoop_GetSessionConfig(jkCoopSessionConfig* cfg) {
+    *cfg = {};
+    cfg->protocolVersion = JK_COOP_PROTOCOL_VERSION;
+    cfg->difficulty = 2;
+    cfg->rules = 28;
+}
+void stdComm_JKZone_Close() {}
+int stdComm_JKZone_GetHitRules(int*) { return STDCOMM_JKZONE_HITS_HWYS; }
 void stdComm_JKZone_ResetClients() {}
 void stdComm_JKZone_SetHitRules(int, int) {}
 void TakeEntryHits(const jkMultiEntry*) {}
 void UiProgressDone() {}
 bool EnsureOpen(int) { return true; }
-void ResetSession() { J.joining = J.joined = J.joinedHasCoop = false; }
+void ResetSession() { J.hostPending = J.hosting = J.joining = J.joined = J.joinedHasCoop = false; }
 void jkCoop_ApplySessionConfig(const jkCoopSessionConfig*) { ++applies; }
 uint32_t stdPlatform_GetTimeMsec() { static uint32_t ms; return ms += 100; }
-static void HandleList(const std::string&);
+static void HandleText(const std::string&);
 void PumpControl() {
-    if (J.joining) {
-        J.joined = EntryFromHex(welcome, &J.storedEntryEnum, J.storedTailEnum, J.joinedHasCoop, J.joinedCoop);
-        J.joining = false;
+    if (J.hostPending) {
+        // One poll can deliver both before sithMulti_CreatePlayer commits the mode.
+        HandleText("hosted 25");
+        HandleText("peer-joined 2");
+    } else if (J.joining) {
+        HandleText("welcome 2 " + welcome);
     } else if (!listing.empty()) {
-        HandleList(listing);
+        HandleText("list " + listing);
         listing.clear();
     }
 }
@@ -140,9 +170,38 @@ static void filter(int which) {
                                   &jkGuiMultiplayer_menu3, 0, 0, 1);
 }
 
+static void earlyPeer(bool campaign) {
+    jkMultiEntry room = {};
+    room.maxPlayers = 4;
+    room.multiModeFlags = campaign ? MULTIMODEFLAG_COOP | 4 : 8;
+    sithMulti_multiModeFlags = 8; // Previous competitive game.
+    sentWelcome.clear();
+    assert(!stdComm_JKZone_OpenHost(&room) && J.hosting);
+    auto verify = [&](const std::string& hex, int flags) {
+        jkMultiEntry decoded = {};
+        jkCoopSessionConfig cfg = {};
+        std::string mod;
+        bool hasMeta = false;
+        assert(EntryFromHex(hex, &decoded, mod, hasMeta, cfg));
+        assert(decoded.multiModeFlags == flags && hasMeta == campaign);
+        assert(!campaign || (cfg.rules == 28 && cfg.difficulty == 2));
+    };
+    verify(sentWelcome, room.multiModeFlags);
+    verify(hostEntry, room.multiModeFlags);
+    assert(request == "update " + hostEntry);
+    // Once committed, both kinds of room still pick up live rule changes.
+    sithMulti_multiModeFlags = room.multiModeFlags | 16;
+    HandleText("peer-joined 2");
+    verify(sentWelcome, sithMulti_multiModeFlags);
+    verify(hostEntry, sithMulti_multiModeFlags);
+    ResetSession();
+}
+
 int main() {
     static_assert(sizeof(jkMultiEntry) == 240, "room layout changed");
     const std::string meta = "4a4b4350010200001c00000000000000";
+    earlyPeer(false);
+    earlyPeer(true);
     const auto mp = entry(false), coop = entry(true) + meta;
     Net& net = Net::Get();
     net.isolated = true;
@@ -210,7 +269,7 @@ def main():
         subprocess.run([args.cxx, "-std=c++17", "-I.", "-I", str(SRC), "rooms.cpp", "-o", "rooms"],
                        cwd=work, check=True, timeout=60)
         subprocess.run([str(work / "rooms")], cwd=work, check=True, timeout=5)
-    print("Shared JK Zone lists, filters, stale selections and welcome checks passed.")
+    print("Shared JK Zone early joins, lists, filters, stale selections and welcome checks passed.")
 
 
 if __name__ == "__main__":

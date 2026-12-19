@@ -1,10 +1,12 @@
 """Supervised live -agent session lifecycle manager for openjkdf2-mcp."""
 from __future__ import annotations
 
+from contextlib import ExitStack
 from dataclasses import dataclass, field
 import os
 from pathlib import Path
 import re
+import secrets
 import shutil
 import stat
 import subprocess
@@ -59,6 +61,15 @@ SUPPORTED_LOG_SOURCES = ("engine.stdout.log", "engine.stderr.log", "debug.log", 
 # JK_GAMEMODE_VIDEO (1), VIDEO2 (4), VIDEO3 (8), VIDEO4 (10), CUTSCENE (12), MOTS_CUTSCENE (15).
 # jkCutscene_Handler skips these only on VK_ESCAPE, not Enter.
 CUTSCENE_GUI_STATES = frozenset({1, 4, 8, 10, 12, 15})
+
+
+@dataclass
+class ZoneLaunch:
+    """One launch only. Never retain this object in a session or run record."""
+    deadline: float
+    name: str = field(default_factory=lambda: "Coop test " + secrets.token_hex(4))
+    password: str = field(default_factory=lambda: secrets.token_hex(8), repr=False)
+    room_id: int | None = None
 
 
 @dataclass
@@ -265,7 +276,8 @@ class SessionManager:
             for sess in self._sessions.values():
                 out.append({
                     "session_id": sess.session_id,
-                    **({"pair_id": sess.pair_id, "role": sess.role} if sess.pair_id else {}),
+                    **({"pair_id": sess.pair_id, "role": sess.role,
+                        "transport": sess.run_record["transport"]} if sess.pair_id else {}),
                     "session_dir": str(sess.session_dir),
                     "game": sess.game,
                     "episode": sess.episode,
@@ -311,7 +323,8 @@ class SessionManager:
             return {s.role: s for s in self._sessions.values() if s.pair_id == pair_id and s.role}
 
     def _start(self, args: dict[str, Any], *, pair_id: str | None = None,
-               role: str | None = None, network: str | None = None) -> dict[str, Any]:
+               role: str | None = None, network: str | None = None,
+               zone: ZoneLaunch | None = None) -> dict[str, Any]:
         allowed = {
             "game", "episode", "map",
             "binary", "data_root", "startup", "episode_files",
@@ -391,11 +404,9 @@ class SessionManager:
             "-map",
             map_name,
             "-windowGUI",
-            "-debug",
-            "log",
-            "-verbose",
-            "2",
         ]
+        if zone is None:
+            cmd.extend(["-debug", "log", "-verbose", "2"])
         if game == "mots":
             cmd.append("-motsCompat")
         if (session_dir / "startup").is_dir():
@@ -407,7 +418,19 @@ class SessionManager:
         }
         if network:
             extra_env["OPENJKDF2_AGENT_NETWORK"] = network
-        unset_env: list[str] = []
+        # No session may inherit a relay destination, secret or previous room.
+        unset_env = [key for key in os.environ if key.startswith("OPENJKDF2_AGENT_ZONE_")]
+        unset_env.extend(["OPENJKDF2_JKZONE", "OPENJKDF2_COOP_RELAY", "OPENJKDF2_JKZONE_DIRECT"])
+        if zone is not None:
+            extra_env.update(
+                OPENJKDF2_AGENT_ZONE_NAME=zone.name,
+                OPENJKDF2_AGENT_ZONE_PASSWORD=zone.password,
+                OPENJKDF2_JKZONE="wss://jediknight.zone/relay",
+                OPENJKDF2_COOP_RELAY="wss://jediknight.zone/relay",
+                OPENJKDF2_JKZONE_DIRECT="0",
+            )
+            if role == "client":
+                extra_env["OPENJKDF2_AGENT_ZONE_ROOM"] = str(zone.room_id)
         if cog_prefixes_str is not None:
             extra_env["OPENJKDF2_AGENT_COG_PREFIXES"] = cog_prefixes_str
         if puppet_trace:
@@ -430,7 +453,12 @@ class SessionManager:
             run_record["cogPrefixes"] = cog_prefixes_str.split(",")
 
         if network:
-            run_record.update(pair_id=pair_id, role=role, network=network)
+            run_record.update(pair_id=pair_id, role=role, network=network,
+                              transport="jkzone" if zone else "gns")
+            if zone:
+                run_record["roomName"] = zone.name
+                if role == "client":
+                    run_record["roomId"] = zone.room_id
         display_child: subprocess.Popen[Any] | None = None
         display_name: str | None = None
         child: subprocess.Popen[Any] | None = None
@@ -457,9 +485,14 @@ class SessionManager:
                 extra_env["SDL_VIDEODRIVER"] = "x11"
 
             env = build_isolated_env(session_dir, binary, software=software, audio=audio, extra=extra_env, unset=unset_env)
-            with (session_dir / "engine.stdout.log").open("xb") as stdout_f, (
-                session_dir / "engine.stderr.log"
-            ).open("xb") as stderr_f:
+            with ExitStack() as logs:
+                # Live relay diagnostics can include echoed protocol data.
+                stdout_f = stderr_f = subprocess.DEVNULL
+                if zone is None:
+                    stdout_f = logs.enter_context((session_dir / "engine.stdout.log").open("xb"))
+                    stderr_f = logs.enter_context((session_dir / "engine.stderr.log").open("xb"))
+                elif time.monotonic() >= zone.deadline:
+                    raise ToolExecutionError("JK Zone launch lifetime expired")
                 child = subprocess.Popen(
                     cmd,
                     cwd=session_dir,
@@ -475,6 +508,8 @@ class SessionManager:
 
             client = agent_workspace.Client(session_dir, timeout=1.0)
             startup_deadline = time.monotonic() + startup_timeout
+            if zone:
+                startup_deadline = min(startup_deadline, zone.deadline)
             ping_result: dict[str, Any] | None = None
             while True:
                 if child.poll() is not None:
@@ -501,6 +536,8 @@ class SessionManager:
 
             if wait_for_level or dismiss_briefing:
                 level_deadline = time.monotonic() + min(startup_timeout, 45.0)
+                if zone:
+                    level_deadline = min(level_deadline, zone.deadline)
                 last_tap = 0.0
                 while time.monotonic() < level_deadline:
                     if child.poll() is not None:
@@ -537,7 +574,7 @@ class SessionManager:
                 display_child=display_child,
                 display=display_name,
                 started_at=run_record["startedAt"],
-                deadline_mono=time.monotonic() + max_seconds,
+                deadline_mono=zone.deadline if zone else time.monotonic() + max_seconds,
                 max_seconds=max_seconds,
                 run_record=run_record,
                 pair_id=pair_id,
@@ -603,7 +640,7 @@ class SessionManager:
             "state": resp["result"],
         }
 
-    def session_input(self, args: dict[str, Any]) -> dict[str, Any]:
+    def session_input(self, args: dict[str, Any], *, pair_id: str | None = None) -> dict[str, Any]:
         allowed = {
             "session_id", "sequence",
             "action", "op", "key", "seconds", "down", "dx", "dy", "button", "text", "command",
@@ -617,6 +654,8 @@ class SessionManager:
         return_state = check_bool("return_state", args.get("return_state", True))
         timeout = check_finite_number("timeout", args.get("timeout", 10.0), 1.0, 60.0)
         sess = self._get_active(args.get("session_id"))
+        if sess.run_record.get("transport") == "jkzone" and sess.pair_id != pair_id:
+            raise ToolExecutionError("Use network_input on the private JK Zone pair")
         if sess.pair_id and any(step["op"] == "rp_cmd" for step in steps):
             raise ToolExecutionError("Roleplay commands are unavailable in network play")
 

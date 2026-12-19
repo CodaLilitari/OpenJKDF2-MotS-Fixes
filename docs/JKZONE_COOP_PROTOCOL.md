@@ -39,7 +39,16 @@ game before the campaign. Select the campaign, then verify difficulty and
 object counts on both desktops after loading. Repeat for both games.
 Dropping the suffix must disable joining from the list or abort the live
 join before loading. A local WebSocket fixture passed these checks with two
-desktop engine processes. Production lobby support remains unverified.
+desktop engine processes. On 2026-12-19 two agent-enabled desktop processes also tested the
+public relay at `wss://jediknight.zone/relay` with direct WebRTC turned off.
+The host used the campaign menu protocol (including `&coop=1`). The second
+process used regular `list mots` and `list jk1` requests with no co-op hint.
+Both password-locked rooms retained mode `0x10004` and a 16-byte `JKCP`
+record. Both peers loaded Rebel Base or Nar Shaddaa, saw each other's
+turns, and exited. A separate regular list request confirmed each room
+had disappeared. The relay advertised password support and no separate
+co-op lists. This test covers two processes on the same physical machine.
+Cross-household, browser and full campaign play remain separate tests.
 
 Clients without campaign support should hide or disable entries with the
 co-op flag and reject them again at join. A relay can filter them for older

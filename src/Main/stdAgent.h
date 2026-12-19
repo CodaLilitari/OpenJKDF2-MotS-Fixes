@@ -8,6 +8,7 @@ typedef struct {
     int host;
     int coop;
     uint16_t port;
+    int jkzone;
 } stdAgentNetwork;
 
 #ifdef __cplusplus

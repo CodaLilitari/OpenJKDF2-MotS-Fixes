@@ -35,10 +35,10 @@ from paths import (
 from session_manager import SessionManager
 from network_sessions import network_specs
 
-VERSION = "1.1.0"
+VERSION = "1.2.0"
 SERVER_NAME = "openjkdf2-mcp"
 SERVER_INSTRUCTIONS = (
-    "OpenJKDF2-MotS-Fixes single-player and paired loopback co-op or multiplayer MCP server. "
+    "OpenJKDF2-MotS-Fixes single-player and paired multiplayer MCP server. GNS is local. Live JK Zone campaign tests require explicit opt-in. "
     "Unifies -capture (sed-engine-capture-v1 / sdl-offscreen), -renderprobe, -agent live sessions, "
     "OPENJKDF2_PUPPET_TRACE=1, and agent_scenario/agent_report workflows. "
     "For two players use network_start followed by network_state, network_input, network_capture and network_stop. "

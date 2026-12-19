@@ -287,6 +287,13 @@ def make_fake_engine(path: Path, *, agent_hooks: bool = True) -> Path:
                 if "-mp" not in argv or "-sp" in argv or backend != "sdl-offscreen":
                     return 7
                 mode, role = net.split(":")[0].split("-")
+                relay = mode == "jkzone"
+                if relay:
+                    mode = "coop"
+                    # A mock only. Check the handoff without opening any sockets.
+                    room = os.environ.get("OPENJKDF2_AGENT_ZONE_ROOM")
+                    if room != (None if role == "host" else "2751"):
+                        return 9
                 if world == "fail.jkl" and role == "client":
                     return 8
                 level_active = True
@@ -409,6 +416,8 @@ def make_fake_engine(path: Path, *, agent_hooks: bool = True) -> Path:
                             "coopDifficulty": 1 if mode == "coop" else None, "connectedCount": 2,
                             "roster": [{{"index": i, "thingId": i}} for i in (0, 1)],
                         }}
+                        if relay:
+                            state["network"].update(transport="jkzone", roomId=2751)
                     respond(req_id, "state", state)
                 elif verb == "key":
                     code, down = int(parts[1]), int(parts[2])
@@ -734,6 +743,100 @@ class TestToolsEndToEnd(unittest.TestCase):
         self.assertTrue(self._call("session_start", {"game": "jk", "episode": "JK1", "map": "a.jkl",
                                                      "network": "coop-host:4096"})[2])
         self.assertFalse(list(self.sessions_dir.iterdir()))
+
+    def test_zone_requires_explicit_opt_in_and_stock_coop(self):
+        args = dict(game="jk", mode="coop", transport="jkzone", allow_live_relay=True)
+        missing = dict(args)
+        del missing["allow_live_relay"]
+        with mock.patch("session_manager.subprocess.Popen") as launch:
+            for invalid in (missing, dict(args, allow_live_relay=False), dict(args, allow_live_relay=1),
+                            dict(args, allow_live_relay="true"), dict(args, transport="gns"),
+                            dict(args, transport="other"), dict(args, mode="multiplayer"),
+                            dict(args, episode="CUSTOM", map="01narshadda.jkl"),
+                            dict(args, episode="JK1", map="custom.jkl"), dict(args, max_seconds=121),
+                            dict(args, url="wss://example.invalid"), dict(args, roomId=2751),
+                            dict(args, password="ignored")):
+                self.assertTrue(self._call("network_start", invalid)[2], invalid)
+            launch.assert_not_called()
+        self.assertFalse(list(self.sessions_dir.iterdir()))
+
+    def test_zone_handoff_input_and_cleanup(self):
+        args = dict(game="mots", mode="coop", transport="jkzone", allow_live_relay=True)
+        inherited = dict(OPENJKDF2_AGENT_ZONE_ROOM="123", OPENJKDF2_AGENT_ZONE_NAME="stale",
+                         OPENJKDF2_AGENT_ZONE_PASSWORD="stale", OPENJKDF2_JKZONE_DIRECT="1",
+                         OPENJKDF2_JKZONE="wss://example.invalid", OPENJKDF2_COOP_RELAY="stale")
+        with mock.patch.dict(os.environ, inherited), mock.patch(
+                "session_manager.subprocess.Popen", wraps=subprocess.Popen) as launch:
+            pair, _, error = self._call("network_start", args)
+            self.assertFalse(error, pair)
+            self.assertTrue(pair["ready"])
+            self.assertEqual(pair["maxSeconds"], 60)
+            self.assertRegex(pair["roomName"], r"^Coop test [0-9a-f]{8}$")
+            self.assertEqual((pair["mode"], pair["transport"], pair["roomId"]), ("coop", "jkzone", 2751))
+            self.assertTrue(self._call("network_start", args)[2])
+            self.assertEqual(launch.call_count, 2)
+            ref = {"pair_id": pair["pair_id"]}
+            members = self.manager.pair_members(pair["pair_id"])
+            self.assertEqual(members["host"].deadline_mono, members["client"].deadline_mono)
+            self.assertLessEqual(members["host"].deadline_mono - time.monotonic(), 60)
+            password = launch.call_args_list[0].kwargs["env"]["OPENJKDF2_AGENT_ZONE_PASSWORD"]
+            self.assertRegex(password, r"^[0-9a-f]{16}$")
+            for role, call in zip(("host", "client"), launch.call_args_list):
+                env = call.kwargs["env"]
+                self.assertEqual(env["OPENJKDF2_AGENT_NETWORK"], f"jkzone-{role}")
+                self.assertEqual(env["OPENJKDF2_AGENT_ZONE_NAME"], pair["roomName"])
+                self.assertEqual(env["OPENJKDF2_AGENT_ZONE_PASSWORD"], password)
+                self.assertEqual(env["OPENJKDF2_JKZONE_DIRECT"], "0")
+                for key in ("OPENJKDF2_JKZONE", "OPENJKDF2_COOP_RELAY"):
+                    self.assertEqual(env[key], "wss://jediknight.zone/relay")
+                folder = members[role].session_dir
+                self.assertNotIn(password, (folder / "run.json").read_text())
+                self.assertFalse(list(folder.glob("*.log")))
+            state = self._call("network_state", ref)[0]
+            for key in ("transport", "roomName", "roomId", "mode"):
+                self.assertEqual(pair[key], state[key])
+            motion = [{"op": "mouse", "dx": 15, "dy": 0}]
+            self.assertTrue(self._call("session_input", dict(session_id=pair["host"]["session_id"],
+                                                             sequence=motion))[2])
+            self.assertTrue(self._call("network_input", dict(ref, host=[{"op": "text", "text": "x"}]))[2])
+            self.assertFalse(self._call("network_input", dict(ref, host=motion, client=motion))[2])
+            stopped = self._call("network_stop", ref)[0]
+            self.assertTrue(all(stopped[r]["cleanExit"] and stopped[r]["cleanedUp"] for r in ("host", "client")))
+            self.assertNotIn(password, json.dumps([pair, state, stopped]))
+            self.assertFalse(list(self.sessions_dir.iterdir()))
+            local = self._pair()
+            self.assertEqual(local["transport"], "gns")
+            self.assertEqual(local["maxSeconds"], 300)
+            self.assertNotIn("roomId", local)
+            for call in launch.call_args_list[2:]:
+                self.assertFalse(set(inherited).intersection(call.kwargs["env"]))
+
+    def test_zone_rejects_fallback_and_room_changes(self):
+        args = dict(game="jk", mode="coop", transport="jkzone", allow_live_relay=True, max_seconds=120)
+        real_state = self.manager.session_state
+
+        def changed_state(query):
+            result = real_state(query)
+            net = result["state"]["network"]
+            if net["role"] == "client":
+                net.update(change)
+            return result
+
+        with mock.patch.object(self.manager, "session_state", side_effect=changed_state):
+            for change in (dict(roomId=2752), dict(roomId=True), dict(roomId=0), dict(transport="gns")):
+                result, _, error = self._call("network_start", args)
+                self.assertTrue(error, result)
+                self.assertFalse(self.manager.list_sessions())
+                self.assertFalse(list(self.sessions_dir.iterdir()))
+            change = {}
+            pair, _, error = self._call("network_start", args)
+            self.assertFalse(error, pair)
+            change = {"roomId": 2753}
+            with mock.patch.object(self.manager, "session_input") as send:
+                self.assertTrue(self._call("network_input", dict(pair_id=pair["pair_id"],
+                                                                 host=[{"op": "release"}]))[2])
+                send.assert_not_called()
+            self.assertFalse(self._call("network_stop", {"pair_id": pair["pair_id"]})[2])
 
     def test_failed_network_client_removes_both_stages(self):
         result, _, error = self._call("network_start", {"game": "jk", "mode": "coop",

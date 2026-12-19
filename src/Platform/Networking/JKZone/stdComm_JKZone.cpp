@@ -336,7 +336,10 @@ static void UpdateLobby()
 {
     if (!J.hosting)
         return;
-    J.storedEntry.multiModeFlags = sithMulti_multiModeFlags;
+    // A peer can arrive with "hosted", before sithMulti_CreatePlayer commits
+    // the campaign flags. As in WelcomePeer, ignore the previous mode's rules.
+    if (((J.storedEntry.multiModeFlags ^ sithMulti_multiModeFlags) & MULTIMODEFLAG_COOP) == 0)
+        J.storedEntry.multiModeFlags = sithMulti_multiModeFlags;
     SendEntry("update", -1, &J.storedEntry);
 }
 
@@ -345,7 +348,8 @@ static void UpdateLobby()
 static void WelcomePeer(int id)
 {
     JKZ_VERBOSE("JKZone: assigning ID %x", id);
-    J.storedEntry.multiModeFlags = sithMulti_multiModeFlags;
+    if (((J.storedEntry.multiModeFlags ^ sithMulti_multiModeFlags) & MULTIMODEFLAG_COOP) == 0)
+        J.storedEntry.multiModeFlags = sithMulti_multiModeFlags;
     jkMultiEntry entry = J.storedEntry;
     entry.numPlayers = RealConnectedPlayers();
     entry.maxPlayers = J.storedEntry.maxPlayers;
@@ -982,6 +986,28 @@ int stdComm_JKZone_GetJoinedCoopMeta(struct jkCoopSessionConfig* pOut)
     *pOut = J.joinedCoop;
     return 1;
 }
+
+#ifdef OPENJKDF2_AGENT_HOOKS
+int stdComm_JKZone_RoomId(void)
+{
+    return (J.hosting || J.joined) ? J.room : -1;
+}
+
+int stdComm_JKZone_AgentReady(void)
+{
+    Net& net = Net::Get();
+    if (!stdComm_JKZone_bActive || net.DirectLinksWanted() ||
+        LobbyUrl() != "wss://jediknight.zone/relay" || !EnsureOpen(JKZONE_CONNECT_MS))
+        return 0;
+    // The lobby announces capabilities after the WebSocket opens. Never
+    // advertise a test room before the relay promises to check passwords.
+    const uint32_t start = stdPlatform_GetTimeMsec();
+    while (net.State() == NET_OPEN && !net.LobbyCan("pw") &&
+           stdPlatform_GetTimeMsec() - start < JKZONE_REPLY_MS)
+        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+    return net.State() == NET_OPEN && net.LobbyCan("pw");
+}
+#endif
 
 int stdComm_JKZone_OpenConnection()
 {

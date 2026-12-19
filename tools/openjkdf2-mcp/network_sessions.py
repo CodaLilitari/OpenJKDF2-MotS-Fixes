@@ -1,4 +1,4 @@
-"""Two real, operator-pinned engines connected over local Valve GNS."""
+"""Two operator-pinned engines on loopback by default, with opt-in live JK Zone co-op."""
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
@@ -12,7 +12,7 @@ import uuid
 from mcp_stdio import ToolExecutionError, ToolSpec
 from paths import check_bool, check_finite_number, validate_game
 from session_manager import (
-    CUTSCENE_GUI_STATES, MAX_ACTIVE_SESSIONS, ManagedSession, SessionManager, _normalize_input_steps,
+    CUTSCENE_GUI_STATES, MAX_ACTIVE_SESSIONS, ManagedSession, SessionManager, ZoneLaunch, _normalize_input_steps,
 )
 
 DEFAULT_LEVELS = {
@@ -61,6 +61,20 @@ def _playing(state, role, coop):
                 and net.get("localPlayerIndex") is not None)
 
 
+def _verify_transport(state, transport, expected_room=None):
+    net = state.get("network") or {}
+    # Builds predating the relay option only support local GNS.
+    if net.get("transport", "gns") != transport:
+        raise ToolExecutionError("Engine did not confirm the requested network transport")
+    if transport == "jkzone":
+        room = net.get("roomId")
+        if type(room) is not int or not 0 < room <= 2147483647:
+            raise ToolExecutionError("JK Zone did not confirm a valid room ID")
+        if expected_room is not None and room != expected_room:
+            raise ToolExecutionError("JK Zone room does not match the private host")
+        return room
+
+
 def _ready(host, client, coop):
     if not host.get("world") or host["world"] != client.get("world"):
         return False
@@ -94,39 +108,59 @@ class NetworkSessions:
 
     def start(self, args: dict[str, Any]) -> dict[str, Any]:
         _only(args, {"game", "mode", "episode", "map", "width", "height", "software",
-                     "max_seconds", "startup_timeout"})
+                     "max_seconds", "startup_timeout", "transport", "allow_live_relay"})
         game, mode, episode, level = _level(args)
-        if len(self.manager.list_sessions()) + 2 > MAX_ACTIVE_SESSIONS:
+        transport = args.get("transport", "gns")
+        if transport not in ("gns", "jkzone"):
+            raise ToolExecutionError("transport must be gns or jkzone")
+        live = transport == "jkzone"
+        if check_bool("allow_live_relay", args.get("allow_live_relay", False)) != live:
+            raise ToolExecutionError("Only transport=jkzone requires allow_live_relay=true on each start")
+        if live and (mode != "coop" or (episode, level) != DEFAULT_LEVELS[game, "coop"]):
+            raise ToolExecutionError("JK Zone requires co-op on the stock opening mission")
+        active = self.manager.list_sessions()
+        if len(active) + 2 > MAX_ACTIVE_SESSIONS:
             raise ToolExecutionError("Two free engine sessions are required")
-        lifetime = check_finite_number("max_seconds", args.get("max_seconds", 300), 10, 3600)
+        if live and any(s.get("transport") == "jkzone" for s in active):
+            raise ToolExecutionError("Stop the existing JK Zone pair before starting another")
+        lifetime = check_finite_number("max_seconds", args.get("max_seconds", 60 if live else 300),
+                                       10, 120 if live else 3600)
         timeout = check_finite_number("startup_timeout", args.get("startup_timeout", 60), 5, 120)
         pair_id = "pair-" + uuid.uuid4().hex[:12]
-        # The OS picks a currently unused UDP port. The host must subsequently
-        # bind that exact port or fail the launch, never switch to a stub.
-        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
-            sock.bind(("127.0.0.1", 0))
-            port = sock.getsockname()[1]
+        zone = ZoneLaunch(time.monotonic() + lifetime) if live else None
+        if not live:
+            # GNS must bind this exact loopback port or fail the launch.
+            with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+                sock.bind(("127.0.0.1", 0))
+                port = sock.getsockname()[1]
         launch = dict(game=game, episode=episode, map=level, backend="sdl-offscreen",
                       width=args.get("width", 640), height=args.get("height", 480),
                       software=args.get("software", True), startup_timeout=timeout,
-                      max_seconds=min(3600, lifetime + 2 * timeout + 30))
+                      max_seconds=lifetime if live else min(3600, lifetime + 2 * timeout + 30))
         try:
             for role in ROLES:
-                result = self.manager._start(launch, network=f"{mode}-{role}:{port}",
-                                             pair_id=pair_id, role=role)
+                token = f"jkzone-{role}" if live else f"{mode}-{role}:{port}"
+                result = self.manager._start(launch, network=token,
+                                             pair_id=pair_id, role=role, zone=zone)
                 sid, state = result["session_id"], result["state"]
                 deadline = time.monotonic() + timeout
                 last_skip = 0.0
                 while True:
+                    if zone and time.monotonic() >= zone.deadline:
+                        raise ToolExecutionError("JK Zone lifetime expired during startup")
                     if _playing(state, role, mode == "coop"):
                         if role == "host":
+                            room = _verify_transport(state, transport)
+                            if zone:
+                                zone.room_id = room
                             break
                         pair = self.state({"pair_id": pair_id})
                         if pair["ready"]:
-                            # Start a shared play budget only after the welcome and both spawns.
-                            end = time.monotonic() + lifetime
-                            for member in self._members(pair_id).values():
-                                member.deadline_mono = end
+                            # Only local pairs get a fresh play budget after synchronization.
+                            if not live:
+                                end = time.monotonic() + lifetime
+                                for member in self._members(pair_id).values():
+                                    member.deadline_mono = end
                             return dict(pair, maxSeconds=lifetime)
                     now = time.monotonic()
                     if now >= deadline:
@@ -138,7 +172,7 @@ class NetworkSessions:
                             and not (state.get("network") or {}).get("synchronizing")
                             and now - last_skip >= 1.0):
                         self.manager.session_input(dict(session_id=sid, action="tap", key="Escape",
-                                                        seconds=0.1, return_state=False))
+                                                        seconds=0.1, return_state=False), pair_id=pair_id)
                         last_skip = now
                     time.sleep(0.15)
                     state = self.manager.session_state({"session_id": sid})["state"]
@@ -155,10 +189,18 @@ class NetworkSessions:
         members = self._members(args.get("pair_id"))
         results = _parallel(members, lambda role, s: self.manager.session_state({"session_id": s.session_id}))
         host = members["host"]
-        mode = host.run_record["network"].split("-", 1)[0]
+        transport = host.run_record["transport"]
+        room = {}
+        if transport == "jkzone":
+            mode = "coop"
+            room = dict(roomName=host.run_record["roomName"], roomId=members["client"].run_record["roomId"])
+        else:
+            mode = host.run_record["network"].split("-", 1)[0]
+        for result in results.values():
+            _verify_transport(result["state"], transport, room.get("roomId"))
         ready = _ready(results["host"]["state"], results["client"]["state"], mode == "coop")
         return dict(ok=True, pair_id=host.pair_id, game=host.game, mode=mode, episode=host.episode,
-                    map=host.map_name, ready=ready, **results)
+                    transport=transport, map=host.map_name, ready=ready, **room, **results)
 
     def input(self, args):
         _only(args, {"pair_id", *ROLES})
@@ -166,13 +208,18 @@ class NetworkSessions:
         targets = {role: members[role] for role in ROLES if role in args}
         if not targets:
             raise ToolExecutionError("Provide a host or client input sequence, or both")
+        live = members["host"].run_record["transport"] == "jkzone"
         # Reject a malformed second sequence before moving either player.
         for role in targets:
             steps = _normalize_input_steps({"sequence": args[role]})
             if any(step["op"] == "rp_cmd" for step in steps):
                 raise ToolExecutionError("Roleplay commands are unavailable in network play")
+            if live and any(step["op"] not in ("mouse", "release") for step in steps):
+                raise ToolExecutionError("JK Zone tests allow only mouse motion and release")
+        if live and not self.state({"pair_id": args["pair_id"]})["ready"]:
+            raise ToolExecutionError("JK Zone pair is no longer synchronized")
         results = _parallel(targets, lambda role, s: self.manager.session_input(
-            dict(session_id=s.session_id, sequence=args[role], return_state=False)))
+            dict(session_id=s.session_id, sequence=args[role], return_state=False), pair_id=args["pair_id"]))
         return dict(ok=True, pair_id=args["pair_id"], **results)
 
     def capture(self, args):
@@ -206,9 +253,13 @@ def network_specs(manager, input_step_schema):
         })
 
     return [
-        spec("network_start", "Start a private offscreen GNS host and client on loopback. Choose campaign "
-             "co-op or regular multiplayer. Supply both episode and map or omit both for stock defaults. "
-             "Returns pair_id, host/client session IDs and synchronized state.", net.start, {
+        spec("network_start", "Start two offscreen engines. Local GNS supports co-op and multiplayer. "
+             "Supply both episode and map or omit both for stock defaults. JK Zone requires explicit "
+             "allow_live_relay=true and stock opening co-op. It advertises a temporary password-protected "
+             "room on the public relay. Returns pair_id, transport, synchronized state and, for JK Zone, "
+             "roomName and roomId.", net.start, {
+                 "transport": {"type": "string", "enum": ["gns", "jkzone"], "default": "gns"},
+                 "allow_live_relay": {"type": "boolean", "default": False},
                  "game": {"type": "string", "enum": ["jk", "mots"]},
                  "mode": {"type": "string", "enum": ["coop", "multiplayer"]},
                  "episode": {"type": "string", "maxLength": 31},
@@ -216,13 +267,14 @@ def network_specs(manager, input_step_schema):
                  "width": {"type": "integer", "minimum": 640, "maximum": 4096, "default": 640},
                  "height": {"type": "integer", "minimum": 480, "maximum": 2160, "default": 480},
                  "software": {"type": "boolean", "default": True},
-                 "max_seconds": {"type": "number", "minimum": 10, "maximum": 3600, "default": 300},
+                 "max_seconds": {"type": "number", "minimum": 10, "maximum": 3600,
+                                 "description": "GNS defaults to 300s. JK Zone includes startup, default 60s, maximum 120s."},
                  "startup_timeout": {"type": "number", "minimum": 5, "maximum": 120, "default": 60},
              }, ("game", "mode")),
         spec("network_state", "Sample both engines and compare their rosters, mode and local player slots.",
              net.state, pair),
         spec("network_input", "Send input steps to host, client, or both concurrently. Check network_state "
-             "afterwards for replication. Sequences are real time, without frame lock.", net.input,
+             "afterwards for replication. JK Zone allows only mouse motion and release.", net.input,
              {**pair, "host": sequence, "client": sequence}),
         spec("network_capture", "Capture both live views concurrently. PNG order is host then client.",
              net.capture, {**pair, "include_image": {"type": "boolean", "default": True}}),

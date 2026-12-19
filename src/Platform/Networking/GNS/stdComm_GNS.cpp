@@ -1288,8 +1288,16 @@ BOOL DirectPlay_Send(DPID idFrom, DPID idTo, void *lpData, DWORD dwDataSize)
 int stdComm_OpenConnection(void* a)
 {
 #ifdef OPENJKDF2_AGENT_HOOKS
-    // The private pair must never switch to a public lobby or a transport stub.
-    if (stdAgent_Network() && (a || stdComm_GNS_bForceStubs)) return 0x80004005;
+    // Keep each pair on its explicitly selected transport. Never fall back
+    // to a stub, a public lobby for GNS, or a local session for a live test.
+    if (const auto* pair = stdAgent_Network())
+    {
+        intptr_t expected = 0;
+#ifdef PLATFORM_JKZONE
+        if (pair->jkzone) expected = STDCOMM_JKZONE_CONNECTION;
+#endif
+        if ((intptr_t)a != expected || stdComm_GNS_bForceStubs) return 0x80004005;
+    }
 #endif
 #ifdef PLATFORM_JKZONE
     // Added: the second connection is JK Zone's.

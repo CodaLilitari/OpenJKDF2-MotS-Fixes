@@ -69,6 +69,8 @@ def snapshot(data, report):
         check(data[peer]["session_id"] == report["sessions"][peer], f"{peer} session changed")
         net = data[peer]["state"]["network"]
         check(net["role"] == peer and net["coop"] is (report["mode"] == "coop"), f"Wrong {peer} mode or role")
+        if report.get("transport") == "jkzone":
+            check(net["transport"] == "jkzone" and net["roomId"] == report["roomId"], "Unexpected relay room")
         check(net["localPlayerIndex"] == report["slots"][peer], f"{peer} changed slots")
         check(net["synchronizing"] is False and net["connectedCount"] == 2, f"{peer} not joined")
         roster = {p["index"]: p for p in net["roster"]}
@@ -185,10 +187,18 @@ async def exercise(mcp, report):
 
     report["stage"] = "start"
     level = {"episode": "JKM", "map": MISSIONS[report["mission"]]} if report["mission"] else {}
+    live = report["transport"] == "jkzone"
+    if live:
+        level.update(transport="jkzone", allow_live_relay=True)
     data, _ = await mcp.tool("network_start", timeout=180, game=report["game"], mode=report["mode"],
-                             width=640, height=480, max_seconds=240, **level)
+                             width=640, height=480, max_seconds=60 if live else 240, **level)
     pair = report["pair_id"] = data["pair_id"]
     try:
+        if live:
+            report.update(roomId=data["roomId"], roomName=data["roomName"])
+            check(data["transport"] == "jkzone" and data["roomId"] > 0, "Live room not confirmed")
+            report["peers"] = {p: {k: data[p]["state"]["network"][k] for k in
+                                ("transport", "roomId", "coopDifficulty", "coopRules")} for p in PEERS}
         report["episode"] = data["episode"]
         report["map"] = data["map"]
         report["world"] = data["host"]["state"]["world"]
@@ -213,7 +223,7 @@ async def exercise(mcp, report):
                   f"Invalid {peer} PNG")
             digest = report["pngSha256"][peer] = hashlib.sha256(raw).hexdigest()
             check(digest == capture[peer]["pngSha256"], f"Wrong {peer} PNG digest or order")
-        if report["game"] == "mots" and report["mode"] == "coop":
+        if not live and report["game"] == "mots" and report["mode"] == "coop":
             await campaign_weapons(mcp, report)
         report["stage"] = "stop"
     finally:
@@ -250,12 +260,16 @@ def main():
     parser.add_argument("--game", choices=("jk", "mots"), default="jk")
     parser.add_argument("--mode", choices=("coop", "multiplayer"), default="coop")
     parser.add_argument("--mission", choices=MISSIONS, help="Alternate MotS campaign start (default Rebel Base)")
+    parser.add_argument("--live-jkzone", action="store_true",
+                        help="Create a temporary, publicly listed password-locked JK Zone campaign and join it over the relay")
     args = parser.parse_args()
+    if args.live_jkzone and (args.mode != "coop" or args.mission):
+        parser.error("--live-jkzone requires the stock opening co-op mission")
     if args.mission and (args.game, args.mode) != ("mots", "coop"):
         parser.error("--mission requires --game mots --mode coop")
     if not args.config.is_absolute():
         parser.error("--config requires an absolute path")
-    report = {"ok": False, "game": args.game, "mode": args.mode, "mission": args.mission, "stage": "initialize"}
+    report = {"ok": False, "transport": "jkzone" if args.live_jkzone else "gns", "game": args.game, "mode": args.mode, "mission": args.mission, "stage": "initialize"}
     try:
         asyncio.run(run(args.config, report))
     except Exception as exc:

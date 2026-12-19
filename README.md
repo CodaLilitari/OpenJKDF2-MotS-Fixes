@@ -12,7 +12,7 @@ Dark Forces II support.
 **Multiplayer → Join Game** can now show competitive and campaign rooms together.
 Select **All games**, **Competitive** or **Co-op**. Start a campaign through
 **Multiplayer → Host Co-op** or the existing main-menu **Co-op** shortcut.
-Use matching desktop builds. Public JK Zone campaign support is unconfirmed.
+Use matching desktop builds. The [live relay test](docs/JKZONE_COOP_PROTOCOL.md#2-sharing-a-lobby-with-ordinary-multiplayer) confirmed both opening missions in regular JK Zone rooms using the development agent build.
 [How to connect](docs/BINARY_RELEASES.md#experimental-campaign-co-op)
 
 ### Also included from 2026.12.19.2

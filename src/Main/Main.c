@@ -38,6 +38,10 @@
 #include "Win95/std.h"
 #if defined(OPENJKDF2_AGENT_HOOKS) && defined(PLATFORM_GNS)
 #include "Win95/stdComm.h"
+#ifdef PLATFORM_JKZONE
+#include "Platform/Networking/JKZone/stdComm_JKZone.h"
+#include "Platform/Networking/jkCoopJoin.h"
+#endif
 #endif
 #include "Win95/stdDisplay.h"
 #include "Win95/stdConsole.h"
@@ -131,6 +135,50 @@ static int Main_AgentMatchesHost(const stdAgentNetwork* pair, const jkMultiEntry
         && !strncmp(entry->mapJklFname, Main_strMap, sizeof(entry->mapJklFname));
 }
 
+#ifdef PLATFORM_JKZONE
+// Only the host creates a room. Its assigned ID is returned via the local
+// agent state before MCP starts the client. These values were validated at
+// startup. A public list index alone must never select another user's game.
+static int Main_AgentZoneJoin(const stdAgentNetwork* pair, const char16_t* name, char16_t* password)
+{
+    int room = atoi(getenv("OPENJKDF2_AGENT_ZONE_ROOM"));
+    const uint64_t deadline = SDL_GetTicks() + 10000;
+    int idx = -1;
+    while (SDL_GetTicks() < deadline && idx < 0) {
+        stdComm_EnumSessions(1, u"");
+        for (int i = 0; i < 60 && !stdComm_JKZone_ListReady(); i++) SDL_Delay(10);
+        for (int i = 0; i < dplay_dword_55D618; i++) {
+            const jkMultiEntry* entry = &jkGuiMultiplayer_aEntries[i];
+            if ((int)entry->guidInstance.b != room) continue;
+            if (memcmp(entry->serverName, name, 19 * sizeof(char16_t))) return 0;
+            idx = i;
+            break;
+        }
+        if (idx < 0) SDL_Delay(500);
+    }
+    stdComm_EnumSessions2();
+    if (idx < 0) {
+        fprintf(stderr, "agent: test room %d absent from the regular JK Zone list\n", room);
+        return 0;
+    }
+    jkMultiEntry* entry = &jkGuiMultiplayer_aEntries[idx];
+    jkCoopSessionConfig cfg;
+    int meta = stdComm_JKZone_GetEntryCoopMeta(idx, &cfg);
+    fprintf(stderr, "agent: regular JK Zone list room=%d coop=%d metadata=%d locked=%d\n",
+            room, !!(entry->multiModeFlags & MULTIMODEFLAG_COOP), meta,
+            !!(entry->sessionFlags & SESSIONFLAG_PASSWORD));
+    if (!Main_AgentMatchesHost(pair, entry) || entry->maxPlayers != 2 ||
+        !(entry->sessionFlags & SESSIONFLAG_PASSWORD) || !stdComm_JKZone_LobbyChecksPassword(idx) ||
+        !meta || !jkCoop_CanJoin(&cfg, Main_bMotsCompat)) return 0;
+    if (stdComm_Open(idx, password) || !Main_AgentMatchesHost(pair, entry) ||
+        stdComm_JKZone_RoomId() != room || !stdComm_JKZone_GetJoinedCoopMeta(&cfg) ||
+        !jkCoop_CanJoin(&cfg, Main_bMotsCompat)) return 0;
+    sithMulti_multiModeFlags = entry->multiModeFlags;
+    sithMulti_InitTick(entry->tickRateMs);
+    return 1;
+}
+#endif
+
 // Reuse the same GNS discovery, welcome and level loading as a menu join.
 // In particular the client must not synthesize co-op metadata or difficulty.
 static int Main_StartAgentNetwork(const stdAgentNetwork* pair)
@@ -138,12 +186,30 @@ static int Main_StartAgentNetwork(const stdAgentNetwork* pair)
     extern int jkGuiNetHost_portNum;
     extern char16_t jkGuiMultiplayer_ipText[256];
     if (strlen(Main_strEpisode) >= 32 || strlen(Main_strMap) >= 32) return 0;
-    jkGuiNetHost_portNum = pair->port;
+    if (!pair->jkzone) jkGuiNetHost_portNum = pair->port;
     jkGuiNetHost_bIsDedicated = 0;
     stdString_SafeWStrCopy(jkGuiMultiplayer_mpcInfo.name, jkPlayer_playerShortName, 32);
     jkPlayer_setDisableCutscenes = 1;
     sithNet_scorelimit = sithNet_multiplayer_timelimit = 0;
     sithMulti_ClearCoopFlags();
+    char16_t name[32] = u"Local MCP", password[32] = {0};
+    int sessionFlags = 0, rate = 33;
+#ifdef PLATFORM_JKZONE
+    if (pair->jkzone) {
+        if (!pair->coop || strcmp(Main_strEpisode, Main_bMotsCompat ? "JKM" : "JK1") ||
+            strcmp(Main_strMap, Main_bMotsCompat ? "s1l1_rebelbase.jkl" : "01narshadda.jkl")) return 0;
+        stdString_CharToWchar(name, getenv("OPENJKDF2_AGENT_ZONE_NAME"), 31);
+        stdString_CharToWchar(password, getenv("OPENJKDF2_AGENT_ZONE_PASSWORD"), 31);
+        sessionFlags = SESSIONFLAG_PASSWORD;
+        rate = 16; // Match the JK Zone campaign menu.
+        stdComm_JKZone_SetCoopMode(pair->host); // client uses regular Multiplayer
+        if (stdComm_OpenConnection((void*)STDCOMM_JKZONE_CONNECTION) || !stdComm_JKZone_AgentReady()) {
+            fprintf(stderr, "agent: JK Zone relay unavailable or missing password support\n");
+            return 0;
+        }
+    }
+    else
+#endif
     if (stdComm_OpenConnection(NULL)) return 0;
     if (pair->host) {
         int flags = 0;
@@ -155,8 +221,13 @@ static int Main_StartAgentNetwork(const stdAgentNetwork* pair)
             sithMulti_SetCoopMode(1);
             flags = MULTIMODEFLAG_COOP | MULTIMODEFLAG_4;
         }
-        if (sithMulti_CreatePlayer(u"Local MCP", u"", Main_strEpisode, Main_strMap,
-                                   2, 0, flags, 33, pair->coop ? 0 : 4)) return 0;
+        if (sithMulti_CreatePlayer(name, password, Main_strEpisode, Main_strMap,
+                                   2, sessionFlags, flags, rate, pair->coop ? 0 : 4)) return 0;
+#ifdef PLATFORM_JKZONE
+        if (pair->jkzone && stdComm_JKZone_RoomId() <= 0) return 0;
+    } else if (pair->jkzone) {
+        if (!Main_AgentZoneJoin(pair, name, password)) return 0;
+#endif
     } else {
         char addr[32];
         snprintf(addr, sizeof(addr), "127.0.0.1:%u", (unsigned)pair->port);
@@ -291,7 +362,8 @@ int Main_StartupDedicated(int bFullyDedicated)
 #if defined(OPENJKDF2_AGENT_HOOKS) && defined(PLATFORM_GNS)
     if (stdAgent_Network()) {
         if (bExplicitMap && Main_StartAgentNetwork(stdAgent_Network())) return 1;
-        fprintf(stderr, "agent: failed to start local GNS %s on %s / %s\\n",
+        fprintf(stderr, "agent: failed to start %s %s on %s / %s\n",
+                stdAgent_Network()->jkzone ? "JK Zone" : "local GNS",
                 stdAgent_Network()->host ? "host" : "client", Main_strEpisode, Main_strMap);
         exit(6);
     }

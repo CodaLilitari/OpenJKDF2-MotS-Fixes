@@ -49,6 +49,10 @@ extern int stdComm_JKZone_bActive;
 void stdComm_JKZone_Startup();
 void stdComm_JKZone_Shutdown();
 
+#ifdef OPENJKDF2_AGENT_HOOKS
+int stdComm_JKZone_RoomId(void);
+int stdComm_JKZone_AgentReady(void);
+#endif
 int stdComm_JKZone_OpenConnection();
 void stdComm_JKZone_CloseConnection();
 int stdComm_JKZone_EnumSessions();

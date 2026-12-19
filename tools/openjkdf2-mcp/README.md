@@ -1,6 +1,6 @@
 # openjkdf2-mcp
 
-Version 1.1.0 provides 15 local stdio tools for `OpenJKDF2-MotS-Fixes` using the Python 3.11+ standard library.
+Version 1.2.0 provides 15 local stdio tools for `OpenJKDF2-MotS-Fixes` using the Python 3.11+ standard library.
 
 ## Files
 
@@ -38,11 +38,21 @@ Version 1.1.0 provides 15 local stdio tools for `OpenJKDF2-MotS-Fixes` using the
 
 ## Local two-player check
 
-Use a Linux SDL build with agent hooks and GameNetworkingSockets (`PLATFORM_GNS`). Supply your own licensed JK or MotS data. The pair runs two private SDL offscreen processes over loopback with an automatically selected port.
+Use a Linux SDL build with agent hooks and GameNetworkingSockets (`PLATFORM_GNS`). Supply your own licensed JK or MotS data. The default pair uses two SDL offscreen processes and a local GNS port.
 
 1. Call `network_start` with `{"game":"mots","mode":"coop"}`. You can also use `"game":"jk"` or `"mode":"multiplayer"`.
 2. Use the returned `pair_id` with `network_state`. Wait for `ready`, then send a host or client sequence with `network_input`.
 3. Check the effect in both rosters with `network_state`. Use `network_capture` for host and client images.
 4. Save any evidence before `network_stop` removes both session directories. Stopping either session individually ends the pair too.
+
+### Public JK Zone test
+
+Use the corresponding `PLATFORM_JKZONE` agent build. Run
+`network_start` with `{"game":"mots","mode":"coop","transport":"jkzone","allow_live_relay":true}`
+only when you intend to advertise a short, password-locked test room on
+jediknight.zone. Choose `"jk"` for Nar Shaddaa. The second client selects
+the assigned room from the regular list. The MCP connection stays on
+local stdio. The game uses the public relay with WebRTC disabled.
+Call `network_stop` promptly after the test.
 
 See the [tool reference and live test command](../../docs/OPENJKDF2_MCP.md#local-co-op-and-multiplayer-pairs) for stock maps, limits and a complete input example.

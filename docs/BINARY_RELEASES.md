@@ -108,7 +108,8 @@ The main-menu **Co-op → Join Co-op** shortcut still shows campaigns only.
 If the shortcut uses a separate relay or the lobby offers isolated lists,
 use the shortcut on both desktops. Co-op can share the regular JK and MotS room lists
 if the relay passes the [campaign settings](JKZONE_COOP_PROTOCOL.md) through
-intact. Compatibility with the public lobby is unconfirmed. Browser clients
+intact. Two desktop processes on one machine tested the public relay with
+both opening missions using the development MCP build. Browser clients
 without campaign support cannot play these missions.
 
 Keep a separate copy of saves you care about. Campaign scripts, cutscenes,

@@ -1,5 +1,8 @@
 #define _GNU_SOURCE
 #include "Main/stdAgent.h"
+#ifdef PLATFORM_JKZONE
+#include "Platform/Networking/JKZone/stdComm_JKZone.h"
+#endif
 #include "Main/stdAgentJson.h"
 #include "Main/stdAgentSession.h"
 #include "SDL2_helper.h"
@@ -100,14 +103,41 @@ static stdAgentNetwork network;
 
 const stdAgentNetwork* stdAgent_Network(void)
 {
-    return active && network.port ? &network : NULL;
+    return active && (network.port || network.jkzone) ? &network : NULL;
 }
 
-// Only a staged, explicitly multiplayer agent can opt into a local pair.
-// There is no configurable address. The transport also enforces loopback.
+// GNS remains loopback only. The live test is a distinct, explicit mode
+// with a fixed relay and a fresh password on a two-seat campaign room.
+#ifdef PLATFORM_JKZONE
+static int zone_options(int host)
+{
+    const char *name = getenv("OPENJKDF2_AGENT_ZONE_NAME");
+    const char *pw = getenv("OPENJKDF2_AGENT_ZONE_PASSWORD");
+    const char *id = getenv("OPENJKDF2_AGENT_ZONE_ROOM");
+    const char *direct = getenv("OPENJKDF2_JKZONE_DIRECT");
+    const char *lobby = getenv("OPENJKDF2_JKZONE");
+    const char *campaign = getenv("OPENJKDF2_COOP_RELAY");
+    const char *hex = "0123456789abcdef";
+    if (!name || strncmp(name, "Coop test ", 10) || strlen(name) != 18 || strspn(name+10, hex) != 8 ||
+        !pw || strlen(pw) != 16 || strspn(pw, hex) != 16 ||
+        !direct || strcmp(direct, "0") || !lobby || strcmp(lobby, "wss://jediknight.zone/relay") ||
+        !campaign || strcmp(campaign, lobby)) return 0;
+    if (host) return !id || !*id;
+    return id && *id && strlen(id) <= 10 && strspn(id, "0123456789") == strlen(id)
+        && strtoll(id, NULL, 10) > 0 && strtoll(id, NULL, 10) <= INT32_MAX;
+}
+#endif
 static int parse_network(const char* value)
 {
 #if defined(PLATFORM_GNS)
+#ifdef PLATFORM_JKZONE
+    if (!strcmp(value, "jkzone-host") || !strcmp(value, "jkzone-client")) {
+        int host = !strcmp(value, "jkzone-host");
+        if (!zone_options(host)) return 0;
+        network = (stdAgentNetwork){host, 1, 0, 1};
+        return 1;
+    }
+#endif
     const char* colon = strchr(value, ':');
     if (!colon || !colon[1] || strlen(colon + 1) > 5) return 0;
     unsigned int port = 0;
@@ -122,7 +152,7 @@ static int parse_network(const char* value)
     };
     for (size_t i = 0; i < sizeof(modes)/sizeof(*modes); ++i) {
         if (!strncmp(value, modes[i].prefix, strlen(modes[i].prefix))) {
-            network = (stdAgentNetwork){modes[i].host, modes[i].coop, (uint16_t)port};
+            network = (stdAgentNetwork){modes[i].host, modes[i].coop, (uint16_t)port, 0};
             return 1;
         }
     }
@@ -284,6 +314,12 @@ static void json_network(FILE* file, const SithWorld* world)
     const int coop = jkCoop_IsActive();
     fprintf(file, ",\"network\":{\"role\":\"%s\",\"coop\":%s",
         sithNet_isServer ? "host" : "client", coop ? "true" : "false");
+#ifdef PLATFORM_JKZONE
+    if (stdComm_JKZone_bActive)
+        fprintf(file, ",\"transport\":\"jkzone\",\"roomId\":%d", stdComm_JKZone_RoomId());
+    else
+#endif
+        fputs(",\"transport\":\"gns\"", file);
     fprintf(file, ",\"synchronizing\":%s", (g_submodeFlags & 8u) ? "true" : "false");
     if (coop)
         fprintf(file, ",\"coopRules\":%u,\"coopDifficulty\":%d", (unsigned)jkCoop_GetRules(), jkCoop_GetDifficulty());

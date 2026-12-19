@@ -2,12 +2,12 @@
 
 `tools/openjkdf2-mcp/server.py` is a **Python 3.11+ standard-library-only** (zero external `pip` dependencies) local stdio [Model Context Protocol (MCP)](https://modelcontextprotocol.io/) server for `OpenJKDF2-MotS-Fixes`.
 
-Version 1.1.0 exposes 15 tools. For a local two-player test, start with [Local co-op and multiplayer pairs](#local-co-op-and-multiplayer-pairs).
+Version 1.2.0 exposes 15 tools. For a local two-player test, start with [Local co-op and multiplayer pairs](#local-co-op-and-multiplayer-pairs).
 
 - **`-capture` (`sed-engine-capture-v1` + `sdl-offscreen` EGL)**: posed multi-shot camera inspection in JK1 and MotS (single-player and `-mp` character model checks).
 - **`-renderprobe`**: post-composite backbuffer PNG captures with bloom/SSAO toggles, `.png.txt` metadata sidecars, and `RENDERPROBE_JKGM_UPLOAD` JSON receipts.
 - **`-agent` (`openjkdf2-agent-v1`)**: supervised live single-player gameplay sessions with ordinary keyboard/mouse/text/RP input, read-only telemetry (`player.puppetTracks`, `cogs`, `paths`, `render`, `roleplay`, `graphics`), live frame capture, and orderly shutdown.
-- **Paired `-agent` sessions** let you inspect and control a local co-op or multiplayer host and client over loopback.
+- **Paired `-agent` sessions** let you inspect and control both players through local GNS or explicitly test campaign co-op on the public JK Zone relay.
 - **`OPENJKDF2_PUPPET_TRACE=1`**: structured `PUPTRACE` track blend parsing alongside diagnostic log scanning (`scripts/agent_report.py` matchers).
 - **`scripts/agent_scenario.py` + `scripts/agent_report.py`**: bounded JSON mod smoke tests with pass/fail receipts and portable HTML/PNG reports.
 
@@ -154,7 +154,7 @@ Validates and runs a bounded JSON mod smoke scenario (`scenario` inline object o
 
 ## Local co-op and multiplayer pairs
 
-These five tools launch a host and a client on one Linux machine. Each uses the configured engine, its own staged game data and its own SDL offscreen display. A pair needs two free slots out of the server’s eight engine sessions. The server chooses a port automatically. The GameNetworkingSockets (GNS) connection stays on loopback. The tools take no address, port or display arguments, even if you enabled native display access for other tools.
+These five tools launch a host and a client on one Linux machine. Each uses the configured engine, its own staged game data and its own SDL offscreen display. A pair needs two free slots out of the server’s eight engine sessions. By default, the server chooses a local GNS port automatically. The GameNetworkingSockets (GNS) connection stays on loopback. The tools take no address, port or display arguments, even if you enabled native display access for other tools.
 
 Use a build with both `OPENJKDF2_AGENT_HOOKS` and `PLATFORM_GNS`. The full Linux SDL configuration enables GNS. Supply your own licensed installation of the selected game, including the multiplayer episode for `multiplayer`. Allow enough disk space for two staged copies. The server provides no retail game data.
 
@@ -179,10 +179,24 @@ Both `game` and `mode` are required. Omit both `episode` and `map` to use the st
 | --- | --- | --- |
 | `width`, `height` | 640 × 480 | 640–4096 by 480–2160 pixels per engine |
 | `software` | `true` | Requests software rendering for both engines |
-| `max_seconds` | 300 | 10–3600 seconds of shared play time, starting when both players are ready |
+| `transport` | `gns` | Local GNS or opt-in `jkzone` |
+| `allow_live_relay` | `false` | Set to true only for an authorized `jkzone` run |
+| `max_seconds` | 300 for GNS, 60 for JK Zone | GNS allows 10–3600 seconds after synchronization. The JK Zone budget is 10–120 seconds including startup. |
 | `startup_timeout` | 60 | 5–120 seconds per startup wait. Allow additional time in your MCP client for both launches and synchronization. |
 
 Keep the returned `pair_id` for the other four tools. Both `network_start` and `network_state` return `ok`, `ready`, `pair_id`, and a `host` and `client` object, each containing `session_id` and `state`. Check `ready` before sending input. You can also use either member's `session_id` with `session_state`, `session_input`, `session_capture` or `session_logs`.
+
+#### Live JK Zone relay
+
+This action advertises a visible two-seat test room on jediknight.zone. Use a matching agent build with `PLATFORM_JKZONE` and choose one of the stock opening missions. Each start needs explicit opt-in.
+
+```json
+{"game":"mots","mode":"coop","transport":"jkzone","allow_live_relay":true}
+```
+
+The host waits for password support and uses a disposable password. The client searches the regular multiplayer list for the server-assigned room ID, generated name and expected locked campaign. Both processes use the public relay with direct WebRTC disabled. They run on the same computer. An external machine is unnecessary for this relay test.
+
+`network_start` and `network_state` report `transport`, `roomName` and `roomId`. Only one live pair can run at a time. Once both peers agree on the room and their rosters, use `network_input` with mouse motion or release. Individual `session_input` is unavailable for this pair. Live engine logs are suppressed to keep the room password private. Use `network_stop` as soon as the test ends.
 
 ### 12. `network_state`
 
@@ -248,7 +262,9 @@ python3 -B tools/openjkdf2-mcp/tests/live_network.py \
 
 The live check compares both rosters, sends opposing mouse turns, checks that each turn appears on both sides, compares the two PNG hashes with the reported hashes, and checks shutdown and cleanup. It prints a JSON report and exits with status 0 on success.
 
-For MotS co-op the check also verifies both players’ starting inventory and first-person models, draws the saber, switches to fists, returns to the sidearm and confirms firing spends energy. The default checks Kyle’s Bryar on Rebel Base. Add `--mission palace` to test Mara’s BlasTech. Two other starts have specific checks. Use `--mission stronghold` to verify both players stay disarmed after trying to equip weapons, or `--mission darkswamp` to verify a drawn saber at spawn. These checks use the default controls and require an agent build with the first-person state fields.
+To exercise the real JK Zone relay, add `--live-jkzone` to the command above. Choose `--game jk` to use the regular Jedi Knight list. This mode uses the opening mission, tests opposing turns and both captures, then stops without weapon actions. The JSON report records the assigned room and both players’ transport, difficulty and rules. The separate room-list verification in the [relay report](JKZONE_COOP_PROTOCOL.md#2-sharing-a-lobby-with-ordinary-multiplayer) is an independent observation.
+
+For local GNS MotS co-op the check also verifies both players’ starting inventory and first-person models, draws the saber, switches to fists, returns to the sidearm and confirms firing spends energy. The default checks Kyle’s Bryar on Rebel Base. Add `--mission palace` to test Mara’s BlasTech. Two other starts have specific checks. Use `--mission stronghold` to verify both players stay disarmed after trying to equip weapons, or `--mission darkswamp` to verify a drawn saber at spawn. These checks use the default controls and require an agent build with the first-person state fields.
 
 Use `--game jk` for Jedi Knight or `--mode multiplayer` for the standard multiplayer maps. A successful loopback check covers the selected game, mode and level on that host. Remote play, a complete campaign and other maps require separate evidence.
 
