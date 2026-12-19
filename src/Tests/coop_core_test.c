@@ -47,6 +47,19 @@ typedef struct rdMatrix34 { rdVector3 rvec, lvec, uvec, scale; } rdMatrix34;
 enum {
     JKPLAYER_NUM_INFOS = 32,
     SITHBIN_NUMBINS = 200,
+    SITHBIN_FISTS = 1,
+    SITHBIN_ENERGY = 11,
+    SITHBIN_RAILCHARGES = 15,
+    SITHBIN_F_JUMP = 21,
+    SITHBIN_BACTATANK = 40,
+    SITHBIN_FIELDLIGHT = 42,
+    SITHBIN_SHIELDS = 60,
+    SITHBIN_MAXMANA = 69,
+    SITHBIN_CARBPELLETS = 90,
+    SITHBIN_EWEB_ROUNDS = 92,
+    SITHBIN_MOTS_FISTS = 121,
+    ITEMINFO_WEAPON = 4,
+    SITHINVENTORY_TYPE_NOT_CARRIED_BETWEEN_LEVELS = 0x40,
     SITHBIN_MOTS_NONE = 120,
     SITHBIN_MOTS_CARBO_GUN = 140,
     SITHINVENTORY_ITEM_AVAILABLE = 4,
@@ -293,6 +306,10 @@ static inline rdVector3 _pop_vec3(const uint8_t** p) { rdVector3 v = {0,0,0}; me
 #define SITH_FREE(ptr) free(ptr)
 #define stdPlatform_Printf(...) ((void)0)
 
+#define SITHBIN_FP_START (Main_bMotsCompat ? 19 : 20)
+#define SITHBIN_FP_END (Main_bMotsCompat ? 39 : 34)
+static uint32_t g_submodeFlags, stdComm_dplayIdSelf;
+static struct { uint32_t flags; } sithInventory_g_aTypes[SITHBIN_NUMBINS];
 static int Main_bMotsCompat = 0;
 static int jkPlayer_setDiff = 1;
 static int sithNet_isMulti = 0;
@@ -462,6 +479,8 @@ static uint32_t s_lastPumpKeepaliveMs = 0;
 static void reset_env(void)
 {
     Main_bMotsCompat = 0;
+    g_submodeFlags = 0;
+    memset(sithInventory_g_aTypes, 0, sizeof(sithInventory_g_aTypes));
     jkPlayer_setDiff = 1;
     sithNet_isMulti = 0;
     sithNet_isServer = 0;
@@ -807,6 +826,60 @@ static void test_checkpoint_respawn_and_living_fallback(void)
     puts("PASS checkpoint/teammate respawn selection, living-party fallback, and end-level debounce");
 }
 
+static void receive_baseline(int bin, float amount)
+{
+    NETMSG_START;
+    NETMSG_PUSHS16(bin);
+    NETMSG_PUSHU8(JK_COOP_INV_FLAG_BASELINE | JK_COOP_INV_FLAG_SET_AMT | JK_COOP_INV_FLAG_SET_AVAIL);
+    NETMSG_PUSHS16(1);
+    NETMSG_PUSHF32(amount);
+    NETMSG_END(DSS_COOP_SHARED_INV);
+    CHECK(jkCoop_ProcessSharedInv(&sithComm_netMsgTmp));
+}
+
+static void test_join_before_welcome(void)
+{
+    reset_env();
+    sithNet_isMulti = 1;
+    sithMulti_SetCoopMode(1);
+    Main_bMotsCompat = 1;
+    sithInventory_g_aTypes[SITHBIN_MOTS_FISTS].flags = ITEMINFO_WEAPON;
+    SithThing thing = {0};
+    SithPlayer* slot = &jkPlayer_playerInfos[1];
+    thing.actorParams.pPlayer = slot;
+
+    /* Host sends inventory before the welcome packet assigns our slot. */
+    g_submodeFlags = 8;
+    receive_baseline(SITHBIN_ENERGY, 30);
+    sithPlayer_g_pLocalPlayer = &jkPlayer_playerInfos[0];
+    receive_baseline(SITHBIN_F_JUMP, 2);
+    CHECK(jkPlayer_playerInfos[0].aItems[SITHBIN_F_JUMP].amount == 0);
+    sithPlayer_g_pLocalPlayer = slot;
+    g_submodeFlags = 0;
+    jkCoop_RestoreCarryoverLoadout(&thing);
+    CHECK(slot->aItems[SITHBIN_ENERGY].amount == 30);
+    CHECK(slot->aItems[SITHBIN_F_JUMP].amount == 2);
+    CHECK(slot->aItems[SITHBIN_F_JUMP].state & SITHINVENTORY_ITEM_AVAILABLE);
+    slot->aItems[SITHBIN_ENERGY].amount = 5;
+    jkCoop_RestoreCarryoverLoadout(&thing);
+    CHECK(slot->aItems[SITHBIN_ENERGY].amount == 5);
+
+    /* A returning player keeps personal ammo and gains level unlocks. */
+    jkCoop_ResetLevelState();
+    s_carryoverLoadout.valid = 1;
+    s_carryoverLoadout.items[SITHBIN_ENERGY].amount = 7;
+    g_submodeFlags = 8;
+    receive_baseline(SITHBIN_ENERGY, 90);
+    receive_baseline(SITHBIN_MOTS_FISTS, 1);
+    g_submodeFlags = 0;
+    jkCoop_RestoreCarryoverLoadout(&thing);
+    CHECK(slot->aItems[SITHBIN_ENERGY].amount == 7);
+    CHECK(slot->aItems[SITHBIN_MOTS_FISTS].amount == 1);
+    receive_baseline(SITHBIN_F_JUMP, 3);
+    CHECK(slot->aItems[SITHBIN_F_JUMP].amount == 3);
+    puts("PASS pre-welcome grants, assigned slot, personal ammo and MotS unlocks");
+}
+
 static void test_story_vote_and_unlocked_force(void)
 {
     reset_env();
@@ -1145,6 +1218,7 @@ int main(void)
     test_sithmulti_iscoop_and_rules();
     test_scaling_and_scoring();
     test_checkpoint_respawn_and_living_fallback();
+    test_join_before_welcome();
     test_story_vote_and_unlocked_force();
     test_shared_bin_partials();
     test_intermission_roster();

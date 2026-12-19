@@ -3355,6 +3355,14 @@ void std3D_DrawSceneFbo()
     std3D_sceneFrame_t* sceneFrame = std3D_modernNeedsSceneCapture(mcfg)
         ? std3D_sceneFrameForPresentation((uint32_t)rdroid_frameTrue) : NULL;
 
+    if (stdCapture_IsActive() && jkGame_isDDraw && stdCapture_FixedStepMs()) {
+        fprintf(stderr, "capture: simulation frame=%u gameMs=%u lights=%u sectorExtra=%.5f\n",
+            (unsigned)rdroid_frameTrue, (unsigned)sithTime_g_msecGameTime,
+            sceneFrame ? (unsigned)sceneFrame->lightCount : 0u,
+            sithCamera_g_pCurCamera && sithCamera_g_pCurCamera->sector
+                ? (double)sithCamera_g_pCurCamera->sector->extraLight : 0.0);
+    }
+
     // Phase 3: Runtime Vulkan 1.3/1.4 RT/PT Dispatch Bridge (with automatic OpenGL fallback)
 #if defined(OPENJKDF2_VULKAN_BACKEND) && OPENJKDF2_VULKAN_BACKEND
     if (mcfg && mcfg->rendererBackend == STD3D_BACKEND_VULKAN &&

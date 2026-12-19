@@ -64,6 +64,7 @@
 #include "Engine/rdroid.h"
 #include "Main/sithMain.h"
 #include "Dss/sithMulti.h"
+#include "Gameplay/jkCoop.h"
 #include "General/stdString.h"
 #include "General/stdFnames.h"
 #include "General/util.h"
@@ -267,6 +268,24 @@ int Main_StartupDedicated(int bFullyDedicated)
     v34.maxRank = jkGuiNetHost_maxRank;
     v34.scoreLimit = jkGuiNetHost_scoreLimit;
     v34.timeLimit = jkGuiNetHost_timeLimit;
+
+    if (stdCapture_CoopHost()) {
+#ifdef PLATFORM_GNS
+        // Inspect a campaign host using the normal multiplayer world loader.
+        // The capture process runs with a local transport stub and no listener.
+        jkCoopSessionConfig cfg;
+        jkCoop_InitDefaultConfig(&cfg);
+        jkCoop_ApplySessionConfig(&cfg);
+        sithMulti_SetCoopMode(1);
+        jkGuiNetHost_bIsDedicated = 0;
+        v34.multiModeFlags = MULTIMODEFLAG_COOP | MULTIMODEFLAG_4;
+        v34.sessionFlags = v34.scoreLimit = v34.timeLimit = v34.maxRank = 0;
+        v34.maxPlayers = 4;
+        v34.tickRateMs = 33;
+#else
+        stdCapture_Complete(0);
+#endif
+    }
 
     sithNet_scorelimit = v34.scoreLimit;
     sithNet_multiplayer_timelimit = v34.timeLimit;

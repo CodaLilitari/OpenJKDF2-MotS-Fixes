@@ -15,6 +15,8 @@ extern stdCaptureRequest stdCapture_request;
 int stdCapture_IsRequested(void);
 int stdCapture_PreserveConsoleStreams(int argc, char** argv);
 int stdCapture_IsActive(void);
+int stdCapture_FixedStepMs(void);
+int stdCapture_CoopHost(void);
 const char* stdCapture_GraphicsBackend(void);
 const char* stdCapture_ExpectedVideoDriver(void);
 void stdCapture_ClearGraphics(void);

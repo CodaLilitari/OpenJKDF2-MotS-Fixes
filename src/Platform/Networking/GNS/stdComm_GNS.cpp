@@ -15,6 +15,7 @@
 #include "Dss/sithMulti.h"
 #include "Main/Main.h"
 #include "Platform/Networking/jkCoopJoin.h"
+#include "Main/stdCapture.h"
 #include "General/stdString.h"
 #include "stdPlatform.h"
 #include "jk.h"
@@ -1168,7 +1169,10 @@ void Hack_ResetClients()
 
 void stdComm_GNS_Startup()
 {
-    stdComm_GNS_LoadSymbols();
+    if (stdCapture_CoopHost())
+        stdComm_GNS_bForceStubs = 1;
+    else
+        stdComm_GNS_LoadSymbols();
 
     if (stdComm_GNS_bForceStubs)
     {

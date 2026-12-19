@@ -65,7 +65,7 @@ def main():
     with tempfile.TemporaryDirectory(prefix="release-check-") as temp:
         work = Path(temp)
         (work / "fixture.cpp").write_text(code, encoding="utf-8")
-        flags = ["-std=c++17", "-Wall", "-Wextra", "-Werror", "-I" + str(ROOT / "3rdparty/json/single_include")]
+        flags = ["-std=c++17", "-Wall", "-Wextra", "-Werror", "-isystem", str(ROOT / "3rdparty/json/single_include")]
         libraries = []
         if args.live:
             flags += ["-DRELEASE_CHECK_LIVE", "-DPLATFORM_NO_CACERT_BLOB", "-pthread"]

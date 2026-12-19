@@ -169,3 +169,20 @@ not a visible full-body comparison, animation, audible sound or peer agreement.
 The inherited MPC reader still has incomplete malformed-bin failure handling
 and unbounded header token scans. These tests used complete, exact, pinned MPC
 fixtures; arbitrary downloaded character-file validation is not certified.
+
+### Comparing experimental renderers on a campaign host
+
+Use the isolated asset copy, session marker and capture request described above.
+Set `OPENJKDF2_CAPTURE_STEP_MS=20` to advance the simulation clock by 20 ms
+per gameplay tick. Compare the receipt's `gameTimeMs`, world, camera and
+rendered frame across runs. This removes shader startup time from the simulation
+delta. Randomness, rendering history and other wall-clock activity can still
+vary. Deadlines still use real elapsed time.
+
+For a host-side co-op inspection, also set `OPENJKDF2_CAPTURE_COOP=1` and
+use `-capture -autostart -mp -motsCompat -noHUD -episode JKM -map s1l1_rebelbase.jkl`
+on a GNS build. Omit the character override. This loads the campaign using
+co-op rules with the local transport stub. Require `coopHost` and
+`isMultiplayer` in the receipt. Use the two-process test in
+`src/Tests/run_coop_e2e_test.py` separately for actual host/client traffic.
+Neither setting affects ordinary gameplay. Unset both for regular inspections.

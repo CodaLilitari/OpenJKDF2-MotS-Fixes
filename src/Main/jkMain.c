@@ -15,6 +15,7 @@
 #include "Gameplay/jkCoop.h"
 #include "Main/jkSmack.h"
 #include "Main/jkGame.h"
+#include "Main/stdCapture.h"
 #include "Main/jkCredits.h"
 #include "Main/jkCutscene.h"
 #include "Main/jkHudInv.h"
@@ -642,7 +643,8 @@ void jkMain_GameplayShow(int a1, int a2)
             if ( sithMulti_IsCoop() )
             {
                 jkPlayer_setDiff = jkCoop_GetDifficulty();
-                if ( !sithInventory_g_bInitInventory )
+                // Only refresh a real transition snapshot. A fresh join has no assigned slot yet.
+                if ( jkCoop_HasCarryoverLoadout() )
                     jkCoop_SnapshotCarryoverLoadout();
             }
 #ifdef JKM_DSS
@@ -714,16 +716,10 @@ void jkMain_GameplayShow(int a1, int a2)
 LABEL_28:
             if ( sithMulti_IsCoop() )
             {
-                // Preserve SP weapons, ammo, Force stars and campaign character across Co-op levels.
-                if ( sithInventory_g_bInitInventory )
-                {
-                    sithInventory_InitInventory(sithPlayer_g_pLocalPlayerThing);
-                    sithInventory_g_bInitInventory = 0;
-                }
-                else if ( jkCoop_HasCarryoverLoadout() )
-                {
-                    jkCoop_RestoreCarryoverLoadout(sithPlayer_g_pLocalPlayerThing);
-                }
+                // sithPlayer_Reset initialized each slot before synchronization.
+                // Reinitializing here would erase shared items received during join.
+                jkCoop_RestoreCarryoverLoadout(sithPlayer_g_pLocalPlayerThing);
+                sithInventory_g_bInitInventory = 0;
             }
             else
             {
@@ -850,7 +846,7 @@ void jkMain_GameplayTick(int a2)
 
     v1 = stdPlatform_GetTimeMsec();
 
-    if (v1 > jkMain_lastTickMs + TICKRATE_MS)
+    if (stdCapture_FixedStepMs() || v1 > jkMain_lastTickMs + TICKRATE_MS)
     {
         jkMain_lastTickMs = v1;
         if (sithUpdate()) return;

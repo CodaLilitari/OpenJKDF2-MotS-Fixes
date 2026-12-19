@@ -1020,6 +1020,10 @@ def verify_scenario(name: str, host_ev: dict, client_ev: dict) -> list[str]:
         f"Difficulty mismatch across JKCP sync: host={hr.get('diff')} client_before={cd.get('diffBeforeLoad')} client_after={cd.get('diffAfterLoad')}",
     )
 
+    check(hr.get("coop") == 1, f"Host campaign did not start in Co-op: {hr}")
+    check(hr.get("numThings", 0) > 0 and hr["numThings"] == cd.get("numThings"),
+          f"Object counts differ: host={hr.get('numThings')} client={cd.get('numThings')}")
+
     if name == "jk1_01narshadda":
         check(hd.get("livingActors", 0) > 0, f"Host has no living AI actors: {hd}")
         check(cd.get("livingActors", 0) > 0, f"Client has no living AI actors: {cd}")

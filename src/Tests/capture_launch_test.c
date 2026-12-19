@@ -16,6 +16,22 @@ int main(int argc, char** argv)
     char* sp[] = {"game", "-capture", "-autostart", "-sp", "-episode", "ep", "-map", "map.jkl"};
     char* mp[] = {"game", "-capture", "-autostart", "-mp", "-episode", "ep", "-map", "map.jkl", "-path", "startup", "-character", "WBW_Test-1"};
     check(1, 8, sp);
+    assert(!stdCapture_CoopHost() && !stdCapture_FixedStepMs());
+    assert(!setenv("OPENJKDF2_CAPTURE_STEP_MS", "20", 1));
+    check(1, 8, sp);
+    assert(stdCapture_FixedStepMs() == 20);
+    assert(!setenv("OPENJKDF2_CAPTURE_COOP", "1", 1));
+    check(0, 8, sp);
+    check(0, 12, mp);
+    check(1, 8, mp);
+    assert(stdCapture_CoopHost());
+    assert(!setenv("OPENJKDF2_CAPTURE_COOP", "bogus", 1));
+    check(0, 8, mp);
+    assert(!stdCapture_CoopHost());
+    assert(!unsetenv("OPENJKDF2_CAPTURE_COOP"));
+    assert(!setenv("OPENJKDF2_CAPTURE_STEP_MS", "20x", 1));
+    check(0, 8, sp);
+    assert(!unsetenv("OPENJKDF2_CAPTURE_STEP_MS"));
     check(1, 12, mp);
     check(1, 8, mp);  // Multiplayer capture without an overlay or character.
     check(0, 11, mp); // Missing character argument.

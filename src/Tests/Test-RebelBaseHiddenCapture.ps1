@@ -11,6 +11,7 @@ if (Test-Path -LiteralPath $OutputDirectory) { throw 'Use a new output directory
 if ($OutputDirectory.StartsWith($Baseline.TrimEnd('\') + '\', [StringComparison]::OrdinalIgnoreCase)) { throw 'Output cannot be inside the retail baseline.' }
 $resourceNames = @('resource/JKMRES.GOO','resource/jk_.cd','resource/JKMsndLO.goo','episode/JKM.GOO')
 $binaryNames = @('openjkdf2-64.exe','OpenAL32.dll','libGameNetworkingSockets.dll')
+if (Test-Path -LiteralPath (Join-Path $EngineDirectory 'libdatachannel.dll')) { $binaryNames += 'libdatachannel.dll' }
 $sources = foreach ($name in $resourceNames) {
     $path = Join-Path $Baseline $name
     $item = Get-Item -LiteralPath $path

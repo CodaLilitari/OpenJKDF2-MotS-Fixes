@@ -1,6 +1,7 @@
 #include "sithTime.h"
 
 #include "stdPlatform.h"
+#include "Main/stdCapture.h"
 
 #ifdef MICROSECOND_TIME
 static int64_t sithTime_deltaUs;
@@ -55,7 +56,8 @@ void sithTime_Resume()
 // MOTS altered: min/max are variables
 void sithTime_SetFrameTime(int frameTime)
 {
-    sithTime_g_frameTime = frameTime;
+    const int step = stdCapture_FixedStepMs();
+    sithTime_g_frameTime = step ? step : frameTime;
     sithTime_g_clockTime = stdPlatform_GetTimeMsec();
     if ( sithTime_g_frameTime < SITHTIME_MINDELTA )
     {
@@ -70,7 +72,7 @@ void sithTime_SetFrameTime(int frameTime)
     }
     sithTime_g_msecGameTime += sithTime_g_frameTime;
 #ifdef MICROSECOND_TIME
-    sithTime_deltaUs = Linux_TimeUs() - sithTime_curUsAbsolute;
+    sithTime_deltaUs = step ? (uint64_t)step * 1000 : Linux_TimeUs() - sithTime_curUsAbsolute;
     if ( sithTime_deltaUs < SITHTIME_MINDELTA_US )
     {
         sithTime_deltaUs = SITHTIME_MINDELTA_US;

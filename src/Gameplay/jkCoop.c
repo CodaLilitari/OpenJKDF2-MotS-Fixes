@@ -939,23 +939,54 @@ int jkCoop_HasCarryoverLoadout(void)
     return s_carryoverLoadout.valid != 0;
 }
 
+static void jkCoop_ApplyBaselineGrant(SithPlayer* player, int binIdx, flex_t amt, int available)
+{
+    // Returning players keep their own consumables, but gain level unlocks.
+    if (s_carryoverLoadout.valid && !(sithInventory_g_aTypes[binIdx].flags & ITEMINFO_WEAPON)
+        && !(binIdx >= SITHBIN_FP_START && binIdx <= SITHBIN_FP_END))
+        return;
+
+    SithInventoryItem* item = &player->aItems[binIdx];
+    if (amt > item->amount)
+        item->amount = amt;
+    if (available > 0)
+        item->state |= SITHINVENTORY_ITEM_AVAILABLE;
+}
+
 void jkCoop_RestoreCarryoverLoadout(SithThing* pPlayerThing)
 {
-    if (!jkCoop_IsActive() || !s_carryoverLoadout.valid || !pPlayerThing || !pPlayerThing->actorParams.pPlayer)
+    if (!jkCoop_IsActive() || !pPlayerThing || !pPlayerThing->actorParams.pPlayer)
         return;
 
     SithPlayer* pPlr = pPlayerThing->actorParams.pPlayer;
-    for (int i = 0; i < SITHBIN_NUMBINS; ++i)
+    if (s_carryoverLoadout.valid)
     {
-        if (jkCoop_IsSharedQuestBin(i))
-            continue;
-        if ((sithInventory_g_aTypes[i].flags & SITHINVENTORY_TYPE_NOT_CARRIED_BETWEEN_LEVELS) != 0)
-            continue;
-        pPlr->aItems[i] = s_carryoverLoadout.items[i];
+        for (int i = 0; i < SITHBIN_NUMBINS; ++i)
+        {
+            if (jkCoop_IsSharedQuestBin(i))
+                continue;
+            if ((sithInventory_g_aTypes[i].flags & SITHINVENTORY_TYPE_NOT_CARRIED_BETWEEN_LEVELS) != 0)
+                continue;
+            pPlr->aItems[i] = s_carryoverLoadout.items[i];
+        }
+        pPlr->curWeaponID = s_carryoverLoadout.curWeaponID;
+        pPlr->curItemID = s_carryoverLoadout.curItemID;
+        pPlr->curPower = s_carryoverLoadout.curPower;
     }
-    pPlr->curWeaponID = s_carryoverLoadout.curWeaponID;
-    pPlr->curItemID = s_carryoverLoadout.curItemID;
-    pPlr->curPower = s_carryoverLoadout.curPower;
+
+    // Clients receive the host baseline before DSS_WELCOME assigns their slot.
+    // Merge it once, after restoring any personal inventory from the last level.
+    if (!sithNet_isServer && s_baselineLoadout.valid)
+    {
+        for (int i = 0; i < SITHBIN_NUMBINS; ++i)
+        {
+            const SithInventoryItem* grant = &s_baselineLoadout.items[i];
+            int available = grant->state & SITHINVENTORY_ITEM_AVAILABLE;
+            if (grant->amount > 0 || available)
+                jkCoop_ApplyBaselineGrant(pPlr, i, grant->amount, available);
+        }
+        _memset(&s_baselineLoadout, 0, sizeof(s_baselineLoadout));
+    }
 }
 
 void jkCoop_CaptureLevelBaselineLoadout(SithThing* pPlayerThing)
@@ -2120,28 +2151,15 @@ static int jkCoop_ProcessSharedInv(SithMessage* pMsg)
         // Level-startup baseline grant from Host -> Client.
         if (sithNet_isServer || !jkCoop_IsBaselineRelevantBin(binIdx))
             return 0;
-        if (sithPlayer_g_pLocalPlayer)
+        if (!sithPlayer_g_pLocalPlayer || (g_submodeFlags & 8))
         {
-            SithInventoryItem* pItem = &sithPlayer_g_pLocalPlayer->aItems[binIdx];
-            if (!s_carryoverLoadout.valid)
-            {
-                if (amt > pItem->amount)
-                    pItem->amount = (flex_t)amt;
-                if (bAvail > 0)
-                    pItem->state |= SITHINVENTORY_ITEM_AVAILABLE;
-            }
-            else
-            {
-                // Preserve player's carried inventory, only granting new level unlocks
-                if (amt > pItem->amount && ((sithInventory_g_aTypes[binIdx].flags & ITEMINFO_WEAPON) != 0 ||
-                    (binIdx >= SITHBIN_FP_START && binIdx <= SITHBIN_FP_END)))
-                {
-                    pItem->amount = (flex_t)amt;
-                    if (bAvail > 0)
-                        pItem->state |= SITHINVENTORY_ITEM_AVAILABLE;
-                }
-            }
+            SithInventoryItem* grant = &s_baselineLoadout.items[binIdx];
+            grant->amount = (flex_t)amt;
+            grant->state = bAvail > 0 ? SITHINVENTORY_ITEM_AVAILABLE : 0;
+            s_baselineLoadout.valid = 1;
         }
+        else
+            jkCoop_ApplyBaselineGrant(sithPlayer_g_pLocalPlayer, binIdx, (flex_t)amt, bAvail);
         return 1;
     }
 

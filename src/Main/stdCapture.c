@@ -26,6 +26,9 @@
 stdCaptureRequest stdCapture_request;
 static int active, renderedFrames, cameraApplied;
 static uint64_t firstMs;
+static int fixedStepMs, coopHost;
+int stdCapture_FixedStepMs(void) { return active ? fixedStepMs : 0; }
+int stdCapture_CoopHost(void) { return active && coopHost; }
 static const char* graphicsBackend = "native";
 static struct {
     int ready;
@@ -134,6 +137,7 @@ int stdCapture_Parse(const char* text, stdCaptureRequest* request)
 int stdCapture_Init(int argc, char** argv)
 {
     active = renderedFrames = cameraApplied = 0;
+    fixedStepMs = coopHost = 0;
     firstMs = 0;
     graphicsBackend = "native";
     stdCapture_ClearGraphics();
@@ -177,6 +181,18 @@ int stdCapture_Init(int argc, char** argv)
     }
     if (capture != 1 || autostart != 1 || singleplayer + multiplayer != 1 || episode != 1 || map != 1) return 0;
     if (character && multiplayer != 1) return 0;
+    // These switches only affect an explicitly staged inspection. A fixed
+    // simulation delta does not seed randomness or change the real deadline.
+    const char* step = getenv("OPENJKDF2_CAPTURE_STEP_MS");
+    if (step && *step) {
+        if (strcmp(step, "20")) return 0;
+        fixedStepMs = 20;
+    }
+    const char* coop = getenv("OPENJKDF2_CAPTURE_COOP");
+    if (coop && *coop) {
+        if (strcmp(coop, "1") || multiplayer != 1 || character) return 0;
+        coopHost = 1;
+    }
     const char* path = getenv("OPENJKDF2_CAPTURE_REQUEST");
     if (!absolute_path(path)) return 0;
     FILE* input = fopen(path, "rb"); if (!input) return 0;
@@ -258,6 +274,7 @@ void stdCapture_Complete(int success) { fprintf(stderr, "capture: %s\n", success
 #include "Primitives/rdMatrix.h"
 #include "Primitives/rdModel3.h"
 #include "Main/Main.h"
+#include "Dss/sithMulti.h"
 #include "Gui/jkGUIMultiplayer.h"
 #include "World/sithSoundClass.h"
 
@@ -285,7 +302,11 @@ static int write_world_state(FILE* file)
 #endif
     if (fprintf(file, ",\n  \"engineWorldStateAvailable\": true,\n  \"isMultiplayer\": %s,\n  \"motsCompat\": %s,\n  \"world\": ",
                 sithNet_isMulti ? "true" : "false", Main_bMotsCompat ? "true" : "false") < 0) return 0;
+    if (stdCapture_CoopHost() && (!sithNet_isServer || !sithMulti_IsCoop())) return 0;
     if (!write_name(file, sithWorld_g_pCurrentWorld ? sithWorld_g_pCurrentWorld->map_jkl_fname : NULL)) return 0;
+    if (fprintf(file, ",\n  \"coopHost\": %s,\n  \"fixedStepMs\": %d,\n  \"gameTimeMs\": %u",
+                sithNet_isServer && sithMulti_IsCoop() ? "true" : "false", stdCapture_FixedStepMs(),
+                (unsigned)sithTime_g_msecGameTime) < 0) return 0;
     if (fputs(",\n  \"localPlayerModel\": ", file) < 0 || !write_name(file, model)) return 0;
     if (fputs(",\n  \"localPlayerSoundClass\": ", file) < 0 || !write_name(file, sound)) return 0;
     if (fputs(",\n  \"hostRequestedModel\": ", file) < 0 || !write_name(file, sithNet_isMulti ? jkGuiMultiplayer_mpcInfo.model : NULL)) return 0;
