@@ -1,4 +1,5 @@
 #include "sithCogFunctionThing.h"
+#include "Cog/sithCog.h"
 #include "Devices/sithControl.h"
 
 #include <stdint.h>
@@ -896,6 +897,10 @@ void sithCogFunctionThing_SetInventory(sithCog *pCog)
          && pLocalPlayer->actorParams.pPlayer 
          && binIdx < SITHBIN_NUMBINS )
     {
+        // A late joiner's prison reset must not remove shared keys already
+        // collected by the party or send those clears back to the host.
+        if (jkCoop_IsSharedQuestBin((int)binIdx) && sithCog_IsCoopPrisonReset(pCog, pCog->trigId))
+            return;
         sithInventory_SetInventory(pLocalPlayer, binIdx, amt);
         if ( sithMulti_IsCoop() )
         {

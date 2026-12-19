@@ -2,7 +2,7 @@
 """Run one real two-engine test through MCP stdio with an absolute --config path.
 
 Example: python3 -B live_network.py --config /path/to/config.json --game jk --mode coop
-The server chooses the episode and map. Only a compact JSON report goes to stdout.
+Use --mission with MotS co-op to test another stock campaign start. Only a compact JSON report goes to stdout.
 """
 import argparse
 import asyncio
@@ -15,6 +15,8 @@ import sys
 
 SERVER = Path(__file__).resolve().parents[1] / "server.py"
 PEERS = ("host", "client")
+MISSIONS = {"palace": "s2l1_palace.jkl", "stronghold": "s2l4_stronghold.jkl",
+            "darkswamp": "s5l2_darkswamp.jkl"}
 TOOLS = {"network_start", "network_state", "network_input", "network_capture", "network_stop"}
 
 
@@ -114,6 +116,64 @@ async def turns(mcp, report):
             await asyncio.sleep(0.1)
 
 
+async def campaign_weapons(mcp, report):
+    """Check both stock avatars after the delayed multiplayer equip would have fired."""
+    pair = report["pair_id"]
+    mission = report["mission"]
+    mara = mission is not None
+    sidearm, pistol = (132, "blsv") if mara else (122, "bryv")
+    suffix = "_m.3do" if mara else ".3do"
+    history = report["weapons"] = {}
+    phases = [
+        ("spawn", None, sidearm, pistol),
+        ("saber", "digit1", 131, "sabv"),
+        ("fists", "digit1", 121, "fistv"),
+        ("sidearm", "digit2", sidearm, pistol),
+        ("fire", "lctrl", sidearm, pistol),
+    ]
+    if mission == "stronghold":
+        phases = [("spawn", None, 121, "fistv"), ("saber-blocked", "digit1", 121, "fistv"),
+                  ("sidearm-blocked", "digit2", 121, "fistv")]
+    elif mission == "darkswamp":
+        phases = [("spawn", None, 131, "sabv")]
+    for phase, key, weapon, mesh in phases:
+        report["stage"] = "weapon-" + phase
+        if key:
+            steps = [{"op": "tap", "key": key}]
+            await mcp.tool("network_input", pair_id=pair, host=steps, client=steps)
+        # Allow each engine to finish its mount/retract animation in game time.
+        async with asyncio.timeout(15):
+            since = {}
+            while True:
+                data, _ = await mcp.tool("network_state", pair_id=pair)
+                snapshot(data, report)
+                times = {p: data[p]["state"]["gameTimeMs"] for p in PEERS}
+                if not since:
+                    since = times
+                if all(times[p] - since[p] >= 1200 for p in PEERS):
+                    break
+                await asyncio.sleep(0.15)
+        history[phase] = {}
+        for peer in PEERS:
+            player = data[peer]["state"]["player"]
+            inv = player["inventory"]
+            item = history[phase][peer] = {k: player[k] for k in ("weapon", "povModel", "saberOn", "saberLength")}
+            item["energy"] = inv["11"]
+            item["owned"] = [b for b in range(121, 141) if inv.get(str(b), 0) > 0]
+            if mission == "stronghold":
+                check(item["owned"] == [121] and item["energy"] == 0, f"{peer} escaped disarm")
+            else:
+                check({121, 131, sidearm}.issubset(item["owned"]), f"{peer} lost a starting weapon")
+            check(inv["67"] == int(mara), f"{peer} wrong avatar")
+            check(item["weapon"] == weapon and item["povModel"] == mesh + suffix,
+                  f"{peer} wrong {phase} selection or hand model")
+            check(item["saberOn"] is (weapon == 131)
+                  and (item["saberLength"] > 0.1 if weapon == 131 else item["saberLength"] == 0),
+                  f"{peer} blade disagrees with {phase} weapon")
+            if phase == "fire":
+                check(item["energy"] < history["sidearm"][peer]["energy"], f"{peer} did not spend energy")
+
+
 async def exercise(mcp, report):
     init = await mcp.request("initialize", {"protocolVersion": "2025-03-26"})
     report["server"] = init["serverInfo"]
@@ -124,8 +184,9 @@ async def exercise(mcp, report):
     check(not missing, f"Missing tools {sorted(missing)}")
 
     report["stage"] = "start"
+    level = {"episode": "JKM", "map": MISSIONS[report["mission"]]} if report["mission"] else {}
     data, _ = await mcp.tool("network_start", timeout=180, game=report["game"], mode=report["mode"],
-                             width=640, height=480, max_seconds=240)
+                             width=640, height=480, max_seconds=240, **level)
     pair = report["pair_id"] = data["pair_id"]
     try:
         report["episode"] = data["episode"]
@@ -152,6 +213,8 @@ async def exercise(mcp, report):
                   f"Invalid {peer} PNG")
             digest = report["pngSha256"][peer] = hashlib.sha256(raw).hexdigest()
             check(digest == capture[peer]["pngSha256"], f"Wrong {peer} PNG digest or order")
+        if report["game"] == "mots" and report["mode"] == "coop":
+            await campaign_weapons(mcp, report)
         report["stage"] = "stop"
     finally:
         stopped, _ = await mcp.tool("network_stop", pair_id=pair)
@@ -186,10 +249,13 @@ def main():
     parser.add_argument("--config", type=Path, required=True)
     parser.add_argument("--game", choices=("jk", "mots"), default="jk")
     parser.add_argument("--mode", choices=("coop", "multiplayer"), default="coop")
+    parser.add_argument("--mission", choices=MISSIONS, help="Alternate MotS campaign start (default Rebel Base)")
     args = parser.parse_args()
+    if args.mission and (args.game, args.mode) != ("mots", "coop"):
+        parser.error("--mission requires --game mots --mode coop")
     if not args.config.is_absolute():
         parser.error("--config requires an absolute path")
-    report = {"ok": False, "game": args.game, "mode": args.mode, "stage": "initialize"}
+    report = {"ok": False, "game": args.game, "mode": args.mode, "mission": args.mission, "stage": "initialize"}
     try:
         asyncio.run(run(args.config, report))
     except Exception as exc:

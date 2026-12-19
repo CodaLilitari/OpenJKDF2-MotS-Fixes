@@ -1116,6 +1116,8 @@ void jkCoop_GuardNewPlayerEnd(SithThing* pPlayerThing)
         int bryarBin = Main_bMotsCompat ? SITHBIN_MOTS_BRYARPISTOL : SITHBIN_BRYARPISTOL;
         if (pPlr->aItems[bryarBin].amount > (flex_t)0.0)
             fallbackWeap = bryarBin;
+        else if (Main_bMotsCompat && pPlr->aItems[SITHBIN_MOTS_BLASTECH].amount > (flex_t)0.0)
+            fallbackWeap = SITHBIN_MOTS_BLASTECH; // Mara's sidearm on joining clients.
         sithWeapon_SelectWeapon(pPlayerThing, fallbackWeap, 0);
     }
     else

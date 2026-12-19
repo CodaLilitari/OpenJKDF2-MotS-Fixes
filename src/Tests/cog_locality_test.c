@@ -34,6 +34,7 @@ typedef struct sithCog
 {
     SithCogScript *pScript;
     uint32_t flags;
+    uint32_t trigId;
     int32_t idx;
     int32_t senderId;
     int32_t senderRef;
@@ -181,6 +182,28 @@ static int bind_class(SithThing *pThing, CogArgument *arg)
     return result;
 }
 
+static SithCogScript kyle, mara, prison;
+static void* sithCog_g_pHashtable;
+static int multi_value;
+
+static void* stdHashtbl_Find(void* table, const char* name)
+{
+    (void)table;
+    if (strcmp(name, "kyle_m.cog") == 0) return &kyle;
+    if (strcmp(name, "mara_m.cog") == 0) return &mara;
+    if (strcmp(name, "s2l4_endlevel.cog") == 0) return &prison;
+    return NULL;
+}
+
+static void sithCogExec_PushInt(sithCog* cog, int value)
+{
+    (void)cog;
+    multi_value = value;
+}
+
+#include "sithCog_IsCoopPlayerInit.inc"
+#include "sithCog_IsCoopPrisonReset.inc"
+#include "sithCogFunction_IsMulti.inc"
 #include "sithCog_SendMessage.inc"
 #include "sithCog_SendMessageEx.inc"
 
@@ -671,11 +694,81 @@ static void test_coop_semantics(void)
     }
 }
 
+static void test_campaign_spawn(void)
+{
+    current_case = "MotS co-op player class initialization";
+    const int messages[] = { SITH_MESSAGE_STARTUP, SITH_MESSAGE_NEWPLAYER, SITH_MESSAGE_KILLED };
+    SithCogScript custom = {0};
+    sithCog actors[] = { {.pScript = &kyle}, {.pScript = &mara}, {.pScript = &custom} };
+    SithThing player = { .idx = 10 };
+    sithPlayer_g_pLocalPlayerThing = &player;
+    sithCog_g_pMasterCog = NULL;
+    for (int active = 0; active < 3; ++active) {
+        player.pCog = &actors[active];
+        for (int role = 0; role < 2; ++role)
+        for (int msg = 0; msg < 3; ++msg)
+        for (int who = 0; who < 3; ++who) {
+            current_message = messages[msg];
+            sithCog* cog = &actors[who];
+            cog->pScript->numHandlers = 1;
+            cog->pScript->aHandlers[0].trigId = cog->trigId = current_message;
+            cog->flags = SITH_COG_CLASS | SITH_COG_LOCAL;
+            const int campaign = active < 2 && who < 2 && msg < 2;
+            sithNet_isMulti = Main_bMotsCompat = 1;
+            sithNet_isServer = role;
+            sithMulti_multiModeFlags = MULTIMODEFLAG_COOP;
+            memset(&observation, 0, sizeof(observation));
+            sithCog_SendMessageEx(cog, current_message, SENDERTYPE_THING, player.idx,
+                                  SENDERTYPE_THING, player.idx, 0, 0, 0, 0, 0);
+            CHECK(observation.execution_count == (unsigned)(!campaign || active == who));
+            CHECK(!observation.forward_count);
+            memset(&observation, 0, sizeof(observation));
+            sithCog_SendMessage(cog, current_message, SENDERTYPE_THING, player.idx,
+                                SENDERTYPE_THING, player.idx, 0);
+            CHECK(observation.execution_count == (unsigned)(!campaign || active == who));
+            CHECK(!observation.forward_count);
+            sithCogFunction_IsMulti(cog);
+            CHECK(multi_value == !campaign);
+
+            cog->flags = SITH_COG_LOCAL;
+            sithCogFunction_IsMulti(cog);
+            CHECK(multi_value == 1);
+            cog->flags |= SITH_COG_CLASS;
+            Main_bMotsCompat = 0;
+            sithCogFunction_IsMulti(cog);
+            CHECK(multi_value == 1);
+            Main_bMotsCompat = 1;
+            sithMulti_multiModeFlags = 0;
+            sithCogFunction_IsMulti(cog);
+            CHECK(multi_value == 1);
+            sithNet_isMulti = 0;
+            sithCogFunction_IsMulti(cog);
+            CHECK(multi_value == 0);
+        }
+    }
+    sithPlayer_g_pLocalPlayerThing = NULL;
+    current_case = "Stronghold disarm timer stays local on a co-op client";
+    sithNet_isMulti = Main_bMotsCompat = 1;
+    sithNet_isServer = 0;
+    sithMulti_multiModeFlags = MULTIMODEFLAG_COOP;
+    prison.numHandlers = 1;
+    prison.aHandlers[0].trigId = SITH_MESSAGE_TIMER;
+    sithCog master = { .pScript = &prison };
+    sithCog_g_pMasterCog = &master;
+    memset(&observation, 0, sizeof(observation));
+    sithCog_SendMessage(&master, SITH_MESSAGE_TIMER, 0, 0, 0, 0, 0);
+    CHECK(observation.execution_count == 1 && !observation.forward_count);
+    CHECK(!sithCog_IsCoopPrisonReset(&master, SITH_MESSAGE_PULSE));
+    sithCog_g_pMasterCog = NULL;
+    CHECK(!sithCog_IsCoopPrisonReset(&master, SITH_MESSAGE_TIMER));
+}
+
 int main(void)
 {
     test_matrix();
     test_null_inputs();
     test_coop_semantics();
+    test_campaign_spawn();
     printf(
         "PASS assertions=%u binding_cases=%u dispatch_cases=%u\n",
         assertion_count, binding_case_count, dispatch_case_count);

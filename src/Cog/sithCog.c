@@ -1146,6 +1146,33 @@ cog_flex_t sithCog_SectorSendMessageEx(SithSector *pSector, SithThing *pThing, S
     return v13;
 }
 
+// MotS campaign avatars run the SP loadout code at startup. The regular
+// multiplayer path clears weapons and arms a delayed saber timer which can
+// outlive the co-op inventory restore. Restrict this to the stock class COGs
+// and these two handlers. Script names aren't stored on all targets.
+int sithCog_IsCoopPlayerInit(const sithCog* cog, int32_t messageType)
+{
+    if ((messageType != SITH_MESSAGE_STARTUP && messageType != SITH_MESSAGE_NEWPLAYER)
+        || !Main_bMotsCompat || !sithMulti_IsCoop() || !cog || !(cog->flags & SITH_COG_CLASS)
+        || !cog->pScript || !sithPlayer_g_pLocalPlayerThing || !sithPlayer_g_pLocalPlayerThing->pCog)
+        return 0;
+
+    const SithCogScript* kyle = stdHashtbl_Find(sithCog_g_pHashtable, "kyle_m.cog");
+    const SithCogScript* mara = stdHashtbl_Find(sithCog_g_pHashtable, "mara_m.cog");
+    const SithCogScript* active = sithPlayer_g_pLocalPlayerThing->pCog->pScript;
+    return active && (active == kyle || active == mara)
+        && (cog->pScript == kyle || cog->pScript == mara);
+}
+
+// Stronghold's master SetTimer removes personal weapons after spawn.
+// An ordinary server-only timer leaves joining clients with a usable saber.
+int sithCog_IsCoopPrisonReset(const sithCog* cog, int32_t messageType)
+{
+    return messageType == SITH_MESSAGE_TIMER && Main_bMotsCompat && !sithNet_isServer
+        && sithMulti_IsCoop() && cog && cog == sithCog_g_pMasterCog && cog->pScript
+        && cog->pScript == stdHashtbl_Find(sithCog_g_pHashtable, "s2l4_endlevel.cog");
+}
+
 void sithCog_BroadcastMessage(int32_t msgType, int32_t senderType, int32_t senderIdx, int32_t srcType, int32_t srcIdx)
 {
     sithCog_BroadcastMessageEx(msgType, senderType, senderIdx, srcType, srcIdx, 0.0, 0.0, 0.0, 0.0);
@@ -1254,7 +1281,11 @@ void sithCog_SendMessage(sithCog *pCog, int32_t messageType, int32_t senderType,
             return;
     }
     
-    if ( messageType == SITH_MESSAGE_STARTUP || messageType == SITH_MESSAGE_SHUTDOWN || !sithNet_isMulti || sithNet_isServer || (pCog->flags & SITH_COG_LOCAL) != 0 )
+    if (sithCog_IsCoopPlayerInit(pCog, messageType) && pCog != sithPlayer_g_pLocalPlayerThing->pCog)
+        return;
+
+    if (messageType == SITH_MESSAGE_STARTUP || messageType == SITH_MESSAGE_SHUTDOWN || !sithNet_isMulti
+        || sithNet_isServer || (pCog->flags & SITH_COG_LOCAL) || sithCog_IsCoopPrisonReset(pCog, messageType))
     {
         pCog->params[0] = 0.0;
         pCog->senderId = linkId;
@@ -1375,6 +1406,11 @@ cog_flex_t sithCog_SendMessageEx(sithCog *pCog, int32_t messageType, int32_t sen
         if (!bIsLocalPlayerHandler)
             return 0.0;
     }
+
+    // Palace and other mixed-template maps broadcast to both avatars.
+    // Only the local avatar should initialize this player's inventory.
+    if (sithCog_IsCoopPlayerInit(pCog, messageType) && pCog != sithPlayer_g_pLocalPlayerThing->pCog)
+        return -9999.9873046875;
 
     if ( messageType == SITH_MESSAGE_STARTUP || messageType == SITH_MESSAGE_SHUTDOWN || !sithNet_isMulti || sithNet_isServer || (v13 & 0x40) != 0 )
     {

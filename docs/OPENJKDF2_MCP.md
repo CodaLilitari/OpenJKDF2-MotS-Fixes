@@ -111,7 +111,7 @@ Stages a fresh isolated `-agent` session via `agent_workspace.prepare_session`, 
 - **Optional params**: `binary`, `data_root`, `startup`, `episode_files`, `backend` (`"sdl-offscreen"` | `"xvfb"` | `"native"`), `software` (`true`), `audio` (`false`), `width` (`1024`), `height` (`768`), `cog_prefixes` (list of 1–16 tokens such as `["*"]` or `["gb_", "01_"]`, sets `OPENJKDF2_AGENT_COG_PREFIXES`), `puppet_trace` (`false`, sets `OPENJKDF2_PUPPET_TRACE=1`), `max_seconds` (`300`, max `3600` enforced by watchdog reaper), `startup_timeout` (`60`), `wait_for_level` (`false`), `dismiss_briefing` (`false`, taps `Escape` on cutscene/video states `guiState ∈ {1,4,8,10,12,15}` and `Enter` on briefing menus until `levelActive: true`, `menuActive: false`, `player != null`).
 
 ### 5. `session_state`
-Queries read-only live telemetry from `session_id`: `monotonicMs`, `renderedFrame`, `guiState`, `menuActive`, `levelActive`, `worldLoaded`, `gameTimeMs`, `paused`, `windowSize`, `drawableSize`, `pointer`, `heldKeys`, `heldButtons`, `world`, `paths`, `cogs` (filtered by `cog_prefixes`, default `gb_`), `render`, `graphics` (`requestedBackend`, `sdlVideoDriver`, `sdlVersion`, `glVendor`, `glRenderer`, `glVersion`), `roleplay`, and `player` (including `position`, `velocity`, `health`, `headPYR`, `orientationPYR`, `sectorLight`, `weapon`, `inventory`, and `puppetTracks`).
+Queries read-only live telemetry from `session_id`: `monotonicMs`, `renderedFrame`, `guiState`, `menuActive`, `levelActive`, `worldLoaded`, `gameTimeMs`, `paused`, `windowSize`, `drawableSize`, `pointer`, `heldKeys`, `heldButtons`, `world`, `paths`, `cogs` (filtered by `cog_prefixes`, default `gb_`), `render`, `graphics` (`requestedBackend`, `sdlVideoDriver`, `sdlVersion`, `glVendor`, `glRenderer`, `glVersion`), `roleplay`, and `player` (including `position`, `velocity`, `health`, `headPYR`, `orientationPYR`, `sectorLight`, `weapon`, `inventory`, `povModel`, `saberOn`, `saberLength`, and `puppetTracks`).
 
 - **Required params**: `session_id`. Optional: `timeout` (`10`).
 
@@ -247,6 +247,8 @@ python3 -B tools/openjkdf2-mcp/tests/live_network.py \
 ```
 
 The live check compares both rosters, sends opposing mouse turns, checks that each turn appears on both sides, compares the two PNG hashes with the reported hashes, and checks shutdown and cleanup. It prints a JSON report and exits with status 0 on success.
+
+For MotS co-op the check also verifies both players’ starting inventory and first-person models, draws the saber, switches to fists, returns to the sidearm and confirms firing spends energy. The default checks Kyle’s Bryar on Rebel Base. Add `--mission palace` to test Mara’s BlasTech. Two other starts have specific checks. Use `--mission stronghold` to verify both players stay disarmed after trying to equip weapons, or `--mission darkswamp` to verify a drawn saber at spawn. These checks use the default controls and require an agent build with the first-person state fields.
 
 Use `--game jk` for Jedi Knight or `--mode multiplayer` for the standard multiplayer maps. A successful loopback check covers the selected game, mode and level on that host. Remote play, a complete campaign and other maps require separate evidence.
 

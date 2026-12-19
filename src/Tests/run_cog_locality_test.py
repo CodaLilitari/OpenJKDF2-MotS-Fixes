@@ -25,6 +25,7 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 SOURCE_PATHS = (
     "src/World/sithThing.c",
     "src/Cog/sithCog.c",
+    "src/Cog/sithCogFunction.c",
     "src/types_enums.h",
     "src/types.h",
 )
@@ -97,6 +98,8 @@ def extract_production(directory):
 
     cog = source["src/Cog/sithCog.c"]
     for name, return_type in (
+        ("sithCog_IsCoopPlayerInit", "int"),
+        ("sithCog_IsCoopPrisonReset", "int"),
         ("sithCog_SendMessage", "void"),
         ("sithCog_SendMessageEx", "cog_flex_t"),
     ):
@@ -104,6 +107,10 @@ def extract_production(directory):
             cog, rf"^{return_type}\s+{name}\s*\(", f"{name} definition"
         )
         write_fragment(directory, name + ".inc", body)
+
+    write_fragment(directory, "sithCogFunction_IsMulti.inc", extract_block(
+        source["src/Cog/sithCogFunction.c"], r"^void sithCogFunction_IsMulti\(", "IsMulti"
+    ))
 
     enums = source["src/types_enums.h"]
     constants = []

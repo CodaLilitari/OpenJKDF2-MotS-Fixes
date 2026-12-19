@@ -9,6 +9,7 @@
 #include "Platform/std3D.h"
 #include "Win95/Window.h"
 #include "World/sithWorld.h"
+#include "World/jkPlayer.h"
 #include "Primitives/rdMatrix.h"
 #include "Dss/sithMulti.h"
 #include "Gameplay/jkCoop.h"
@@ -408,6 +409,18 @@ static void state_response(const stdAgentCommand* command, uint64_t now)
         rdVector3 bodyPYR;
         rdMatrix_ExtractAngles34(&player->orient, &bodyPYR);
         fputs(",\"orientationPYR\":", file); json_vector(file, &bodyPYR);
+        // The selected inventory bin, first-person mesh and saber blade can
+        // change independently. Observe the same local slot as jkPlayer_DrawPov.
+        const jkPlayerInfo* view = (unsigned)playerThingIdx < JKPLAYER_NUM_INFOS
+            ? &playerThings[playerThingIdx] : NULL;
+        if (view && view->actorThing == player) {
+            const rdModel3* model = view->povModel.type == RD_THING_MODEL3 ? view->povModel.model3 : NULL;
+            fputs(",\"povModel\":", file);
+            if (model) json_name(file, model->filename, sizeof(model->filename));
+            else fputs("null", file);
+            fprintf(file, ",\"saberOn\":%s,\"saberLength\":", (player->jkFlags & JKFLAG_SABERON) ? "true" : "false");
+            json_number(file, view->polyline.length);
+        } else fputs(",\"povModel\":null,\"saberOn\":null,\"saberLength\":null", file);
         /* Read-only inventory: the selected weapon bin and the amount in every
            registered bin, keyed by bin number (items.dat). The same rule as the
            player thing applies: only follow a player record inside the table. */
