@@ -18,6 +18,10 @@
 #include "General/stdString.h"
 #include "Engine/rdMaterial.h"
 #include "Win95/stdDisplay.h"
+#include "Platform/std3D_modern.h"
+#include "Platform/std3D_scene.h"
+#include <math.h>
+#include <string.h>
 
 #include "jk.h"
 #ifdef PLATFORM_JKZONE
@@ -97,12 +101,41 @@ static const jkSaberBladeColor jkSaber_aBladeColors[] = {
     {"sabersilver1.mat",  "silveranim.mat",   {1.00, 1.00, 1.00}, 0, 0},
 };
 
+static const char* jkSaber_GetMatBaseName(const rdMaterial* mat)
+{
+    const char* src = NULL;
+    if (!mat)
+        return "";
+#ifdef SITH_DEBUG_STRUCT_NAMES
+    if (mat->mat_fpath[0])
+        src = mat->mat_fpath;
+#endif
+#if defined(SDL2_RENDER) || defined(RDMATERIAL_LRU_LOAD_UNLOAD)
+    if ((!src || !src[0]) && mat->mat_full_fpath[0])
+        src = mat->mat_full_fpath;
+#elif !defined(SITH_DEBUG_STRUCT_NAMES)
+    if (mat->mat_fpath[0])
+        src = mat->mat_fpath;
+#endif
+    if (!src)
+        return "";
+    const char* slash = strrchr(src, '/');
+    const char* bslash = strrchr(src, '\\');
+    const char* base = src;
+    if (slash && slash + 1 > base) base = slash + 1;
+    if (bslash && bslash + 1 > base) base = bslash + 1;
+    return base;
+}
+
 static const jkSaberBladeColor* jkSaber_FindBladeColor(const rdMaterial* mat)
 {
     if (!mat)
         return NULL;
+    const char* baseName = jkSaber_GetMatBaseName(mat);
+    if (!baseName[0])
+        return NULL;
     for (size_t i = 0; i < sizeof(jkSaber_aBladeColors) / sizeof(jkSaber_aBladeColors[0]); ++i) {
-        if (!__strcmpi(mat->mat_fpath, jkSaber_aBladeColors[i].side))
+        if (!__strcmpi(baseName, jkSaber_aBladeColors[i].side))
             return &jkSaber_aBladeColors[i];
     }
     return NULL;
@@ -336,9 +369,12 @@ static rdMaterial* jkSaber_FindModelBlade(const rdModel3* model, const jkSaberBl
         rdMaterial* mat = model->aMaterials[i];
         if (!mat)
             continue;
+        const char* baseName = jkSaber_GetMatBaseName(mat);
+        if (!baseName[0])
+            continue;
         for (size_t j = 0; j < sizeof(jkSaber_aBladeColors) / sizeof(jkSaber_aBladeColors[0]); ++j) {
             const jkSaberBladeColor* color = &jkSaber_aBladeColors[j];
-            if (__strcmpi(mat->mat_fpath, color->sbxBlade))
+            if (__strcmpi(baseName, color->sbxBlade))
                 continue;
             if (color == selected)
                 return mat;
@@ -453,6 +489,155 @@ void jkSaber_PolylineRand(rdThing *thing)
     }
 }
 
+void jkSaber_CaptureCapsuleLight(SithThing *thing, const rdMatrix34 *bladeMat, int bPovModel)
+{
+    if (!std3D_modernNeedsSceneCapture(std3D_modernGetActiveConfig()))
+        return;
+    if (!thing || !bladeMat || !thing->playerInfo)
+        return;
+    if (!(thing->jkFlags & JKFLAG_SABERON))
+        return;
+
+    jkPlayerInfo* playerInfo = thing->playerInfo;
+    float bladeLen = (float)playerInfo->polyline.length;
+    if (bladeLen <= 0.005f)
+        return;
+
+    float hiltPos[3] = {
+        (float)bladeMat->scale.x,
+        (float)bladeMat->scale.y,
+        (float)bladeMat->scale.z
+    };
+    float dir[3] = {
+        (float)bladeMat->lvec.x,
+        (float)bladeMat->lvec.y,
+        (float)bladeMat->lvec.z
+    };
+    float tipPos[3] = {
+        hiltPos[0] + dir[0] * bladeLen,
+        hiltPos[1] + dir[1] * bladeLen,
+        hiltPos[2] + dir[2] * bladeLen
+    };
+
+    float col[3] = { 0.25f, 0.95f, 0.35f };
+    if (jkSaber_rgbEnabled && thing == sithPlayer_g_pLocalPlayerThing) {
+        col[0] = jkSaber_rgbRed;
+        col[1] = jkSaber_rgbGreen;
+        col[2] = jkSaber_rgbBlue;
+    } else if (playerInfo->saberGlowColor.x > 0.0 ||
+               playerInfo->saberGlowColor.y > 0.0 ||
+               playerInfo->saberGlowColor.z > 0.0) {
+        col[0] = (float)playerInfo->saberGlowColor.x;
+        col[1] = (float)playerInfo->saberGlowColor.y;
+        col[2] = (float)playerInfo->saberGlowColor.z;
+    }
+
+    float rad = (playerInfo->polyline.baseRadius > 0.0008) ? (float)playerInfo->polyline.baseRadius : 0.0032f;
+    float capsuleRad = (rad > 0.008f) ? rad : 0.015f;
+    int32_t sectorId = thing->sector ? (int32_t)thing->sector->id : -1;
+    int32_t ownerId  = (int32_t)thing->idx;
+
+    std3D_sceneFrame_t* scene = std3D_sceneGetCurrentFrame();
+    std3D_sceneAddCapsuleSaberLight(scene, hiltPos, tipPos, col,
+                                    1.85f, 1.6f, capsuleRad, 1,
+                                    ownerId, sectorId);
+
+    /* Emit a camera-facing billboard plasma rectangle (with exact bilinear UVs [0..1]x[0..1] so
+     * shaders evaluate an analytic tapered white-hot core + rounded tip + saturated colored corona). */
+    std3D_sceneMaterial_t sm;
+    memset(&sm, 0, sizeof(sm));
+    sm.albedoFactor[0] = col[0];
+    sm.albedoFactor[1] = col[1];
+    sm.albedoFactor[2] = col[2];
+    sm.albedoFactor[3] = 1.0f;
+    sm.emissiveFactor[0] = col[0];
+    sm.emissiveFactor[1] = col[1];
+    sm.emissiveFactor[2] = col[2];
+    sm.roughnessFactor = 0.15f;
+    sm.metallicFactor  = 0.0f;
+    sm.flags = STD3D_MAT_FLAG_HAS_EMISSIVE | STD3D_MAT_FLAG_FULLBRIGHT | STD3D_MAT_FLAG_TRANSLUCENT;
+    strncpy(sm.matName, "saber_blade_emissive", sizeof(sm.matName) - 1);
+    uint32_t matId = std3D_sceneRegisterMaterial(scene, &sm);
+
+    uint32_t surfFlags = STD3D_SURF_FLAG_SABER_BLADE | STD3D_SURF_FLAG_FULLBRIGHT |
+                         STD3D_SURF_FLAG_TRANSLUCENT | STD3D_SURF_FLAG_DYNAMIC_3DO |
+                         STD3D_SURF_FLAG_TWO_SIDED;
+    if (bPovModel) surfFlags |= STD3D_SURF_FLAG_POV_MODEL;
+
+    float bDir[3] = { dir[0], dir[1], dir[2] };
+    float bDirLen = sqrtf(bDir[0] * bDir[0] + bDir[1] * bDir[1] + bDir[2] * bDir[2]);
+    if (bDirLen > 1e-5f) {
+        bDir[0] /= bDirLen; bDir[1] /= bDirLen; bDir[2] /= bDirLen;
+    } else {
+        bDir[0] = 0.0f; bDir[1] = 0.0f; bDir[2] = 1.0f;
+    }
+
+    float midPos[3] = {
+        0.5f * (hiltPos[0] + tipPos[0]),
+        0.5f * (hiltPos[1] + tipPos[1]),
+        0.5f * (hiltPos[2] + tipPos[2])
+    };
+    float toCam[3] = {
+        scene->camera.camPos[0] - midPos[0],
+        scene->camera.camPos[1] - midPos[1],
+        scene->camera.camPos[2] - midPos[2]
+    };
+    float side[3] = {
+        bDir[1] * toCam[2] - bDir[2] * toCam[1],
+        bDir[2] * toCam[0] - bDir[0] * toCam[2],
+        bDir[0] * toCam[1] - bDir[1] * toCam[0]
+    };
+    float sideLen = sqrtf(side[0] * side[0] + side[1] * side[1] + side[2] * side[2]);
+    if (sideLen > 1e-5f) {
+        side[0] /= sideLen; side[1] /= sideLen; side[2] /= sideLen;
+    } else {
+        side[0] = (float)bladeMat->rvec.x;
+        side[1] = (float)bladeMat->rvec.y;
+        side[2] = (float)bladeMat->rvec.z;
+    }
+
+    float faceN[3] = {
+        side[1] * bDir[2] - side[2] * bDir[1],
+        side[2] * bDir[0] - side[0] * bDir[2],
+        side[0] * bDir[1] - side[1] * bDir[0]
+    };
+    float quadRad = rad * 2.20f;
+    float tipCap  = rad * 0.90f;
+    float axis[3] = { side[0] * quadRad, side[1] * quadRad, side[2] * quadRad };
+    float baseP[3] = { hiltPos[0] - bDir[0] * (tipCap * 0.25f), hiltPos[1] - bDir[1] * (tipCap * 0.25f), hiltPos[2] - bDir[2] * (tipCap * 0.25f) };
+    float endP[3]  = { tipPos[0]  + bDir[0] * tipCap,           tipPos[1]  + bDir[1] * tipCap,           tipPos[2]  + bDir[2] * tipCap };
+
+    std3D_sceneVertex_t q[4];
+    memset(q, 0, sizeof(q));
+    float p0[3] = { baseP[0] - axis[0], baseP[1] - axis[1], baseP[2] - axis[2] };
+    float p1[3] = { baseP[0] + axis[0], baseP[1] + axis[1], baseP[2] + axis[2] };
+    float p2[3] = { endP[0]  + axis[0], endP[1]  + axis[1], endP[2]  + axis[2] };
+    float p3[3] = { endP[0]  - axis[0], endP[1]  - axis[1], endP[2]  - axis[2] };
+    const float* pts[4] = { p0, p1, p2, p3 };
+    const float uvs[4][2] = { {0.0f, 0.0f}, {1.0f, 0.0f}, {1.0f, 1.0f}, {0.0f, 1.0f} };
+    for (int i = 0; i < 4; ++i) {
+        memcpy(q[i].pos, pts[i], sizeof(float) * 3);
+        memcpy(q[i].prevPos, pts[i], sizeof(float) * 3);
+        memcpy(q[i].normal, faceN, sizeof(float) * 3);
+        q[i].uv[0] = uvs[i][0];
+        q[i].uv[1] = uvs[i][1];
+        q[i].colorRGBA[0] = col[0];
+        q[i].colorRGBA[1] = col[1];
+        q[i].colorRGBA[2] = col[2];
+        q[i].colorRGBA[3] = 1.0f;
+        q[i].emissiveRGB[0] = col[0];
+        q[i].emissiveRGB[1] = col[1];
+        q[i].emissiveRGB[2] = col[2];
+    }
+    std3D_sceneTri_t t1, t2;
+    t1.v[0] = q[0]; t1.v[1] = q[1]; t1.v[2] = q[2];
+    t1.matId = matId; t1.surfaceFlags = surfFlags; t1.sectorId = sectorId; t1.objectId = ownerId;
+    t2.v[0] = q[0]; t2.v[1] = q[2]; t2.v[2] = q[3];
+    t2.matId = matId; t2.surfaceFlags = surfFlags; t2.sectorId = sectorId; t2.objectId = ownerId;
+    std3D_sceneAddTriangle(scene, &t1);
+    std3D_sceneAddTriangle(scene, &t2);
+}
+
 void jkSaber_Draw(rdMatrix34* posRotMat)
 {
     if (playerThings[playerThingIdx].actorThing->jkFlags & JKFLAG_SABERON
@@ -474,6 +659,11 @@ void jkSaber_Draw(rdMatrix34* posRotMat)
             &playerThings[playerThingIdx].polylineThing,
             &playerThings[playerThingIdx].povModel.paJointMatrices[5]
         );
+        jkSaber_CaptureCapsuleLight(
+            playerThings[playerThingIdx].actorThing,
+            &playerThings[playerThingIdx].povModel.paJointMatrices[5],
+            1
+        );
 
         // Added: Dual sabers
         if (playerThings[playerThingIdx].actorThing->jkFlags & JKFLAG_DUALSABERS)
@@ -482,6 +672,11 @@ void jkSaber_Draw(rdMatrix34* posRotMat)
             rdThing_Draw(
                 &playerThings[playerThingIdx].polylineThing,
                 &playerThings[playerThingIdx].povModel.paJointMatrices[2]
+            );
+            jkSaber_CaptureCapsuleLight(
+                playerThings[playerThingIdx].actorThing,
+                &playerThings[playerThingIdx].povModel.paJointMatrices[2],
+                1
             );
         }
 

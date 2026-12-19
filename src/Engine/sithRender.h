@@ -59,6 +59,7 @@ extern int sithRender_bFullbright;
 
 // Added
 void sithRender_RenderDebugLight(flex_t intensity, rdVector3* pos);
+void sithRender_CaptureModel3ToScene(rdThing* pRdThing, const rdMatrix34* pRootOrient, int32_t objectId, int32_t sectorId, float sectorAmb, uint32_t extraSurfFlags);
 
 #define SITHREND_NUM_LIGHTS (32)
 

@@ -23,7 +23,15 @@
 #include "Platform/GL/shader_utils.h"
 #include "Platform/GL/jkgm.h"
 #include "Platform/GL/std3D_readback.h"
+#include "Platform/std3D_modern.h"
+#include "Platform/std3D_scene.h"
+#include "Platform/GL/gl_modern_post.h"
+#include "Platform/GL/gl_modern_pbr.h"
+#if defined(OPENJKDF2_VULKAN_BACKEND) && OPENJKDF2_VULKAN_BACKEND
+#include "Platform/Vulkan/vk_dispatch.h"
+#endif
 #include "Main/stdCapture.h"
+#include <math.h>
 #if defined(TARGET_CAN_JKGM) && !defined(TARGET_IOS) && !defined(TARGET_ANDROID) && !defined(ARCH_WASM)
 #include "Platform/GL/render_probe_output.h"
 #endif
@@ -42,6 +50,14 @@ __declspec(dllexport) int AmdPowerXpressRequestHighPerformance = 1;
 #define TEX_MODE_BILINEAR 2
 #define TEX_MODE_16BPP 5
 #define TEX_MODE_BILINEAR_16BPP 6
+#define TEX_MODE_RGBA_EXPANDED 7
+
+#ifndef GL_RG16F
+#define GL_RG16F 0x822F
+#endif
+#ifndef GL_RG
+#define GL_RG 0x8227
+#endif
 
 // Added: Custom RGB lightsaber triangle marker.
 #define RD_TRI_FLAG_SABER_RGB  0x40000
@@ -86,11 +102,16 @@ typedef struct std3DFramebuffer
     GLuint tex1;
     GLuint tex2;
     GLuint tex3;
+    GLuint tex4; /* Phase 2 GL_RG16F per-pixel motion vectors */
 
     std3DIntermediateFbo window;
     std3DIntermediateFbo main;
 
     int enable_extra;
+    int is_hdr;
+    int has_pos_normal;
+    int has_velocity;
+    int requested_velocity;
     std3DIntermediateFbo blur1;
     std3DIntermediateFbo blur2;
     std3DIntermediateFbo blur3;
@@ -127,6 +148,10 @@ GLint uniform_light_mult, uniform_displacement_factor, uniform_iResolution;
 // Added: Custom RGB lightsaber shader uniforms.
 static GLint uniform_saberRgbEnabled = -1;
 static GLint uniform_saberRgbColor = -1;
+
+// Phase 1 Modern HDR headroom uniforms (default 0 -> classic identity).
+static GLint uniform_hdrEnabled = -1;
+static GLint uniform_hdrEmissiveBoost = -1;
 
 // Added: Per-pixel depth fog uniforms & state.
 static GLint uniform_fogMode = -1;
@@ -170,6 +195,7 @@ void std3D_SetFogSuspended(int suspended)
 }
 
 // RGB state defined in jkSaber.c.
+extern int jkSaber_rgbEnabled;
 extern float jkSaber_rgbRed;
 extern float jkSaber_rgbGreen;
 extern float jkSaber_rgbBlue;
@@ -223,7 +249,183 @@ static size_t GL_tmpUIVerticesAmt = 0;
 
 rdDDrawSurface* std3D_aLoadedSurfaces[STD3D_MAX_TEXTURES] = {0};
 GLuint std3D_aLoadedTextures[STD3D_MAX_TEXTURES] = {0};
+static uint8_t std3D_aTexExpanded8Bit[STD3D_MAX_TEXTURES] = {0};
+static uint8_t std3D_aTexHasMips[STD3D_MAX_TEXTURES] = {0};
+static rdColormap* std3D_aTexExpandedColormap[STD3D_MAX_TEXTURES] = {0};
+static int std3D_lastModernFiltering8bit = 0;
+static size_t std3D_expandedTextureCount = 0;
+extern int jkGuiBuildMulti_bRendering;
+void std3D_DrawSimpleTex(std3DSimpleTexStage* pStage, std3DIntermediateFbo* pFbo, GLuint texId, GLuint texId2, GLuint texId3, flex_t param1, flex_t param2, flex_t param3, int gen_mips);
+#if defined(OPENJKDF2_VULKAN_BACKEND) && OPENJKDF2_VULKAN_BACKEND
+static GLuint   std3D_vkBlitTex = 0;
+static int      std3D_vkBlitW = 0;
+static int      std3D_vkBlitH = 0;
+static uint8_t* std3D_vkBlitRaw = NULL;
+static uint8_t* std3D_vkBlitFlip = NULL;
+static size_t   std3D_vkBlitCap = 0;
+static int      std3D_vkFallbackWarned = 0;
+
+static int std3D_TryPresentVulkanScene(const std3D_sceneFrame_t* sceneFrame,
+                                       const std3D_modernConfig_t* mcfg)
+{
+    if (!sceneFrame || !mcfg || mcfg->rendererBackend != STD3D_BACKEND_VULKAN)
+        return 0;
+    if (!sceneFrame->frameValid || sceneFrame->triCount == 0)
+        return 0;
+
+    int w = std3D_pFb ? std3D_pFb->window.w : Window_xSize;
+    int h = std3D_pFb ? std3D_pFb->window.h : Window_ySize;
+    if (w < 1 || h < 1)
+        return 0;
+
+    if (!vk_dispatch_ensure_initialized(w, h, NULL, mcfg))
+    {
+        if (!std3D_vkFallbackWarned) {
+            stdPlatform_Printf("std3D: Vulkan init unavailable, falling back to OpenGL renderer.\n");
+            std3D_vkFallbackWarned = 1;
+        }
+        return 0;
+    }
+
+    if (!vk_dispatch_render_frame(sceneFrame, mcfg))
+        return 0;
+
+    size_t needed = (size_t)w * (size_t)h * 4u;
+    if (needed > std3D_vkBlitCap)
+    {
+        uint8_t* r = (uint8_t*)realloc(std3D_vkBlitRaw, needed);
+        uint8_t* f = (uint8_t*)realloc(std3D_vkBlitFlip, needed);
+        if (!r || !f) {
+            if (r) std3D_vkBlitRaw = r;
+            if (f) std3D_vkBlitFlip = f;
+            return 0;
+        }
+        std3D_vkBlitRaw = r;
+        std3D_vkBlitFlip = f;
+        std3D_vkBlitCap = needed;
+    }
+
+    uint32_t rw = 0, rh = 0;
+    if (!vk_dispatch_readback_rgba8(std3D_vkBlitRaw, needed, &rw, &rh) || rw == 0 || rh == 0)
+        return 0;
+
+    /* Vulkan image rows are top-down; flip vertically for OpenGL FBO quad convention (tv=1 top). */
+    size_t rowBytes = (size_t)rw * 4u;
+    for (uint32_t y = 0; y < rh; ++y)
+    {
+        memcpy(std3D_vkBlitFlip + (size_t)(rh - 1u - y) * rowBytes,
+               std3D_vkBlitRaw + (size_t)y * rowBytes,
+               rowBytes);
+    }
+
+    if (!std3D_vkBlitTex || std3D_vkBlitW != (int)rw || std3D_vkBlitH != (int)rh)
+    {
+        if (!std3D_vkBlitTex)
+            glGenTextures(1, &std3D_vkBlitTex);
+        glActiveTexture(GL_TEXTURE0);
+        glBindTexture(GL_TEXTURE_2D, std3D_vkBlitTex);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, (GLsizei)rw, (GLsizei)rh, 0, GL_RGBA, GL_UNSIGNED_BYTE, std3D_vkBlitFlip);
+        std3D_vkBlitW = (int)rw;
+        std3D_vkBlitH = (int)rh;
+    }
+    else
+    {
+        glActiveTexture(GL_TEXTURE0);
+        glBindTexture(GL_TEXTURE_2D, std3D_vkBlitTex);
+        glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, (GLsizei)rw, (GLsizei)rh, GL_RGBA, GL_UNSIGNED_BYTE, std3D_vkBlitFlip);
+    }
+
+    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+    /* Reset modern post uniforms on std3D_texFboStage so Vulkan's already-tonemapped
+     * sRGB output passes through cleanly without double-tonemapping or double-gamma. */
+    {
+        GLint loc;
+        glUseProgram(std3D_texFboStage.program);
+        if ((loc = glGetUniformLocation(std3D_texFboStage.program, "tonemapMode"))   >= 0) glUniform1i(loc, 0);
+        if ((loc = glGetUniformLocation(std3D_texFboStage.program, "bloomStrength")) >= 0) glUniform1f(loc, 0.0f);
+        if ((loc = glGetUniformLocation(std3D_texFboStage.program, "ditherEnabled")) >= 0) glUniform1i(loc, 0);
+        if ((loc = glGetUniformLocation(std3D_texFboStage.program, "aoMixEnabled"))  >= 0) glUniform1i(loc, 0);
+        if ((loc = glGetUniformLocation(std3D_texFboStage.program, "inputIsLinear")) >= 0) glUniform1i(loc, 0);
+    }
+    std3D_DrawSimpleTex(&std3D_texFboStage, &std3D_pFb->window, std3D_vkBlitTex, 0, 0, 1.0, 1.0, 1.0, 0);
+    return 1;
+}
+#endif
 size_t std3D_loadedTexturesAmt = 0;
+
+static int std3D_FindSurfaceSlot(const rdDDrawSurface* surface)
+{
+    if (!std3D_expandedTextureCount || !surface || surface->is_16bit) return -1;
+    for (size_t i = 0; i < std3D_loadedTexturesAmt; ++i)
+    {
+        if (std3D_aLoadedSurfaces[i] == surface)
+            return (int)i;
+    }
+    return -1;
+}
+
+static int std3D_IsTexIdExpanded8Bit(uint32_t texId, uint32_t* outEmissTexId)
+{
+    if (outEmissTexId) *outEmissTexId = 0;
+    if (!std3D_expandedTextureCount || !texId) return 0;
+    for (size_t i = 0; i < std3D_loadedTexturesAmt; ++i)
+    {
+        if (std3D_aLoadedTextures[i] == (GLuint)texId)
+        {
+            if (std3D_aTexExpanded8Bit[i])
+            {
+                if (outEmissTexId && std3D_aLoadedSurfaces[i])
+                    *outEmissTexId = std3D_aLoadedSurfaces[i]->emissive_texture_id;
+                return 1;
+            }
+            return 0;
+        }
+    }
+    return 0;
+}
+
+/* Every world-space option needs the same geometry pass and compatible
+ * targets, including options selected individually without a preset. */
+static int std3D_ModernNeedsWorldPass(const std3D_modernConfig_t* cfg)
+{
+    return cfg && (cfg->gpuLighting || cfg->shadows != STD3D_SHADOWS_OFF ||
+                   cfg->pbrMaterials || cfg->ssrMode || cfg->ssgiMode ||
+                   cfg->motionVectors || cfg->aaMode == STD3D_AA_TAA);
+}
+
+static int std3D_ModernNeedsHdrFbo(const std3D_modernConfig_t* cfg)
+{
+    return (cfg && cfg->hdrPipeline) || std3D_ModernNeedsWorldPass(cfg);
+}
+
+static int std3D_ModernNeedsPosNormal(const std3D_modernConfig_t* cfg)
+{
+    return jkPlayer_enableSSAO || (cfg && cfg->aoMode != STD3D_AO_OFF) ||
+           std3D_ModernNeedsWorldPass(cfg);
+}
+
+static int std3D_ModernNeedsVelocity(const std3D_modernConfig_t* cfg)
+{
+    return cfg && (cfg->motionVectors || cfg->aaMode == STD3D_AA_TAA) &&
+           glModern_GetCaps()->maxColorAttachments >= 5;
+}
+
+static int std3D_NeedsLegacySsao(const std3D_modernConfig_t* cfg)
+{
+    return (cfg && cfg->aoMode == STD3D_AO_LEGACY_SSAO) ||
+           (jkPlayer_enableSSAO && (!cfg || cfg->aoMode == STD3D_AO_OFF));
+}
+
+static GLuint std3D_GetActiveSceneFbo(void)
+{
+    if (!jkGuiBuildMulti_bRendering && glModern_GetActiveMsaaSamples() >= 2)
+        return glModern_GetMsaaFbo();
+    return std3D_pFb ? std3D_pFb->fbo : 0;
+}
 static rdTri GL_tmpTris[STD3D_MAX_TRIS] = {0};
 static size_t GL_tmpTrisAmt = 0;
 static rdLine GL_tmpLines[STD3D_MAX_VERTICES] = {0};
@@ -340,8 +542,27 @@ void std3D_deleteIntermediateFbo(std3DIntermediateFbo* pFbo)
 
 static void std3D_SetSceneDrawBuffers()
 {
-    static const GLenum bufs[4] = {GL_COLOR_ATTACHMENT0, GL_COLOR_ATTACHMENT1, GL_COLOR_ATTACHMENT2, GL_COLOR_ATTACHMENT3};
-    glDrawBuffers(jkPlayer_enableSSAO ? 4 : 2, bufs);
+    static const GLenum bufs[5] = {
+        GL_COLOR_ATTACHMENT0,
+        GL_COLOR_ATTACHMENT1,
+        GL_COLOR_ATTACHMENT2,
+        GL_COLOR_ATTACHMENT3,
+        GL_COLOR_ATTACHMENT4
+    };
+    const std3D_modernConfig_t* mcfg = std3D_modernGetActiveConfig();
+    int needPosNormal = std3D_ModernNeedsPosNormal(mcfg);
+    int needVel = std3D_ModernNeedsVelocity(mcfg);
+    int count = 2;
+    if (needPosNormal) count = 4;
+    if (needPosNormal && needVel) count = 5;
+    if (!jkGuiBuildMulti_bRendering && glModern_GetActiveMsaaSamples() >= 2)
+        glModern_SetMsaaDrawBuffers(count);
+    else
+    {
+        if (std3D_pFb && !std3D_pFb->has_velocity && count > 4) count = 4;
+        if (std3D_pFb && !std3D_pFb->has_pos_normal && count > 2) count = 2;
+        glDrawBuffers(count, bufs);
+    }
 }
 
 // The uniform defaults to false with older engines and shader combinations.
@@ -349,21 +570,34 @@ static int std3D_compactPositionZ = 0;
 
 void std3D_generateFramebuffer(int32_t width, int32_t height, std3DFramebuffer* pFb)
 {
+    const std3D_modernConfig_t* mcfg = std3D_modernGetActiveConfig();
+    int isHdr = std3D_ModernNeedsHdrFbo(mcfg);
+    int needPosNormal = std3D_ModernNeedsPosNormal(mcfg);
+    int needVelocity = needPosNormal && std3D_ModernNeedsVelocity(mcfg);
+
     // Generate the framebuffer
     memset(pFb, 0, sizeof(*pFb));
 
     pFb->w = width;
     pFb->h = height;
+    pFb->is_hdr = isHdr;
+    pFb->has_pos_normal = (!STD3D_DESKTOP_POST || needPosNormal) ? 1 : 0;
+    /* Keep the request separate so a rejected velocity attachment does not
+     * cause a framebuffer teardown and reallocation every frame. */
+    pFb->requested_velocity = pFb->has_velocity = needVelocity;
 
     glActiveTexture(GL_TEXTURE0);
 
     glGenFramebuffers(1, &pFb->fbo);
     glBindFramebuffer(GL_FRAMEBUFFER, pFb->fbo);
     
-    // Set up our framebuffer texture
+    // Set up our framebuffer texture (GL_RGBA16F when HDR pipeline is active, GL_RGBA8 in classic)
     glGenTextures(1, &pFb->tex0);
     glBindTexture(GL_TEXTURE_2D, pFb->tex0);
-    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
+    if (isHdr)
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16F, width, height, 0, GL_RGBA, GL_FLOAT, NULL);
+    else
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
     glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
@@ -386,8 +620,8 @@ void std3D_generateFramebuffer(int32_t width, int32_t height, std3DFramebuffer* 
     // Attach fbTex to our currently bound framebuffer fb
     glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT1, GL_TEXTURE_2D, pFb->tex1, 0);
 
-    // StartScene rebuilds each framebuffer on first enabling SSAO.
-    if (!STD3D_DESKTOP_POST || jkPlayer_enableSSAO)
+    // StartScene rebuilds each framebuffer on first enabling SSAO/GTAO/Phase2.
+    if (pFb->has_pos_normal)
     {
         // Set up our position fb texture
         glGenTextures(1, &pFb->tex2);
@@ -415,6 +649,18 @@ void std3D_generateFramebuffer(int32_t width, int32_t height, std3DFramebuffer* 
         glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT3, GL_TEXTURE_2D, pFb->tex3, 0);
     }
 
+    if (pFb->has_velocity)
+    {
+        glGenTextures(1, &pFb->tex4);
+        glBindTexture(GL_TEXTURE_2D, pFb->tex4);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RG16F, width, height, 0, GL_RG, GL_FLOAT, NULL);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT4, GL_TEXTURE_2D, pFb->tex4, 0);
+    }
+
     // Set up our render buffer
     glGenRenderbuffers(1, &pFb->rbo);
     glBindRenderbuffer(GL_RENDERBUFFER, pFb->rbo);
@@ -425,21 +671,35 @@ void std3D_generateFramebuffer(int32_t width, int32_t height, std3DFramebuffer* 
     glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_STENCIL_ATTACHMENT, GL_RENDERBUFFER, pFb->rbo);
     // Keep reading red if this driver requires the full allocation. Both
     // channels carry the same Z, preserving the blend used for translucent draws.
-    if (std3D_compactPositionZ && jkPlayer_enableSSAO
+    if (std3D_compactPositionZ && pFb->has_pos_normal
         && glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE)
     {
         glBindTexture(GL_TEXTURE_2D, pFb->tex2);
         glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA16F, width, height, 0, GL_RGBA, GL_FLOAT, NULL);
     }
+    if (pFb->has_velocity && glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE)
+    {
+        glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT4, GL_TEXTURE_2D, 0, 0);
+        glDeleteTextures(1, &pFb->tex4);
+        pFb->tex4 = 0;
+        pFb->has_velocity = 0;
+    }
 
     if(glCheckFramebufferStatus(GL_FRAMEBUFFER) != GL_FRAMEBUFFER_COMPLETE)
         stdPlatform_Printf("std3D: ERROR, Framebuffer is incomplete!\n");
 
-    std3D_SetSceneDrawBuffers();
+    {
+        static const GLenum bufs[5] = {
+            GL_COLOR_ATTACHMENT0, GL_COLOR_ATTACHMENT1,
+            GL_COLOR_ATTACHMENT2, GL_COLOR_ATTACHMENT3, GL_COLOR_ATTACHMENT4
+        };
+        int cnt = pFb->has_pos_normal ? (pFb->has_velocity ? 5 : 4) : 2;
+        glDrawBuffers(cnt, bufs);
+    }
 
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
 
-    if (jkPlayer_enableSSAO)
+    if (std3D_NeedsLegacySsao(mcfg))
     {
         std3D_generateIntermediateFbo(width, height, &pFb->ssaoBlur1, 0);
         std3D_generateIntermediateFbo(pFb->ssaoBlur1.w/2, pFb->ssaoBlur1.h/2, &pFb->ssaoBlur2, 0);
@@ -489,6 +749,8 @@ void std3D_deleteFramebuffer(std3DFramebuffer* pFb)
     glDeleteTextures(1, &pFb->tex1);
     glDeleteTextures(1, &pFb->tex2);
     glDeleteTextures(1, &pFb->tex3);
+    if (pFb->tex4)
+        glDeleteTextures(1, &pFb->tex4);
     glDeleteRenderbuffers(1, &pFb->rbo);
 
     std3D_deleteIntermediateFbo(&pFb->blur1);
@@ -599,6 +861,8 @@ int init_resources()
     memset(std3D_aUITextures, 0, sizeof(std3D_aUITextures));
 
     glGetIntegerv(GL_FRAMEBUFFER_BINDING, &std3D_windowFbo);
+    glModern_Init();
+    glModernPbr_Init();
 
     int32_t tex_w = Window_xSize;
     int32_t tex_h = Window_ySize;
@@ -687,6 +951,9 @@ int init_resources()
     uniform_saberRgbColor = std3D_tryFindUniform(
         programDefault, "saberRgbColor"
     );
+
+    uniform_hdrEnabled = std3D_tryFindUniform(programDefault, "hdrEnabled");
+    uniform_hdrEmissiveBoost = std3D_tryFindUniform(programDefault, "hdrEmissiveBoost");
 
     std3D_fogModeUploaded = 0; // New programs default to zero.
     uniform_fogMode = std3D_tryFindUniform(programDefault, "fogMode");
@@ -913,6 +1180,19 @@ void std3D_FreeResources()
 
     glDeleteProgram(programDefault);
     glDeleteProgram(programMenu);
+#if defined(OPENJKDF2_VULKAN_BACKEND) && OPENJKDF2_VULKAN_BACKEND
+    if (std3D_vkBlitTex) {
+        glDeleteTextures(1, &std3D_vkBlitTex);
+        std3D_vkBlitTex = 0;
+    }
+    std3D_vkBlitW = std3D_vkBlitH = 0;
+    free(std3D_vkBlitRaw);  std3D_vkBlitRaw = NULL;
+    free(std3D_vkBlitFlip); std3D_vkBlitFlip = NULL;
+    std3D_vkBlitCap = 0;
+    vk_dispatch_shutdown();
+#endif
+    glModernPbr_Shutdown();
+    glModern_Shutdown();
     std3D_deleteFramebuffer(&std3D_framebuffers[0]);
     std3D_deleteFramebuffer(&std3D_framebuffers[1]);
     glDeleteTextures(1, &blank_tex);
@@ -995,20 +1275,42 @@ int std3D_StartScene()
     
     std3D_swapFramebuffers();
     
+    const std3D_modernConfig_t* mcfg = std3D_modernGetActiveConfig();
+    int needHdr = std3D_ModernNeedsHdrFbo(mcfg);
+    int needPosNormal = std3D_ModernNeedsPosNormal(mcfg);
+    int needVelocity = needPosNormal && std3D_ModernNeedsVelocity(mcfg);
+    int wantLegacyBloom = jkPlayer_enableBloom && (!mcfg || mcfg->bloomQuality == STD3D_BLOOM_LEGACY);
+    int wantLegacySsao = std3D_NeedsLegacySsao(mcfg);
+
     double supersample_level = jkPlayer_ssaaMultiple; // Can also be set lower
     int32_t tex_w = (int32_t)((double)Window_xSize * supersample_level);
     int32_t tex_h = (int32_t)((double)Window_ySize * supersample_level);
 
-    if (tex_w != std3D_pFb->w || tex_h != std3D_pFb->h 
-        || (!(std3D_pFb->enable_extra & 1) && jkPlayer_enableBloom)
-        || (!(std3D_pFb->enable_extra & 2) && jkPlayer_enableSSAO))
+    if (tex_w != std3D_pFb->w || tex_h != std3D_pFb->h
+        || std3D_pFb->is_hdr != needHdr
+        || std3D_pFb->has_pos_normal != ((!STD3D_DESKTOP_POST || needPosNormal) ? 1 : 0)
+        || std3D_pFb->requested_velocity != needVelocity
+        || (!(std3D_pFb->enable_extra & 1) && wantLegacyBloom)
+        || (!(std3D_pFb->enable_extra & 2) && wantLegacySsao))
     {
         std3D_deleteFramebuffer(std3D_pFb);
         std3D_generateFramebuffer(tex_w, tex_h, std3D_pFb);
     }
 
-    glBindFramebuffer(GL_FRAMEBUFFER, std3D_pFb->fbo);
-    std3D_SetSceneDrawBuffers(); // so the clear below covers tex2-3 when SSAO was just turned on
+    int msaaReq = (!jkGuiBuildMulti_bRendering && mcfg) ? std3D_modernGetMsaaSamples(mcfg) : 0;
+    if (msaaReq >= 2)
+    {
+        glModern_EnsureMsaaFbo(tex_w, tex_h, msaaReq, std3D_pFb->is_hdr,
+                               std3D_pFb->has_pos_normal, std3D_compactPositionZ,
+                               std3D_pFb->has_velocity);
+    }
+    else if (glModern_GetActiveMsaaSamples() > 0)
+    {
+        glModern_DestroyMsaaFbo();
+    }
+
+    glBindFramebuffer(GL_FRAMEBUFFER, std3D_GetActiveSceneFbo());
+    std3D_SetSceneDrawBuffers(); // so the clear below covers tex2-4 when SSAO/GTAO/Phase2 was just turned on
     glEnable(GL_BLEND);
     glEnable(GL_DEPTH_TEST);
     glEnable(GL_CULL_FACE);
@@ -1026,6 +1328,10 @@ int std3D_StartScene()
     rdColormap* scene = std3D_GetSceneColormap();
     if (scene && loaded_colormap != scene)
     {
+        glModern_ResetTemporalHistory();
+#if defined(OPENJKDF2_VULKAN_BACKEND) && OPENJKDF2_VULKAN_BACKEND
+        vk_dispatch_reset_history();
+#endif
         glBindTexture(GL_TEXTURE_2D, worldpal_texture);
         memcpy(worldpal_data, scene->colors, 0x300);
         glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, 256, 1, GL_RGB, GL_UNSIGNED_BYTE, worldpal_data);
@@ -1038,6 +1344,25 @@ int std3D_StartScene()
         }
     }
     loaded_colormap = scene;
+
+    /* Ensure any 8-bit paletted surfaces precached before the level colormap was active
+     * (e.g. during sithWorld_Load Section: MATERIALS) are upgraded to RGBA8 + mipmaps + AF
+     * + row-0 emissive split on Frame 1 before Phase 1 or Phase 2 renders. */
+    {
+        const std3D_modernConfig_t* mcfgStart = std3D_modernGetActiveConfig();
+        if (scene && mcfgStart && mcfgStart->modernFiltering8bit)
+        {
+            for (int i = 0; i < std3D_loadedTexturesAmt; ++i)
+            {
+                rdDDrawSurface* tex = std3D_aLoadedSurfaces[i];
+                if (tex && !tex->is_16bit &&
+                    (!std3D_aTexExpanded8Bit[i] || std3D_aTexExpandedColormap[i] != scene))
+                {
+                    std3D_PurgeTextureEntry(i);
+                }
+            }
+        }
+    }
 
     if (memcmp(displaypal_data, stdDisplay_masterPalette, 0x300))
     {
@@ -2998,8 +3323,9 @@ void std3D_DrawSceneFbo()
     static float frameNum = 1.0;
     //frameNum += (rand() % 16);
 
-    int draw_ssao = jkPlayer_enableSSAO;
-    int draw_bloom = jkPlayer_enableBloom;
+    const std3D_modernConfig_t* mcfg = std3D_modernGetActiveConfig();
+    int draw_ssao = jkPlayer_enableSSAO || (mcfg && mcfg->aoMode != STD3D_AO_OFF);
+    int draw_bloom = jkPlayer_enableBloom || (mcfg && mcfg->bloomQuality == STD3D_BLOOM_DUAL_KAWASE);
 
     float add_luma = (((float)rdroid_curColorEffects.add.x / 255.0f) * 0.2125)
                      + (((float)rdroid_curColorEffects.add.y / 255.0f)* 0.7154)
@@ -3022,6 +3348,163 @@ void std3D_DrawSceneFbo()
     if (Window_bRenderProbe) {
         std3D_probeDrawBloom = draw_bloom;
         std3D_probeDrawSSAO = draw_ssao;
+    }
+
+    // Finalize captured world-space scene BEFORE Phase 3 Vulkan / Phase 2 GL PBR consume it,
+    // because jkGame_UpdateDisplay calls std3D_DrawMenu -> std3D_DrawSceneFbo BEFORE rdFinishFrame.
+    std3D_sceneFrame_t* sceneFrame = std3D_modernNeedsSceneCapture(mcfg)
+        ? std3D_sceneFrameForPresentation((uint32_t)rdroid_frameTrue) : NULL;
+
+    // Phase 3: Runtime Vulkan 1.3/1.4 RT/PT Dispatch Bridge (with automatic OpenGL fallback)
+#if defined(OPENJKDF2_VULKAN_BACKEND) && OPENJKDF2_VULKAN_BACKEND
+    if (mcfg && mcfg->rendererBackend == STD3D_BACKEND_VULKAN &&
+        !jkGuiBuildMulti_bRendering && jkGame_isDDraw &&
+        std3D_TryPresentVulkanScene(sceneFrame, mcfg))
+    {
+        if (stdCapture_IsActive()) {
+            vk_dispatch_telemetry_t telemetry;
+            if (vk_dispatch_get_telemetry(&telemetry))
+                fprintf(stderr, "capture: frame=%u renderer=vulkan rt=%d device=%s triangles=%u\n",
+                        (unsigned)rdroid_frameTrue, telemetry.lastEffectiveRtMode, telemetry.deviceName,
+                        (unsigned)sceneFrame->triCount);
+        }
+        glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
+        return;
+    }
+#endif
+
+    // Phase 2: GPU World-Space Lighting, Analytical Capsule Lightsabers,
+    // PCF/PCSS Real-Time Soft Shadows, PBR Materials & GL_RG16F Motion Vectors
+    int pbrRendered = 0;
+    if (mcfg && !jkGuiBuildMulti_bRendering && jkGame_isDDraw &&
+        std3D_ModernNeedsWorldPass(mcfg) &&
+        sceneFrame && sceneFrame->frameValid && sceneFrame->triCount > 0)
+    {
+        glModernPbr_RenderContext_t pbrCtx;
+        memset(&pbrCtx, 0, sizeof(pbrCtx));
+        pbrCtx.targetFbo = std3D_GetActiveSceneFbo();
+        pbrCtx.targetW = std3D_pFb->w;
+        pbrCtx.targetH = std3D_pFb->h;
+        pbrCtx.hasVelocityMrt = std3D_pFb->has_velocity;
+        pbrCtx.compactPositionZ = std3D_compactPositionZ;
+        pbrCtx.isMsaa = (!jkGuiBuildMulti_bRendering && glModern_GetActiveMsaaSamples() >= 2) ? 1 : 0;
+        pbrCtx.worldPaletteTex = worldpal_texture;
+        pbrCtx.worldPaletteLightsTex = worldpal_lights_texture;
+        pbrCtx.blankTex = blank_tex;
+        pbrCtx.blankWhiteTex = blank_tex_white;
+        pbrCtx.colorTint[0] = (float)rdroid_curColorEffects.tint.x;
+        pbrCtx.colorTint[1] = (float)rdroid_curColorEffects.tint.y;
+        pbrCtx.colorTint[2] = (float)rdroid_curColorEffects.tint.z;
+        if (rdroid_curColorEffects.filter.x || rdroid_curColorEffects.filter.y || rdroid_curColorEffects.filter.z)
+        {
+            pbrCtx.colorFilter[0] = rdroid_curColorEffects.filter.x ? 1.0f : 0.25f;
+            pbrCtx.colorFilter[1] = rdroid_curColorEffects.filter.y ? 1.0f : 0.25f;
+            pbrCtx.colorFilter[2] = rdroid_curColorEffects.filter.z ? 1.0f : 0.25f;
+        }
+        else
+        {
+            pbrCtx.colorFilter[0] = 1.0f;
+            pbrCtx.colorFilter[1] = 1.0f;
+            pbrCtx.colorFilter[2] = 1.0f;
+        }
+        pbrCtx.colorFade = (float)rdroid_curColorEffects.fade;
+        pbrCtx.colorAdd[0] = (float)rdroid_curColorEffects.add.x / 255.0f;
+        pbrCtx.colorAdd[1] = (float)rdroid_curColorEffects.add.y / 255.0f;
+        pbrCtx.colorAdd[2] = (float)rdroid_curColorEffects.add.z / 255.0f;
+        pbrCtx.saberRgb[0] = jkSaber_rgbRed;
+        pbrCtx.saberRgb[1] = jkSaber_rgbGreen;
+        pbrCtx.saberRgb[2] = jkSaber_rgbBlue;
+        pbrCtx.saberRgbOverride = jkSaber_rgbEnabled ? 1 : 0;
+        pbrCtx.isExpanded8BitFn = std3D_IsTexIdExpanded8Bit;
+
+        pbrRendered = glModernPbr_RenderScene(sceneFrame, mcfg, &pbrCtx);
+    }
+
+    if (stdCapture_IsActive() && jkGame_isDDraw)
+        fprintf(stderr, "capture: frame=%u renderer=gl preset=%s pbr=%d triangles=%u\n",
+                (unsigned)rdroid_frameTrue, std3D_modernPresetToString(mcfg->preset),
+                pbrRendered, sceneFrame ? (unsigned)sceneFrame->triCount : 0u);
+
+    // Resolve native MSAA scene FBO into single-sample std3D_pFb textures before post-processing
+    if (!jkGuiBuildMulti_bRendering && glModern_GetActiveMsaaSamples() >= 2)
+    {
+        glModern_ResolveMsaaToScene(std3D_pFb->fbo, std3D_pFb->w, std3D_pFb->h,
+                                    std3D_pFb->has_pos_normal, std3D_pFb->has_velocity);
+    }
+
+    int useModernPost = pbrRendered || (mcfg && (
+        mcfg->hdrPipeline ||
+        mcfg->tonemapMode != STD3D_TONEMAP_OFF ||
+        mcfg->ditherOutput ||
+        mcfg->bloomQuality == STD3D_BLOOM_DUAL_KAWASE ||
+        mcfg->aoMode == STD3D_AO_GTAO ||
+        mcfg->aaMode == STD3D_AA_SMAA ||
+        mcfg->aaMode == STD3D_AA_TAA ||
+        mcfg->casSharpness > 0.001f ||
+        mcfg->ssrMode ||
+        mcfg->ssgiMode));
+
+    if (useModernPost && mcfg)
+    {
+        glModern_PostPassInput_t postIn;
+        memset(&postIn, 0, sizeof(postIn));
+        postIn.windowFbo = std3D_pFb->window.fbo;
+        postIn.windowW   = std3D_pFb->window.w;
+        postIn.windowH   = std3D_pFb->window.h;
+        postIn.sceneFbo  = std3D_pFb->fbo;
+        postIn.sceneW    = std3D_pFb->w;
+        postIn.sceneH    = std3D_pFb->h;
+        postIn.texColor     = std3D_pFb->tex0;
+        postIn.texEmissive  = std3D_pFb->tex1;
+        postIn.texPosDepth  = std3D_pFb->tex2;
+        postIn.texNormal    = std3D_pFb->tex3;
+        /* The classic fallback shader does not write motion vectors. */
+        postIn.texVelocity  = pbrRendered ? std3D_pFb->tex4 : 0;
+        if (postIn.texVelocity && !sceneFrame->camera.hasPrevViewProj)
+            glModern_ResetTemporalHistory();
+        postIn.texTiledRand = tiledrand_texture;
+        postIn.texBlank     = blank_tex;
+        postIn.vboQuad      = menu_vbo_all;
+        postIn.iboQuad      = menu_ibo_triangle;
+        postIn.compactPositionZ  = std3D_compactPositionZ;
+        postIn.scalarAO          = std3D_scalarAO;
+        postIn.drawBloom         = draw_bloom;
+        postIn.drawAO            = draw_ssao;
+        postIn.inputIsLinear     = pbrRendered;
+        postIn.useNormalTexForAO = pbrRendered;
+        postIn.isCharPreview     = jkGuiBuildMulti_bRendering ? 1 : 0;
+        postIn.gamma             = (float)jkPlayer_gamma;
+        postIn.frameIndex        = (uint32_t)std3D_frameCount;
+
+        float aspect = (std3D_pFb->h > 0) ? ((float)std3D_pFb->w / (float)std3D_pFb->h) : (4.0f / 3.0f);
+        if (pbrRendered && sceneFrame && sceneFrame->camera.fovY > 0.05f)
+        {
+            postIn.tanHalfFovY = tanf(0.5f * sceneFrame->camera.fovY);
+            postIn.tanHalfFovX = postIn.tanHalfFovY * (sceneFrame->camera.aspect > 0.1f ? sceneFrame->camera.aspect : aspect);
+        }
+        else
+        {
+            float fovDeg = (jkPlayer_fov > 20 && jkPlayer_fov < 160) ? (float)jkPlayer_fov : 90.0f;
+            float fovRad = fovDeg * (3.14159265f / 180.0f);
+            if (jkPlayer_fovIsVertical)
+            {
+                postIn.tanHalfFovY = tanf(0.5f * fovRad);
+                postIn.tanHalfFovX = postIn.tanHalfFovY * aspect;
+            }
+            else
+            {
+                postIn.tanHalfFovX = tanf(0.5f * fovRad);
+                postIn.tanHalfFovY = postIn.tanHalfFovX / aspect;
+            }
+        }
+
+        postIn.progTexFbo        = std3D_texFboStage.program;
+        postIn.progLegacySsao    = std3D_ssaoStage.program;
+        postIn.progLegacyBlur    = std3D_blurStage.program;
+        postIn.progLegacySsaoMix = std3D_ssaoMixStage.program;
+
+        if (glModern_ExecutePostPipeline(&postIn, mcfg))
+            return;
     }
 
     if (draw_bloom)
@@ -3173,7 +3656,12 @@ void std3D_DoTex(rdDDrawSurface* tex, rdTri* tri, int tris_left)
     glUniform1f(uniform_displacement_factor, tex->displacement_factor);
     glActiveTexture(GL_TEXTURE0 + 0);
 
-    if (!jkPlayer_enableTextureFilter)
+    int expandedSlot = std3D_FindSurfaceSlot(tex);
+    int isExpanded8Bit = (expandedSlot >= 0 && std3D_aTexExpanded8Bit[expandedSlot]) ? 1 : 0;
+
+    if (isExpanded8Bit)
+        glUniform1i(uniform_tex_mode, TEX_MODE_RGBA_EXPANDED);
+    else if (!jkPlayer_enableTextureFilter)
         glUniform1i(uniform_tex_mode, tex->is_16bit ? TEX_MODE_16BPP : TEX_MODE_WORLDPAL);
     else
         glUniform1i(uniform_tex_mode, tex->is_16bit ? TEX_MODE_BILINEAR_16BPP : TEX_MODE_BILINEAR);
@@ -3189,7 +3677,7 @@ void std3D_DrawRenderList()
     if (Main_bHeadless) return;
 
     //printf("Draw render list\n");
-    glBindFramebuffer(GL_FRAMEBUFFER, std3D_pFb->fbo);
+    glBindFramebuffer(GL_FRAMEBUFFER, std3D_GetActiveSceneFbo());
     glUseProgram(programDefault);
 
     std3D_SetSceneDrawBuffers();
@@ -3330,6 +3818,14 @@ void std3D_DrawRenderList()
     glUniform4f(uniform_albedoFactor, 1.0, 1.0, 1.0, 1.0);
     glUniform1f(uniform_light_mult, jkGuiBuildMulti_bRendering ? 0.85 : (jkPlayer_enableBloom ? 0.9 : 0.85));
     glUniform1f(uniform_displacement_factor, 1.0);
+    {
+        const std3D_modernConfig_t* mcfg = std3D_modernGetActiveConfig();
+        int hdrOn = (mcfg && mcfg->hdrPipeline) ? 1 : 0;
+        if (uniform_hdrEnabled >= 0)
+            glUniform1i(uniform_hdrEnabled, hdrOn);
+        if (uniform_hdrEmissiveBoost >= 0)
+            glUniform1f(uniform_hdrEmissiveBoost, hdrOn ? 1.15f : 0.0f);
+    }
 
     // Added: Upload per-pixel depth fog uniforms for world perspective passes.
     int fogActive = (std3D_fogParams.enabled
@@ -3739,7 +4235,7 @@ int std3D_ClearZBuffer()
     rdZRaster_ClearZBuffer();
 #endif
     glDepthMask(GL_TRUE);
-    glBindFramebuffer(GL_FRAMEBUFFER, std3D_pFb->fbo);
+    glBindFramebuffer(GL_FRAMEBUFFER, std3D_GetActiveSceneFbo());
     glClear(GL_DEPTH_BUFFER_BIT);
     return 1;
 }
@@ -3806,6 +4302,14 @@ int std3D_AddToTextureCache(tVBuffer *vbuf, rdDDrawSurface *texture, int is_alph
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
     }
 
+    const std3D_modernConfig_t* mcfg = std3D_modernGetActiveConfig();
+    int aniso = mcfg ? mcfg->anisotropy : 0;
+    int wantModern8Bit = (mcfg && mcfg->modernFiltering8bit) ? 1 : 0;
+    int didExpand8Bit = 0;
+    int didGenMips = 0;
+    GLuint expandedEmissTexId = 0;
+    rdColormap* expandedSceneCmp = NULL;
+
     if (vbuf->format.format.is16bit)
     {
         texture->is_16bit = 1;
@@ -3815,6 +4319,11 @@ int std3D_AddToTextureCache(tVBuffer *vbuf, rdDDrawSurface *texture, int is_alph
         else
             glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, width, height, 0,  GL_RGBA, GL_UNSIGNED_SHORT_1_5_5_5_REV, image_8bpp);
 #endif
+        if (aniso > 0)
+        {
+            glModern_ApplyTextureFiltering(GL_TEXTURE_2D, jkPlayer_enableTextureFilter || aniso > 0, 1, aniso);
+            didGenMips = 1;
+        }
 
 #ifdef __NOTDEF_FORMAT_CONVERSION
         void* image_data = malloc(width*height*4);
@@ -3918,21 +4427,62 @@ int std3D_AddToTextureCache(tVBuffer *vbuf, rdDDrawSurface *texture, int is_alph
         texture->pDataDepthConverted = image_data;
 #endif
         texture->is_16bit = 0;
-        glTexImage2D(GL_TEXTURE_2D, 0, GL_R8, width, height, 0, GL_RED, GL_UNSIGNED_BYTE, image_8bpp);
+        rdColormap* sceneCmp = wantModern8Bit ? std3D_GetSceneColormap() : NULL;
+        uint8_t* rgbaExpanded = NULL;
+        uint8_t* emissExpanded = NULL;
+        int hasEmiss = 0;
 
-        texture->pDataDepthConverted = NULL;
+        if (wantModern8Bit && sceneCmp &&
+            glModern_Expand8BitMatToRGBA(image_8bpp, width, height, (uint32_t)vbuf->sdlSurface->pitch,
+                                         sceneCmp, &rgbaExpanded, &emissExpanded, &hasEmiss))
+        {
+            GLint oldAlign = 4;
+            glGetIntegerv(GL_UNPACK_ALIGNMENT, &oldAlign);
+            glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+            glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, rgbaExpanded);
+            glModern_ApplyTextureFiltering(GL_TEXTURE_2D, jkPlayer_enableTextureFilter || aniso > 0, 1, aniso);
+            didExpand8Bit = 1;
+            didGenMips = 1;
+            expandedSceneCmp = sceneCmp;
+
+            if (hasEmiss && emissExpanded)
+            {
+                glGenTextures(1, &expandedEmissTexId);
+                glBindTexture(GL_TEXTURE_2D, expandedEmissTexId);
+                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
+                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT);
+                glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, emissExpanded);
+                glModern_ApplyTextureFiltering(GL_TEXTURE_2D, jkPlayer_enableTextureFilter || aniso > 0, 1, aniso);
+                glBindTexture(GL_TEXTURE_2D, image_texture);
+            }
+
+            glPixelStorei(GL_UNPACK_ALIGNMENT, oldAlign);
+            free(rgbaExpanded);
+            free(emissExpanded);
+            texture->pDataDepthConverted = NULL;
+        }
+        else
+        {
+            glTexImage2D(GL_TEXTURE_2D, 0, GL_R8, width, height, 0, GL_RED, GL_UNSIGNED_BYTE, image_8bpp);
+            texture->pDataDepthConverted = NULL;
+        }
     }
 
     
     std3D_aLoadedSurfaces[slot] = texture;
     std3D_aLoadedTextures[slot] = image_texture;
+    std3D_aTexExpanded8Bit[slot] = (uint8_t)didExpand8Bit;
+    if (didExpand8Bit) ++std3D_expandedTextureCount;
+    std3D_aTexHasMips[slot] = (uint8_t)didGenMips;
+    std3D_aTexExpandedColormap[slot] = expandedSceneCmp;
+    std3D_lastModernFiltering8bit = wantModern8Bit;
     if (slot == std3D_loadedTexturesAmt) std3D_loadedTexturesAmt++;
     /*ext->surfacebuf = image_data;
     ext->surfacetex = image_texture;
     ext->surfacepaltex = pal_texture;*/
     
     texture->texture_id = image_texture;
-    texture->emissive_texture_id = 0;
+    texture->emissive_texture_id = expandedEmissTexId;
     texture->displacement_texture_id = 0;
     texture->texture_loaded = 1;
     texture->emissive_factor[0] = 0.0;
@@ -4264,6 +4814,17 @@ void std3D_AddTextureToCacheList(rdDDrawSurface *surface) {
 // Added helpers
 void std3D_UpdateSettings()
 {
+    const std3D_modernConfig_t* mcfg = std3D_modernGetActiveConfig();
+    int aniso = mcfg ? mcfg->anisotropy : 0;
+    int wantModern8Bit = (mcfg && mcfg->modernFiltering8bit) ? 1 : 0;
+
+    if (wantModern8Bit != std3D_lastModernFiltering8bit)
+    {
+        std3D_lastModernFiltering8bit = wantModern8Bit;
+        std3D_PurgeEntireTextureCache();
+        return;
+    }
+
     jk_printf("Updating texture cache...\n");
     for (int i = 0; i < STD3D_MAX_TEXTURES; i++)
     {
@@ -4273,66 +4834,51 @@ void std3D_UpdateSettings()
         if (!std3D_aLoadedTextures[i]) continue;
         glBindTexture(GL_TEXTURE_2D, std3D_aLoadedTextures[i]);
 
-        if (jkPlayer_enableTextureFilter && tex->is_16bit)
+        int canMipFilter = (tex->is_16bit || std3D_aTexExpanded8Bit[i]) ? 1 : 0;
+        if (canMipFilter && aniso > 0)
         {
-            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+            if (!std3D_aTexHasMips[i])
+            {
+                glModern_ApplyTextureFiltering(GL_TEXTURE_2D, jkPlayer_enableTextureFilter || aniso > 0, 1, aniso);
+                std3D_aTexHasMips[i] = 1;
+            }
+            else
+            {
+                glModern_UpdateBoundTextureFiltering(GL_TEXTURE_2D, jkPlayer_enableTextureFilter || aniso > 0, 1, aniso);
+            }
+        }
+        else if (jkPlayer_enableTextureFilter && canMipFilter)
+        {
+            glModern_UpdateBoundTextureFiltering(GL_TEXTURE_2D, 1, std3D_aTexHasMips[i], aniso);
         }
         else
         {
-            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+            glModern_UpdateBoundTextureFiltering(GL_TEXTURE_2D, 0, 0, 0);
         }
 
         if (tex->emissive_texture_id != 0) {
             glBindTexture(GL_TEXTURE_2D, tex->emissive_texture_id);
-            
-            if (jkPlayer_enableTextureFilter)
-            {
-                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-            }
+            if (aniso > 0)
+                glModern_ApplyTextureFiltering(GL_TEXTURE_2D, jkPlayer_enableTextureFilter || aniso > 0, 1, aniso);
+            else if (jkPlayer_enableTextureFilter)
+                glModern_UpdateBoundTextureFiltering(GL_TEXTURE_2D, 1, 0, 0);
             else
-            {
-                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-            }
+                glModern_UpdateBoundTextureFiltering(GL_TEXTURE_2D, 0, 0, 0);
         }
 
         if (tex->displacement_texture_id != 0) {
             glBindTexture(GL_TEXTURE_2D, tex->displacement_texture_id);
-            
-            if (jkPlayer_enableTextureFilter)
-            {
-                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-            }
+            if (aniso > 0)
+                glModern_ApplyTextureFiltering(GL_TEXTURE_2D, jkPlayer_enableTextureFilter || aniso > 0, 1, aniso);
+            else if (jkPlayer_enableTextureFilter)
+                glModern_UpdateBoundTextureFiltering(GL_TEXTURE_2D, 1, 0, 0);
             else
-            {
-                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-            }
+                glModern_UpdateBoundTextureFiltering(GL_TEXTURE_2D, 0, 0, 0);
         }
     }
 
-#if 0
-    for (int i = 0; i < STD3D_MAX_TEXTURES; i++)
-    {
-        if (!std3D_aUITextures[i]) continue;
-        glBindTexture(GL_TEXTURE_2D, std3D_aUITextures[i]);
-
-        if (jkPlayer_enableTextureFilter)
-        {
-            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
-            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
-        }
-        else
-        {
-            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
-        }
-        
-    }
+#ifdef TARGET_CAN_JKGM
+    jkgm_update_pbr_filtering(jkPlayer_enableTextureFilter || aniso > 0, aniso);
 #endif
 
     glBindTexture(GL_TEXTURE_2D, blank_tex);
@@ -4376,6 +4922,43 @@ int std3D_RenderProbeCapture(const char* path, int requestedW, int requestedH, i
         0
 #endif
     ) < 0) infoOk = 0;
+    {
+        const std3D_modernConfig_t* mcfg = std3D_modernGetActiveConfig();
+        if (mcfg && fprintf(info,
+            "modern_preset=%s\nhdr_pipeline=%d\ntonemap=%s\ndither=%d\nbloom_quality=%d\nao_mode=%s\naa_mode=%s\nmsaa_samples=%d\nanisotropy=%d\nfiltering_8bit=%d\ncas_sharpness=%.3f\ngpu_lighting=%d\nshadows=%s\npbr_materials=%d\nssr=%d\nssgi=%d\nmotion_vectors=%d\nbackend=%s\n",
+            std3D_modernPresetToString(mcfg->preset),
+            mcfg->hdrPipeline,
+            std3D_modernTonemapToString(mcfg->tonemapMode),
+            mcfg->ditherOutput,
+            mcfg->bloomQuality,
+            std3D_modernAoModeToString(mcfg->aoMode),
+            std3D_modernAaModeToString(mcfg->aaMode),
+            glModern_GetActiveMsaaSamples(),
+            mcfg->anisotropy,
+            mcfg->modernFiltering8bit,
+            (double)mcfg->casSharpness,
+            mcfg->gpuLighting,
+            std3D_modernShadowsToString(mcfg->shadows),
+            mcfg->pbrMaterials,
+            mcfg->ssrMode,
+            mcfg->ssgiMode,
+            mcfg->motionVectors,
+            std3D_modernBackendToString(mcfg->rendererBackend)) < 0)
+            infoOk = 0;
+#if defined(OPENJKDF2_VULKAN_BACKEND) && OPENJKDF2_VULKAN_BACKEND
+        {
+            vk_dispatch_telemetry_t vkTel;
+            if (vk_dispatch_get_telemetry(&vkTel))
+            {
+                if (fprintf(info,
+                    "vk_active=%d\nvk_device=%s\nvk_rt_mode=%d\nvk_tlas_ready=%d\nvk_frames=%llu\n",
+                    vkTel.initialized, vkTel.deviceName, vkTel.lastEffectiveRtMode,
+                    vkTel.tlasReady, (unsigned long long)vkTel.framesRendered) < 0)
+                    infoOk = 0;
+            }
+        }
+#endif
+    }
     infoOk = RenderProbe_CloseOutput(info, infoOk);
     if (!infoOk || !readOk) {
         free(pixels);
@@ -4603,9 +5186,19 @@ void std3D_PurgeTextureEntry(int i) {
     tex->albedo_factor[3] = 1.0;
     tex->displacement_factor = 0.0;
 
+#ifndef OPENJKDF2_GL_HOST_TEST
+    if (std3D_aTexExpanded8Bit[i]) --std3D_expandedTextureCount;
+    std3D_aTexExpanded8Bit[i] = 0;
+    std3D_aTexHasMips[i] = 0;
+    std3D_aTexExpandedColormap[i] = NULL;
+#ifdef TARGET_CAN_JKGM
+    /* Erase the texture-ID lookup before invalidating its key. */
+    jkgm_purge_pbr_surface(tex);
+#endif
+#endif
+
     tex->texture_loaded = 0;
     tex->texture_id = 0;
-
     std3D_aLoadedSurfaces[i] = NULL;
 }
 

@@ -44,6 +44,7 @@ vec4 impl_textureGather(sampler2D tex, vec2 uv)
 #define TEX_MODE_BILINEAR 2
 #define TEX_MODE_16BPP 5
 #define TEX_MODE_BILINEAR_16BPP 6
+#define TEX_MODE_RGBA_EXPANDED 7
 
 #define D3DBLEND_ONE             (2)
 #define D3DBLEND_SRCALPHA        (5)
@@ -77,6 +78,10 @@ uniform vec4 fogParams;         // (start, invRangeOrDensity, maxOpacity, skyFog
 uniform vec4 fogCameraParams;   // (farPlane, halfWOverFocal, halfHOverFocal, radialFlag)
 uniform float fogEmissiveAtten;
 uniform int fogSurfaceClass;    // 0 = normal, 1 = sky, 2 = exempt
+
+// Phase 1 Modern HDR headroom (both default to 0 -> classic identity)
+uniform int hdrEnabled;
+uniform float hdrEmissiveBoost;
 
 in vec4 f_color;
 in float f_light;
@@ -333,6 +338,25 @@ void main(void)
         }
     }
 #endif
+    else if (tex_mode == TEX_MODE_RGBA_EXPANDED)
+    {
+        sampled_color = sampled;
+        if (blend_mode == D3DBLEND_SRCALPHA || blend_mode == D3DBLEND_INVSRCALPHA)
+        {
+            if (sampled_color.a < 0.01) {
+                discard;
+            }
+        }
+        else
+        {
+            sampled_color.a = 1.0;
+        }
+        // Expanded 8-bit MATs carry fullbright palette texels in texEmiss.
+        if (sampledEmiss.r != 0.0 || sampledEmiss.g != 0.0 || sampledEmiss.b != 0.0)
+        {
+            color_add = vec4(sampledEmiss.rgb * light_mult, 1.0);
+        }
+    }
 
     vec4 albedoFactor_copy = albedoFactor;
 
@@ -378,11 +402,12 @@ void main(void)
     }
 
     //if (sampledEmiss.r != 0.0 || sampledEmiss.g != 0.0 || sampledEmiss.b != 0.0)
+    if (tex_mode != TEX_MODE_RGBA_EXPANDED)
     {
         color_add.rgb += sampledEmiss.rgb * emissiveFactor * 0.1;
     }
 
-    if (sampledEmiss.r != 0.0 || sampledEmiss.g != 0.0 || sampledEmiss.b != 0.0)
+    if (tex_mode != TEX_MODE_RGBA_EXPANDED && (sampledEmiss.r != 0.0 || sampledEmiss.g != 0.0 || sampledEmiss.b != 0.0))
     {
         color_add_emiss.rgb += sampledEmiss.rgb * 0.1;
     }
@@ -417,6 +442,18 @@ if (saberRgbEnabled != 0)
         customColor,
         recolorAmount
     );
+
+    if (hdrEnabled != 0)
+    {
+        float saberHdrGain = 1.0 + 1.25 * smoothstep(0.45, 1.0, brightness);
+        main_color.rgb *= saberHdrGain;
+    }
+}
+else if (hdrEnabled != 0 && f_light > 1.0)
+{
+    // Preserve MotS RGB archlighting & overbright dynamic light HDR headroom (> 1.0).
+    float overbright = 1.0 + clamp(f_light - 1.0, 0.0, 1.5) * 0.75;
+    main_color.rgb *= overbright;
 }
 
     // Added: Per-pixel depth fog (blend-mode safe for opaque & premultiplied alpha).
@@ -521,6 +558,14 @@ if (saberRgbEnabled != 0)
     );
 
     finalEmiss.rgb = saberRgbColor * emissBrightness;
+}
+
+if (hdrEnabled != 0)
+{
+    float eBoost = (hdrEmissiveBoost > 0.0) ? hdrEmissiveBoost : 1.15;
+    if (saberRgbEnabled != 0)
+        eBoost *= 1.35;
+    finalEmiss.rgb *= eBoost;
 }
 
 if (fogFactor > 0.0)

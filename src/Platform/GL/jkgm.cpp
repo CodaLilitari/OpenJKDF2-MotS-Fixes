@@ -61,6 +61,10 @@ void jkgm_aligned_free(void* p)
 #if defined(TARGET_CAN_JKGM)
 
 #include "Platform/GL/jkgm_texture_upload.hpp"
+#ifndef OPENJKDF2_GL_HOST_TEST
+#include "Platform/std3D_modern.h"
+#include "Platform/GL/gl_modern_post.h"
+#endif
 
 extern "C" {
 
@@ -347,13 +351,22 @@ typedef struct jkgm_cache_entry_t
     bool constant_albedo = false;
     std::string emissive_tex;
     std::string displacement_tex;
+    std::string normal_tex;
+    std::string roughness_tex;
+    std::string metallic_tex;
     float emissive_factor[3];
     float albedo_factor[4];
     float displacement_factor;
+    float roughness_factor = 0.72f;
+    float metallic_factor = 0.0f;
+    bool has_pbr_factors = false;
 
     void* albedo_data;
     void* emissive_data;
     void* displacement_data;
+    void* normal_data = NULL;
+    void* roughness_data = NULL;
+    void* metallic_data = NULL;
 
     int albedo_width;
     int albedo_height;
@@ -366,12 +379,29 @@ typedef struct jkgm_cache_entry_t
     int displacement_width;
     int displacement_height;
     int displacement_hasAlpha;
+
+    int normal_width = 0;
+    int normal_height = 0;
+    int normal_hasAlpha = 0;
+
+    int roughness_width = 0;
+    int roughness_height = 0;
+    int roughness_hasAlpha = 0;
+
+    int metallic_width = 0;
+    int metallic_height = 0;
+    int metallic_hasAlpha = 0;
 } jkgm_cache_entry_t;
 
 static std::unordered_map<std::string, jkgm_cache_entry_t> jkgm_cache;
 static std::unordered_map<std::string, jkgm_cache_entry_t> jkgm_cache_hash;
 static bool jkgm_cache_once = false;
 static bool jkgm_fastpath_disable = false;
+
+#ifndef OPENJKDF2_GL_HOST_TEST
+static std::unordered_map<const void*, jkgm_pbr_material_t> jkgm_pbr_surface_map;
+static std::unordered_map<uint32_t, jkgm_pbr_material_t>    jkgm_pbr_texid_map;
+#endif
 
 void jkgm_startup()
 {
@@ -387,6 +417,10 @@ void jkgm_startup()
 
     jkgm_cache.clear();
     jkgm_cache_hash.clear();
+#ifndef OPENJKDF2_GL_HOST_TEST
+    jkgm_pbr_surface_map.clear();
+    jkgm_pbr_texid_map.clear();
+#endif
 }
 
 static std::string jkgm_hash_to_str(uint8_t *p) {
@@ -418,131 +452,191 @@ void jkgm_populate_cache()
         const auto dir_iter_str = fs_entry.path().filename().string();
 
         std::string base_path = "jkgm/materials/" + dir_iter_str + "/";
-        std::string metadata_path = base_path + "metadata.json";
+        std::string metadata_candidates[2] = {
+            base_path + "metadata.json",
+            base_path + "materials.json"
+        };
 
-        try
+        for (int metaIdx = 0; metaIdx < 2; ++metaIdx)
         {
-            std::ifstream i(metadata_path);
-            nlohmann::json jkgm_metadata;
-            i >> jkgm_metadata;
-       
-            for (auto it : jkgm_metadata["materials"])
+            const std::string& metadata_path = metadata_candidates[metaIdx];
+            if (!fs::exists(metadata_path))
+                continue;
+
+            try
             {
-                jkgm_cache_entry_t entry;
-                entry.emissive_tex = "";
-                entry.albedo_tex = "";
-                entry.displacement_tex = "";
+                std::ifstream i(metadata_path);
+                nlohmann::json jkgm_metadata;
+                i >> jkgm_metadata;
+                if (!jkgm_metadata.contains("materials") || !jkgm_metadata["materials"].is_array())
+                    continue;
 
-                //TODO safety/bounds checks
-                if (it["emissive_factor"].type() != nlohmann::json::value_t::null) {
-                    auto json_emissive_factor = it["emissive_factor"];
-                    entry.emissive_factor[0] = json_emissive_factor[0];
-                    entry.emissive_factor[1] = json_emissive_factor[1];
-                    entry.emissive_factor[2] = json_emissive_factor[2];
-                }
-                else
+                for (auto it : jkgm_metadata["materials"])
                 {
-                    entry.emissive_factor[0] = 0.0f;
-                    entry.emissive_factor[1] = 0.0f;
-                    entry.emissive_factor[2] = 0.0f;
-                }
-
-                entry.emissive_tex = it.value("emissive_map", "");
-                if (entry.emissive_tex != "") {
-                    entry.emissive_tex = base_path + entry.emissive_tex;
-                }
-
-                //TODO safety/bounds checks
-                if (it["albedo_factor"].type() != nlohmann::json::value_t::null) {
-                    auto json_albedo_factor = it["albedo_factor"];
-                    entry.albedo_factor[0] = json_albedo_factor[0];
-                    entry.albedo_factor[1] = json_albedo_factor[1];
-                    entry.albedo_factor[2] = json_albedo_factor[2];
-                    entry.albedo_factor[3] = json_albedo_factor[3];
-                }
-                else
-                {
-                    entry.albedo_factor[0] = 1.0f;
-                    entry.albedo_factor[1] = 1.0f;
-                    entry.albedo_factor[2] = 1.0f;
-                    entry.albedo_factor[3] = 1.0f;
-                }
-
-                if (it["displacement_factor"].type() != nlohmann::json::value_t::null) {
-                    auto json_displacement_factor = it["displacement_factor"];
-                    entry.displacement_factor = json_displacement_factor;
-
-                    entry.displacement_tex = it.value("displacement_map", "");
-                    if (entry.displacement_tex != "") {
-                        entry.displacement_tex = base_path + entry.displacement_tex;
-                    }
-                    //printf("%s %f\n", entry.displacement_tex.c_str(), entry.displacement_factor);
-                }
-                else
-                {
-                    entry.displacement_factor = 0.0f;
+                    jkgm_cache_entry_t entry;
+                    entry.emissive_tex = "";
+                    entry.albedo_tex = "";
                     entry.displacement_tex = "";
-                }
-                    
-                // JKNUP lights can specify a base color and an emissive map
-                // without an albedo image. A named image must still decode.
-                entry.constant_albedo = !it.contains("albedo_map") &&
-                    (!it["albedo_factor"].is_null() || !entry.emissive_tex.empty());
-                entry.albedo_tex = it.value("albedo_map", "");
-                if (!entry.albedo_tex.empty())
-                    entry.albedo_tex = base_path + entry.albedo_tex;
+                    entry.normal_tex = "";
+                    entry.roughness_tex = "";
+                    entry.metallic_tex = "";
+                    entry.roughness_factor = 0.72f;
+                    entry.metallic_factor = 0.0f;
+                    entry.has_pbr_factors = false;
 
-                entry.albedo_data = NULL;
-                entry.emissive_data = NULL;
-                entry.displacement_data = NULL;
+                    //TODO safety/bounds checks
+                    if (it["emissive_factor"].type() != nlohmann::json::value_t::null) {
+                        auto json_emissive_factor = it["emissive_factor"];
+                        entry.emissive_factor[0] = json_emissive_factor[0];
+                        entry.emissive_factor[1] = json_emissive_factor[1];
+                        entry.emissive_factor[2] = json_emissive_factor[2];
+                    }
+                    else
+                    {
+                        entry.emissive_factor[0] = 0.0f;
+                        entry.emissive_factor[1] = 0.0f;
+                        entry.emissive_factor[2] = 0.0f;
+                    }
 
-                entry.albedo_width = 0;
-                entry.albedo_height = 0;
-                entry.albedo_hasAlpha = 0;
+                    entry.emissive_tex = it.value("emissive_map", "");
+                    if (entry.emissive_tex != "") {
+                        entry.emissive_tex = base_path + entry.emissive_tex;
+                    }
 
-                entry.emissive_width = 0;
-                entry.emissive_height = 0;
-                entry.emissive_hasAlpha = 0;
+                    //TODO safety/bounds checks
+                    if (it["albedo_factor"].type() != nlohmann::json::value_t::null) {
+                        auto json_albedo_factor = it["albedo_factor"];
+                        entry.albedo_factor[0] = json_albedo_factor[0];
+                        entry.albedo_factor[1] = json_albedo_factor[1];
+                        entry.albedo_factor[2] = json_albedo_factor[2];
+                        entry.albedo_factor[3] = json_albedo_factor[3];
+                    }
+                    else
+                    {
+                        entry.albedo_factor[0] = 1.0f;
+                        entry.albedo_factor[1] = 1.0f;
+                        entry.albedo_factor[2] = 1.0f;
+                        entry.albedo_factor[3] = 1.0f;
+                    }
 
-                entry.displacement_width = 0;
-                entry.displacement_height = 0;
-                entry.displacement_hasAlpha = 0;
+                    if (it["displacement_factor"].type() != nlohmann::json::value_t::null) {
+                        auto json_displacement_factor = it["displacement_factor"];
+                        entry.displacement_factor = json_displacement_factor;
 
-                for (auto repl_it : it["replaces"]) {
-                    int cel_idx = repl_it["cel"];
-                    std::string name = repl_it["name"];
+                        entry.displacement_tex = it.value("displacement_map", "");
+                        if (entry.displacement_tex != "") {
+                            entry.displacement_tex = base_path + entry.displacement_tex;
+                        }
+                        //printf("%s %f\n", entry.displacement_tex.c_str(), entry.displacement_factor);
+                    }
+                    else
+                    {
+                        entry.displacement_factor = 0.0f;
+                        entry.displacement_tex = "";
+                    }
 
-                    jkgm_cache[name + std::to_string(cel_idx)] = entry;
-                }
+                    // Phase 2 Extended PBR material fields (normal, roughness, metallic)
+                    if (it.contains("normal_map") && it["normal_map"].is_string()) {
+                        std::string nm = it["normal_map"].get<std::string>();
+                        if (!nm.empty())
+                            entry.normal_tex = base_path + nm;
+                    }
+                    if (it.contains("roughness_map") && it["roughness_map"].is_string()) {
+                        std::string rm = it["roughness_map"].get<std::string>();
+                        if (!rm.empty())
+                            entry.roughness_tex = base_path + rm;
+                    }
+                    if (it.contains("metallic_map") && it["metallic_map"].is_string()) {
+                        std::string mm = it["metallic_map"].get<std::string>();
+                        if (!mm.empty())
+                            entry.metallic_tex = base_path + mm;
+                    }
+                    if (it.contains("roughness_factor") && it["roughness_factor"].is_number()) {
+                        float rf = it["roughness_factor"].get<float>();
+                        entry.roughness_factor = rf < 0.04f ? 0.04f : (rf > 1.0f ? 1.0f : rf);
+                        entry.has_pbr_factors = true;
+                    }
+                    if (it.contains("metallic_factor") && it["metallic_factor"].is_number()) {
+                        float mf = it["metallic_factor"].get<float>();
+                        entry.metallic_factor = mf < 0.0f ? 0.0f : (mf > 1.0f ? 1.0f : mf);
+                        entry.has_pbr_factors = true;
+                    }
 
-                for (auto hash_it : it["replaces_signatures"]) {
-                    //auto bytes = hex_to_bytes(hash_it);
-                    
-                    //print_hash(bytes.data());
-                    //std::cout << hash_it << std::endl;
-                    // Match JkGfxMod's signature map: the first material that
-                    // claims a texture signature remains authoritative.
-                    jkgm_register_signature(
-                        jkgm_cache_hash, hash_it.get<std::string>(), entry);
+                    // JKNUP lights can specify a base color and an emissive map
+                    // without an albedo image. A named image must still decode.
+                    entry.constant_albedo = !it.contains("albedo_map") &&
+                        (!it["albedo_factor"].is_null() || !entry.emissive_tex.empty());
+                    entry.albedo_tex = it.value("albedo_map", "");
+                    if (!entry.albedo_tex.empty())
+                        entry.albedo_tex = base_path + entry.albedo_tex;
+
+                    entry.albedo_data = NULL;
+                    entry.emissive_data = NULL;
+                    entry.displacement_data = NULL;
+                    entry.normal_data = NULL;
+                    entry.roughness_data = NULL;
+                    entry.metallic_data = NULL;
+
+                    entry.albedo_width = 0;
+                    entry.albedo_height = 0;
+                    entry.albedo_hasAlpha = 0;
+
+                    entry.emissive_width = 0;
+                    entry.emissive_height = 0;
+                    entry.emissive_hasAlpha = 0;
+
+                    entry.displacement_width = 0;
+                    entry.displacement_height = 0;
+                    entry.displacement_hasAlpha = 0;
+
+                    entry.normal_width = 0;
+                    entry.normal_height = 0;
+                    entry.normal_hasAlpha = 0;
+
+                    entry.roughness_width = 0;
+                    entry.roughness_height = 0;
+                    entry.roughness_hasAlpha = 0;
+
+                    entry.metallic_width = 0;
+                    entry.metallic_height = 0;
+                    entry.metallic_hasAlpha = 0;
+
+                    if (it.contains("replaces") && it["replaces"].is_array()) {
+                        for (auto repl_it : it["replaces"]) {
+                            int cel_idx = repl_it["cel"];
+                            std::string name = repl_it["name"];
+
+                            jkgm_cache[name + std::to_string(cel_idx)] = entry;
+                        }
+                    }
+
+                    if (it.contains("replaces_signatures") && it["replaces_signatures"].is_array()) {
+                        for (auto hash_it : it["replaces_signatures"]) {
+                            // Match JkGfxMod's signature map: the first material that
+                            // claims a texture signature remains authoritative.
+                            jkgm_register_signature(
+                                jkgm_cache_hash, hash_it.get<std::string>(), entry);
+                        }
+                    }
                 }
             }
-        }
-        catch(nlohmann::json::parse_error& e)
-        {
-            std::cout << "Parse error while reading metadata `" << metadata_path << "`:";
-            std::cout << "message: " << e.what() << '\n'
-                  << "exception id: " << e.id << '\n'
-                  << "byte position of error: " << e.byte << std::endl;
+            catch(nlohmann::json::parse_error& e)
+            {
+                std::cout << "Parse error while reading metadata `" << metadata_path << "`:";
+                std::cout << "message: " << e.what() << '\n'
+                      << "exception id: " << e.id << '\n'
+                      << "byte position of error: " << e.byte << std::endl;
 
-            //found_replace = false;
-        }
-        catch(nlohmann::json::exception& e)
-        {
-            std::cout << "Exception while parsing metadata `" << metadata_path << "`:";
-            std::cout << "message: " << e.what() << '\n'
-                  << "exception id: " << e.id << '\n' << std::endl;
+                //found_replace = false;
+            }
+            catch(nlohmann::json::exception& e)
+            {
+                std::cout << "Exception while parsing metadata `" << metadata_path << "`:";
+                std::cout << "message: " << e.what() << '\n'
+                      << "exception id: " << e.id << '\n' << std::endl;
 
-            //found_replace = false;
+                //found_replace = false;
+            }
         }
     }
     jkgm_cache_once = true;
@@ -855,6 +949,15 @@ int jkgm_std3D_AddToTextureCache(tVBuffer *vbuf, rdDDrawSurface *texture, int is
                     entry->albedo_width, entry->albedo_height,
                     entry->constant_albedo ? GL_RGB : (entry->albedo_hasAlpha ? GL_BGRA : GL_BGR),
                     entry->constant_albedo ? white : data);
+#ifndef OPENJKDF2_GL_HOST_TEST
+                {
+                    const std3D_modernConfig_t* mcfg = std3D_modernGetActiveConfig();
+                    int useMips = (!entry->constant_albedo && mcfg && mcfg->anisotropy > 0);
+                    if (useMips) {
+                        glModern_ApplyTextureFiltering(GL_TEXTURE_2D, jkPlayer_enableTextureFilter || mcfg->anisotropy > 0, 1, mcfg->anisotropy);
+                    }
+                }
+#endif
                 //glGetTexImage(GL_TEXTURE_2D, 0, entry->albedo_hasAlpha ? GL_BGRA : GL_BGR, GL_UNSIGNED_BYTE, data);
                 //printf("%x\n", *(uint32_t*)data);
                 texture->texture_id = image_texture;
@@ -955,6 +1058,14 @@ int jkgm_std3D_AddToTextureCache(tVBuffer *vbuf, rdDDrawSurface *texture, int is
                 jkgm_upload_texture_2d(entry->emissive_hasAlpha ? GL_RGBA8 : GL_RGB8,
                     entry->emissive_width, entry->emissive_height,
                     entry->emissive_hasAlpha ? GL_RGBA : GL_RGB, data);
+#ifndef OPENJKDF2_GL_HOST_TEST
+                {
+                    const std3D_modernConfig_t* mcfg = std3D_modernGetActiveConfig();
+                    if (mcfg && mcfg->anisotropy > 0) {
+                        glModern_ApplyTextureFiltering(GL_TEXTURE_2D, jkPlayer_enableTextureFilter || mcfg->anisotropy > 0, 1, mcfg->anisotropy);
+                    }
+                }
+#endif
                 //glGetTexImage(GL_TEXTURE_2D, 0, entry->emissive_hasAlpha ? GL_BGRA : GL_BGR, GL_UNSIGNED_BYTE, data);
                 //printf("%x\n", *(uint32_t*)data);
                 texture->emissive_texture_id = emiss_texture;
@@ -1010,6 +1121,14 @@ int jkgm_std3D_AddToTextureCache(tVBuffer *vbuf, rdDDrawSurface *texture, int is
                 jkgm_upload_texture_2d(entry->displacement_hasAlpha ? GL_RGBA8 : GL_RGB8,
                     entry->displacement_width, entry->displacement_height,
                     entry->displacement_hasAlpha ? GL_RGBA : GL_RGB, data);
+#ifndef OPENJKDF2_GL_HOST_TEST
+                {
+                    const std3D_modernConfig_t* mcfg = std3D_modernGetActiveConfig();
+                    if (mcfg && mcfg->anisotropy > 0) {
+                        glModern_ApplyTextureFiltering(GL_TEXTURE_2D, jkPlayer_enableTextureFilter || mcfg->anisotropy > 0, 1, mcfg->anisotropy);
+                    }
+                }
+#endif
                 //glGetTexImage(GL_TEXTURE_2D, 0, entry->displacement_hasAlpha ? GL_BGRA : GL_BGR, GL_UNSIGNED_BYTE, data);
                 //printf("%x\n", *(uint32_t*)data);
                 texture->displacement_texture_id = displace_texture;
@@ -1035,6 +1154,50 @@ int jkgm_std3D_AddToTextureCache(tVBuffer *vbuf, rdDDrawSurface *texture, int is
         texture->albedo_factor[2] = albedo_factor[2];
         texture->albedo_factor[3] = albedo_factor[3];
         texture->displacement_factor = displacement_factor;
+
+#ifndef OPENJKDF2_GL_HOST_TEST
+        // Phase 2 Extended PBR Maps (normal, roughness, metallic) uploaded into side-table
+        {
+            const std3D_modernConfig_t* mcfg = std3D_modernGetActiveConfig();
+            int aniso = mcfg ? mcfg->anisotropy : 0;
+            int linear = jkPlayer_enableTextureFilter || (aniso > 0);
+            jkgm_pbr_material_t pbr;
+            memset(&pbr, 0, sizeof(pbr));
+            pbr.roughness_factor = entry->roughness_factor;
+            pbr.metallic_factor  = entry->metallic_factor;
+            pbr.has_pbr_factors  = entry->has_pbr_factors ? 1 : 0;
+
+            auto uploadPbrMap = [&](const std::string& mapPath, void*& cachedData,
+                                    int& w, int& h, int& hasAlpha, uint32_t& outTexId, int& outHas) {
+                if (mapPath.empty()) return;
+                GLubyte* mapPixels = (GLubyte*)cachedData;
+                if (!mapPixels && !loadPngImage(mapPath.c_str(), &w, &h, &hasAlpha, &mapPixels, 0))
+                    return;
+                cachedData = mapPixels;
+                GLuint tid = 0;
+                glGenTextures(1, &tid);
+                glBindTexture(GL_TEXTURE_2D, tid);
+                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
+                glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT);
+                jkgm_upload_texture_2d(hasAlpha ? GL_RGBA8 : GL_RGB8, w, h,
+                                       hasAlpha ? GL_RGBA : GL_RGB, mapPixels);
+                glModern_ApplyTextureFiltering(GL_TEXTURE_2D, linear, 1, aniso > 0 ? aniso : 4);
+                outTexId = tid;
+                outHas = 1;
+            };
+
+            uploadPbrMap(entry->normal_tex,    entry->normal_data,    entry->normal_width,    entry->normal_height,    entry->normal_hasAlpha,    pbr.normal_texture_id,    pbr.has_normal_map);
+            uploadPbrMap(entry->roughness_tex, entry->roughness_data, entry->roughness_width, entry->roughness_height, entry->roughness_hasAlpha, pbr.roughness_texture_id, pbr.has_roughness_map);
+            uploadPbrMap(entry->metallic_tex,  entry->metallic_data,  entry->metallic_width,  entry->metallic_height,  entry->metallic_hasAlpha,  pbr.metallic_texture_id,  pbr.has_metallic_map);
+
+            if (pbr.has_normal_map || pbr.has_roughness_map || pbr.has_metallic_map || pbr.has_pbr_factors)
+            {
+                jkgm_pbr_surface_map[(const void*)texture] = pbr;
+                if (image_texture)
+                    jkgm_pbr_texid_map[(uint32_t)image_texture] = pbr;
+            }
+        }
+#endif
 
         std3D_aLoadedSurfaces[slot] = texture;
         std3D_aLoadedTextures[slot] = image_texture;
@@ -1075,6 +1238,21 @@ void jkgm_free_cache_entry(jkgm_cache_entry_t* entry)
         entry->displacement_data = NULL;
     }
 
+    if (entry->normal_data != NULL) {
+        jkgm_aligned_free(entry->normal_data);
+        entry->normal_data = NULL;
+    }
+
+    if (entry->roughness_data != NULL) {
+        jkgm_aligned_free(entry->roughness_data);
+        entry->roughness_data = NULL;
+    }
+
+    if (entry->metallic_data != NULL) {
+        jkgm_aligned_free(entry->metallic_data);
+        entry->metallic_data = NULL;
+    }
+
     entry->albedo_width = 0;
     entry->albedo_height = 0;
     entry->albedo_hasAlpha = 0;
@@ -1086,7 +1264,160 @@ void jkgm_free_cache_entry(jkgm_cache_entry_t* entry)
     entry->displacement_width = 0;
     entry->displacement_height = 0;
     entry->displacement_hasAlpha = 0;
+
+    entry->normal_width = 0;
+    entry->normal_height = 0;
+    entry->normal_hasAlpha = 0;
+
+    entry->roughness_width = 0;
+    entry->roughness_height = 0;
+    entry->roughness_hasAlpha = 0;
+
+    entry->metallic_width = 0;
+    entry->metallic_height = 0;
+    entry->metallic_hasAlpha = 0;
 }
+
+#ifndef OPENJKDF2_GL_HOST_TEST
+extern "C" {
+
+int jkgm_get_pbr_material(const rdDDrawSurface* surface, jkgm_pbr_material_t* outPbr)
+{
+    if (!surface || !outPbr)
+        return 0;
+    auto it = jkgm_pbr_surface_map.find((const void*)surface);
+    if (it == jkgm_pbr_surface_map.end())
+        return 0;
+    *outPbr = it->second;
+    return 1;
+}
+
+int jkgm_get_pbr_material_by_texid(uint32_t textureId, jkgm_pbr_material_t* outPbr)
+{
+    if (!textureId || !outPbr)
+        return 0;
+    auto it = jkgm_pbr_texid_map.find(textureId);
+    if (it == jkgm_pbr_texid_map.end())
+        return 0;
+    *outPbr = it->second;
+    return 1;
+}
+
+void jkgm_purge_pbr_surface(const rdDDrawSurface* surface)
+{
+    if (!surface)
+        return;
+    auto it = jkgm_pbr_surface_map.find((const void*)surface);
+    if (it == jkgm_pbr_surface_map.end())
+        return;
+    const jkgm_pbr_material_t& pbr = it->second;
+    if (pbr.normal_texture_id) {
+        GLuint tid = pbr.normal_texture_id;
+        glDeleteTextures(1, &tid);
+    }
+    if (pbr.roughness_texture_id) {
+        GLuint tid = pbr.roughness_texture_id;
+        glDeleteTextures(1, &tid);
+    }
+    if (pbr.metallic_texture_id) {
+        GLuint tid = pbr.metallic_texture_id;
+        glDeleteTextures(1, &tid);
+    }
+    if (surface->texture_id)
+        jkgm_pbr_texid_map.erase((uint32_t)surface->texture_id);
+    jkgm_pbr_surface_map.erase(it);
+}
+
+void jkgm_update_pbr_filtering(int enableLinear, int anisotropy)
+{
+    for (const auto& kv : jkgm_pbr_surface_map)
+    {
+        const jkgm_pbr_material_t& pbr = kv.second;
+        if (pbr.normal_texture_id) {
+            glBindTexture(GL_TEXTURE_2D, pbr.normal_texture_id);
+            glModern_UpdateBoundTextureFiltering(GL_TEXTURE_2D, enableLinear, 1, anisotropy);
+        }
+        if (pbr.roughness_texture_id) {
+            glBindTexture(GL_TEXTURE_2D, pbr.roughness_texture_id);
+            glModern_UpdateBoundTextureFiltering(GL_TEXTURE_2D, enableLinear, 1, anisotropy);
+        }
+        if (pbr.metallic_texture_id) {
+            glBindTexture(GL_TEXTURE_2D, pbr.metallic_texture_id);
+            glModern_UpdateBoundTextureFiltering(GL_TEXTURE_2D, enableLinear, 1, anisotropy);
+        }
+    }
+}
+
+int jkgm_parse_pbr_json_string(const char* jsonText, const char* baseDir,
+                               jkgm_pbr_material_t* outPbr,
+                               char* outNormalPath, size_t normalPathCap,
+                               char* outRoughnessPath, size_t roughnessPathCap,
+                               char* outMetallicPath, size_t metallicPathCap)
+{
+    if (!jsonText || !outPbr)
+        return 0;
+    memset(outPbr, 0, sizeof(*outPbr));
+    outPbr->roughness_factor = 0.72f;
+    outPbr->metallic_factor = 0.0f;
+    if (outNormalPath && normalPathCap > 0) outNormalPath[0] = '\0';
+    if (outRoughnessPath && roughnessPathCap > 0) outRoughnessPath[0] = '\0';
+    if (outMetallicPath && metallicPathCap > 0) outMetallicPath[0] = '\0';
+
+    try
+    {
+        nlohmann::json root = nlohmann::json::parse(jsonText);
+        nlohmann::json mat = root;
+        if (root.contains("materials") && root["materials"].is_array() && !root["materials"].empty())
+            mat = root["materials"][0];
+
+        std::string prefix = baseDir ? std::string(baseDir) : std::string();
+        if (!prefix.empty() && prefix.back() != '/' && prefix.back() != '\\')
+            prefix.push_back('/');
+
+        if (mat.contains("normal_map") && mat["normal_map"].is_string()) {
+            std::string s = mat["normal_map"].get<std::string>();
+            if (!s.empty()) {
+                outPbr->has_normal_map = 1;
+                if (outNormalPath && normalPathCap > 0)
+                    snprintf(outNormalPath, normalPathCap, "%s%s", prefix.c_str(), s.c_str());
+            }
+        }
+        if (mat.contains("roughness_map") && mat["roughness_map"].is_string()) {
+            std::string s = mat["roughness_map"].get<std::string>();
+            if (!s.empty()) {
+                outPbr->has_roughness_map = 1;
+                if (outRoughnessPath && roughnessPathCap > 0)
+                    snprintf(outRoughnessPath, roughnessPathCap, "%s%s", prefix.c_str(), s.c_str());
+            }
+        }
+        if (mat.contains("metallic_map") && mat["metallic_map"].is_string()) {
+            std::string s = mat["metallic_map"].get<std::string>();
+            if (!s.empty()) {
+                outPbr->has_metallic_map = 1;
+                if (outMetallicPath && metallicPathCap > 0)
+                    snprintf(outMetallicPath, metallicPathCap, "%s%s", prefix.c_str(), s.c_str());
+            }
+        }
+        if (mat.contains("roughness_factor") && mat["roughness_factor"].is_number()) {
+            float rf = mat["roughness_factor"].get<float>();
+            outPbr->roughness_factor = rf < 0.04f ? 0.04f : (rf > 1.0f ? 1.0f : rf);
+            outPbr->has_pbr_factors = 1;
+        }
+        if (mat.contains("metallic_factor") && mat["metallic_factor"].is_number()) {
+            float mf = mat["metallic_factor"].get<float>();
+            outPbr->metallic_factor = mf < 0.0f ? 0.0f : (mf > 1.0f ? 1.0f : mf);
+            outPbr->has_pbr_factors = 1;
+        }
+        return 1;
+    }
+    catch (...)
+    {
+        return 0;
+    }
+}
+
+} // extern "C"
+#endif
 
 void jkgm_write_png(const char *pFname, int width, int height, uint8_t* paFramebuffer) 
 {

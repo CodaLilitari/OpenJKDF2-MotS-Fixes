@@ -4,6 +4,8 @@
 #include "Engine/rdActive.h"
 #include "Raster/rdZRaster.h"
 #include "Platform/std3D.h"
+#include "Platform/std3D_modern.h"
+#include "Platform/std3D_scene.h"
 #include "Engine/rdColormap.h"
 #include "General/stdMath.h"
 #include "General/sithFog.h"
@@ -55,10 +57,15 @@ void rdCache_AdvanceFrame()
     if ( rdroid_curAcceleration > 0 )
 #endif
         std3D_StartScene();
+
+    /* sceneBeginFrame needs the previous capture intact to transfer camera
+     * and object transforms. Presentation checks the frame number instead. */
 }
 
 void rdCache_FinishFrame()
 {
+    if (std3D_modernNeedsSceneCapture(std3D_modernGetActiveConfig()))
+        std3D_sceneFrameForPresentation((uint32_t)rdroid_frameTrue);
 #if !defined(SDL2_RENDER) && !defined(TARGET_RETRO_HOMEBREW)
     if ( rdroid_curAcceleration > 0 )
 #endif

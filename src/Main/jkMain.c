@@ -47,6 +47,7 @@ static int jkMain_JKZoneFollowLevel(void); // Added: the next level the host nam
 #include "Gameplay/jkSaber.h"
 #include "World/sithWorld.h"
 #include "Platform/stdControl.h"
+#include "Platform/std3D_scene.h"
 #include "Win95/Windows.h"
 #include "Win95/Video.h"
 #include "Win95/stdComm.h"
@@ -576,6 +577,7 @@ void jkMain_GameplayShow(int a1, int a2)
     char16_t *v6; // [esp-4h] [ebp-Ch]
 
     level_loaded = 0;
+    std3D_sceneResetHistory(std3D_sceneGetCurrentFrame());
 
     // MOTS added something here TODO
     if (a2 == JK_GAMEMODE_MOTS_CUTSCENE) {
