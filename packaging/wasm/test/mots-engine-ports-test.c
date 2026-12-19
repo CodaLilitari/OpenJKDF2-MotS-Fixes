@@ -310,6 +310,8 @@ int sithWorld_bInitted = 0;
 int32_t Main_bMotsCompat = 0;
 int Main_bHeadless = 1;
 int sithNet_isMulti = 0;
+int sithMulti_IsCoop(void) { return 0; } // This fixture exercises non-campaign games.
+int jkCoop_ProcessMessage(SithMessage *msg) { (void)msg; abort(); }
 int sithNet_isServer = 0;
 int sithNet_serverNetId = 1;
 int sithNet_tickrate = 50;

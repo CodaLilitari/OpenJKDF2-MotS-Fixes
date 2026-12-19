@@ -7,6 +7,7 @@
 #include "World/sithWorld.h"
 #include "Engine/rdColormap.h"
 #include "Engine/sithIntersect.h"
+#include "Dss/sithMulti.h"
 #include "Main/Main.h"
 
 void sithCogFunctionSector_GetSectorTint(sithCog *pCog)
@@ -352,12 +353,13 @@ void sithCogFunctionSector_SyncSector(sithCog *pCog)
 // MOTS added
 void sithCogFunctionSector_ChangeAllSectorsLight(sithCog *pCog)
 {
-    SithSector *v1; // eax
-
     cog_flex_t val = sithCogExec_PopFlex(pCog);
+    int bSync = sithMulti_IsCoop() && sithNet_isServer && COG_SHOULD_SYNC(pCog);
     for (int i = 0; i < sithWorld_g_pCurrentWorld->numSectors; i++) {
         SithSector* pSector = &sithWorld_g_pCurrentWorld->aSectors[i];
         pSector->extraLight += val;
+        if (bSync)
+            sithSector_SyncSector(pSector, 1);
     }
 }
 
@@ -413,6 +415,9 @@ void sithCogFunctionSector_SetSectorAmbientLight(sithCog *pCog)
 
     if (pSector && (0.0 <= val)) {
         pSector->ambientLight = val;
+        if (sithMulti_IsCoop() && sithNet_isServer && COG_SHOULD_SYNC(pCog)) {
+            sithSector_SyncSector(pSector, 1);
+        }
     }
 }
 

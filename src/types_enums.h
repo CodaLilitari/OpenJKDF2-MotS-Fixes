@@ -638,6 +638,37 @@ enum DSS_ID
     DSS_MAX        = 66
 };
 
+// Co-op extended DSS packet IDs (above DSS_MAX so older engines safely ignore them;
+// dispatched in sithComm.c and sithGamesave.c without resizing sithMessage_aTypeFuncs[65]).
+enum DSS_COOP_ID
+{
+    DSS_COOP_CONFIG       = 0x4350,
+    DSS_COOP_SHARED_INV   = 0x4351,
+    DSS_COOP_GOAL         = 0x4352,
+    DSS_COOP_CHECKPOINT   = 0x4353,
+    DSS_COOP_CUTSCENE     = 0x4354,
+    DSS_COOP_LEVEL_VERB   = 0x4355,
+    DSS_COOP_READY        = 0x4356,
+    DSS_COOP_VOTE         = 0x4357,
+    DSS_COOP_SKILL_TARGET = 0x4358,
+    DSS_COOP_MIN          = 0x4350,
+    DSS_COOP_MAX          = 0x4358,
+};
+
+enum jkCoopRuleFlags
+{
+    JK_COOP_RULE_FRIENDLY_FIRE      = 0x01,
+    JK_COOP_RULE_CLASSIC_WIPE       = 0x02,
+    JK_COOP_RULE_ENEMY_SCALING      = 0x04,
+    JK_COOP_RULE_ALLOW_CUSTOM_SKINS = 0x08,
+    JK_COOP_RULE_SYNC_CUTSCENES     = 0x10,
+    JK_COOP_RULE_HOST_CHEATS        = 0x20,
+    JK_COOP_RULES_DEFAULT           = (JK_COOP_RULE_ENEMY_SCALING |
+                                       JK_COOP_RULE_ALLOW_CUSTOM_SKINS |
+                                       JK_COOP_RULE_SYNC_CUTSCENES |
+                                       JK_COOP_RULE_HOST_CHEATS),
+};
+
 const char* sithDSS_IdToStr(int id);
 
 enum sithMultiModeFlags

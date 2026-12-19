@@ -302,10 +302,21 @@ int sithDSS_ProcessSectorFlags(SithMessage *pMsg)
 }
 
 void sithDSS_AIStatus(SithAIControlBlock *pLocal, int idTo, int outstream)
-{    
+{
+    if (!pLocal || !pLocal->thing || !pLocal->pClass)
+        return;
+
     NETMSG_START;
 
-    NETMSG_PUSHS16(pLocal->thing->idx);
+    if ( sithMulti_IsCoop() && (outstream & 1) != 0 )
+    {
+        NETMSG_PUSHS16(-2);
+        NETMSG_PUSHS32(pLocal->thing->guid);
+    }
+    else
+    {
+        NETMSG_PUSHS16(pLocal->thing->idx);
+    }
     NETMSG_PUSHS16((int16_t)(((intptr_t)pLocal->pClass - (intptr_t)sithWorld_g_pCurrentWorld->aAIClasses) / sizeof(SithAIClass)));
     NETMSG_PUSHU32(pLocal->flags);
     NETMSG_PUSHU32(pLocal->nextUpdate);
@@ -376,7 +387,21 @@ int sithDSS_ProcessAIStatus(SithMessage *pMsg)
     
     NETMSG_IN_START(pMsg);
 
-    thing = sithThing_GetThingByIndex(NETMSG_POPS16());
+    int16_t thingRef = NETMSG_POPS16();
+    if ( thingRef == -2 )
+    {
+        if ( NETMSG_IN_LEFT(pMsg) < 4 )
+            return 0;
+        thing = sithThing_GetGuidThing(NETMSG_POPS32());
+    }
+    else if ( thingRef >= 0 )
+    {
+        thing = sithThing_GetThingByIndex(thingRef);
+    }
+    else
+    {
+        return 0;
+    }
     if ( !thing )
         return 0;
     if ( thing->controlType != SITH_CT_AI )
@@ -386,11 +411,13 @@ int sithDSS_ProcessAIStatus(SithMessage *pMsg)
         return 0;
     
     int16_t idx = NETMSG_POPS16();
-    if ( idx >= sithWorld_g_pCurrentWorld->numAIClasses )
+    if ( idx < 0 || idx >= sithWorld_g_pCurrentWorld->numAIClasses )
         return 0;
 
     actor->pClass = &sithWorld_g_pCurrentWorld->aAIClasses[idx];
     actor->numInstincts = sithWorld_g_pCurrentWorld->aAIClasses[idx].numEntries;
+    if ( actor->numInstincts > 16 )
+        actor->numInstincts = 16;
     actor->flags = NETMSG_POPU32();
     actor->nextUpdate = NETMSG_POPU32();
     actor->pMoveThing = sithThing_GetThingByIndex(NETMSG_POPS16());
@@ -434,20 +461,38 @@ int sithDSS_ProcessAIStatus(SithMessage *pMsg)
     
     actor->field_288 = NETMSG_POPU32();
     actor->field_28C = NETMSG_POPU32();
-    actor->loadedFrames = NETMSG_POPU32();
-    
-    if ( actor->loadedFrames)
+    uint32_t newLoadedFrames = NETMSG_POPU32();
+
+    // Fixed: free previous aFrames before replacing or clearing to prevent heap leaks.
+    if ( actor->aFrames )
     {
-        actor->aFrames = (rdVector3 *)SITH_ALLOC(sizeof(rdVector3) * actor->loadedFrames);
-        actor->sizeFrames = actor->loadedFrames;
+        SITH_FREE(actor->aFrames);
+        actor->aFrames = NULL;
+        actor->sizeFrames = 0;
+    }
+
+    if ( newLoadedFrames > 0 )
+    {
+        if ( newLoadedFrames > 1024 || NETMSG_IN_LEFT(pMsg) < (intptr_t)(newLoadedFrames * sizeof(rdVector3)) )
+        {
+            actor->loadedFrames = 0;
+            actor->sizeFrames = 0;
+            return 0;
+        }
+        actor->aFrames = (rdVector3 *)SITH_ALLOC(sizeof(rdVector3) * newLoadedFrames);
         if ( actor->aFrames )
         {
-            for (int i = 0; i < actor->loadedFrames; i++)
+            actor->loadedFrames = newLoadedFrames;
+            actor->sizeFrames = newLoadedFrames;
+            for (uint32_t i = 0; i < actor->loadedFrames; i++)
             {
                 actor->aFrames[i] = NETMSG_POPVEC3();
             }
             return 1;
         }
+        actor->loadedFrames = 0;
+        actor->sizeFrames = 0;
+        return 0;
     }
     else
     {
@@ -1017,15 +1062,28 @@ int sithDSS_ProcessSyncGameState(SithMessage *pMsg)
 
 void sithDSS_PuppetStatus(SithThing *pThing, int idTo, int outstream)
 {
+    if (!pThing || !pThing->renderData.puppet)
+        return;
+
     NETMSG_START;
 
     rdPuppet* puppet = pThing->renderData.puppet;
 
-    NETMSG_PUSHS32(pThing->idx);
+    if ( sithMulti_IsCoop() && (outstream & 1) != 0 )
+    {
+        NETMSG_PUSHS32(-2);
+        NETMSG_PUSHS32(pThing->guid);
+    }
+    else
+    {
+        NETMSG_PUSHS32(pThing->idx);
+    }
     for (int i = 0; i < 4; i++)
-    {           
-        NETMSG_PUSHU32(puppet->aTracks[i].status);
-        if ( puppet->aTracks[i].status )
+    {
+        // Fixed: null-check keyframe before dereferencing keyframe->id.
+        uint32_t trackStatus = (puppet->aTracks[i].status && puppet->aTracks[i].keyframe) ? puppet->aTracks[i].status : 0;
+        NETMSG_PUSHU32(trackStatus);
+        if ( trackStatus )
         {
             NETMSG_PUSHS32(puppet->aTracks[i].keyframe->id);
             NETMSG_PUSHS32(puppet->aTracks[i].field_4);
@@ -1056,7 +1114,21 @@ int sithDSS_ProcessPuppetStatus(SithMessage *pMsg)
 
     NETMSG_IN_START(pMsg);
 
-    thing = sithThing_GetThingByIndex(NETMSG_POPS32());
+    int32_t thingRef = NETMSG_POPS32();
+    if ( thingRef == -2 )
+    {
+        if ( NETMSG_IN_LEFT(pMsg) < 4 )
+            return 0;
+        thing = sithThing_GetGuidThing(NETMSG_POPS32());
+    }
+    else if ( thingRef >= 0 )
+    {
+        thing = sithThing_GetThingByIndex(thingRef);
+    }
+    else
+    {
+        return 0;
+    }
 
     if ( !thing )
         return 0;
@@ -1089,6 +1161,12 @@ int sithDSS_ProcessPuppetStatus(SithMessage *pMsg)
             rdpuppet->aTracks[i].playSpeed = NETMSG_POPF32();
             rdpuppet->aTracks[i].field_120 = NETMSG_POPF32();
             rdpuppet->aTracks[i].field_124 = NETMSG_POPF32();
+
+            if ( !rdpuppet->aTracks[i].keyframe )
+            {
+                _memset(&rdpuppet->aTracks[i], 0, sizeof(rdpuppet->aTracks[i]));
+                continue;
+            }
 
             // Added: Fix lingering animations?
             if ( rdpuppet->aTracks[i].status & 8) {

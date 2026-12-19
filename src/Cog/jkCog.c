@@ -26,6 +26,7 @@
 #include "Main/jkGame.h"
 #include "World/sithSector.h"
 #include "Win95/Windows.h"
+#include "Gameplay/jkCoop.h"
 #ifdef PLATFORM_WSRELAY
 #include "Platform/Networking/WSRelay/stdComm_WSRelay.h"
 #endif
@@ -257,7 +258,16 @@ void jkCog_EndLevel(sithCog *ctx)
     if ( sithNet_isMulti )
     {
         if ( sithNet_isServer )
-            jkDSS_SendEndLevel();
+        {
+            if ( sithMulti_IsCoop() )
+            {
+                jkCoop_OnEndLevel(v1);
+            }
+            else
+            {
+                jkDSS_SendEndLevel();
+            }
+        }
     }
     else
     {
@@ -473,6 +483,12 @@ void jkCog_PrintUniString(sithCog *ctx)
         if ( v3 == playerThingIdx )
         {
             jkDev_PrintUniString(v4);
+            // Added: Co-op server level COGs printing to Host (GetLocalPlayerThing())
+            // broadcast narrative/objective text to all Co-op teammates.
+            if ( sithMulti_IsCoop() && sithNet_isServer && ctx && !(ctx->flags & SITH_COG_LOCAL) && COG_SHOULD_SYNC(ctx) )
+            {
+                jkDSS_SendJKPrintUniString(v1, 0xFFFFFFFF);
+            }
             return;
         }
         if ( COG_SHOULD_SYNC(ctx) && v3 < jkPlayer_maxPlayers && (jkPlayer_playerInfos[v3].flags & 1) != 0 )
@@ -488,6 +504,10 @@ void jkCog_PrintUniString(sithCog *ctx)
             if ( v3 != -1 )
                 return;
             jkDev_PrintUniString(v4);
+            if ( sithMulti_IsCoop() && sithNet_isServer && ctx && !(ctx->flags & SITH_COG_LOCAL) && COG_SHOULD_SYNC(ctx) )
+            {
+                jkDSS_SendJKPrintUniString(v1, 0xFFFFFFFF);
+            }
             return;
         }
         jkDev_PrintUniString(v4);
@@ -501,11 +521,14 @@ void jkCog_PrintUniString(sithCog *ctx)
 // MOTS added
 void jkCog_PrintUniVoice(sithCog *ctx)
 {
+    // Fixed: jkCog_PrintUniString already pops both arguments; popping again corrupted the COG stack.
     if (jkPlayer_setFullSubtitles != 0) {
         jkCog_PrintUniString(ctx);
     }
-    sithCogExec_PopInt(ctx);
-    sithCogExec_PopInt(ctx);
+    else {
+        sithCogExec_PopInt(ctx);
+        sithCogExec_PopInt(ctx);
+    }
 }
 
 void jkCog_SetPersuasionInfo(sithCog *ctx)
@@ -576,12 +599,19 @@ void jkCog_SetSaberInfo(sithCog *ctx)
 #endif
         if ( COG_SHOULD_SYNC(ctx))
         {
-            if (Main_bMotsCompat) {
-                jkDSS_SendSetSaberInfoMots(v4, 1000);
-                jkDSS_SendSetSaberInfo2(v4);
+            if (v4->type == SITH_THING_PLAYER)
+            {
+                if (Main_bMotsCompat) {
+                    jkDSS_SendSetSaberInfoMots(v4, 1000);
+                    jkDSS_SendSetSaberInfo2(v4);
+                }
+                else {
+                    jkDSS_SendSetSaberInfo(v4);
+                    jkDSS_SendSetSaberInfo2(v4);
+                }
             }
-            else {
-                jkDSS_SendSetSaberInfo(v4);
+            else if (sithMulti_IsCoop() && sithNet_isServer)
+            {
                 jkDSS_SendSetSaberInfo2(v4);
             }
         }
@@ -923,6 +953,9 @@ void jkCog_BeginCutscene(sithCog *ctx)
     if (sithPlayer_g_pLocalPlayerThing) {
         sithPlayer_g_pLocalPlayerThing->actorParams.flags |= SITH_AF_NOIDLECAMERA;
     }
+    if (sithMulti_IsCoop() && sithNet_isServer && jkCoop_IsCutsceneSyncEnabled() && ctx && !(ctx->flags & SITH_COG_LOCAL)) {
+        jkCoop_BroadcastMotsCutscene(1, 0);
+    }
 }
 
 // MOTS added
@@ -931,6 +964,9 @@ void jkCog_EndCutscene(sithCog *ctx)
     jkGuiMultiplayer_mpcInfo.pCutsceneCog = NULL;
     if (sithPlayer_g_pLocalPlayerThing) {
         sithPlayer_g_pLocalPlayerThing->actorParams.flags &= ~SITH_AF_NOIDLECAMERA;
+    }
+    if (sithMulti_IsCoop() && sithNet_isServer && jkCoop_IsCutsceneSyncEnabled() && ctx && !(ctx->flags & SITH_COG_LOCAL)) {
+        jkCoop_BroadcastMotsCutscene(0, 0);
     }
 }
 
@@ -941,6 +977,9 @@ void jkCog_StartupCutscene(sithCog *ctx)
     
     pStr = sithCogExec_PopString(ctx);
     if (pStr) {
+        if (sithMulti_IsCoop() && sithNet_isServer && jkCoop_IsCutsceneSyncEnabled() && COG_SHOULD_SYNC(ctx)) {
+            jkCoop_BroadcastMotsCutscene(1, 1);
+        }
         jkMain_StartupCutscene(pStr);
     }
     return;
@@ -973,6 +1012,9 @@ void jkCog_CreateBubble(sithCog *ctx)
 
     if (pThing && radius > 0.0) {
         jkEpisode_CreateBubble(pThing, radius, type);
+        if (sithMulti_IsCoop() && sithNet_isServer && COG_SHOULD_SYNC(ctx)) {
+            jkCoop_SendLevelVerbThing(JK_COOP_VERB_BUBBLE, pThing, 1, type, radius, 0.0f, NULL);
+        }
     }
 }
 
@@ -982,6 +1024,9 @@ void jkCog_DestroyBubble(sithCog *ctx)
     SithThing* pThing = sithCogExec_PopThing(ctx);
     if (pThing) {
         jkEpisode_DestroyBubble(pThing);
+        if (sithMulti_IsCoop() && sithNet_isServer && COG_SHOULD_SYNC(ctx)) {
+            jkCoop_SendLevelVerbThing(JK_COOP_VERB_BUBBLE, pThing, 0, 0, 0.0f, 0.0f, NULL);
+        }
     }
 }
 
@@ -1084,6 +1129,10 @@ void jkCog_SetBubbleType(sithCog *ctx)
     {
         if (jkPlayer_aBubbleInfo[i].pThing == pThing) {
             jkPlayer_aBubbleInfo[i].type = val;
+            if (sithMulti_IsCoop() && sithNet_isServer && COG_SHOULD_SYNC(ctx)) {
+                flex_t radius = stdMath_Sqrt(jkPlayer_aBubbleInfo[i].radiusSquared);
+                jkCoop_SendLevelVerbThing(JK_COOP_VERB_BUBBLE, pThing, 1, val, radius, 0.0f, NULL);
+            }
             return;
         }
     }
@@ -1098,6 +1147,9 @@ void jkCog_SetBubbleRadius(sithCog *ctx)
     {
         if (jkPlayer_aBubbleInfo[i].pThing == pThing) {
             jkPlayer_aBubbleInfo[i].radiusSquared = val * val;
+            if (sithMulti_IsCoop() && sithNet_isServer && COG_SHOULD_SYNC(ctx)) {
+                jkCoop_SendLevelVerbThing(JK_COOP_VERB_BUBBLE, pThing, 1, jkPlayer_aBubbleInfo[i].type, val, 0.0f, NULL);
+            }
             return;
         }
     }

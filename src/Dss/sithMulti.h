@@ -163,6 +163,9 @@ int sithMulti_ProcessJoinRequest(SithMessage *pMsg);
 void sithMulti_Update(int msecDeltaTime);
 uint32_t sithMulti_GetPlayerIndexByID(int playerID);
 int sithMulti_Ping(int idTo);
+int sithMulti_IsCoop(void);
+void sithMulti_SetCoopMode(int bEnable);
+void sithMulti_ClearCoopFlags(void);
 
 //static void (*sithMulti_Startup)() = (void*)sithMulti_Startup_ADDR;
 //static void (*sithMulti_RemoveStaticThing)(int a1) = (void*)sithMulti_RemoveStaticThing_ADDR;

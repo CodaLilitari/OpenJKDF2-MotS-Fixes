@@ -21,6 +21,8 @@
 #include "World/sithSurface.h"
 #include "Devices/sithSoundMixer.h"
 #include "Dss/sithMulti.h"
+#include "Gameplay/jkCoop.h"
+#include "Gameplay/sithTime.h"
 #include "Engine/sithPuppet.h"
 #include "World/sithTemplate.h"
 #include "Engine/sithParticle.h"
@@ -28,6 +30,7 @@
 #include "Engine/sithAnimClass.h"
 #include "World/sithModel.h"
 #include "Primitives/rdModel3.h"
+#include "Primitives/rdMath.h"
 #include "World/sithSprite.h"
 #include "Main/sithMain.h"
 #include "Engine/sithCamera.h"
@@ -253,6 +256,8 @@ void sithThing_Update(flex_t secDeltaTime, int msecDeltaTime)
             switch ( pThingIter->controlType )
             {
                 case SITH_CT_AI:
+                    if ( sithMulti_IsCoop() && !sithNet_isServer )
+                        break;
                     // CPU optimization testing
                     // TODO: Check if a thing has been given a target by a COG and allow it to move, eg easter egg lady in Baron's Hed
 #ifdef TARGET_RETRO_HOMEBREW
@@ -496,7 +501,7 @@ static flex_t sithThing_ApplyDamage(SithThing *pThing, SithThing *pDamageThing, 
         return 0.0;
 #ifdef PLATFORM_WSRELAY
     // Added: the hit ledger, for hits between players
-    if ( sithNet_isMulti && pThing->type == SITH_THING_PLAYER && pDamageThing )
+    if ( sithNet_isMulti && !sithMulti_IsCoop() && pThing->type == SITH_THING_PLAYER && pDamageThing )
     {
         stdComm_WSRelay_NoteHit(pThing, pDamageThing, damage, hitType, STDCOMM_WSRELAY_HIT);
 
@@ -1197,7 +1202,7 @@ SithThing* sithThing_CreateThingAtPos(SithThing *pTemplate, const rdVector3 *pos
 #ifdef PLATFORM_WSRELAY
             // Added: Hit what you see: an explosion a shot's blast makes in
             // turn is known by the shot too (stdComm_WSRelay_MakingBlast).
-            if ( sithNet_isMulti )
+            if ( sithNet_isMulti && !sithMulti_IsCoop() )
                 stdComm_WSRelay_NoteBlastPart(v26);
 #endif
         }
@@ -1586,6 +1591,95 @@ static int sithThing_SharedStartsRoom(SithWorld *pWorld)
     return JKPLAYER_NUM_INFOS;
 }
 
+static void sithThing_FindCoopStartRingSpot(SithWorld *pWorld, SithThing *pPrimaryStart, int slotIdx, rdVector3 *pOutPos, SithSector **ppOutSector)
+{
+    static const flex_t kCos8[8] = { 1.0f, 0.70710678f, 0.0f, -0.70710678f, -1.0f, -0.70710678f, 0.0f, 0.70710678f };
+    static const flex_t kSin8[8] = { 0.0f, 0.70710678f, 1.0f,  0.70710678f,  0.0f, -0.70710678f, -1.0f, -0.70710678f };
+    static const flex_t kRadii[3] = { 0.14f, 0.26f, 0.38f };
+
+    *pOutPos = pPrimaryStart->position;
+    *ppOutSector = pPrimaryStart->sector;
+    if ( !pWorld || !pPrimaryStart->sector || slotIdx <= 0 )
+        return;
+
+    SithSector* pSec = pPrimaryStart->sector;
+    if ( (pSec->flags & SITH_SECTOR_FALLDEATH) != 0 )
+        return;
+
+    flex_t moveSize = pPrimaryStart->moveSize > (flex_t)0.01 ? pPrimaryStart->moveSize : (flex_t)0.05;
+    int ringPref = ((slotIdx - 1) / 8) % 3;
+    int angleBase = (slotIdx - 1) & 7;
+
+    // Note: sithThing_ReadStaticThingsListText runs BEFORE sithWorld.c links
+    // SithSurfaceAdjoin.sector pointers, so we MUST NOT invoke
+    // sithCollision_SearchForCollisions here. Validate each candidate purely
+    // inside pSec using already-loaded bounds, surface planes, and vertices.
+    for (int rTry = 0; rTry < 3; ++rTry)
+    {
+        flex_t rad = kRadii[(ringPref + rTry) % 3];
+        for (int aTry = 0; aTry < 8; ++aTry)
+        {
+            int angIdx = (angleBase + aTry) & 7;
+            rdVector3 cand;
+            cand.x = pPrimaryStart->position.x + kCos8[angIdx] * rad;
+            cand.y = pPrimaryStart->position.y + kSin8[angIdx] * rad;
+            cand.z = pPrimaryStart->position.z;
+
+            if ( cand.x - moveSize < pSec->boundingbox_onecorner.x
+              || cand.x + moveSize > pSec->boundingbox_othercorner.x
+              || cand.y - moveSize < pSec->boundingbox_onecorner.y
+              || cand.y + moveSize > pSec->boundingbox_othercorner.y
+              || cand.z < pSec->boundingbox_onecorner.z
+              || cand.z > pSec->boundingbox_othercorner.z )
+            {
+                continue;
+            }
+
+            int blocked = 0;
+            if ( pSec->surfaces && pWorld->aVertices )
+            {
+                for (uint32_t s = 0; s < pSec->numSurfaces; ++s)
+                {
+                    SithSurface* pSurf = &pSec->surfaces[s];
+                    if ( !pSurf->surfaceInfo.face.numVertices || !pSurf->surfaceInfo.face.vertexPosIdx )
+                        continue;
+
+                    int vIdx = pSurf->surfaceInfo.face.vertexPosIdx[0];
+                    if ( vIdx < 0 || vIdx >= pWorld->numVertices )
+                        continue;
+
+                    SithSurfaceAdjoin* pAdj = pSurf->pAdjoin;
+                    int bSolidOrBoundary = !pAdj
+                        || (pSurf->flags & SITH_SURFACE_HAS_COLLISION) != 0
+                        || (pAdj->flags & SITHSURF_ADJOIN_ALLOW_MOVEMENT) != 0;
+                    if ( !bSolidOrBoundary )
+                        continue;
+
+                    flex_t dist = stdMath_ClipNearZero(
+                        rdMath_DistancePointToPlane(
+                            &cand,
+                            &pSurf->surfaceInfo.face.normal,
+                            &pWorld->aVertices[vIdx]));
+                    flex_t nz = pSurf->surfaceInfo.face.normal.z;
+                    flex_t minClearance = (nz > (flex_t)0.7 || nz < (flex_t)-0.7) ? (flex_t)0.0 : moveSize;
+                    if ( dist < minClearance )
+                    {
+                        blocked = 1;
+                        break;
+                    }
+                }
+            }
+
+            if ( !blocked && sithSector_FindSectorAtPos(pWorld, &cand) == pSec )
+            {
+                *pOutPos = cand;
+                *ppOutSector = pSec;
+                return;
+            }
+        }
+    }
+}
+
 // The copies, in the free things from idx `from` on: the level's starting
 // places are the player things before it, in the order
 // sithPlayer_PlacePlayers seats players at them.
@@ -1598,7 +1692,49 @@ static void sithThing_AddSharedStarts(SithWorld *pWorld, int from)
         if ( pWorld->aThings[i].type == SITH_THING_PLAYER )
             aStarts[numStarts++] = &pWorld->aThings[i];
     }
-    if ( !numStarts || numStarts >= JKPLAYER_NUM_INFOS )
+    if ( !numStarts )
+        return;
+
+    int bIsCoop = sithMulti_IsCoop();
+    SithThing* pPrimaryStart = aStarts[0];
+    int primaryIdx = 0;
+    if ( bIsCoop )
+    {
+        // Pick the real entrance Start 0 (first non-SITH_TF_DISABLED player start).
+        for (int i = 0; i < numStarts; i++)
+        {
+            if ( (aStarts[i]->flags & SITH_TF_DISABLED) == 0 )
+            {
+                pPrimaryStart = aStarts[i];
+                primaryIdx = i;
+                break;
+            }
+        }
+
+        // Relocate any mid-map SITH_TF_DISABLED dev starts to Start 0's ring
+        // so players never spawn scattered across mid-level dev triggers.
+        int slotCounter = 1;
+        for (int i = 0; i < numStarts; i++)
+        {
+            if ( i == primaryIdx )
+                continue;
+            if ( (aStarts[i]->flags & SITH_TF_DISABLED) != 0 || aStarts[i]->pTemplate != pPrimaryStart->pTemplate )
+            {
+                rdVector3 ringPos;
+                SithSector* pRingSec = NULL;
+                sithThing_FindCoopStartRingSpot(pWorld, pPrimaryStart, slotCounter++, &ringPos, &pRingSec);
+                if ( aStarts[i]->pTemplate != pPrimaryStart->pTemplate )
+                    sithThing_SetThingBasedOn(aStarts[i], pPrimaryStart->pTemplate);
+                sithThing_ExitSector(aStarts[i]);
+                sithThing_SetPositionAndOrient(aStarts[i], &ringPos, &pPrimaryStart->orient);
+                if ( pRingSec )
+                    sithThing_EnterSector(aStarts[i], pRingSec, 1, 1);
+                aStarts[i]->flags = pPrimaryStart->flags & ~SITH_TF_DISABLED;
+            }
+        }
+    }
+
+    if ( numStarts >= JKPLAYER_NUM_INFOS )
         return;
 
     int numCopies = 0;
@@ -1611,16 +1747,27 @@ static void sithThing_AddSharedStarts(SithWorld *pWorld, int from)
             break;
 
         // As the level's own are loaded (above), from the same template, at
-        // the same place, with the same thing flags (thingflags= in the level).
-        SithThing* pStart = aStarts[numCopies % numStarts];
+        // the same place (or Start 0 ring offset in Co-op), with the same flags.
+        SithThing* pStart = bIsCoop ? pPrimaryStart : aStarts[numCopies % numStarts];
         SithThing* pThing = &pWorld->aThings[idx];
         sithThing_SetThingBasedOn(pThing, pStart->pTemplate);
-        sithThing_SetPositionAndOrient(pThing, &pStart->position, &pStart->orient);
-        sithThing_EnterSector(pThing, pStart->sector, 1, 1);
+        if ( bIsCoop )
+        {
+            rdVector3 ringPos;
+            SithSector* pRingSec = NULL;
+            sithThing_FindCoopStartRingSpot(pWorld, pStart, numStarts + numCopies, &ringPos, &pRingSec);
+            sithThing_SetPositionAndOrient(pThing, &ringPos, &pStart->orient);
+            sithThing_EnterSector(pThing, pRingSec ? pRingSec : pStart->sector, 1, 1);
+        }
+        else
+        {
+            sithThing_SetPositionAndOrient(pThing, &pStart->position, &pStart->orient);
+            sithThing_EnterSector(pThing, pStart->sector, 1, 1);
+        }
         sithThing_Initialize(pThing);
         pThing->signature = sithThing_bInitted2++;
         pThing->guid = pThing->idx;
-        pThing->flags = pStart->flags;
+        pThing->flags = bIsCoop ? (pStart->flags & ~SITH_TF_DISABLED) : pStart->flags;
 #ifdef SITH_DEBUG_STRUCT_NAMES
         stdString_SafeStrCopy(pThing->aName, pStart->aName, 0x20);
 #endif
@@ -1703,11 +1850,21 @@ int sithThing_ReadStaticThingsListText(SithWorld *pWorld, int bSkip)
     sithWorld_g_pCurrentWorld->numThingsLoaded = v10;
     sithThing_InitializeWorldThings();
     sithNet_thingsIdx = 0;
+#ifdef QOL_IMPROVEMENTS
+    if ( sithMulti_IsCoop() )
+        jkPlayer_setDiff = jkCoop_GetDifficulty();
+    v20 = 0x1000 << jkPlayer_setDiff;
+    if ( (g_submodeFlags & 1) != 0 && !sithMulti_IsCoop() )
+        v20 |= 0x8000u;
+    else
+        v20 |= 0x10000u;
+#else
     v20 = 0x1000 << jkPlayer_setDiff;
     if ( (g_submodeFlags & 1) != 0 )
         v20 |= 0x8000u;
     else
         v20 |= 0x10000u;
+#endif
     v38 = v20;
     while ( stdConffile_ReadArgs() )
     {
@@ -2179,41 +2336,69 @@ void sithThing_SyncThing(SithThing *pThing, int flags)
 
 void sithThing_SyncThings()
 {
+    static uint32_t s_aLastAiPosSyncMs[1024];
+    int bIsCoop = sithMulti_IsCoop();
+    uint32_t nowMs = sithTime_g_msecGameTime;
+
     for (uint32_t v0 = 0; v0 < sithNet_syncIdx; v0++)
     {
-        // 1 for multiplayer hackfix
-#if 0
-        if (sithNet_aSyncThings[v0]->guid >> 16 != playerThingIdx + 1 || (!(sithNet_aSyncThings[v0]->guid >> 16) && !sithNet_isServer)) {
-            printf("%u tried to sync explicitly: 0x%08x type %x, flags %x\n", playerThingIdx, sithNet_aSyncThings[v0]->guid, sithNet_aSyncThings[v0]->type, sithNet_aSyncFlags[v0]);
+        SithThing* pThing = sithNet_aSyncThings[v0];
+        uint32_t syncFlags = sithNet_aSyncFlags[v0];
+        if ( !pThing )
+            continue;
+
+        int bIsAi = (pThing->type == SITH_THING_ACTOR || pThing->controlType == SITH_CT_AI);
+        if ( bIsCoop && bIsAi )
+        {
+            if ( !sithNet_isServer )
+                continue;
+
+            // Replace THING_SYNC_ALL / SITHTHING_SYNC_FULL on AI during live gameplay
+            // (ProcessFullDescription drops packets after join-sync finishes) with
+            // throttled server-driven POS + STATE + PUPPET delta sync.
+            if ( (g_submodeFlags & 8) == 0 && (syncFlags & SITHTHING_SYNC_FULL) != 0 )
+            {
+                syncFlags &= ~SITHTHING_SYNC_FULL;
+                syncFlags |= (SITHTHING_SYNC_POS | SITHTHING_SYNC_STATE);
+            }
+            // Clients do not run sithAI_Tick in Co-op; never spam AIStatus over wire.
+            syncFlags &= ~THING_SYNC_AI;
+
+            if ( (syncFlags & SITHTHING_SYNC_STATE) != 0 )
+                sithDSSThing_UpdateState(pThing, -1, 1);
+
+            if ( (syncFlags & SITHTHING_SYNC_POS) != 0 )
+            {
+                uint32_t slot = pThing->idx & 1023u;
+                if ( (pThing->flags & SITH_TF_DEAD) != 0 || nowMs < s_aLastAiPosSyncMs[slot] || (nowMs - s_aLastAiPosSyncMs[slot]) >= 50u )
+                {
+                    s_aLastAiPosSyncMs[slot] = nowMs;
+                    sithDSSThing_Pos(pThing, -1, 0);
+                }
+            }
+
+            if ( (syncFlags & THING_SYNC_PUPPET) != 0 && pThing->renderData.puppet )
+                sithDSS_PuppetStatus(pThing, -1, 1);
+
             continue;
         }
-        printf("%u Syncing explicitly: 0x%08x type %x, flags %x\n", playerThingIdx, sithNet_aSyncThings[v0]->guid, sithNet_aSyncThings[v0]->type, sithNet_aSyncFlags[v0]);
-#endif
-        if (sithNet_aSyncFlags[v0] & SITHTHING_SYNC_FULL)
+
+        if (syncFlags & SITHTHING_SYNC_FULL)
         {
-            // Added: this used to be outside the loop?
-            sithDSSThing_FullDescription(sithNet_aSyncThings[v0], -1, 255);
-            //return; // Removed, this used to stop the loop.
+            sithDSSThing_FullDescription(pThing, -1, 255);
         }
         else
         {
-            if (sithNet_aSyncFlags[v0] & SITHTHING_SYNC_STATE)
-                sithDSSThing_UpdateState(sithNet_aSyncThings[v0], -1, 255);
+            if (syncFlags & SITHTHING_SYNC_STATE)
+                sithDSSThing_UpdateState(pThing, -1, 255);
 
-            if (sithNet_aSyncFlags[v0] & SITHTHING_SYNC_POS)
-                sithDSSThing_Pos(sithNet_aSyncThings[v0], -1, 0);
+            if (syncFlags & SITHTHING_SYNC_POS)
+                sithDSSThing_Pos(pThing, -1, 0);
         }
 
-        // Added: Co-op
-        if (sithMulti_multiModeFlags & MULTIMODEFLAG_COOP && (sithNet_aSyncFlags[v0] & THING_SYNC_AI)) {
-            if (sithNet_aSyncThings[v0]->actor && sithNet_aSyncThings[v0]->actor->pClass)
-                sithDSS_AIStatus(sithNet_aSyncThings[v0]->actor, -1, 1);
-        }
-
-        // Added: Co-op
-        if (sithMulti_multiModeFlags & MULTIMODEFLAG_COOP && (sithNet_aSyncFlags[v0] & THING_SYNC_PUPPET)) {
-            if (sithNet_aSyncThings[v0]->renderData.puppet)
-                sithDSS_PuppetStatus(sithNet_aSyncThings[v0], -1, 255);
+        if (bIsCoop && (syncFlags & THING_SYNC_PUPPET)) {
+            if (pThing->renderData.puppet)
+                sithDSS_PuppetStatus(pThing, -1, 1);
         }
     }
 

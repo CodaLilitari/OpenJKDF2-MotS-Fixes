@@ -12,14 +12,155 @@
 #include "World/sithSector.h"
 #include "World/sithTemplate.h"
 #include "AI/sithAI.h"
+#include "AI/sithAICmd.h"
 #include "AI/sithAIAwareness.h"
 #include "AI/sithAIClass.h"
 #include "Dss/sithMulti.h"
 #include "Dss/sithDSSThing.h"
 #include "General/stdMath.h"
+#include "Gameplay/jkCoop.h"
 #include "Gameplay/jkRoleplay.h"
 #include "jk.h"
 #include "Platform/Networking/WSRelay/stdComm_WSRelay.h"
+
+typedef struct sithActorCoopScaleEntry
+{
+    uint32_t signature;
+    int32_t thingIdx;
+    flex_t baseMaxHealth;
+    flex_t appliedScale;
+} sithActorCoopScaleEntry;
+
+static sithActorCoopScaleEntry sithActor_aCoopScale[SITHAI_MAX_ACTORS];
+
+typedef struct sithActorScoredKill
+{
+    int32_t thingIdx;
+    uint32_t signature;
+} sithActorScoredKill;
+
+static sithActorScoredKill sithActor_aScoredKills[32];
+static uint32_t sithActor_nextScoredKillIdx = 0;
+
+static int sithActor_AlreadyScoredKill(const SithThing *pThing)
+{
+    if (!pThing)
+        return 1;
+    for (int i = 0; i < 32; i++)
+    {
+        if (sithActor_aScoredKills[i].signature != 0
+            && sithActor_aScoredKills[i].signature == pThing->signature
+            && sithActor_aScoredKills[i].thingIdx == pThing->idx)
+        {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+static void sithActor_MarkScoredKill(const SithThing *pThing)
+{
+    if (!pThing)
+        return;
+    uint32_t slot = sithActor_nextScoredKillIdx++ & 31u;
+    sithActor_aScoredKills[slot].thingIdx = pThing->idx;
+    sithActor_aScoredKills[slot].signature = pThing->signature;
+}
+
+static sithActorCoopScaleEntry* sithActor_GetScaleEntry(SithThing *pActor)
+{
+    if (!pActor || !pActor->actor)
+        return NULL;
+
+    ptrdiff_t slot = pActor->actor - sithAI_actors;
+    if (slot < 0 || slot >= SITHAI_MAX_ACTORS)
+        return NULL;
+
+    sithActorCoopScaleEntry *pEntry = &sithActor_aCoopScale[slot];
+    if (pEntry->signature != pActor->signature || pEntry->thingIdx != pActor->idx)
+    {
+        pEntry->signature = pActor->signature;
+        pEntry->thingIdx = pActor->idx;
+        pEntry->baseMaxHealth = pActor->actorParams.maxHealth;
+        pEntry->appliedScale = FLEX(1.0);
+    }
+    return pEntry;
+}
+
+static void sithActor_ApplyCoopHealthScale(SithThing *pActor, int numPlayers)
+{
+    if (!pActor || pActor->type != SITH_THING_ACTOR)
+        return;
+    if (pActor->flags & (SITH_TF_DEAD | SITH_TF_DESTROYED))
+        return;
+    if (pActor->actorParams.health <= 0.0)
+        return;
+    if (!sithMulti_IsCoop() || !sithNet_isServer)
+        return;
+
+    // Only scale hostile enemies and bosses (never friendly/civilian NPCs).
+    int bIsBoss = jkCoop_IsBossActor(pActor);
+    if (!bIsBoss && jkCoop_ComputeActorKillScoreDelta(pActor) <= 0)
+        return;
+
+    sithActorCoopScaleEntry *pEntry = sithActor_GetScaleEntry(pActor);
+    if (!pEntry || pEntry->baseMaxHealth <= 0.0)
+        return;
+
+    flex_t targetScale = jkCoop_IsEnemyScalingEnabled()
+        ? jkCoop_ComputeEnemyHealthScale(numPlayers, bIsBoss)
+        : FLEX(1.0);
+    if (targetScale < FLEX(1.0))
+        targetScale = FLEX(1.0);
+
+    if (pEntry->appliedScale == targetScale)
+        return;
+
+    flex_t oldMax = pActor->actorParams.maxHealth;
+    if (oldMax <= 0.0)
+        oldMax = pEntry->baseMaxHealth;
+
+    // Preserve damage ratio without healing prior damage.
+    flex_t ratio = pActor->actorParams.health / oldMax;
+    if (ratio > FLEX(1.0))
+        ratio = FLEX(1.0);
+    if (ratio < FLEX(0.0))
+        ratio = FLEX(0.0);
+
+    flex_t newMax = pEntry->baseMaxHealth * targetScale;
+    flex_t newHealth = newMax * ratio;
+    if (pActor->actorParams.health >= FLEX(1.0) && newHealth < FLEX(1.0))
+        newHealth = FLEX(1.0);
+
+    pActor->actorParams.maxHealth = newMax;
+    pActor->actorParams.health = newHealth;
+    pEntry->appliedScale = targetScale;
+}
+
+void sithActor_RescaleCoopEnemies(int numPlayers)
+{
+    if (!sithMulti_IsCoop() || !sithNet_isServer || !sithWorld_g_pCurrentWorld)
+        return;
+
+    for (int i = 0; i <= sithAI_inittedActors && i < SITHAI_MAX_ACTORS; i++)
+    {
+        SithThing *pThing = sithAI_actors[i].thing;
+        if (!pThing || pThing->type != SITH_THING_ACTOR)
+            continue;
+        if ((pThing->flags & (SITH_TF_DEAD | SITH_TF_DESTROYED)) || pThing->actorParams.health <= 0.0)
+            continue;
+
+        sithActor_ApplyCoopHealthScale(pThing, numPlayers);
+    }
+}
+
+void sithActor_ResetCoopScalingState(void)
+{
+    _memset(sithActor_aCoopScale, 0, sizeof(sithActor_aCoopScale));
+    _memset(sithActor_aScoredKills, 0, sizeof(sithActor_aScoredKills));
+    sithActor_nextScoredKillIdx = 0;
+    jkCoop_SetRescaleCallback(sithActor_RescaleCoopEnemies);
+}
 
 void sithActor_SetDifficulty(SithThing *pActor)
 {
@@ -35,6 +176,21 @@ void sithActor_SetDifficulty(SithThing *pActor)
     {
         pActor->actorParams.maxHealth = pActor->actorParams.maxHealth * 0.8;
         pActor->actorParams.health = pActor->actorParams.health * 0.8;
+    }
+
+    if ( sithMulti_IsCoop() && sithNet_isServer && pActor && pActor->type == SITH_THING_ACTOR )
+    {
+        jkCoop_SetRescaleCallback(sithActor_RescaleCoopEnemies);
+        sithActorCoopScaleEntry *pEntry = sithActor_GetScaleEntry(pActor);
+        if (pEntry)
+        {
+            pEntry->baseMaxHealth = pActor->actorParams.maxHealth;
+            pEntry->appliedScale = FLEX(1.0);
+        }
+        if (jkCoop_IsEnemyScalingEnabled())
+        {
+            sithActor_ApplyCoopHealthScale(pActor, jkCoop_GetActivePlayerCount());
+        }
     }
 }
 
@@ -95,6 +251,15 @@ flex_t sithActor_DamageActor(SithThing *pActor, SithThing *pThing, flex_t damage
         receiver_ = pThing;
         goto LABEL_32;
     }
+
+    // Added: Co-op friendly fire check (default OFF unless host enabled it).
+    if ( sithMulti_IsCoop() && !jkCoop_IsFriendlyFireAllowed() && pActor->type == SITH_THING_PLAYER && pThing )
+    {
+        SithThing *pAttacker = sithThing_GetThingParent(pThing);
+        if ( pAttacker && pAttacker != pActor && pAttacker->type == SITH_THING_PLAYER )
+            return 0.0f;
+    }
+
     if ( jkRoleplay_ShouldBlockDamage(pActor, pThing) )
     {
         return 0.0f;
@@ -128,6 +293,13 @@ flex_t sithActor_DamageActor(SithThing *pActor, SithThing *pThing, flex_t damage
         v7 = sithThing_GetThingParent(pThing);
         receiver_ = v7;
 
+        // Added: Co-op aggro switching when damaged by a visible/closer player
+        if ( sithMulti_IsCoop() && sithNet_isServer && pActor->controlType == SITH_CT_AI && pActor->actor
+            && v7 && v7 != pActor && v7->type == SITH_THING_PLAYER )
+        {
+            sithAICmd_OnDamagedByPlayer(pActor->actor, v7);
+        }
+
         flex_t damageMult = 1.0;
         if ( v7
           && damageType != 0x20
@@ -157,7 +329,14 @@ flex_t sithActor_DamageActor(SithThing *pActor, SithThing *pThing, flex_t damage
             return 0.0;
     }
 
+    // Added: Ensure dynamically spawned Co-op enemies are scaled before first damage.
+    if ( sithMulti_IsCoop() && sithNet_isServer && pActor->type == SITH_THING_ACTOR && pActor->actor && jkCoop_IsEnemyScalingEnabled() )
+    {
+        sithActor_ApplyCoopHealthScale(pActor, jkCoop_GetActivePlayerCount());
+    }
+
     pActor->actorParams.health -= damage;
+
     if ( pActor == sithPlayer_g_pLocalPlayerThing )
     {
         fR = damage * 0.04;
@@ -230,6 +409,12 @@ void sithActor_KillActor(SithThing *pThing, SithThing *pSrcThing, int damageType
 
     if (pThing->flags & SITH_TF_DEAD) return;
 
+    // Added: Co-op enemy-kill scoreboard (+1 hostile, -1 friendly/civilian) & boss checkpoint.
+    if (sithMulti_IsCoop() && sithNet_isServer && pThing->type == SITH_THING_ACTOR && !sithActor_AlreadyScoredKill(pThing))
+    {
+        sithActor_MarkScoredKill(pThing);
+        jkCoop_OnActorKilled(pThing, pSrcThing);
+    }
 
     pThing->actorParams.health = 0.0;
     if ( (pThing->flags & SITH_TF_CAPTURED) == 0 || (sithCog_ThingSendMessage(pThing, pSrcThing, SITH_MESSAGE_KILLED), (pThing->flags & SITH_TF_DESTROYED) == 0) )

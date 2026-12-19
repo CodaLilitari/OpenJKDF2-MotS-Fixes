@@ -1,0 +1,1241 @@
+/* Native JKWeb campaign tests, adapted from OpenJKDF2's campaign-core-test.c.
+ * Run with campaign-core-test.py, which extracts the production functions
+ * into temporary .inc files. Only synthetic state and test doubles live here.
+ * Use --sanitize to check memory handling with the native sanitizer runtime.
+ */
+#include <ctype.h>
+#include <math.h>
+#include <stddef.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+static int g_checks = 0;
+
+#define CHECK(cond) do { \
+    ++g_checks; \
+    if (!(cond)) { \
+        fprintf(stderr, "FAIL campaign-core-test line %d: %s\n", __LINE__, #cond); \
+        exit(1); \
+    } \
+} while (0)
+
+#define CHECK_NEAR(actual, expected, eps) do { \
+    double _a = (double)(actual); \
+    double _e = (double)(expected); \
+    CHECK(fabs(_a - _e) <= (eps)); \
+} while (0)
+
+#define QOL_IMPROVEMENTS 1
+
+typedef float flex32_t;
+typedef double flex_t;
+typedef uint16_t char16_t;
+
+typedef struct rdVector2 { flex_t x, y; } rdVector2;
+typedef struct rdVector3 { flex_t x, y, z; } rdVector3;
+typedef struct rdVector3i { int32_t x, y, z; } rdVector3i;
+typedef struct rdMatrix34 { rdVector3 rvec, lvec, uvec, scale; } rdMatrix34;
+
+#include "production_enums.h"
+
+/* Minimal struct layouts matching the production fields referenced by the
+ * extracted jkCoop, sithMulti, sithDSSThing, and sithDSS functions. */
+enum {
+    JKPLAYER_NUM_INFOS = 32,
+    SITHBIN_NUMBINS = 200,
+    SITHBIN_FISTS = 1,
+    SITHBIN_ENERGY = 11,
+    SITHBIN_RAILCHARGES = 15,
+    SITHBIN_F_JUMP = 21,
+    SITHBIN_BACTATANK = 40,
+    SITHBIN_FIELDLIGHT = 42,
+    SITHBIN_SHIELDS = 60,
+    SITHBIN_MAXMANA = 69,
+    SITHBIN_CARBPELLETS = 90,
+    SITHBIN_EWEB_ROUNDS = 92,
+    SITHBIN_MOTS_FISTS = 121,
+    ITEMINFO_WEAPON = 4,
+    SITHINVENTORY_TYPE_NOT_CARRIED_BETWEEN_LEVELS = 0x40,
+    SITHBIN_MOTS_NONE = 120,
+    SITHBIN_MOTS_CARBO_GUN = 140,
+    SITHINVENTORY_ITEM_AVAILABLE = 4,
+    RAYCAST_80 = 0x80,
+    SITHBIN_KEYIMPERIAL = 43,
+    SITHBIN_PRYBAR = 56,
+    SITHBIN_SECRETS = 70,
+    SITHBIN_MAXSECRETS = 71,
+    SITHBIN_STRINGOFFS = 99,
+    SITHBIN_GOAL00 = 100,
+    SITH_THING_PLAYER = 10,
+    SITH_THING_ACTOR = 2,
+    SITH_THING_CORPSE = 11,
+    SITH_MT_NONE = 0,
+    SITH_MT_PHYSICS = 1,
+    SITH_MT_PATH = 2,
+    SITH_CT_AI = 1,
+    SITH_TF_INVULN = 0x100,
+    SITH_TF_DEAD = 0x200,
+    SITH_TF_DESTROYED = 0x800,
+    SITH_TF_DISABLED = 0x80000,
+    SITH_AF_BOSS = 0x2000,
+    SITH_AF_NOTARGET = 0x8000,
+    SITH_AF_FALLKILLED = 0x100000,
+    SITH_AF_IMMOBILE = 0x40000,
+    SITH_AF_CONTROLSDISABLED = 0x200000,
+    SITH_AF_NOIDLECAMERA = 0x800000,
+    SITH_AF_FREEZE_MOVEMENT = 0x8000000,
+    SITH_SECTOR_FALLDEATH = 0x400,
+    SITHAI_MODE_MOVING = 0x02,
+    SITHAI_MODE_TURNING = 0x04,
+    SITHAI_MODE_FLEEING = 0x10,
+    SITHCOLLISION_THING = 0x1,
+    SITHCOLLISION_WORLD = 0x2,
+    RAYCAST_1 = 0x1,
+    RAYCAST_2 = 0x2,
+    RAYCAST_10 = 0x10,
+    RAYCAST_400 = 0x400,
+    DSS_AISTATUS = 59
+};
+
+typedef struct SithInventoryItem {
+    int32_t binNum;
+    flex_t amount;
+    int32_t state;
+} SithInventoryItem;
+
+typedef struct SithSector {
+    int32_t id;
+    uint32_t flags;
+    rdVector3 center;
+} SithSector;
+
+typedef struct SithAIClass {
+    int32_t index;
+    flex_t alignment;
+    int32_t numEntries;
+} SithAIClass;
+
+typedef struct SithAIInstinctState {
+    uint32_t nextUpdate;
+    flex_t param0, param1, param2, param3;
+} SithAIInstinctState;
+
+typedef struct SithThing SithThing;
+typedef struct SithPlayer SithPlayer;
+
+typedef struct SithAIControlBlock {
+    SithThing* thing;
+    SithAIClass* pClass;
+    uint32_t flags;
+    SithAIInstinctState aInstinctStates[16];
+    uint32_t numInstincts;
+    uint32_t nextUpdate;
+    rdVector3 goalLVec;
+    rdVector3 movePos;
+    flex_t moveSpeed;
+    SithThing* pFleeFromThing;
+    SithThing* pDistractor;
+    rdVector3 field_1D4;
+    int32_t field_1E0;
+    rdVector3 field_1F8;
+    uint32_t field_204;
+    SithThing* pMoveThing;
+    rdVector3 movepos;
+    int32_t field_224;
+    rdVector3 field_23C;
+    uint32_t field_248;
+    rdVector3 position;
+    rdVector3 orient;
+    uint32_t field_288;
+    uint32_t field_28C;
+    uint32_t loadedFrames;
+    uint32_t sizeFrames;
+    rdVector3* aFrames;
+} SithAIControlBlock;
+
+typedef struct SithActorInfo {
+    uint32_t flags;
+    flex_t health;
+    flex_t maxHealth;
+    SithPlayer* pPlayer;
+} SithActorInfo;
+
+typedef struct SithPhysicsInfo {
+    uint32_t flags;
+    rdVector3 vel;
+} SithPhysicsInfo;
+
+typedef struct SithPathMoveInfo {
+    uint32_t flags;
+    rdVector3 vel;
+    uint32_t sentinel;
+} SithPathMoveInfo;
+
+struct SithThing {
+    uint32_t flags;
+    uint32_t idx;
+    uint32_t guid;
+    uint32_t type;
+    uint32_t moveType;
+    uint32_t controlType;
+    flex_t moveSize;
+    uint32_t attach_flags;
+    SithSector* sector;
+    uint32_t signature;
+    SithThing* pTemplate;
+    SithThing* pParent;
+    uint32_t parentSignature;
+    rdMatrix34 orient;
+    rdVector3 position;
+    SithActorInfo actorParams;
+    union {
+        SithPhysicsInfo physicsParams;
+        SithPathMoveInfo trackParams;
+    };
+    SithAIControlBlock* actor;
+    SithAIClass* pClass;
+    void* playerInfo;
+};
+
+struct SithPlayer {
+    uint32_t flags;
+    uint32_t playerNetId;
+    SithInventoryItem aItems[SITHBIN_NUMBINS];
+    int32_t curItemID;
+    int32_t curWeaponID;
+    int32_t curPower;
+    SithThing* pLocalPlayer;
+    rdMatrix34 orient;
+    SithSector* pInSector;
+    int32_t numKills;
+    int32_t numKilled;
+    int32_t numSuicides;
+    int32_t score;
+};
+
+typedef struct SithWorld {
+    SithSector* aSectors;
+    int32_t numSectors;
+    SithAIClass* aAIClasses;
+    int32_t numAIClasses;
+} SithWorld;
+
+typedef struct SithCollision {
+    uint32_t type;
+    SithThing* pThingCollided;
+} SithCollision;
+
+typedef struct SithMessage {
+    struct {
+        int32_t flag_maybe;
+        int32_t cogMsgId;
+        int32_t msg_size;
+        int32_t idx;
+    } netMsg;
+    uint8_t pktData[4096];
+} SithMessage;
+
+/* Wire-layout mirror of jkMultiEntry (must stay 240 bytes, multiModeFlags at 0xE4). */
+#pragma pack(push, 4)
+typedef struct TestJkMultiEntry {
+    uint32_t guid[4];
+    int32_t maxPlayers;
+    int32_t numPlayers;
+    char16_t serverName[32];
+    char episodeGobName[32];
+    char mapJklFname[32];
+    char16_t wPassword[32];
+    int32_t sessionFlags;
+    int32_t checksumSeed;
+    int32_t field_E0;
+    int32_t multiModeFlags;
+    int32_t tickRateMs;
+    int32_t maxRank;
+} TestJkMultiEntry;
+#pragma pack(pop)
+
+/* Mirror jkCoop.h constants & structs directly from production header. */
+#include "jkCoop_defs.h"
+
+/* NetMsg macros matching src/Dss/sithMulti.h */
+static SithMessage sithComm_netMsgTmp;
+#define NETMSG_START uint8_t* craftingPacket = &sithComm_netMsgTmp.pktData[0];
+#define NETMSG_PUSHU8(x)  do { uint8_t  _v = (uint8_t)(x);  memcpy(craftingPacket, &_v, sizeof(_v)); craftingPacket += sizeof(_v); } while (0)
+#define NETMSG_PUSHU16(x) do { uint16_t _v = (uint16_t)(x); memcpy(craftingPacket, &_v, sizeof(_v)); craftingPacket += sizeof(_v); } while (0)
+#define NETMSG_PUSHS16(x) do { int16_t  _v = (int16_t)(x);  memcpy(craftingPacket, &_v, sizeof(_v)); craftingPacket += sizeof(_v); } while (0)
+#define NETMSG_PUSHU32(x) do { uint32_t _v = (uint32_t)(x); memcpy(craftingPacket, &_v, sizeof(_v)); craftingPacket += sizeof(_v); } while (0)
+#define NETMSG_PUSHS32(x) do { int32_t  _v = (int32_t)(x);  memcpy(craftingPacket, &_v, sizeof(_v)); craftingPacket += sizeof(_v); } while (0)
+#define NETMSG_PUSHF32(x) do { flex32_t _v = (flex32_t)(x); memcpy(craftingPacket, &_v, sizeof(_v)); craftingPacket += sizeof(_v); } while (0)
+#define NETMSG_PUSHVEC3(x) do { rdVector3 _v = (x); memcpy(craftingPacket, &_v, sizeof(_v)); craftingPacket += sizeof(_v); } while (0)
+#define NETMSG_END(msgid) do { \
+    sithComm_netMsgTmp.netMsg.flag_maybe = 0; \
+    sithComm_netMsgTmp.netMsg.cogMsgId = (msgid); \
+    sithComm_netMsgTmp.netMsg.msg_size = (int32_t)(craftingPacket - &sithComm_netMsgTmp.pktData[0]); \
+} while (0)
+
+#define NETMSG_IN_START(x) \
+    const uint8_t* _readingPacket = &(x)->pktData[0]; \
+    const uint8_t* _readingEnd = &(x)->pktData[0] + (x)->netMsg.msg_size; \
+    (void)_readingEnd;
+
+static inline uint8_t _pop_u8(const uint8_t** p) { uint8_t v = 0; memcpy(&v, *p, sizeof(v)); *p += sizeof(v); return v; }
+static inline uint16_t _pop_u16(const uint8_t** p) { uint16_t v = 0; memcpy(&v, *p, sizeof(v)); *p += sizeof(v); return v; }
+static inline int16_t _pop_s16(const uint8_t** p) { int16_t v = 0; memcpy(&v, *p, sizeof(v)); *p += sizeof(v); return v; }
+static inline uint32_t _pop_u32(const uint8_t** p) { uint32_t v = 0; memcpy(&v, *p, sizeof(v)); *p += sizeof(v); return v; }
+static inline int32_t _pop_s32(const uint8_t** p) { int32_t v = 0; memcpy(&v, *p, sizeof(v)); *p += sizeof(v); return v; }
+static inline flex32_t _pop_f32(const uint8_t** p) { flex32_t v = 0; memcpy(&v, *p, sizeof(v)); *p += sizeof(v); return v; }
+static inline rdVector3 _pop_vec3(const uint8_t** p) { rdVector3 v = {0,0,0}; memcpy(&v, *p, sizeof(v)); *p += sizeof(v); return v; }
+
+#define NETMSG_POPU8()   _pop_u8(&_readingPacket)
+#define NETMSG_POPU16()  _pop_u16(&_readingPacket)
+#define NETMSG_POPS16()  _pop_s16(&_readingPacket)
+#define NETMSG_POPU32()  _pop_u32(&_readingPacket)
+#define NETMSG_POPS32()  _pop_s32(&_readingPacket)
+#define NETMSG_POPF32()  _pop_f32(&_readingPacket)
+#define NETMSG_POPVEC3() _pop_vec3(&_readingPacket)
+#define NETMSG_BYTES_LEFT() ((_readingPacket <= _readingEnd) ? (size_t)(_readingEnd - _readingPacket) : 0u)
+#define NETMSG_IN_LEFT(msg) ((intptr_t)((&(msg)->pktData[0] + (msg)->netMsg.msg_size) - _readingPacket))
+
+/* Global state and minimal deterministic stubs for extracted production code. */
+#define _memset memset
+#define SITH_ALLOC(sz) malloc(sz)
+#define SITH_FREE(ptr) free(ptr)
+#define stdPlatform_Printf(...) ((void)0)
+
+#define SITHBIN_FP_START (Main_bMotsCompat ? 19 : 20)
+#define SITHBIN_FP_END (Main_bMotsCompat ? 39 : 34)
+static uint32_t g_submodeFlags, stdComm_dplayIdSelf;
+static struct { uint32_t flags; } sithInventory_g_aTypes[SITHBIN_NUMBINS];
+static int Main_bMotsCompat = 0;
+static int jkPlayer_setDiff = 1;
+static int sithNet_isMulti = 0;
+static int sithNet_isServer = 0;
+static int sithNet_serverNetId = 1;
+static int sithNet_bSyncScores = 0;
+static uint32_t sithMulti_multiModeFlags = 0;
+static uint32_t sithNet_MultiModeFlags = 0;
+static uint32_t sithMessage_g_outputstream = 0;
+static uint32_t jkPlayer_maxPlayers = 4;
+static int playerThingIdx = 0;
+static int jkGuiNetHost_bIsDedicated = 0;
+static SithPlayer jkPlayer_playerInfos[32];
+static SithThing* sithPlayer_g_pLocalPlayerThing = NULL;
+static SithWorld* sithWorld_g_pCurrentWorld = NULL;
+
+static SithPlayer* sithPlayer_g_pLocalPlayer = NULL;
+static int Main_bHeadless = 0;
+static int sithMulti_quitGameState;
+static uint32_t g_clock;
+static uint32_t stdPlatform_GetTimeMsec(void) { return g_clock; }
+static void jkCoop_SleepMs(uint32_t ms) { g_clock += ms; }
+static void jkCoop_PumpNetwork(void) {}
+static void jkCoop_SyncLevelBaselineTo(int idTo) { (void)idTo; }
+static int (*s_fnUiIntermissionReady)(int);
+static int (*s_fnUiStoryVote)(void);
+static void (*s_fnRescaleActors)(int);
+
+static int g_sentMessages = 0;
+static int g_recipient;
+static int g_stream;
+static SithThing* g_lastSnap;
+static void sithInterp_Snap(SithThing* thing) { g_lastSnap = thing; }
+static int g_noSector = 0;
+static int g_lastSweepFlags = 0;
+static int g_positionOccupied = 0;
+static SithThing g_blocker;
+static int g_setSectorCalls = 0;
+static SithSector* g_lastSetSector = NULL;
+static int g_collisionBlockCount = 0;
+static int g_collisionPopIndex = 0;
+static SithCollision g_collisionHit;
+
+static void sithComm_SendMsgToPlayer(SithMessage* msg, int idTo, int stream, int flags)
+{
+    (void)msg; (void)flags;
+    g_recipient = idTo;
+    g_stream = stream;
+    ++g_sentMessages;
+}
+
+static void rdVector_Zero3(rdVector3* v) { v->x = 0.0; v->y = 0.0; v->z = 0.0; }
+static void rdVector_Copy3(rdVector3* dst, const rdVector3* src) { *dst = *src; }
+static void rdVector_Scale3(rdVector3* dst, const rdVector3* src, flex_t s) { dst->x = src->x * s; dst->y = src->y * s; dst->z = src->z * s; }
+static void rdVector_Add3(rdVector3* dst, const rdVector3* a, const rdVector3* b) { dst->x = a->x + b->x; dst->y = a->y + b->y; dst->z = a->z + b->z; }
+static void rdVector_Add3Acc(rdVector3* a, const rdVector3* b) { a->x += b->x; a->y += b->y; a->z += b->z; }
+static void rdVector_Sub3Acc(rdVector3* a, const rdVector3* b) { a->x -= b->x; a->y -= b->y; a->z -= b->z; }
+static flex_t rdVector_Len3(const rdVector3* v) { return sqrt(v->x * v->x + v->y * v->y + v->z * v->z); }
+static void rdMatrix_ExtractAngles34(const rdMatrix34* m, rdVector3* out) { (void)m; out->x = 0.0; out->y = 90.0; out->z = 0.0; }
+
+static void sithThing_SetSector(SithThing* pThing, SithSector* pSector, int a3)
+{
+    (void)a3;
+    pThing->sector = pSector;
+    g_lastSetSector = pSector;
+    ++g_setSectorCalls;
+}
+
+static SithSector* sithSector_GetPtrFromIdx(int idx)
+{
+    if (!sithWorld_g_pCurrentWorld || idx < 0 || idx >= sithWorld_g_pCurrentWorld->numSectors)
+        return NULL;
+    return &sithWorld_g_pCurrentWorld->aSectors[idx];
+}
+
+static SithSector* sithSector_FindSectorAtPos(SithWorld* w, const rdVector3* pos)
+{
+    (void)pos;
+    if (g_noSector || !w || w->numSectors <= 0)
+        return NULL;
+    return &w->aSectors[0];
+}
+
+static void sithCollision_SearchForCollisions(SithSector* sec, SithThing* mover, rdVector3* pos, rdVector3* dir, flex_t dist, flex_t rad, int flags)
+{
+    (void)sec; (void)mover; (void)pos; (void)dir; (void)dist; (void)rad; (void)flags;
+    g_collisionPopIndex = 0;
+    if (dist > 0.0)
+        g_lastSweepFlags = flags;
+}
+
+static SithCollision* sithCollision_PopStack(void)
+{
+    if (g_collisionBlockCount > 0 && g_collisionPopIndex == 0)
+    {
+        ++g_collisionPopIndex;
+        --g_collisionBlockCount;
+        g_collisionHit.type = SITHCOLLISION_WORLD;
+        g_collisionHit.pThingCollided = NULL;
+        return &g_collisionHit;
+    }
+    if (g_positionOccupied && g_collisionPopIndex == 0)
+    {
+        ++g_collisionPopIndex;
+        g_blocker.type = SITH_THING_ACTOR;
+        g_collisionHit.type = SITHCOLLISION_THING;
+        g_collisionHit.pThingCollided = &g_blocker;
+        return &g_collisionHit;
+    }
+    return NULL;
+}
+
+static void sithCollision_DecreaseStackLevel(void) {}
+
+/* Thing lookup table for ProcessAIStatus tests */
+static SithThing* g_lookupThings[8];
+static int g_lookupCount = 0;
+
+static SithThing* sithThing_GetThingByIndex(int idx)
+{
+    for (int i = 0; i < g_lookupCount; ++i)
+        if (g_lookupThings[i] && (int)g_lookupThings[i]->idx == idx)
+            return g_lookupThings[i];
+    return NULL;
+}
+
+static SithThing* sithThing_GetGuidThing(int guid)
+{
+    for (int i = 0; i < g_lookupCount; ++i)
+        if (g_lookupThings[i] && (int)g_lookupThings[i]->guid == guid)
+            return g_lookupThings[i];
+    return NULL;
+}
+
+/* State variables used by extracted jkCoop.c functions */
+typedef struct jkCoopSharedBinEntry {
+    uint8_t valid;
+    uint8_t available;
+    flex32_t amount;
+} jkCoopSharedBinEntry;
+
+typedef struct jkCoopLoadoutSnapshot {
+    int valid;
+    int32_t curWeaponID;
+    int32_t curItemID;
+    int32_t curPower;
+    SithInventoryItem items[SITHBIN_NUMBINS];
+} jkCoopLoadoutSnapshot;
+
+static jkCoopSessionConfig s_cfg;
+static int s_cfgInitialized = 0;
+static jkCoopCheckpoint s_checkpoint;
+static uint32_t s_lastAutoCheckpointMs = 0;
+static uint32_t s_wipeDetectedAtMs = 0;
+static int s_wipeReloadSent = 0;
+static int s_endLevelAccepted = 0;
+static int s_pendingEndLevelPath = 1;
+static jkCoopSharedBinEntry s_sharedBins[SITHBIN_NUMBINS];
+static jkCoopLoadoutSnapshot s_carryoverLoadout;
+static jkCoopLoadoutSnapshot s_baselineLoadout;
+static jkCoopLoadoutSnapshot s_newPlayerGuard;
+static int s_newPlayerGuardActive = 0;
+static jkCoopReadyState s_ready;
+static jkCoopVoteState s_vote;
+static uint32_t s_lastPumpKeepaliveMs = 0;
+
+/* Include extracted real production functions */
+#include "actual_sithmulti_coop.inc"
+#include "actual_jkcoop_core.inc"
+#include "actual_movetopos.inc"
+#include "actual_aistatus.inc"
+
+static void reset_env(void)
+{
+    g_lastSnap = NULL;
+    g_recipient = g_stream = 0;
+    Main_bMotsCompat = 0;
+    g_submodeFlags = 0;
+    memset(sithInventory_g_aTypes, 0, sizeof(sithInventory_g_aTypes));
+    jkPlayer_setDiff = 1;
+    sithNet_isMulti = 0;
+    sithNet_isServer = 0;
+    sithNet_serverNetId = 1;
+    sithNet_bSyncScores = 0;
+    sithMulti_multiModeFlags = 0;
+    sithNet_MultiModeFlags = 0;
+    sithMessage_g_outputstream = 0;
+    jkPlayer_maxPlayers = 4;
+    playerThingIdx = 0;
+    jkGuiNetHost_bIsDedicated = 0;
+    memset(jkPlayer_playerInfos, 0, sizeof(jkPlayer_playerInfos));
+    sithPlayer_g_pLocalPlayerThing = NULL;
+    sithWorld_g_pCurrentWorld = NULL;
+    g_sentMessages = 0;
+    g_setSectorCalls = 0;
+    g_lastSetSector = NULL;
+    g_collisionBlockCount = 0;
+    g_noSector = g_positionOccupied = g_lastSweepFlags = 0;
+    g_clock = 0;
+    sithMulti_quitGameState = 0;
+    s_fnUiIntermissionReady = NULL;
+    s_fnUiStoryVote = NULL;
+    sithPlayer_g_pLocalPlayer = NULL;
+    g_lookupCount = 0;
+    s_cfgInitialized = 0;
+    jkCoop_ResetSession();
+}
+
+static void test_jkcp_wire_metadata(void)
+{
+    reset_env();
+    /* Verify jkMultiEntry layout matches docs/JKZONE_COOP_PROTOCOL.md */
+    CHECK(sizeof(TestJkMultiEntry) == 240);
+    CHECK(offsetof(TestJkMultiEntry, multiModeFlags) == 0xE4);
+
+    jkCoopSessionConfig inCfg;
+    jkCoop_InitDefaultConfig(&inCfg);
+    CHECK(inCfg.protocolVersion == JK_COOP_PROTOCOL_VERSION);
+    CHECK(inCfg.difficulty == 1);
+    CHECK(inCfg.rules == JK_COOP_RULES_DEFAULT);
+    CHECK((JK_COOP_RULES_DEFAULT & JK_COOP_RULE_FRIENDLY_FIRE) == 0);
+    CHECK((JK_COOP_RULES_DEFAULT & JK_COOP_RULE_CLASSIC_WIPE) == 0);
+    CHECK((JK_COOP_RULES_DEFAULT & JK_COOP_RULE_ENEMY_SCALING) != 0);
+    CHECK((JK_COOP_RULES_DEFAULT & JK_COOP_RULE_ALLOW_CUSTOM_SKINS) != 0);
+    CHECK((JK_COOP_RULES_DEFAULT & JK_COOP_RULE_SYNC_CUTSCENES) != 0);
+    CHECK((JK_COOP_RULES_DEFAULT & JK_COOP_RULE_HOST_CHEATS) != 0);
+
+    inCfg.difficulty = 2;
+    inCfg.metaFlags = JK_COOP_METAFLAG_MOTS | JK_COOP_METAFLAG_FROMSAVE;
+    inCfg.rules = JK_COOP_RULE_FRIENDLY_FIRE | JK_COOP_RULE_CLASSIC_WIPE | JK_COOP_RULE_ENEMY_SCALING;
+    inCfg.reserved = 0;
+
+    uint8_t wire[32];
+    memset(wire, 0xAA, sizeof(wire));
+    CHECK(jkCoop_EncodeMeta(&inCfg, wire, JK_COOP_META_WIRE_SIZE - 1) == 0);
+    CHECK(jkCoop_EncodeMeta(&inCfg, wire, sizeof(wire)) == JK_COOP_META_WIRE_SIZE);
+    CHECK(wire[0] == 'J' && wire[1] == 'K' && wire[2] == 'C' && wire[3] == 'P');
+    CHECK(wire[4] == 1);
+    CHECK(wire[5] == 2);
+    CHECK(wire[6] == 0x03 && wire[7] == 0x00);
+    CHECK(wire[8] == 0x07 && wire[9] == 0x00 && wire[10] == 0x00 && wire[11] == 0x00);
+
+    jkCoopSessionConfig outCfg;
+    memset(&outCfg, 0, sizeof(outCfg));
+    CHECK(jkCoop_DecodeMeta(wire, JK_COOP_META_WIRE_SIZE, &outCfg) == 1);
+    CHECK(outCfg.protocolVersion == 1);
+    CHECK(outCfg.difficulty == 2);
+    CHECK(outCfg.metaFlags == inCfg.metaFlags);
+    CHECK(outCfg.rules == inCfg.rules);
+
+    /* Rejection tests: truncated, bad magic, bad version, out-of-range difficulty */
+    CHECK(jkCoop_DecodeMeta(wire, JK_COOP_META_WIRE_SIZE - 1, &outCfg) == 0);
+    uint8_t bad[16];
+    memcpy(bad, wire, 16); bad[0] = 'X';
+    CHECK(jkCoop_DecodeMeta(bad, 16, &outCfg) == 0);
+    memcpy(bad, wire, 16); bad[4] = 99;
+    CHECK(jkCoop_DecodeMeta(bad, 16, &outCfg) == 0);
+    memcpy(bad, wire, 16); bad[5] = 3;
+    CHECK(jkCoop_DecodeMeta(bad, 16, &outCfg) == 0);
+
+    /* FindAndDecode inside a buffer preceded by "JKMD" mod payload */
+    uint8_t composite[48];
+    memset(composite, 0x55, sizeof(composite));
+    memcpy(composite, "JKMD\x02\x00\x00", 7);
+    memcpy(composite + 19, wire, 16);
+    memset(&outCfg, 0, sizeof(outCfg));
+    CHECK(jkCoop_FindAndDecodeMeta(composite, sizeof(composite), &outCfg) == 1);
+    CHECK(outCfg.difficulty == 2 && outCfg.rules == inCfg.rules);
+
+    /* Hex tail encode & decode after JKMD hex prefix */
+    char hexBuf[64];
+    CHECK(jkCoop_EncodeMetaHex(&inCfg, hexBuf, JK_COOP_META_HEX_SIZE) == 0); /* no NUL room */
+    CHECK(jkCoop_EncodeMetaHex(&inCfg, hexBuf, sizeof(hexBuf)) == JK_COOP_META_HEX_SIZE);
+    CHECK(strncmp(hexBuf, "4a4b4350", 8) == 0);
+
+    char tailWithPrefix[128];
+    snprintf(tailWithPrefix, sizeof(tailWithPrefix), "4a4b4d44020003666f6f%s", hexBuf);
+    memset(&outCfg, 0, sizeof(outCfg));
+    CHECK(jkCoop_DecodeMetaFromTailHex(tailWithPrefix, &outCfg) == 1);
+    CHECK(outCfg.difficulty == 2 && outCfg.rules == inCfg.rules && outCfg.metaFlags == inCfg.metaFlags);
+    CHECK(jkCoop_DecodeMetaFromTailHex("4a4b4d440200", &outCfg) == 0);
+    CHECK(jkCoop_DecodeMetaFromTailHex("4a4b4350zz", &outCfg) == 0);
+
+    /* ApplySessionConfig sets host difficulty prior to .jkl load */
+    jkPlayer_setDiff = 0;
+    jkCoop_ApplySessionConfig(&outCfg);
+    CHECK(jkPlayer_setDiff == 2);
+    CHECK(jkCoop_GetDifficulty() == 2);
+    CHECK(jkCoop_GetRules() == inCfg.rules);
+    puts("PASS JKCP binary/hex metadata encode/decode and pre-load config apply");
+}
+
+static void test_sithmulti_iscoop_and_rules(void)
+{
+    reset_env();
+    CHECK(sithMulti_IsCoop() == 0);
+    CHECK(jkCoop_IsActive() == 0);
+    /* Outside Co-op: SP Force alignment lock active, FF normal */
+    CHECK(jkCoop_IsForceAlignmentLocked() == 1);
+
+    /* Only sithMulti_multiModeFlags set without sithNet_isMulti -> still false */
+    sithMulti_multiModeFlags = MULTIMODEFLAG_COOP;
+    CHECK(sithMulti_IsCoop() == 0);
+
+    /* Unified detection works regardless of which global carries MULTIMODEFLAG_COOP */
+    sithNet_isMulti = 1;
+    CHECK(sithMulti_IsCoop() == 1);
+    CHECK(jkCoop_IsActive() == 1);
+    CHECK(jkCoop_IsForceAlignmentLocked() == 0);
+
+    sithMulti_multiModeFlags = 0;
+    sithNet_MultiModeFlags = MULTIMODEFLAG_COOP;
+    CHECK(sithMulti_IsCoop() == 1);
+
+    /* Default rules: FF off, Classic Wipe off, Scaling/Skins/Cutscenes/Cheats on */
+    CHECK(jkCoop_IsFriendlyFireAllowed() == 0);
+    CHECK(jkCoop_IsClassicWipeEnabled() == 0);
+    CHECK(jkCoop_IsEnemyScalingEnabled() == 1);
+    CHECK(jkCoop_IsCustomSkinsAllowed() == 1);
+    CHECK(jkCoop_IsCutsceneSyncEnabled() == 1);
+    CHECK(jkCoop_IsHostCheatsAllowed() == 1);
+
+    jkCoop_SetRules(JK_COOP_RULE_FRIENDLY_FIRE | JK_COOP_RULE_CLASSIC_WIPE);
+    CHECK(jkCoop_IsFriendlyFireAllowed() == 1);
+    CHECK(jkCoop_IsClassicWipeEnabled() == 1);
+    CHECK(jkCoop_IsEnemyScalingEnabled() == 0);
+    CHECK(jkCoop_IsCustomSkinsAllowed() == 0);
+
+    /* ClearCoopFlags resets both globals cleanly when returning to SP */
+    sithMulti_SetCoopMode(1);
+    CHECK((sithMulti_multiModeFlags & MULTIMODEFLAG_COOP) != 0);
+    CHECK((sithNet_MultiModeFlags & MULTIMODEFLAG_COOP) != 0);
+    sithMulti_ClearCoopFlags();
+    CHECK((sithMulti_multiModeFlags & MULTIMODEFLAG_COOP) == 0);
+    CHECK((sithNet_MultiModeFlags & MULTIMODEFLAG_COOP) == 0);
+    CHECK(sithMulti_IsCoop() == 0);
+    puts("PASS sithMulti_IsCoop dual-global unification and JK_COOP_RULE_* queries");
+}
+
+static void test_scaling_and_scoring(void)
+{
+    reset_env();
+    sithNet_isMulti = 1;
+    sithNet_isServer = 1;
+    sithMulti_SetCoopMode(1);
+
+    /* Boss & regular HP scaling math */
+    CHECK_NEAR(jkCoop_ComputeEnemyHealthScale(0, 0), 1.0, 1e-6);
+    CHECK_NEAR(jkCoop_ComputeEnemyHealthScale(1, 0), 1.0, 1e-6);
+    CHECK_NEAR(jkCoop_ComputeEnemyHealthScale(1, 1), 1.0, 1e-6);
+    CHECK_NEAR(jkCoop_ComputeEnemyHealthScale(2, 0), 1.2, 1e-6);
+    CHECK_NEAR(jkCoop_ComputeEnemyHealthScale(2, 1), 1.5, 1e-6);
+    CHECK_NEAR(jkCoop_ComputeEnemyHealthScale(4, 0), 1.6, 1e-6);
+    CHECK_NEAR(jkCoop_ComputeEnemyHealthScale(4, 1), 2.5, 1e-6);
+    CHECK_NEAR(jkCoop_ComputeEnemyHealthScale(64, 1), jkCoop_ComputeEnemyHealthScale(32, 1), 1e-6);
+
+    /* Boss classification & kill score deltas */
+    SithAIClass hostileClass = {0, -1.0, 0};
+    SithAIClass friendlyClass = {1, 1.0, 0};
+    SithAIClass neutralClass = {2, 0.0, 0};
+
+    SithThing stormie = {0};
+    stormie.type = SITH_THING_ACTOR;
+    stormie.pClass = &hostileClass;
+    CHECK(jkCoop_IsBossActor(&stormie) == 0);
+    CHECK(jkCoop_ComputeActorKillScoreDelta(&stormie) == 1);
+
+    SithThing rebel = {0};
+    rebel.type = SITH_THING_ACTOR;
+    rebel.pClass = &friendlyClass;
+    CHECK(jkCoop_ComputeActorKillScoreDelta(&rebel) == -1);
+
+    SithThing civilian = {0};
+    civilian.type = SITH_THING_ACTOR;
+    civilian.pClass = &neutralClass;
+    civilian.actorParams.flags = SITH_AF_NOTARGET;
+    CHECK(jkCoop_ComputeActorKillScoreDelta(&civilian) == -1);
+
+    SithThing yun = {0};
+    yun.type = SITH_THING_ACTOR;
+    yun.pClass = &neutralClass;
+    yun.actorParams.flags = SITH_AF_BOSS;
+    CHECK(jkCoop_IsBossActor(&yun) == 1);
+    CHECK(jkCoop_ComputeActorKillScoreDelta(&yun) == 1);
+
+    SithThing player = {0};
+    player.type = SITH_THING_PLAYER;
+    player.signature = 77;
+    player.actorParams.pPlayer = &jkPlayer_playerInfos[0];
+    player.actorParams.health = 100.0;
+    jkPlayer_playerInfos[0].flags = 1;
+    jkPlayer_playerInfos[0].pLocalPlayer = &player;
+
+    /* Projectile kill resolves parent player killer cleanly */
+    SithThing bolt = {0};
+    bolt.type = 3;
+    bolt.pParent = &player;
+    bolt.parentSignature = 77;
+
+    jkCoop_OnActorKilled(&stormie, &bolt);
+    CHECK(jkPlayer_playerInfos[0].score == 1);
+    CHECK(jkPlayer_playerInfos[0].numKills == 1);
+    CHECK(sithNet_bSyncScores == 1);
+
+    sithNet_bSyncScores = 0;
+    jkCoop_OnActorKilled(&rebel, &bolt);
+    CHECK(jkPlayer_playerInfos[0].score == 0);
+    CHECK(jkPlayer_playerInfos[0].numKills == 1); /* friendly kill does not inflate numKills */
+    CHECK(sithNet_bSyncScores == 1);
+
+    /* Stale parentSignature must not misattribute kill */
+    bolt.parentSignature = 999;
+    jkCoop_OnActorKilled(&stormie, &bolt);
+    CHECK(jkPlayer_playerInfos[0].score == 0);
+    puts("PASS enemy/boss HP scaling math and Co-op hostile/civilian scoring");
+}
+
+static void test_checkpoint_respawn_and_living_fallback(void)
+{
+    reset_env();
+    sithNet_isMulti = 1;
+    sithNet_isServer = 1;
+    sithMulti_SetCoopMode(1);
+
+    SithSector sectors[3];
+    memset(sectors, 0, sizeof(sectors));
+    sectors[0].id = 0;
+    sectors[1].id = 1;
+    sectors[2].id = 2;
+    sectors[2].flags = SITH_SECTOR_FALLDEATH;
+
+    SithWorld world = {0};
+    world.aSectors = sectors;
+    world.numSectors = 3;
+    sithWorld_g_pCurrentWorld = &world;
+
+    /* Falldeath sector must be rejected as a checkpoint */
+    rdVector3 fallPos = {99.0, 99.0, -50.0};
+    jkCoop_RecordCheckpoint(&sectors[2], &fallPos, NULL);
+    jkCoopCheckpoint cp;
+    CHECK(jkCoop_GetLatestCheckpoint(&cp) == 0);
+
+    /* Valid sector checkpoint accepted */
+    rdVector3 cpPos = {10.0, 20.0, 1.0};
+    rdVector3 cpPyr = {0.0, 45.0, 0.0};
+    jkCoop_RecordCheckpoint(&sectors[1], &cpPos, &cpPyr);
+    CHECK(jkCoop_GetLatestCheckpoint(&cp) == 1);
+    CHECK(cp.sectorIdx == 1 && cp.pos.x == 10.0 && cp.pos.y == 20.0);
+
+    /* Setup Host (alive grounded in sector 0 at x=50) and Peer (dead) */
+    SithThing host = {0}, peer = {0};
+    host.type = SITH_THING_PLAYER;
+    host.moveType = SITH_MT_PHYSICS;
+    host.attach_flags = 1;
+    host.sector = &sectors[0];
+    host.position = (rdVector3){50.0, 5.0, 0.0};
+    host.actorParams.health = 100.0;
+
+    peer.type = SITH_THING_PLAYER;
+    peer.moveType = SITH_MT_PHYSICS;
+    peer.flags = SITH_TF_DEAD;
+    peer.actorParams.health = 0.0;
+
+    jkPlayer_playerInfos[0].flags = 1;
+    jkPlayer_playerInfos[0].pLocalPlayer = &host;
+    jkPlayer_playerInfos[0].pInSector = &sectors[0];
+    jkPlayer_playerInfos[0].orient.scale = (rdVector3){0.0, 0.0, 0.0};
+    jkPlayer_playerInfos[1].flags = 1;
+    jkPlayer_playerInfos[1].pLocalPlayer = &peer;
+    sithPlayer_g_pLocalPlayerThing = &host;
+
+    /* 1. Respawning dead peer chooses a spot near living grounded teammate (x~50), not checkpoint (x=10) */
+    SithSector* outSec = NULL;
+    rdVector3 outPos = {0}, outPyr = {0};
+    CHECK(jkCoop_FindSafeRespawnSpot(&peer, &outSec, &outPos, &outPyr) == 1);
+    CHECK(outSec == &sectors[0]);
+    CHECK(fabs(outPos.x - 50.0) < 0.5 && fabs(outPos.y - 5.0) < 0.5);
+
+    CHECK((g_lastSweepFlags & RAYCAST_10) == 0); /* floor-only would miss walls */
+    g_collisionBlockCount = 8;
+    CHECK(jkCoop_FindSafeRespawnSpot(&peer, &outSec, &outPos, &outPyr) == 1);
+    CHECK(outSec == &sectors[1] && outPos.x == cpPos.x);
+    g_noSector = 1;
+    CHECK(jkCoop_FindSafeRespawnSpot(&peer, &outSec, &outPos, &outPyr) == 1);
+    CHECK(outSec == &sectors[1]);
+    g_noSector = 0;
+    g_positionOccupied = 1;
+    CHECK(jkCoop_FindSafeRespawnSpot(&peer, &outSec, &outPos, &outPyr) == 1);
+    CHECK(outSec == &sectors[1]);
+    g_positionOccupied = 0;
+    host.attach_flags = 0;
+    host.physicsParams.vel.z = -3;
+    CHECK(jkCoop_FindSafeRespawnSpot(&peer, &outSec, &outPos, &outPyr) == 1);
+    CHECK(outSec == &sectors[1]);
+
+    /* 2. If host is also dead, falls back to latest validated checkpoint (sector 1, x=10) */
+    host.flags = SITH_TF_DEAD;
+    host.actorParams.health = 0.0;
+    CHECK(jkCoop_FindSafeRespawnSpot(&peer, &outSec, &outPos, &outPyr) == 1);
+    CHECK(outSec == &sectors[1]);
+    CHECK_NEAR(outPos.x, 10.0, 1e-6);
+    CHECK_NEAR(outPos.y, 20.0, 1e-6);
+
+    /* 3. Boss-kill softlock fix: if Host is dead and Peer is alive, GetPartyAliveHealthFallback returns Peer's HP */
+    peer.flags = 0;
+    peer.actorParams.health = 65.0;
+    CHECK_NEAR(jkCoop_GetPartyAliveHealthFallback(&host), 65.0, 1e-6);
+    /* Remote SITH_TF_INVULN peer with unmirrored health=0.0 still counts as alive (returns 100.0 fallback) */
+    peer.flags = SITH_TF_INVULN;
+    peer.actorParams.health = 0.0;
+    CHECK_NEAR(jkCoop_GetPartyAliveHealthFallback(&host), 100.0, 1e-6);
+    /* And if everyone is dead, returns 0 */
+    peer.actorParams.health = 0.0;
+    peer.flags = SITH_TF_DEAD;
+    CHECK_NEAR(jkCoop_GetPartyAliveHealthFallback(&host), 0.0, 1e-6);
+
+    /* 4. Double-trigger jkEndLevel debounce */
+    CHECK(jkCoop_ShouldAcceptEndLevel(1) == 1);
+    CHECK(jkCoop_ShouldAcceptEndLevel(1) == 0);
+    jkCoop_ResetLevelState();
+    CHECK(jkCoop_ShouldAcceptEndLevel(1) == 1);
+    puts("PASS checkpoint/teammate respawn selection, living-party fallback, and end-level debounce");
+}
+
+static void receive_baseline(int bin, float amount)
+{
+    NETMSG_START;
+    NETMSG_PUSHS16(bin);
+    NETMSG_PUSHU8(JK_COOP_INV_FLAG_BASELINE | JK_COOP_INV_FLAG_SET_AMT | JK_COOP_INV_FLAG_SET_AVAIL);
+    NETMSG_PUSHS16(1);
+    NETMSG_PUSHF32(amount);
+    NETMSG_END(DSS_COOP_SHARED_INV);
+    CHECK(jkCoop_ProcessSharedInv(&sithComm_netMsgTmp));
+}
+
+static void test_join_before_welcome(void)
+{
+    reset_env();
+    sithNet_isMulti = 1;
+    sithMulti_SetCoopMode(1);
+    Main_bMotsCompat = 1;
+    sithInventory_g_aTypes[SITHBIN_MOTS_FISTS].flags = ITEMINFO_WEAPON;
+    SithThing thing = {0};
+    SithPlayer* slot = &jkPlayer_playerInfos[1];
+    thing.actorParams.pPlayer = slot;
+
+    /* Host sends inventory before the welcome packet assigns our slot. */
+    g_submodeFlags = 8;
+    receive_baseline(SITHBIN_ENERGY, 30);
+    sithPlayer_g_pLocalPlayer = &jkPlayer_playerInfos[0];
+    receive_baseline(SITHBIN_F_JUMP, 2);
+    CHECK(jkPlayer_playerInfos[0].aItems[SITHBIN_F_JUMP].amount == 0);
+    sithPlayer_g_pLocalPlayer = slot;
+    g_submodeFlags = 0;
+    jkCoop_RestoreCarryoverLoadout(&thing);
+    CHECK(slot->aItems[SITHBIN_ENERGY].amount == 30);
+    CHECK(slot->aItems[SITHBIN_F_JUMP].amount == 2);
+    CHECK(slot->aItems[SITHBIN_F_JUMP].state & SITHINVENTORY_ITEM_AVAILABLE);
+    slot->aItems[SITHBIN_ENERGY].amount = 5;
+    jkCoop_RestoreCarryoverLoadout(&thing);
+    CHECK(slot->aItems[SITHBIN_ENERGY].amount == 5);
+
+    /* A returning player keeps personal ammo and gains level unlocks. */
+    jkCoop_ResetLevelState();
+    s_carryoverLoadout.valid = 1;
+    s_carryoverLoadout.items[SITHBIN_ENERGY].amount = 7;
+    g_submodeFlags = 8;
+    receive_baseline(SITHBIN_ENERGY, 90);
+    receive_baseline(SITHBIN_MOTS_FISTS, 1);
+    g_submodeFlags = 0;
+    jkCoop_RestoreCarryoverLoadout(&thing);
+    CHECK(slot->aItems[SITHBIN_ENERGY].amount == 7);
+    CHECK(slot->aItems[SITHBIN_MOTS_FISTS].amount == 1);
+    receive_baseline(SITHBIN_F_JUMP, 3);
+    CHECK(slot->aItems[SITHBIN_F_JUMP].amount == 3);
+    puts("PASS pre-welcome grants, assigned slot, personal ammo and MotS unlocks");
+}
+
+static void test_story_vote_and_unlocked_force(void)
+{
+    reset_env();
+    sithNet_isMulti = 1;
+    sithNet_isServer = 1;
+    sithMulti_SetCoopMode(1);
+
+    /* Direct resolution truth table */
+    CHECK(jkCoop_StoryVoteResolve(3, 1, JK_COOP_VOTE_DARK) == JK_COOP_VOTE_LIGHT);
+    CHECK(jkCoop_StoryVoteResolve(1, 3, JK_COOP_VOTE_LIGHT) == JK_COOP_VOTE_DARK);
+    CHECK(jkCoop_StoryVoteResolve(2, 2, JK_COOP_VOTE_DARK) == JK_COOP_VOTE_DARK);
+    CHECK(jkCoop_StoryVoteResolve(2, 2, JK_COOP_VOTE_LIGHT) == JK_COOP_VOTE_LIGHT);
+    CHECK(jkCoop_StoryVoteResolve(2, 2, JK_COOP_VOTE_NONE) == JK_COOP_VOTE_LIGHT);
+
+    /* 2-player tie vote where Host votes Dark breaks tie to Dark, Force remains unlocked */
+    jkPlayer_maxPlayers = 2;
+    jkPlayer_playerInfos[0].flags = 1;
+    jkPlayer_playerInfos[1].flags = 1;
+    jkCoop_StoryVoteBegin();
+    jkCoop_StoryVoteCast(0, JK_COOP_VOTE_DARK);
+    jkCoop_StoryVoteCast(1, JK_COOP_VOTE_LIGHT);
+    jkCoopVoteState st;
+    jkCoop_GetVoteState(&st);
+    CHECK(st.resolved == 1);
+    CHECK(st.lightVotes == 1 && st.darkVotes == 1);
+    CHECK(st.winner == JK_COOP_VOTE_DARK);
+    CHECK(jkCoop_IsForceAlignmentLocked() == 0);
+
+    /* 3-player majority overrides Host vote */
+    jkPlayer_maxPlayers = 3;
+    jkPlayer_playerInfos[2].flags = 1;
+    jkCoop_StoryVoteBegin();
+    jkCoop_StoryVoteCast(0, JK_COOP_VOTE_DARK);
+    jkCoop_StoryVoteCast(1, JK_COOP_VOTE_LIGHT);
+    jkCoop_StoryVoteCast(2, JK_COOP_VOTE_LIGHT);
+    jkCoop_GetVoteState(&st);
+    CHECK(st.resolved == 1 && st.winner == JK_COOP_VOTE_LIGHT);
+    CHECK(jkCoop_IsForceAlignmentLocked() == 0);
+    puts("PASS Story-Only Party Vote tie-breaking and non-locked Force powers");
+}
+
+static void test_shared_bin_partials(void)
+{
+    reset_env();
+    sithNet_isMulti = sithNet_isServer = 1;
+    sithMulti_SetCoopMode(1);
+    sithMessage_g_outputstream = 1;
+    sithPlayer_g_pLocalPlayer = &jkPlayer_playerInfos[0];
+    SithThing host = {0}, peer = {0};
+    jkPlayer_playerInfos[0].pLocalPlayer = &host;
+    jkPlayer_playerInfos[1].pLocalPlayer = &peer;
+    const int key = SITHBIN_KEYIMPERIAL;
+    SithInventoryItem* item = &sithPlayer_g_pLocalPlayer->aItems[key];
+    item->state = SITHINVENTORY_ITEM_AVAILABLE;
+    jkCoop_ApplySharedBinLocally(key, 2, JK_COOP_INV_FLAG_SET_AMT, -1);
+    CHECK(item->amount == 2 && jkPlayer_playerInfos[1].aItems[key].amount == 2);
+    jkCoop_SyncAllSharedStateTo(8);
+    CHECK(g_recipient == 8 && (g_stream & 1));
+    SithMessage* msg = &sithComm_netMsgTmp;
+    CHECK(msg->netMsg.cogMsgId == DSS_COOP_SHARED_INV);
+    {
+        NETMSG_IN_START(msg);
+        CHECK(NETMSG_POPS16() == key);
+        CHECK(NETMSG_POPU8() == (JK_COOP_INV_FLAG_SET_AMT | JK_COOP_INV_FLAG_SET_AVAIL));
+        CHECK(NETMSG_POPS16() == 1);
+        CHECK(NETMSG_POPF32() == 2);
+    }
+    jkCoop_ResetLevelState();
+    item->amount = 3;
+    jkCoop_ApplySharedBinLocally(key, 0, JK_COOP_INV_FLAG_SET_AVAIL, 0);
+    jkCoop_SyncAllSharedStateTo(9);
+    CHECK(g_recipient == 9 && (g_stream & 1));
+    CHECK(msg->netMsg.cogMsgId == DSS_COOP_SHARED_INV);
+    {
+        NETMSG_IN_START(msg);
+        CHECK(NETMSG_POPS16() == key);
+        CHECK(NETMSG_POPU8() == (JK_COOP_INV_FLAG_SET_AMT | JK_COOP_INV_FLAG_SET_AVAIL));
+        CHECK(NETMSG_POPS16() == 0);
+        CHECK(NETMSG_POPF32() == 3);
+    }
+    Main_bMotsCompat = 1;
+    CHECK(!jkCoop_IsSharedQuestBin(SITHBIN_MOTS_NONE + 1));
+    CHECK(!jkCoop_IsSharedQuestBin(SITHBIN_MOTS_CARBO_GUN));
+    jkCoop_ApplySharedBinLocally(SITHBIN_MOTS_CARBO_GUN, 1, 0, 1);
+    CHECK(!jkPlayer_playerInfos[1].aItems[SITHBIN_MOTS_CARBO_GUN].amount);
+    puts("PASS partial quest updates preserve amount and availability for late joiners");
+}
+
+static int cancel_ready(int host)
+{
+    CHECK(host == 1);
+    return -1;
+}
+
+static void test_intermission_roster(void)
+{
+    reset_env();
+    sithNet_isMulti = sithNet_isServer = 1;
+    sithMulti_SetCoopMode(1);
+    jkPlayer_maxPlayers = 3;
+    for (int i = 0; i < 3; ++i)
+    {
+        jkPlayer_playerInfos[i].flags = 1;
+        jkPlayer_playerInfos[i].playerNetId = i + 1;
+    }
+    s_fnUiIntermissionReady = cancel_ready;
+    CHECK(jkCoop_RunIntermissionReady() == 0);
+    s_fnUiIntermissionReady = NULL;
+    jkCoop_IntermissionBegin(JK_COOP_STAGE_TALLY);
+    jkCoop_SetLocalReady(1, JK_COOP_STAGE_READY);
+    CHECK(!jkCoop_IsBarrierReleased());
+
+    /* Simulate a peer ready update arriving after its slot was reassigned. */
+    SithMessage msg = {0};
+    msg.netMsg.msg_size = 13;
+    msg.netMsg.idx = 3;
+    msg.pktData[0] = 1;
+    msg.pktData[1] = 1;
+    msg.pktData[2] = JK_COOP_STAGE_READY;
+    msg.pktData[5] = 2;
+    jkCoop_ProcessReady(&msg);
+    CHECK(s_ready.readyMask == 1);
+    msg.netMsg.idx = 2;
+    CHECK(jkCoop_ProcessReady(&msg));
+    CHECK(s_ready.readyMask == 3);
+    jkPlayer_playerInfos[2].flags = 0;
+    jkCoop_NotifyPlayerCountChanged();
+    CHECK(s_ready.connectedMask == 3 && jkCoop_IsBarrierReleased());
+    jkCoop_IntermissionEnd();
+
+    jkPlayer_playerInfos[2].flags = 1;
+    jkCoop_StoryVoteBegin();
+    jkCoop_StoryVoteCast(0, JK_COOP_VOTE_LIGHT);
+    jkCoop_StoryVoteCast(2, JK_COOP_VOTE_DARK);
+    jkPlayer_playerInfos[2].flags = 0;
+    jkCoop_NotifyPlayerCountChanged();
+    CHECK(!s_vote.resolved && s_vote.totalVoters == 2 && s_vote.darkVotes == 0);
+    CHECK(s_vote.playerVotes[2] == JK_COOP_VOTE_NONE);
+    msg.netMsg.idx = 3;
+    msg.pktData[2] = JK_COOP_VOTE_DARK;
+    jkCoop_ProcessVote(&msg);
+    CHECK(!s_vote.resolved && !s_vote.darkVotes);
+    msg.netMsg.idx = 2;
+    CHECK(jkCoop_ProcessVote(&msg));
+    CHECK(s_vote.resolved && s_vote.winner == JK_COOP_VOTE_LIGHT && s_vote.darkVotes == 1);
+    jkCoop_StoryVoteCast(0, JK_COOP_VOTE_DARK);
+    CHECK(s_vote.winner == JK_COOP_VOTE_LIGHT);
+    jkPlayer_playerInfos[2].flags = 1;
+    jkCoop_StoryVoteBegin();
+    jkCoop_StoryVoteCast(0, JK_COOP_VOTE_DARK);
+    jkCoop_StoryVoteCast(1, JK_COOP_VOTE_LIGHT);
+    jkPlayer_playerInfos[2].flags = 0;
+    jkCoop_NotifyPlayerCountChanged();
+    CHECK(s_vote.resolved && s_vote.winner == JK_COOP_VOTE_DARK);
+    CHECK(sithComm_netMsgTmp.netMsg.cogMsgId == DSS_COOP_VOTE);
+    CHECK(sithComm_netMsgTmp.pktData[3] == 1 && sithComm_netMsgTmp.pktData[4] == JK_COOP_VOTE_DARK);
+
+    /* Headless clients must never advance without an authoritative result. */
+    sithNet_isServer = 0;
+    playerThingIdx = 1;
+    jkCoop_IntermissionBegin(JK_COOP_STAGE_TALLY);
+    CHECK(!jkCoop_RunIntermissionReady());
+    CHECK(jkCoop_RunStoryVote() == JK_COOP_VOTE_NONE);
+    jkCoop_IntermissionBegin(JK_COOP_STAGE_READY);
+    memset(&msg, 0, sizeof(msg));
+    msg.netMsg.msg_size = 13;
+    msg.netMsg.idx = 3;
+    msg.pktData[3] = 1;
+    jkCoop_ProcessReady(&msg);
+    CHECK(!jkCoop_IsBarrierReleased());
+    msg.netMsg.idx = sithNet_serverNetId;
+    CHECK(jkCoop_ProcessReady(&msg) && jkCoop_IsBarrierReleased());
+
+    jkCoop_StoryVoteBegin();
+    msg.netMsg.idx = 3;
+    msg.pktData[4] = JK_COOP_VOTE_DARK;
+    jkCoop_ProcessVote(&msg);
+    CHECK(!s_vote.resolved);
+    msg.netMsg.idx = sithNet_serverNetId;
+    CHECK(jkCoop_ProcessVote(&msg) && s_vote.resolved && s_vote.winner == JK_COOP_VOTE_DARK);
+    msg.pktData[3] = 0;
+    msg.pktData[4] = JK_COOP_VOTE_LIGHT;
+    jkCoop_ProcessVote(&msg);
+    CHECK(s_vote.resolved && s_vote.winner == JK_COOP_VOTE_DARK);
+
+    sithMulti_quitGameState = 2;
+    uint32_t disconnectTime = g_clock;
+    jkCoop_IntermissionBegin(JK_COOP_STAGE_TALLY);
+    CHECK(!jkCoop_RunIntermissionReady());
+    CHECK(jkCoop_RunStoryVote() == JK_COOP_VOTE_NONE);
+    CHECK(g_clock == disconnectTime);
+    puts("PASS ready/vote roster changes, slot reuse, cancellation and client timeout");
+}
+
+static void test_movetopos_334_fix(void)
+{
+    reset_env();
+    SithSector sec0 = {0, 0, {0.0, 0.0, 0.0}}, sec1 = {1, 0, {0.0, 0.0, 0.0}};
+
+    /* 1. SITH_MT_PATH (door/elevator): small delta must reliably snap to pPos without corrupting trackParams */
+    SithThing door = {0};
+    door.moveType = SITH_MT_PATH;
+    door.sector = &sec0;
+    door.position = (rdVector3){1.0, 2.0, 3.0};
+    door.trackParams.flags = 0x1234;
+    door.trackParams.vel = (rdVector3){0.1, 0.2, 0.3};
+    door.trackParams.sentinel = 0xDEADBEEFu;
+
+    rdVector3 newDoorPos = {1.1, 2.05, 3.0}; /* < 0.5 delta: old uninitialized a1 bug could fail or corrupt */
+    sithDSSThing_MoveToPos(&door, &newDoorPos, &sec1);
+    CHECK(g_lastSnap == &door);
+    CHECK_NEAR(door.position.x, 1.1, 1e-6);
+    CHECK_NEAR(door.position.y, 2.05, 1e-6);
+    CHECK_NEAR(door.position.z, 3.0, 1e-6);
+    CHECK(door.sector == &sec1);
+    CHECK(door.trackParams.flags == 0x1234 && door.trackParams.sentinel == 0xDEADBEEFu);
+
+    /* 2. SITH_MT_NONE (static prop): small delta must update position & sector cleanly */
+    SithThing prop = {0};
+    prop.moveType = SITH_MT_NONE;
+    prop.sector = &sec0;
+    prop.position = (rdVector3){4.0, 5.0, 6.0};
+    rdVector3 newPropPos = {4.05, 5.0, 6.0};
+    sithDSSThing_MoveToPos(&prop, &newPropPos, &sec1);
+    CHECK(g_lastSnap == &prop);
+    CHECK_NEAR(prop.position.x, 4.05, 1e-6);
+    CHECK(prop.sector == &sec1);
+
+    /* 3. SITH_MT_PHYSICS: small delta sets corrective velocity, large delta >= 0.5 snaps */
+    SithThing phys = {0};
+    phys.moveType = SITH_MT_PHYSICS;
+    phys.sector = &sec0;
+    phys.position = (rdVector3){0.0, 0.0, 0.0};
+    phys.physicsParams.vel = (rdVector3){0.0, 0.0, 0.0};
+    rdVector3 smallStep = {0.2, 0.0, 0.0};
+    g_lastSnap = NULL;
+    sithDSSThing_MoveToPos(&phys, &smallStep, &sec1);
+    CHECK(g_lastSnap == NULL);
+    CHECK_NEAR(phys.physicsParams.vel.x, 0.8, 1e-5);
+
+    rdVector3 bigStep = {5.0, 0.0, 0.0};
+    sithDSSThing_MoveToPos(&phys, &bigStep, &sec1);
+    CHECK(g_lastSnap == &phys);
+    CHECK_NEAR(phys.position.x, 5.0, 1e-6);
+    CHECK(phys.sector == &sec1);
+    puts("PASS DSS motion snaps JKWeb interpolation only on position corrections");
+}
+
+static void build_aistatus_msg(SithMessage* out, int16_t thingRef, int32_t guidVal, int16_t classIdx, uint32_t loadedFrames, uint32_t actualFramesWritten)
+{
+    memset(&sithComm_netMsgTmp, 0, sizeof(sithComm_netMsgTmp));
+    NETMSG_START;
+    NETMSG_PUSHS16(thingRef);
+    if (thingRef == -2)
+        NETMSG_PUSHS32(guidVal);
+    NETMSG_PUSHS16(classIdx);
+    NETMSG_PUSHU32(0); /* flags (no MOVING/TURNING/FLEEING) */
+    NETMSG_PUSHU32(100); /* nextUpdate */
+    NETMSG_PUSHS16(-1); /* pMoveThing */
+    rdVector3 z = {0.0, 0.0, 0.0};
+    NETMSG_PUSHVEC3(z);
+    NETMSG_PUSHVEC3(z);
+    NETMSG_PUSHU32(0);
+    NETMSG_PUSHS16(-1); /* pDistractor */
+    NETMSG_PUSHVEC3(z);
+    NETMSG_PUSHVEC3(z);
+    NETMSG_PUSHU32(0);
+    NETMSG_PUSHF32(1.0f);
+    NETMSG_PUSHVEC3(z); /* position */
+    NETMSG_PUSHVEC3(z); /* orient */
+    NETMSG_PUSHU32(0); /* field_288 */
+    NETMSG_PUSHU32(0); /* field_28C */
+    NETMSG_PUSHU32(loadedFrames);
+    for (uint32_t i = 0; i < actualFramesWritten; ++i)
+    {
+        rdVector3 f = {(flex_t)i, (flex_t)(i + 1), 0.0};
+        NETMSG_PUSHVEC3(f);
+    }
+    NETMSG_END(DSS_AISTATUS);
+    *out = sithComm_netMsgTmp;
+}
+
+static void test_aistatus_leak_and_bounds_fix(void)
+{
+    reset_env();
+    SithAIClass classes[2] = {{0, -1.0, 0}, {1, 1.0, 0}};
+    SithWorld world = {0};
+    world.aAIClasses = classes;
+    world.numAIClasses = 2;
+    sithWorld_g_pCurrentWorld = &world;
+
+    SithAIControlBlock ai = {0};
+    SithThing enemy = {0};
+    enemy.idx = 7;
+    enemy.guid = 0x10042;
+    enemy.type = SITH_THING_ACTOR;
+    enemy.controlType = SITH_CT_AI;
+    enemy.actor = &ai;
+    ai.thing = &enemy;
+    g_lookupThings[0] = &enemy;
+    g_lookupCount = 1;
+
+    SithMessage msg;
+    /* 1. Negative AI class index must be rejected without OOB read */
+    build_aistatus_msg(&msg, 7, 0, -1, 0, 0);
+    CHECK(sithDSS_ProcessAIStatus(&msg) == 0);
+
+    /* 2. Out-of-bounds AI class index must be rejected */
+    build_aistatus_msg(&msg, 7, 0, 2, 0, 0);
+    CHECK(sithDSS_ProcessAIStatus(&msg) == 0);
+
+    /* 3. GUID sentinel (-2) resolves dynamically spawned enemy by GUID */
+    build_aistatus_msg(&msg, -2, 0x10042, 0, 4, 4);
+    CHECK(sithDSS_ProcessAIStatus(&msg) == 1);
+    CHECK(ai.loadedFrames == 4 && ai.aFrames != NULL);
+    CHECK_NEAR(ai.aFrames[3].x, 3.0, 1e-6);
+
+    /* 4. Repeated packets with aFrames must free previous buffer */
+    build_aistatus_msg(&msg, 7, 0, 1, 2, 2);
+    CHECK(sithDSS_ProcessAIStatus(&msg) == 1);
+    CHECK(ai.loadedFrames == 2 && ai.aFrames != NULL);
+    CHECK(ai.pClass == &classes[1]);
+
+    /* 5. Truncated/oversized frame count rejected cleanly without leak or OOB read */
+    build_aistatus_msg(&msg, 7, 0, 1, 50, 1);
+    CHECK(sithDSS_ProcessAIStatus(&msg) == 0);
+    CHECK(ai.loadedFrames == 0 && ai.aFrames == NULL);
+
+    /* 6. Zero-frame packet frees existing aFrames cleanly */
+    build_aistatus_msg(&msg, 7, 0, 1, 3, 3);
+    CHECK(sithDSS_ProcessAIStatus(&msg) == 1);
+    CHECK(ai.aFrames != NULL);
+    build_aistatus_msg(&msg, 7, 0, 1, 0, 0);
+    CHECK(sithDSS_ProcessAIStatus(&msg) == 1);
+    CHECK(ai.loadedFrames == 0 && ai.aFrames == NULL);
+    puts("PASS sithDSS_ProcessAIStatus guid lookup, bounds checks, and aFrames lifetime");
+}
+
+int main(void)
+{
+    test_jkcp_wire_metadata();
+    test_sithmulti_iscoop_and_rules();
+    test_scaling_and_scoring();
+    test_checkpoint_respawn_and_living_fallback();
+    test_join_before_welcome();
+    test_story_vote_and_unlocked_force();
+    test_shared_bin_partials();
+    test_intermission_roster();
+    test_movetopos_334_fix();
+    test_aistatus_leak_and_bounds_fix();
+    printf("coop core: %d checks passed\n", g_checks);
+    return 0;
+}

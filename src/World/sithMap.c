@@ -280,7 +280,7 @@ LABEL_22:
         }
         while ( v57 < v34 );
     }
-    if (g_mapModeFlags & (SITHMAPMODE_SHOWALLTHINGS | SITHMAPMODE_SHOWACTORS | SITHMAPMODE_SHOWPLAYERS))
+    if ( sithMulti_IsCoop() || (g_mapModeFlags & (SITHMAPMODE_SHOWALLTHINGS | SITHMAPMODE_SHOWACTORS | SITHMAPMODE_SHOWPLAYERS)) )
     {
         for ( i = v1->pFirstThingInSector; i; i = i->pNextThingInSector )
         {
@@ -290,10 +290,15 @@ LABEL_22:
                 switch ( i->type )
                 {
                     case SITH_THING_PLAYER:
-                        if (g_mapModeFlags & (SITHMAPMODE_SHOWACTORS | SITHMAPMODE_SHOWPLAYERS))
+                        if ( sithMulti_IsCoop() || (g_mapModeFlags & (SITHMAPMODE_SHOWACTORS | SITHMAPMODE_SHOWPLAYERS)) )
                             v37 = 1;
                         if ( sithNet_isMulti && (sithNet_MultiModeFlags & MULTIMODEFLAG_TEAMS) != 0 )
                             circleColor = sithMap_ctx.teamColors[i->actorParams.pPlayer->teamNum];
+                        else if ( sithMulti_IsCoop() && i->actorParams.pPlayer )
+                        {
+                            int slot = (int)(i->actorParams.pPlayer - jkPlayer_playerInfos);
+                            circleColor = sithMap_ctx.teamColors[(slot >= 0 ? (slot % 4) + 1 : 3)];
+                        }
                         else
                             circleColor = sithMap_ctx.playerColor & 0xFF;
                         break;

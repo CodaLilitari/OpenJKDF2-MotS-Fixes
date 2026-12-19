@@ -10,6 +10,7 @@
 #include "Dss/sithDSSThing.h"
 #include "Dss/sithDSS.h"
 #include "Dss/sithDSSCog.h"
+#include "Gameplay/jkCoop.h"
 #include "Win95/stdComm.h"
 #include "jk.h"
 
@@ -315,7 +316,7 @@ LABEL_22:
                     // Added: Hit what you see: another player's swing,
                     // animation and sound messages wait until this game
                     // draws them at the moment they were sent.
-                    if ( stdComm_WSRelay_HoldForTimeline(&sithComm_netMsgTmp) )
+                    if ( !sithMulti_IsCoop() && stdComm_WSRelay_HoldForTimeline(&sithComm_netMsgTmp) )
                         goto LABEL_25;
 #endif
                     // sithMessage_aTypeFuncs has SITH_NUM_DSS_HANDLERS (65) entries, one fewer than DSS_MAX
@@ -327,6 +328,12 @@ LABEL_22:
                             sithMessage_aTypeFuncs[v2](&sithComm_netMsgTmp);
                             sithComm_msgInProgress = 0; // Added
                         }
+                    }
+                    else if ( v2 >= DSS_COOP_MIN && v2 <= DSS_COOP_MAX && sithMulti_IsCoop() )
+                    {
+                        sithComm_msgInProgress = v2;
+                        jkCoop_ProcessMessage(&sithComm_netMsgTmp);
+                        sithComm_msgInProgress = 0;
                     }
 #ifdef PLATFORM_WSRELAY
                     // Added: Hit what you see's own messages, which older
@@ -357,6 +364,7 @@ LABEL_22:
               || sithComm_netMsgTmp.netMsg.cogMsgId == DSS_JOINREQUEST
               || sithComm_netMsgTmp.netMsg.cogMsgId == DSS_RESET
               || sithComm_netMsgTmp.netMsg.cogMsgId == DSS_LEAVEJOIN
+              || (sithComm_netMsgTmp.netMsg.cogMsgId >= DSS_COOP_MIN && sithComm_netMsgTmp.netMsg.cogMsgId <= DSS_COOP_MAX && sithMulti_IsCoop())
               || (g_submodeFlags & 8) != 0 )
             {
                 goto LABEL_14;

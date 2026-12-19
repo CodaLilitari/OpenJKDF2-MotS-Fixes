@@ -36,7 +36,11 @@ void sithAIAwareness_Close()
 
 int sithAIAwareness_CreateTransmittingEvent(SithSector *pSector, rdVector3 *pos, int32_t type, flex_t transmittingLevel, SithThing *pThing)
 {
-    if (!sithAI_bOpened) {
+    if (!sithAI_bOpened || !pSector || !pos) {
+        return 0;
+    }
+    // Added: Co-op AI awareness runs on server only
+    if (sithNet_isMulti && !sithNet_isServer) {
         return 0;
     }
     if (sithAIAwareness_numEntries == 32) {
@@ -102,7 +106,7 @@ int sithAIAwareness_Update(int32_t msecTime, SithEventParams* pParams)
                 if ( (i->thing->flags & (SITH_TF_DEAD|SITH_TF_DESTROYED)) == 0 )
                 {
                     SithSector* v6 = i->thing->sector;
-                    if ( v6 )
+                    if ( v6 && sithAIAwareness_g_aSectors )
                     {
                         if ( sithAIAwareness_g_aSectors[v6->id].field_0 == sithAIAwareness_timerTicks )
                             sithAI_EmitEvent(i, SITHAI_MODE_ATTACKING, 0);

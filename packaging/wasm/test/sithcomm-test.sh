@@ -50,6 +50,11 @@ cut_out() {
 
 {
     cut_out types_enums.h 'enum DSS_ID'
+    if grep -q '^enum DSS_COOP_ID' "$src/types_enums.h"; then
+        echo '#define TEST_CAMPAIGN_DSS 1'
+        cut_out types_enums.h 'enum DSS_COOP_ID'
+        cut_out types_enums.h 'enum sithMultiModeFlags'
+    fi
     grep '^#define DPSYS_DELETEPLAYER ' "$src/types_win_enums.h"
     cut_out types.h 'typedef struct net_msg'
     cut_out types.h 'typedef struct sithCogMsg_Pair'
@@ -60,6 +65,9 @@ cut_out() {
 {
     cut_out Devices/sithComm.c '#ifdef SITHCOMM_HEAP_MSGBUF' '#endif'
     cut_out Devices/sithComm.c 'int sithComm_SendMsgToPlayer('
+    if grep -q '^enum DSS_COOP_ID' "$src/types_enums.h"; then
+        cut_out Dss/sithMulti.c 'int sithMulti_IsCoop('
+    fi
     cut_out Devices/sithComm.c 'int sithMessage_ProcessMessages('
     cut_out Devices/sithComm.c 'int sithMessage_Process('
     cut_out Devices/sithComm.c 'void sithComm_ForgetSender('

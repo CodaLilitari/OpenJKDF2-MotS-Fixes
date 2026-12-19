@@ -126,6 +126,10 @@ int sithGamesave_GetProfilePath(char *out, int outSize, char *a3)
 
 int sithGamesave_Restore(char *saveFname, int debugNextCheckpoint, int a3)
 {
+    // Disk saves describe a single local world. Co-op respawns use shared checkpoints.
+    if ( sithMulti_IsCoop() )
+        return 0;
+
     char playerName[32]; // [esp+0h] [ebp-A0h] BYREF
     char fpath[128]; // [esp+20h] [ebp-80h] BYREF
 
@@ -514,7 +518,7 @@ int sithGamesave_Save(char *saveFname, int a2, int a3, char16_t *saveName)
     char PathName[128]; // [esp+2Ch] [ebp-280h] BYREF
     char16_t v13[256]; // [esp+ACh] [ebp-200h] BYREF
 
-    if ( (g_submodeFlags & 1) != 0 )
+    if ( (g_submodeFlags & 1) != 0 || sithMulti_IsCoop() )
         return 0;
     if ( (sithPlayer_g_pLocalPlayerThing->flags & SITH_TF_DEAD) != 0 )
         return 0;
@@ -585,6 +589,13 @@ int sithGamesave_Save(char *saveFname, int a2, int a3, char16_t *saveName)
 
 int sithGamesave_Process()
 {
+    // A queued save or load must not carry over when entering a co-op room.
+    if ( sithMulti_IsCoop() )
+    {
+        sithGamesave_state = SITH_GS_NONE;
+        return 0;
+    }
+
     if ( sithGamesave_state == SITH_GS_LOAD )
     {
         if ( sithGamesave_RestoreFile(sithGamesave_aCurFilename) )

@@ -12,6 +12,7 @@
 #include "Win95/Windows.h"
 #include "Win95/stdMci.h"
 #include "Cog/jkCog.h"
+#include "Dss/sithMulti.h"
 #include "World/jkPlayer.h"
 
 #include "../jk.h"
@@ -568,33 +569,33 @@ int jkEpisode_UpdateExtra(SithThing *pPlayerThing)
     jkSaber_UpdateLength(pPlayerThing);
 
 #ifdef JKM_DSS
-    if (Main_bMotsCompat && pPlayerThing == sithPlayer_g_pLocalPlayerThing) {
-        uint32_t uVar1;
-        int iVar3;
+    if (Main_bMotsCompat && pPlayerThing &&
+        (pPlayerThing == sithPlayer_g_pLocalPlayerThing ||
+         (sithMulti_IsCoop() && sithNet_isServer && pPlayerThing->type == SITH_THING_PLAYER && pPlayerThing->playerInfo)))
+    {
+        jkPlayerInfo* pPlrJk = pPlayerThing->playerInfo ? pPlayerThing->playerInfo : &playerThings[playerThingIdx];
         int iVar4;
         uint32_t uVar5;
-        sithCog **ppsVar6;
-        uint32_t bubbleType;
-        int local_14;
+        uint32_t bubbleType = 0;
         int bHasBubble;
-        flex_t bubbleRadSqrd;
+        flex_t bubbleRadSqrd = 0.0;
 
         SithThing* pBubbleThing = NULL;
         bHasBubble = jkEpisode_GetBubbleInfo(pPlayerThing,&bubbleType,&pBubbleThing,&bubbleRadSqrd);
         iVar4 = 0;
         if (bHasBubble == 0) {
-            if (playerThings[playerThingIdx].jkmUnk4 != 0) {
-                sithCog_ThingSendMessageEx(pPlayerThing, NULL, SITH_MESSAGE_EXITBUBBLE,(flex_t)playerThings[playerThingIdx].jkmUnk5,0.0,0.0,0.0);
+            if (pPlrJk->jkmUnk4 != 0) {
+                sithCog_ThingSendMessageEx(pPlayerThing, NULL, SITH_MESSAGE_EXITBUBBLE,(flex_t)pPlrJk->jkmUnk5,0.0,0.0,0.0);
 
                 for (int binIdx = 0; binIdx < SITHBIN_NUMBINS; binIdx++) 
                 {
                     if (sithInventory_IsInventoryAvailable(pPlayerThing, binIdx) && (sithInventory_g_aTypes[binIdx].flags & 8) && sithInventory_g_aTypes[binIdx].cog) {
-                        sithCog_SendMessageEx(sithInventory_g_aTypes[binIdx].cog, SITH_MESSAGE_EXITBUBBLE, SENDERTYPE_THING, pPlayerThing->idx, 0,-1,0,(flex_t)playerThings[playerThingIdx].jkmUnk5,0.0,0.0,0.0);
+                        sithCog_SendMessageEx(sithInventory_g_aTypes[binIdx].cog, SITH_MESSAGE_EXITBUBBLE, SENDERTYPE_THING, pPlayerThing->idx, 0,-1,0,(flex_t)pPlrJk->jkmUnk5,0.0,0.0,0.0);
                     }
                 }
             }
         }
-        else if (playerThings[playerThingIdx].jkmUnk4 == 0) {
+        else if (pPlrJk->jkmUnk4 == 0) {
             sithCog_ThingSendMessageEx(pPlayerThing,pBubbleThing,SITH_MESSAGE_ENTERBUBBLE,(flex_t)bubbleType,0.0,0.0,0.0);
             if (!pBubbleThing) {
                 uVar5 = 0xffffffff;
@@ -608,19 +609,19 @@ int jkEpisode_UpdateExtra(SithThing *pPlayerThing)
             for (int binIdx = 0; binIdx < SITHBIN_NUMBINS; binIdx++) 
             {
                 if (sithInventory_IsInventoryAvailable(pPlayerThing, binIdx) && (sithInventory_g_aTypes[binIdx].flags & 8) && sithInventory_g_aTypes[binIdx].cog) {
-                    sithCog_SendMessageEx(sithInventory_g_aTypes[binIdx].cog, SITH_MESSAGE_ENTERBUBBLE, SENDERTYPE_THING, pPlayerThing->idx, iVar4,uVar5,0,(flex_t)playerThings[playerThingIdx].jkmUnk5,0.0,0.0,0.0);
+                    sithCog_SendMessageEx(sithInventory_g_aTypes[binIdx].cog, SITH_MESSAGE_ENTERBUBBLE, SENDERTYPE_THING, pPlayerThing->idx, iVar4,uVar5,0,(flex_t)pPlrJk->jkmUnk5,0.0,0.0,0.0);
                 }
             }
         }
         else {
-            if ((flex_t)playerThings[playerThingIdx].jkmUnk5 != (flex_t)bubbleType) 
+            if ((flex_t)pPlrJk->jkmUnk5 != (flex_t)bubbleType)
             {
-                sithCog_ThingSendMessageEx(pPlayerThing, NULL, SITH_MESSAGE_EXITBUBBLE,(flex_t)playerThings[playerThingIdx].jkmUnk5,0.0,0.0,0.0);
+                sithCog_ThingSendMessageEx(pPlayerThing, NULL, SITH_MESSAGE_EXITBUBBLE,(flex_t)pPlrJk->jkmUnk5,0.0,0.0,0.0);
                 
                 for (int binIdx = 0; binIdx < SITHBIN_NUMBINS; binIdx++) 
                 {
                     if (sithInventory_IsInventoryAvailable(pPlayerThing, binIdx) && (sithInventory_g_aTypes[binIdx].flags & 8) && sithInventory_g_aTypes[binIdx].cog) {
-                        sithCog_SendMessageEx(sithInventory_g_aTypes[binIdx].cog, SITH_MESSAGE_EXITBUBBLE, SENDERTYPE_THING, pPlayerThing->idx, 0,-1,0,(flex_t)playerThings[playerThingIdx].jkmUnk5,0.0,0.0,0.0);
+                        sithCog_SendMessageEx(sithInventory_g_aTypes[binIdx].cog, SITH_MESSAGE_EXITBUBBLE, SENDERTYPE_THING, pPlayerThing->idx, 0,-1,0,(flex_t)pPlrJk->jkmUnk5,0.0,0.0,0.0);
                     }
                 }
 
@@ -638,14 +639,14 @@ int jkEpisode_UpdateExtra(SithThing *pPlayerThing)
                 for (int binIdx = 0; binIdx < SITHBIN_NUMBINS; binIdx++) 
                 {
                     if (sithInventory_IsInventoryAvailable(pPlayerThing, binIdx) && (sithInventory_g_aTypes[binIdx].flags & 8) && sithInventory_g_aTypes[binIdx].cog) {
-                        sithCog_SendMessageEx(sithInventory_g_aTypes[binIdx].cog, SITH_MESSAGE_ENTERBUBBLE, SENDERTYPE_THING, pPlayerThing->idx, iVar4,uVar5,0,(flex_t)playerThings[playerThingIdx].jkmUnk5,0.0,0.0,0.0);
+                        sithCog_SendMessageEx(sithInventory_g_aTypes[binIdx].cog, SITH_MESSAGE_ENTERBUBBLE, SENDERTYPE_THING, pPlayerThing->idx, iVar4,uVar5,0,(flex_t)pPlrJk->jkmUnk5,0.0,0.0,0.0);
                     }
                 }
             }
         }
-        playerThings[playerThingIdx].jkmUnk4 = bHasBubble;
-        playerThings[playerThingIdx].jkmUnk5 = bubbleType;
-        playerThings[playerThingIdx].jkmUnk6 = bubbleRadSqrd;
+        pPlrJk->jkmUnk4 = bHasBubble;
+        pPlrJk->jkmUnk5 = bubbleType;
+        pPlrJk->jkmUnk6 = bubbleRadSqrd;
     }
 #endif
     return 1;

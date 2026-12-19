@@ -28,6 +28,7 @@
 #include "Devices/sithConsole.h"
 #include "Dss/sithDSS.h"
 #include "Dss/sithMulti.h"
+#include "Gameplay/jkCoop.h"
 #include "jk.h"
 
 tHashTable* sithAI_commandsHashmap = NULL;
@@ -62,6 +63,10 @@ int sithAI_inittedActors = 0;
 SithThing* sithAI_pDistractor = NULL;
 
 flex_t sithAI_FLOAT_005a79d8 = 1.0;
+
+// Added: Co-op per-actor throttled network sync timestamps (ms)
+static uint32_t sithAI_aLastPosSyncMs[SITHAI_MAX_ACTORS] = {0};
+static uint32_t sithAI_aLastStateSyncMs[SITHAI_MAX_ACTORS] = {0};
 
 int sithAI_Startup()
 {
@@ -102,6 +107,8 @@ int sithAI_Startup()
 
     // TODO: what is this inline?
     stdPlatform_Memzero32(sithAI_actors, sizeof(SithAIControlBlock) * SITHAI_MAX_ACTORS); // Added: word-safe
+    _memset(sithAI_aLastPosSyncMs, 0, sizeof(sithAI_aLastPosSyncMs));
+    _memset(sithAI_aLastStateSyncMs, 0, sizeof(sithAI_aLastStateSyncMs));
 
     v1 = SITHAI_MAX_ACTORS-1;
     v2 = sithAI_actorInitted;
@@ -173,6 +180,8 @@ void sithAI_Shutdown()
     // This is also in a different part
     // MoTS Added
     sithAI_pDistractor = NULL;
+    _memset(sithAI_aLastPosSyncMs, 0, sizeof(sithAI_aLastPosSyncMs));
+    _memset(sithAI_aLastStateSyncMs, 0, sizeof(sithAI_aLastStateSyncMs));
 
     sithAI_FLOAT_005a79d8 = 1.0;
 }
@@ -186,6 +195,12 @@ int sithAI_Open()
         return 0;
 
     sithAI_FLOAT_005a79d8 = 1.0; // MoTS added
+    _memset(sithAI_aLastPosSyncMs, 0, sizeof(sithAI_aLastPosSyncMs));
+    _memset(sithAI_aLastStateSyncMs, 0, sizeof(sithAI_aLastStateSyncMs));
+    {
+        extern void sithActor_ResetCoopScalingState(void);
+        sithActor_ResetCoopScalingState();
+    }
     sithAI_bOpened = 1;
     return 1;
 }
@@ -281,6 +296,10 @@ void sithAI_Create(SithThing *pThing)
 
             // MOTS Added
             actor->pInterest = NULL;
+
+            // Added: Co-op reset sync timestamps
+            sithAI_aLastPosSyncMs[v3] = 0;
+            sithAI_aLastStateSyncMs[v3] = 0;
         }
         else
         {
@@ -314,6 +333,8 @@ void sithAI_Free(SithThing *pThing)
     }
 
     stdPlatform_Memzero32(&sithAI_actors[v2], sizeof(SithAIControlBlock)); // Added: word-safe
+    sithAI_aLastPosSyncMs[v2] = 0;
+    sithAI_aLastStateSyncMs[v2] = 0;
     if (v2 == sithAI_inittedActors)
     {
         v3 = v2 - 1;
@@ -340,43 +361,89 @@ void sithAI_Process()
     int v0; // edi
     SithAIControlBlock *actor; // esi
 
+    // Added: Co-op AI instincts run authoritatively on server only.
+    if (sithNet_isMulti && !sithNet_isServer) {
+        return;
+    }
+
+    int bCoopServer = sithMulti_IsCoop() && sithNet_isServer;
+
     v0 = 0;
     for ( actor = sithAI_actors; v0 <= sithAI_inittedActors; ++actor )
     {
+        if (v0 >= SITHAI_MAX_ACTORS)
+            break;
+
+        int bRanInstinct = 0;
         if (Main_bMotsCompat)
         {
             if ( actor->pClass
+                  && actor->thing
                   && (actor->thing->flags & (SITH_TF_DEAD|SITH_TF_DESTROYED)) == 0
                   && actor->thing->actorParams.health > 0.0
                   && (actor->flags & (SITHAI_MODE_DISABLED|SITHAI_MODE_SLEEPING)) == 0 )
             {
-                if (actor->thing && actor->pInterest && (actor->pInterest->type == SITH_THING_FREE || actor->pInterest->flags & (SITH_TF_DEAD|SITH_TF_DESTROYED))) {
+                if (actor->pInterest && (actor->pInterest->type == SITH_THING_FREE || actor->pInterest->flags & (SITH_TF_DEAD|SITH_TF_DESTROYED))) {
                     sithCog_ThingSendMessageEx(actor->thing,NULL,SITH_MESSAGE_AIEVENT,65536.0,0.0,0.0,0.0);
                 }
                 if (actor->nextUpdate <= sithTime_g_msecGameTime) {
                     sithAI_InstinctUpdate(actor);
-
-                    if (sithNet_isMulti && sithNet_MultiModeFlags & MULTIMODEFLAG_COOP) {
-                        sithThing_SyncThing(actor->thing, THING_SYNC_ALL); // Added
-                    }
+                    bRanInstinct = 1;
                 }
             }
         }
         else {
             if ( actor->pClass
+                  && actor->thing
                   && (actor->thing->flags & (SITH_TF_DEAD|SITH_TF_DESTROYED)) == 0
                   && actor->thing->actorParams.health > 0.0
                   && (actor->flags & (SITHAI_MODE_DISABLED|SITHAI_MODE_SLEEPING)) == 0
                   && actor->nextUpdate <= sithTime_g_msecGameTime )
             {
                 sithAI_InstinctUpdate(actor);
+                bRanInstinct = 1;
+            }
+        }
 
-                if (sithNet_isMulti && sithNet_MultiModeFlags & MULTIMODEFLAG_COOP) {
-                    sithThing_SyncThing(actor->thing, THING_SYNC_ALL); // Added
+        // Added: Co-op throttled Pos/State sync (never THING_SYNC_ALL / FULL).
+        if (bCoopServer
+            && actor->pClass
+            && actor->thing
+            && (actor->thing->flags & (SITH_TF_DEAD|SITH_TF_DESTROYED)) == 0
+            && actor->thing->actorParams.health > 0.0
+            && (actor->flags & (SITHAI_MODE_DISABLED|SITHAI_MODE_SLEEPING)) == 0)
+        {
+            int bMovingOrTurning = (actor->flags & (SITHAI_MODE_MOVING|SITHAI_MODE_TURNING)) != 0
+                || (actor->thing->moveType == SITH_MT_PHYSICS && !rdVector_IsZero3(&actor->thing->physicsParams.vel));
+            int bActive = (actor->flags & SITHAI_MODE_ACTIVE) != 0;
+
+            if (bRanInstinct || bMovingOrTurning || bActive)
+            {
+                uint32_t nowMs = sithTime_g_msecGameTime;
+                uint32_t posIntervalMs = bMovingOrTurning ? 100u : 250u;
+                int syncFlags = 0;
+
+                if (sithAI_aLastPosSyncMs[v0] == 0
+                    || (uint32_t)(nowMs - sithAI_aLastPosSyncMs[v0]) >= posIntervalMs)
+                {
+                    syncFlags |= SITHTHING_SYNC_POS;
+                    sithAI_aLastPosSyncMs[v0] = nowMs ? nowMs : 1u;
+                }
+
+                if (bRanInstinct
+                    && (sithAI_aLastStateSyncMs[v0] == 0
+                        || (uint32_t)(nowMs - sithAI_aLastStateSyncMs[v0]) >= 500u))
+                {
+                    syncFlags |= SITHTHING_SYNC_STATE;
+                    sithAI_aLastStateSyncMs[v0] = nowMs ? nowMs : 1u;
+                }
+
+                if (syncFlags)
+                {
+                    sithThing_SyncThing(actor->thing, syncFlags);
                 }
             }
         }
-        
 
         ++v0;
     }
@@ -712,7 +779,11 @@ void sithAI_CreateAIFramesFomMarker(SithThing *pNewThing, SithThing *pMarker, rd
 
 void sithAI_Tick(SithThing *thing, flex_t deltaSeconds)
 {
-    if ( thing->type == SITH_THING_ACTOR && thing->actorParams.health > 0.0 )
+    // Added: Co-op clients never simulate AI turning/movement locally.
+    if (sithNet_isMulti && !sithNet_isServer)
+        return;
+
+    if ( thing->type == SITH_THING_ACTOR && thing->actor && thing->actorParams.health > 0.0 )
     {
         if (thing->actor->flags & SITHAI_MODE_TURNING)
             sithAI_sub_4EA630(thing->actor, deltaSeconds);
@@ -923,8 +994,14 @@ void sithAI_Jump(SithAIControlBlock *actor, rdVector3 *pos, flex_t vel)
     actor->moveSpeed = 2.0;
     rdVector_Copy3(&actor->movePos, pos);
 
-    if ( sithPuppet_PlayMode(actor->thing, SITH_ANIM_JUMP, 0) < 0 )
+    int track = sithPuppet_PlayMode(actor->thing, SITH_ANIM_JUMP, 0);
+    if ( track < 0 )
         sithPlayerActions_JumpWithVel(actor->thing, vel);
+
+    // Added: Co-op sync jump trajectory & animation
+    if (sithMulti_IsCoop() && sithNet_isServer) {
+        sithThing_SyncThing(actor->thing, SITHTHING_SYNC_POS | (track >= 0 ? THING_SYNC_PUPPET : 0));
+    }
 
     actor->field_28C = sithTime_g_msecGameTime + 2000;
     actor->flags |= SITHAI_MODE_MOVING;
@@ -1460,7 +1537,7 @@ int sithAI_FireWeapon(SithAIControlBlock *actor, flex_t minDistToFire, flex_t ma
         sithPuppet_PlayMode(v9, v20, 0);
 
         // Added: co-op
-        if (sithNet_isMulti && sithNet_MultiModeFlags & MULTIMODEFLAG_COOP) {
+        if (sithMulti_IsCoop() && sithNet_isServer) {
             sithThing_SyncThing(actor->thing, THING_SYNC_PUPPET);
         }
         return 1;
@@ -1631,7 +1708,7 @@ int sithAI_CanDetectSightThing(SithAIControlBlock *actor, SithThing *targetThing
             if (!(actorThing->actorParams.flags & SITH_AF_SEEINDARK))
             {
                 targetSector = targetThing->sector;
-                if ( targetSector->ambientLight < 0.5 )
+                if ( targetSector && targetSector->ambientLight < 0.5 )
                     awareness = (targetSector->ambientLight - -0.2) * awareness;
             }
             if ( targetThing->moveType == SITH_MT_PHYSICS )
@@ -1660,8 +1737,6 @@ int sithAI_CanDetectSightThing(SithAIControlBlock *actor, SithThing *targetThing
 // MOTS added
 void sithAI_SetDistractor(SithThing *pDistractor)
 {
-    SithAIControlBlock *ppsVar1;
-    SithThing **ppsVar2;
     SithThing *pPlayer;
 
     pPlayer = sithPlayer_g_pLocalPlayerThing;
@@ -1669,19 +1744,36 @@ void sithAI_SetDistractor(SithThing *pDistractor)
     {
         for (int i = 0; i < SITHAI_MAX_ACTORS; i++) {
             if (sithAI_actors[i].pDistractor == sithAI_pDistractor) {
-                sithAI_actors[i].pDistractor = pPlayer;
+                SithThing *pFallback = sithNet_isMulti ? sithAICmd_NearestPlayer(&sithAI_actors[i]) : pPlayer;
+                sithAI_actors[i].pDistractor = pFallback;
+                if (sithAI_actors[i].pMoveThing == sithAI_pDistractor) {
+                    sithAI_actors[i].pMoveThing = pFallback;
+                }
+                sithAI_actors[i].field_1E0 = 0;
+                sithAI_actors[i].field_224 = 0;
             }
-        };
+        }
     }
 
     sithAI_pDistractor = pDistractor;
     if (pDistractor) 
     {
-        // As JKM.EXE: this loop steps two actors at a time, so only every other one
-        // turns to the new distractor
-        for (int i = 0; i < SITHAI_MAX_ACTORS; i += 2) {
-            if (sithAI_actors[i].pDistractor == pPlayer) {
+        // JKM.EXE steps two actors at a time. In co-op every player may
+        // be targeted, so the host needs to consider all actors.
+        const int coop = sithMulti_IsCoop();
+        for (int i = 0; i < SITHAI_MAX_ACTORS; i += coop ? 1 : 2) {
+            SithThing *pCur = sithAI_actors[i].pDistractor;
+            if (!pCur)
+                continue;
+
+            int bMatchesPlayer = coop ? sithAICmd_IsAnyPlayerThing(pCur) : (pCur == pPlayer);
+            if (bMatchesPlayer) {
                 sithAI_actors[i].pDistractor = pDistractor;
+                if (sithAI_actors[i].pMoveThing == pCur) {
+                    sithAI_actors[i].pMoveThing = pDistractor;
+                }
+                sithAI_actors[i].field_1E0 = 0;
+                sithAI_actors[i].field_224 = 0;
             }
         }
     }
@@ -1840,6 +1932,9 @@ LAB_0053a691:
         pActor->attackError.z = fVar4;
         pActor->attackDistance = stdMath_Sqrt(fVar4 * fVar4 + fVar3 * fVar3 + xDist * xDist);
         thing->physicsParams.vel.z = param_6 * fVar4;
+        if (sithMulti_IsCoop() && sithNet_isServer) {
+            sithThing_SyncThing(thing, SITHTHING_SYNC_POS);
+        }
         return 1;
     }
     if (((uint32_t)pActor->field_288 <= sithTime_g_msecGameTime) &&
@@ -1863,6 +1958,9 @@ LAB_0053a691:
                     pActor->field_264 = param_6;
                     pActor->field_26C = param_5;
                     sithPuppet_PlayMode(thing, anim, (rdPuppetTrackCallback_t)0x0);
+                    if (sithMulti_IsCoop() && sithNet_isServer) {
+                        sithThing_SyncThing(thing, THING_SYNC_PUPPET);
+                    }
                     return 1;
                 }
                 goto LAB_0053a691;
@@ -1936,6 +2034,9 @@ LAB_0053a3b9:
         thing->physicsParams.vel.z =
             (flex_t)(fVar10 * 0.5 * fVar1 + (flex_t)(leapSpeed * (flex_t)fVar8)); // FLEXTODO
         sithSoundClass_PlayModeRandom(thing, SITH_SC_JUMP);
+        if (sithMulti_IsCoop() && sithNet_isServer) {
+            sithThing_SyncThing(thing, SITHTHING_SYNC_POS);
+        }
         return 1;
     }
 
@@ -1965,6 +2066,9 @@ LAB_0053a3b9:
                     pActor->field_264 = leapSpeed;
                     pActor->field_26C = param_5;
                     sithPuppet_PlayMode(thing, anim, NULL);
+                    if (sithMulti_IsCoop() && sithNet_isServer) {
+                        sithThing_SyncThing(thing, THING_SYNC_PUPPET);
+                    }
                     return 1;
                 }
                 goto LAB_0053a3b9;
@@ -2012,7 +2116,16 @@ SithThing* sithAI_FUN_00539a60(SithAIControlBlock *pThing)
                     }
                     else {
                         fVar2 = 0.0;
-                        if (arg8->type == 10) {
+                        if (arg8->type == SITH_THING_PLAYER) {
+                            if (sithNet_isMulti) {
+                                SithPlayer* pPlr = arg8->actorParams.pPlayer;
+                                if (!pPlr || !(pPlr->flags & 1))
+                                    goto next_thing;
+                                if (!(arg8->flags & SITH_TF_INVULN) && arg8->actorParams.health <= 0.0)
+                                    goto next_thing;
+                                if ((arg8->actorParams.flags & SITH_AF_INVISIBLE) && !(a3->actorParams.flags & SITH_AF_SEEINVISIBLE))
+                                    goto next_thing;
+                            }
                             fVar2 = sithAI_FLOAT_005a79d8;
                         }
                     }
@@ -2026,6 +2139,7 @@ SithThing* sithAI_FUN_00539a60(SithAIControlBlock *pThing)
                         }
                     }
                 }
+next_thing:
                 iVar5 = iVar5 - 1;
                 local_18 = local_18 + -1;
             } while (local_18 != 0);

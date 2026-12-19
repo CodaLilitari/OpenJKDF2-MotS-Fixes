@@ -62,6 +62,7 @@ int32_t sithNet_things[MAX_TEST_THINGS + 2];
 uint32_t sithNet_thingsIdx = 0;
 
 int sithNet_isMulti = 1;
+int sithMulti_IsCoop(void) { return 0; } // This fixture exercises non-campaign games.
 int sithNet_isServer = 0;
 int sithComm_version = 6;
 int Main_bMotsCompat = 0;

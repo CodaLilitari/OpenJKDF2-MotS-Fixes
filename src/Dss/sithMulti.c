@@ -27,6 +27,7 @@
 #include "AI/sithAI.h"
 #include "Devices/sithComm.h"
 #include "Engine/sithInterp.h"
+#include "Gameplay/jkCoop.h"
 #include "stdPlatform.h"
 #include "Platform/Networking/WSRelay/stdComm_WSRelay.h"
 #include "Main/jkDev.h" // Added: jkDev_logKind (the page's message log)
@@ -41,6 +42,34 @@
     ;
 
 static char16_t sithMulti_chatWStrTmp[256]; // Added
+
+#define SITHMULTI_MAX_REMOVED_STATIC (2048)
+static int sithMulti_aRemovedStaticThingsExt[SITHMULTI_MAX_REMOVED_STATIC];
+
+int sithMulti_IsCoop(void)
+{
+    return sithNet_isMulti && (((sithMulti_multiModeFlags | sithNet_MultiModeFlags) & MULTIMODEFLAG_COOP) != 0);
+}
+
+void sithMulti_SetCoopMode(int bEnable)
+{
+    if (bEnable)
+    {
+        sithMulti_multiModeFlags |= (MULTIMODEFLAG_COOP | MULTIMODEFLAG_4);
+        sithNet_MultiModeFlags |= (MULTIMODEFLAG_COOP | MULTIMODEFLAG_4);
+    }
+    else
+    {
+        sithMulti_multiModeFlags &= ~MULTIMODEFLAG_COOP;
+        sithNet_MultiModeFlags &= ~MULTIMODEFLAG_COOP;
+    }
+}
+
+void sithMulti_ClearCoopFlags(void)
+{
+    sithMulti_multiModeFlags &= ~MULTIMODEFLAG_COOP;
+    sithNet_MultiModeFlags &= ~MULTIMODEFLAG_COOP;
+}
 
 void sithMulti_SetHandleridk(sithMultiHandler_t a1)
 {
@@ -60,6 +89,12 @@ void sithMulti_SendChat(const char *pStr, int arg0, int arg1)
         return;
     }
 #endif
+
+    if (sithMulti_IsCoop() && pStr && (!__strcmpi(pStr, "/warp") || !__strcmpi(pStr, "/unstuck")))
+    {
+        jkCoop_RequestWarpToHost();
+        return;
+    }
 
     pStr_len = strlen(pStr) + 1;
     if ( pStr_len >= 0x80 )
@@ -153,6 +188,8 @@ HRESULT sithMulti_CreatePlayer(const char16_t *a1, const char16_t *a2, const cha
     multiEntry.maxPlayers = maxPlayers;
     idx_13b4_related = maxPlayers;
     multiEntry.maxRank = maxRank;
+    if ( (multiModeFlags & MULTIMODEFLAG_COOP) != 0 )
+        multiModeFlags |= MULTIMODEFLAG_4;
     multiEntry.multiModeFlags = multiModeFlags;
     multiEntry.tickRateMs = rate;
     multiEntry.sessionFlags = sessionFlags;
@@ -239,17 +276,17 @@ void sithMulti_RemoveAllActorsFromWorld(SithWorld *pWorld)
 
     sithMulti_numRemovedStaticThings = 0;
 
-    // Added: Co-op
-    if (sithMulti_multiModeFlags & MULTIMODEFLAG_COOP) {
-        return;
-    } 
+    int bIsCoop = sithMulti_IsCoop();
 
     for (int i = 0; i <= pWorld->numThings; i++)
     {
         SithThing* pIter = &pWorld->aThings[i];
         if ( pIter->type == SITH_THING_ACTOR )
         {
-            sithThing_RemoveThing(pIter);
+            if ( !bIsCoop )
+                sithThing_RemoveThing(pIter);
+            else if ( !sithNet_isServer )
+                pIter->flags |= SITH_TF_INVULN;
         }
         else if ( !sithNet_isServer )
         {
@@ -273,6 +310,17 @@ int sithMulti_Startup()
     sithMulti_bTimelimitMet = 0;
     sithMessage_g_outputstream |= 1u;
     sithMessage_g_inputstream |= 1u;
+    if ( sithMulti_IsCoop() )
+    {
+        sithMulti_SetCoopMode(1);
+        jkCoop_ResetLevelState();
+        g_mapModeFlags |= SITHMAPMODE_SHOWPLAYERS;
+        sithComm_version = Main_bMotsCompat ? 0x7D6 : 6;
+    }
+    else
+    {
+        sithComm_version = 6;
+    }
 
     // Remove all actor aThings from the world
     sithMulti_RemoveAllActorsFromWorld(sithWorld_g_pCurrentWorld);
@@ -296,9 +344,11 @@ int sithMulti_Startup()
 
 void sithMulti_RemoveStaticThing(int guid)
 {
-    if ( sithMulti_numRemovedStaticThings < 0x100 )
+    if ( sithMulti_numRemovedStaticThings < SITHMULTI_MAX_REMOVED_STATIC )
     {
-        sithMulti_aRemovedStaticThings[sithMulti_numRemovedStaticThings++] = guid;
+        if ( sithMulti_numRemovedStaticThings < 0x100 )
+            sithMulti_aRemovedStaticThings[sithMulti_numRemovedStaticThings] = guid;
+        sithMulti_aRemovedStaticThingsExt[sithMulti_numRemovedStaticThings++] = guid;
     }
 }
 
@@ -310,6 +360,9 @@ void sithMulti_Shutdown()
     sithMessage_g_outputstream &= ~1u;
     sithNet_isMulti = 0;
     sithNet_isServer = 0;
+    sithMulti_ClearCoopFlags();
+    jkCoop_ResetSession();
+    sithComm_version = 6;
     sithMessage_g_inputstream &= ~1u;
     sithEvent_RegisterTask(2, 0, 0, 0);
     sithDSSThing_ResetRemovedGuids();
@@ -357,7 +410,7 @@ int sithMulti_GetSpawnIdx(SithThing *pPlayerThing)
     int realMaxSpawns = jkPlayer_maxPlayers;
 
     // Added: Spawn at start in co-op.
-    if (sithNet_MultiModeFlags & MULTIMODEFLAG_COOP) {
+    if (sithMulti_IsCoop()) {
         return 0;
     }
 
@@ -456,7 +509,8 @@ void sithMulti_ProcessKilledPlayer(SithPlayer *pPlayer, SithThing *pPlayerThing,
         v5 = sithStrTable_GetUniStringWithFallback("%s_WAS_KILLED_BY_%s");
         jk_snwprintf(a1a, 0x80u, v5, pPlayer, v10);
         sithConsole_PrintWString(a1a);
-        ++pKiller->actorParams.pPlayer->numKills;
+        if ( !sithMulti_IsCoop() )
+            ++pKiller->actorParams.pPlayer->numKills;
         sithMulti_ProcessScore();
         return;
     }
@@ -497,7 +551,7 @@ void sithMulti_ProcessScore()
 {
     int score_limit_met;
 
-    if ( (sithNet_MultiModeFlags & MULTIMODEFLAG_4) == 0 )
+    if ( (sithNet_MultiModeFlags & MULTIMODEFLAG_4) == 0 && !sithMulti_IsCoop() )
     {
         sithNet_teamScore[0] = 0;
         sithNet_teamScore[1] = 0;
@@ -671,7 +725,10 @@ static void sithMulti_ActivateJoined(int playerNum, int id)
         sithMulti_pfNewPlayerJoinedCallback();
     sithDSSThing_UpdateState(sithPlayer_g_pLocalPlayerThing, -1, 255);
     if (sithNet_isServer)
+    {
         sithNet_bSyncScores = 1;
+        jkCoop_NotifyPlayerCountChanged();
+    }
 }
 
 int sithMulti_ProcessWelcome(SithMessage *pMsg)
@@ -827,7 +884,10 @@ int sithMulti_ProcessQuit(SithMessage *pMsg)
             sithSoundClass_StopSound(jkPlayer_playerInfos[v5].pLocalPlayer, 0);
             sithPlayer_Startup(v4);
             if ( sithNet_isServer )
+            {
                 sithCog_BroadcastMessage(SITH_MESSAGE_LEAVE, 3, jkPlayer_playerInfos[v5].pLocalPlayer->idx, 0, v4);
+                jkCoop_NotifyPlayerCountChanged();
+            }
         }
     }
     return 1;
@@ -884,7 +944,10 @@ int sithMulti_CheckPlayers(int32_t msecTime, SithEventParams* pParam)
                     sithSoundClass_StopSound(v1->pLocalPlayer, 0);
                     sithPlayer_Startup(v0);
                     if ( sithNet_isServer )
+                    {
                         sithCog_BroadcastMessage(SITH_MESSAGE_LEAVE, 3, v1->pLocalPlayer->idx, 0, v0);
+                        jkCoop_NotifyPlayerCountChanged();
+                    }
                 }
                 ++v0;
                 ++v1;
@@ -1034,6 +1097,7 @@ int sithMulti_ProcessSyncPlayers(SithMessage *pMsg)
     v4 = NETMSG_POPS16();
 
     sithNet_MultiModeFlags = v2;
+    sithMulti_multiModeFlags = v2;
     jkPlayer_maxPlayers = v4; // TODO cap this to JKPLAYER_NUM_INFOS?
     for (v3 = 0; v3 < jkPlayer_maxPlayers; v3++)
     {
@@ -1188,6 +1252,7 @@ LABEL_10:
         {
             sithNet_bSyncScores = 1; // Added: let peers clear the vacated slot promptly
             sithCog_BroadcastMessage(SITH_MESSAGE_LEAVE, 3, jkPlayer_playerInfos[v3].pLocalPlayer->idx, 0, v3);
+            jkCoop_NotifyPlayerCountChanged();
         }
     }
 }
@@ -1210,7 +1275,7 @@ void sithMulti_InitTick(uint32_t tickrate)
     {
         sithNet_tickrate = tickrate;
     }
-    sithNet_MultiModeFlags = 0;
+    sithNet_MultiModeFlags = sithMulti_multiModeFlags & (MULTIMODEFLAG_COOP | MULTIMODEFLAG_4);
     sithNet_serverNetId = 0;
     sithNet_dword_8C4BA8 = 0;
 }
@@ -1486,6 +1551,8 @@ void sithMulti_Update(int msecDeltaTime)
     sithThing_SyncThings();
     sithSurface_SyncSurfaces();
     sithSector_SyncSectors();
+    if ( sithMulti_IsCoop() )
+        jkCoop_Tick();
     if ( sithMulti_quitGameState && sithTime_g_msecGameTime > sithMulti_msecQuitGameTime )
     {
         if ( sithMulti_quitGameState == 1 )
@@ -1617,17 +1684,23 @@ void sithMulti_Update(int msecDeltaTime)
                             {
                                 if ( v14->type != SITH_THING_WEAPON && v14->type != SITH_THING_EXPLOSION )
                                 {
-                                    if ( (v14->guid & 0xFFFF0000) != 0 )
+                                    int bIsCoopSync = sithMulti_IsCoop();
+                                    if ( (v14->guid & 0xFFFF0000) != 0 || (bIsCoopSync && v14->moveType == SITH_MT_PATH) )
                                         sithDSSThing_FullDescription(v14, sithMulti_newPlayerId, 1);
                                     else
                                         sithDSSThing_UpdateState(v14, sithMulti_newPlayerId, 1);
 
                                     sithDSSThing_Pos(v14, sithMulti_newPlayerId, 0);
 
-                                    // Added: co-op
-                                    if (v14->type == SITH_THING_CORPSE || ((v14->type == SITH_THING_ACTOR || v14->type == SITH_THING_PLAYER) && v14->flags & SITH_TF_DEAD)) {
-                                        //sithDSSThing_UpdateState(v14, sithMulti_newPlayerId, 1);
-                                        //sithDSS_SendSyncAI(v14->actor, sithMulti_newPlayerId, 1);
+                                    // Added: co-op late-join sync for living & dead AI puppets and AI sabers
+                                    if ( bIsCoopSync && (v14->type == SITH_THING_ACTOR || v14->type == SITH_THING_CORPSE || v14->type == SITH_THING_PLAYER) )
+                                    {
+                                        if ( v14->renderData.puppet )
+                                            sithDSS_PuppetStatus(v14, sithMulti_newPlayerId, 1);
+                                        if ( v14->type == SITH_THING_ACTOR && v14->playerInfo )
+                                            jkDSS_SendSetSaberInfo2(v14);
+                                    }
+                                    else if (v14->type == SITH_THING_CORPSE || ((v14->type == SITH_THING_ACTOR || v14->type == SITH_THING_PLAYER) && v14->flags & SITH_TF_DEAD)) {
                                         if (v14->renderData.puppet)
                                             sithDSS_PuppetStatus(v14, sithMulti_newPlayerId, 255);
                                     }
@@ -1647,10 +1720,22 @@ void sithMulti_Update(int msecDeltaTime)
                         continue;
                     case 4:
                         if ( stdComm_dword_832208 >= sithMulti_numRemovedStaticThings
-                                || (sithDSSThing_DestroyThing(sithMulti_aRemovedStaticThings[stdComm_dword_832208], sithMulti_newPlayerId),
+                                || (sithDSSThing_DestroyThing(sithMulti_aRemovedStaticThingsExt[stdComm_dword_832208], sithMulti_newPlayerId),
                                     ++stdComm_dword_832208,
                                     stdComm_dword_832208 >= sithMulti_numRemovedStaticThings) )
                         {
+                            if ( sithMulti_IsCoop() && sithWorld_g_pCurrentWorld )
+                            {
+                                // Late-join Co-op sync: COG states, surface anims, and jkCoop shared state
+                                for (uint32_t c = 0; c < sithWorld_g_pCurrentWorld->numCogs; ++c)
+                                {
+                                    sithCog* pCog = &sithWorld_g_pCurrentWorld->aCogs[c];
+                                    if ( (pCog->flags & SITH_COG_LOCAL) == 0 )
+                                        sithDSSCog_SyncCogState(pCog, sithMulti_newPlayerId, 1);
+                                }
+                                sithSurface_SyncFull(1);
+                                jkCoop_SyncAllSharedStateTo(sithMulti_newPlayerId);
+                            }
                             if ( (sithNet_MultiModeFlags & MULTIMODEFLAG_TEAMS) != 0 && (sithNet_MultiModeFlags & MULTIMODEFLAG_100) != 0 )
                                 jkPlayer_playerInfos[sithMulti_curWelcomePlayerNum].teamNum = (sithMulti_curWelcomePlayerNum & 1) + 1;
                             sithMulti_verbosePrintf("Last sync %x %x\n", sithMulti_newPlayerId, sithMulti_curWelcomePlayerNum);
@@ -1661,6 +1746,7 @@ void sithMulti_Update(int msecDeltaTime)
                             stdComm_currentBigSyncStage = 2;
                             stdComm_dword_832208 = 0;
                             sithNet_bSyncScores = 1;
+                            jkCoop_NotifyPlayerCountChanged();
                         }
                         continue;
                     default:
@@ -1741,7 +1827,7 @@ void sithMulti_FeedKeyframe(int idTo)
     }
 
     for (uint32_t i = 0; i < sithMulti_numRemovedStaticThings; i++)
-        sithDSSThing_DestroyThing(sithMulti_aRemovedStaticThings[i], idTo);
+        sithDSSThing_DestroyThing(sithMulti_aRemovedStaticThingsExt[i], idTo);
 
     sithMulti_SyncPlayers(idTo, 1);
 
@@ -1847,6 +1933,8 @@ int sithMulti_ResetNetState()
 {
     sithNet_isMulti = 0;
     sithNet_isServer = 1;
+    sithMulti_ClearCoopFlags();
+    jkCoop_ResetSession();
 
     for (uint32_t i = 0; i < 0x20; i++)
     {

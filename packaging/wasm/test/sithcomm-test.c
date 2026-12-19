@@ -134,13 +134,20 @@ static void sithMulti_SyncPlayers(int idTo, int dpFlags) { (void)idTo; (void)dpF
 static void* sithWorld_g_pCurrentWorld;
 static SithThing* sithPlayer_g_pLocalPlayerThing;
 static int sithNet_MultiModeFlags;
+#ifdef TEST_CAMPAIGN_DSS
+static int sithMulti_multiModeFlags;
+static int sithNet_isMulti = 1;
+static int jkCoop_ProcessMessage(SithMessage *m);
+#endif
 static int sithNet_serverNetId;
 static uint32_t sithNet_dword_8C4BA8;
 static int16_t sithNet_teamScore[5];
 static int sithMulti_quitGameState;
 static uint32_t sithMulti_msecQuitGameTime;
 static void (*sithMulti_pfNewPlayerJoinedCallback)(void);
+#ifndef TEST_CAMPAIGN_DSS
 #define MULTIMODEFLAG_TEAMS 0x1
+#endif
 #define MULTI_LEAVEJOIN_DELAY_MS 1000
 #define SITH_MESSAGE_JOIN 37
 #define SITH_MESSAGE_LEAVE 38
@@ -183,6 +190,10 @@ static void sithDuel_Forget(int slot, uint32_t id) { (void)slot; (void)id; }
 // Browser join tests run the real slot activation and WELCOME functions.
 static int stdComm_Imperial_bActive, stdComm_WSRelay_bViewer;
 static int sithNet_bSyncScores;
+#ifdef TEST_CAMPAIGN_DSS
+static int rosterNotifications;
+static void jkCoop_NotifyPlayerCountChanged(void) { rosterNotifications++; }
+#endif
 #define JKPLAYER_NUM_INFOS 32
 #define SITH_ASSERTREL(x) ((void)0)
 #define sithMulti_verbosePrintf(...) ((void)0)
@@ -337,6 +348,15 @@ static int onTestMessage(SithMessage* m)
         runs[cur][from][n]++;
     return 1;
 }
+
+#ifdef TEST_CAMPAIGN_DSS
+// Count only packets forwarded by the production campaign dispatcher.
+static int jkCoop_ProcessMessage(SithMessage *m)
+{
+    CHECK(sithComm_msgInProgress == m->netMsg.cogMsgId, "campaign message id was truncated");
+    return onTestMessage(m);
+}
+#endif
 
 // Frames on which some game's sithComm_idk2 was not its number of slots in
 // use.
@@ -822,6 +842,32 @@ static void testWire(void)
           "the resend differs from the first send (%d packets)", npackets);
 }
 
+#ifdef TEST_CAMPAIGN_DSS
+static void testCampaignMessages(void)
+{
+    const int ids[] = { DSS_COOP_MIN - 1, DSS_COOP_CONFIG, DSS_COOP_MAX, DSS_COOP_MAX + 1 };
+    for (int coop = 0; coop <= 1; coop++)
+    {
+        setup(2);
+        sithMulti_multiModeFlags = sithNet_MultiModeFlags = coop ? MULTIMODEFLAG_COOP : 0;
+        for (int i = 0; i < 4; ++i)
+        {
+            SithMessage m = {0};
+            m.netMsg.cogMsgId = ids[i];
+            m.netMsg.msg_size = 4;
+            m.pktData[0] = i;
+            use(0);
+            sithComm_SendMsgToPlayer(&m, 2, 1, 1);
+            runFor(200);
+            CHECK(runs[1][0][i] == (coop && (i == 1 || i == 2)),
+                  "unexpected campaign dispatch for ID %d in mode %d", ids[i], coop);
+            CHECK(slotsInUse(0) == 0, "campaign ID %d was not acknowledged", ids[i]);
+        }
+    }
+    sithMulti_multiModeFlags = sithNet_MultiModeFlags = 0;
+}
+#endif
+
 static void testSaveOnlyMessages(void)
 {
     /* These IDs restore a save's inventory and local controls. They must not
@@ -888,6 +934,9 @@ static void testBrowserJoin(void)
     games[2].submodeFlags = 8; // the third game is still synchronizing
     sithMulti_pfNewPlayerJoinedCallback = countJoin;
     joinAnnouncements = 0;
+#ifdef TEST_CAMPAIGN_DSS
+    rosterNotifications = 0;
+#endif
     use(0);
     sithMulti_CompleteJoin(2, 3);
     runFor(100);
@@ -902,6 +951,9 @@ static void testBrowserJoin(void)
     sithMulti_SendWelcome(3, 2, -1); // an older client's redundant self-announcement
     runFor(100);
     CHECK(joinAnnouncements == 2, "self-announcement repeated the join");
+#ifdef TEST_CAMPAIGN_DSS
+    CHECK(rosterNotifications == 1, "expected a single host roster notification");
+#endif
 
     // A participant copies a genuine host ID into its otherwise valid roster.
     int packetStart = npackets;
@@ -983,6 +1035,9 @@ int main(void)
     testWire();
     testReceiver();
     testSaveOnlyMessages();
+#ifdef TEST_CAMPAIGN_DSS
+    testCampaignMessages();
+#endif
 
     use(cur);
     for (int g = 0; g < NGAMES; g++)

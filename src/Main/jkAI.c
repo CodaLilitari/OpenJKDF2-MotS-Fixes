@@ -11,6 +11,10 @@
 #include "Gameplay/sithPlayerActions.h"
 #include "Gameplay/jkSaber.h"
 #include "Cog/sithCog.h"
+#include "Dss/sithMulti.h"
+#include "Dss/sithDSSThing.h"
+#include "Dss/jkDSS.h"
+#include "Gameplay/jkCoop.h"
 #include "../jk.h"
 
 //#define jkAI_SaberFighting ((void*)jkAI_SaberFighting_ADDR)
@@ -79,8 +83,14 @@ int jkAI_SaberFighting(SithAIControlBlock *actor, SithAIInstinct *aiclass, SithA
         {
             if ( v8->polyline.length < (flex_d_t)v8->length )
             {
+                int bWasExtended = (actor->thing->jkFlags & JKFLAG_SABEREXTEND) != 0;
                 sithPuppet_SetArmedMode(v7, SITH_ANIM_WALK);
                 actor->thing->jkFlags |= JKFLAG_SABEREXTEND;
+                if ( sithMulti_IsCoop() && sithNet_isServer && sithMessage_g_outputstream && !bWasExtended )
+                {
+                    jkDSS_SendSetSaberInfo2(v7);
+                    sithThing_SyncThing(v7, SITHTHING_SYNC_STATE | THING_SYNC_PUPPET);
+                }
             }
             v11 = sithTime_g_msecGameTime;
             instinct->nextUpdate = sithTime_g_msecGameTime + 500;
@@ -166,8 +176,22 @@ LABEL_27:
                 }
                 actor->flags |= SITHAI_MODE_TARGETVISIBLE;
                 sithSoundClass_PlayModeFirst(v21, v17_lo + SITH_SC_FIRE1);
-                sithPuppet_PlayMode(actor->thing, v20, 0);
+                int playTrack = sithPuppet_PlayMode(actor->thing, v20, 0);
                 jkSaber_Enable(actor->thing, a2a, a3a, 0.0);
+                if ( sithMulti_IsCoop() && sithNet_isServer && sithMessage_g_outputstream )
+                {
+                    jkDSS_SendJKEnableSaber(actor->thing);
+                    if ( playTrack >= 0 && actor->thing->renderData.puppet )
+                    {
+                        sithDSSThing_PlayKeyMode(
+                            actor->thing,
+                            (int16_t)v20,
+                            actor->thing->renderData.puppet->aTracks[playTrack].field_130,
+                            -1,
+                            255);
+                    }
+                    sithThing_SyncThing(actor->thing, SITHTHING_SYNC_STATE);
+                }
                 v23 = v19 + sithTime_g_msecGameTime;
                 instinct->nextUpdate = v19 + sithTime_g_msecGameTime;
                 actor->field_288 = v23;
@@ -179,6 +203,8 @@ LABEL_27:
     {
         sithSoundClass_PlayModeRandom(v7, SITH_SC_VICTORY);
         sithPuppet_PlayMode(actor->thing, SITH_ANIM_VICTORY, 0);
+        if ( sithMulti_IsCoop() && sithNet_isServer )
+            sithThing_SyncThing(actor->thing, THING_SYNC_PUPPET);
     }
     result = 1;
     actor->flags = actor->flags & ~(SITHAI_MODE_TARGETVISIBLE|SITHAI_MODE_ACTIVE|SITHAI_MODE_TOUGHSKIN|SITHAI_MODE_ATTACKING) | SITHAI_MODE_SEARCHING;
@@ -209,9 +235,18 @@ int jkAI_SpecialAttack(SithAIControlBlock *actor, SithAIInstinct *aiclass, SithA
             else
             {
                 v9 = actor->thing->renderData.puppet;
+                int stopTrack = (int)(__int64)instinct->param0;
+                int syncId = (v9 && stopTrack >= 0 && stopTrack < RDPUPPET_MAX_TRACKS)
+                    ? v9->aTracks[stopTrack].field_130 : -1;
                 if ( v9 )
-                    sithPuppet_StopKey(v9, (__int64)instinct->param0, 0.5);
+                    sithPuppet_StopKey(v9, stopTrack, 0.5);
                 jkSaber_Disable(actor->thing);
+                if ( sithMulti_IsCoop() && sithNet_isServer && sithMessage_g_outputstream )
+                {
+                    if ( syncId >= 0 )
+                        sithDSSThing_StopKey(actor->thing, syncId, 0.5f, -1, 255);
+                    sithThing_SyncThing(actor->thing, SITHTHING_SYNC_STATE);
+                }
                 v10 = sithTime_g_msecGameTime;
                 v11 = sithTime_g_msecGameTime + aiclass->intArg[8];
                 instinct->param0 = 0.0;
@@ -238,6 +273,20 @@ int jkAI_SpecialAttack(SithAIControlBlock *actor, SithAIInstinct *aiclass, SithA
                             instinct->param0 = (flex_t)aiclassa;
                             jkSaber_Enable(v15, aiclass->fltArg[7], 0.3, 0.0);
                             sithAI_SetMoveThing(actor, &actor->field_1D4, 4.0);
+                            if ( sithMulti_IsCoop() && sithNet_isServer && sithMessage_g_outputstream )
+                            {
+                                jkDSS_SendJKEnableSaber(v15);
+                                if ( v15->renderData.puppet && aiclassa < RDPUPPET_MAX_TRACKS )
+                                {
+                                    sithDSSThing_PlayKeyMode(
+                                        v15,
+                                        (int16_t)aiclass->intArg[5],
+                                        v15->renderData.puppet->aTracks[aiclassa].field_130,
+                                        -1,
+                                        255);
+                                }
+                                sithThing_SyncThing(v15, SITHTHING_SYNC_POS | SITHTHING_SYNC_STATE);
+                            }
                             v16 = aiclass->intArg[4] + sithTime_g_msecGameTime;
                             instinct->nextUpdate = v16;
                             actor->field_288 = v16;
@@ -248,14 +297,45 @@ int jkAI_SpecialAttack(SithAIControlBlock *actor, SithAIInstinct *aiclass, SithA
         }
         return 0;
     }
-    if ( !extra || extra != sithPlayer_g_pLocalPlayerThing )
+    if ( !extra )
         return 0;
+    if ( !sithNet_isMulti )
+    {
+        if ( extra != sithPlayer_g_pLocalPlayerThing )
+            return 0;
+    }
+    else
+    {
+        if ( extra->type != SITH_THING_PLAYER )
+            return 0;
+        if ( extra->flags & (SITH_TF_DISABLED | SITH_TF_DEAD | SITH_TF_DESTROYED) )
+            return 0;
+        if ( extra->actorParams.pPlayer && !(extra->actorParams.pPlayer->flags & 1) )
+            return 0;
+        if ( !(extra->flags & SITH_TF_INVULN) && extra->actorParams.health <= 0.0 )
+            return 0;
+    }
+    if ( sithMulti_IsCoop() && sithNet_isServer && extra != sithPlayer_g_pLocalPlayerThing && sithMessage_g_outputstream )
+    {
+        int targetNetId = (extra->actorParams.pPlayer && (extra->actorParams.pPlayer->flags & 1))
+            ? (int)extra->actorParams.pPlayer->playerNetId : -1;
+        sithDSSThing_DamageThing(extra, actor->thing, aiclass->fltArg[7], SITH_DAMAGE_SABER, targetNetId, 1);
+    }
     sithThing_DamageThing(extra, actor->thing, aiclass->fltArg[7], SITH_DAMAGE_SABER);
     sithSoundClass_PlayModeRandom(actor->thing, SITH_SC_RESERVED2);
     v5 = actor->thing->renderData.puppet;
+    int hitStopTrack = (int)(__int64)instinct->param0;
+    int hitSyncId = (v5 && hitStopTrack >= 0 && hitStopTrack < RDPUPPET_MAX_TRACKS)
+        ? v5->aTracks[hitStopTrack].field_130 : -1;
     if ( v5 )
-        sithPuppet_StopKey(v5, (__int64)instinct->param0, 0.5);
+        sithPuppet_StopKey(v5, hitStopTrack, 0.5);
     jkSaber_Disable(actor->thing);
+    if ( sithMulti_IsCoop() && sithNet_isServer && sithMessage_g_outputstream )
+    {
+        if ( hitSyncId >= 0 )
+            sithDSSThing_StopKey(actor->thing, hitSyncId, 0.5f, -1, 255);
+        sithThing_SyncThing(actor->thing, SITHTHING_SYNC_STATE);
+    }
     v6 = sithTime_g_msecGameTime + aiclass->intArg[8];
     instinct->param0 = 0.0;
     instinct->nextUpdate = v6;
