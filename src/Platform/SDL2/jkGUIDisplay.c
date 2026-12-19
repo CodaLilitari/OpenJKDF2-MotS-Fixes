@@ -3,6 +3,7 @@
 #include "General/stdBitmap.h"
 #include "General/stdFont.h"
 #include "General/stdString.h"
+#include "Engine/rdroid.h"
 #include "Engine/rdMaterial.h" // TODO move tVBuffer
 #include "stdPlatform.h"
 #include "jk.h"
@@ -12,43 +13,26 @@
 #include "World/jkPlayer.h"
 #include "Win95/Window.h"
 #include "Platform/std3D.h"
-#include "Platform/std3D_modern.h"
+#include "Platform/SDL2/jkGraphicsOptions.h"
+#include <math.h>
 
-#include "jk.h"
+#if OPENJKDF2_VULKAN_BACKEND
+#define HAS_VULKAN 1
+#else
+#define HAS_VULKAN 0
+#endif
 
-enum jkGuiDecisionButton_t
+enum jkGuiDisplayId
 {
-    GUI_GENERAL = 100,
-    GUI_GAMEPLAY = 101,
-    GUI_DISPLAY = 102,
-    GUI_SOUND = 103,
-    GUI_CONTROLS = 104,
-
-    GUI_ADVANCED = 105,
-
-    GUI_ADV_PRESET   = 200,
-    GUI_ADV_BACKEND  = 201,
-    GUI_ADV_RT       = 202,
-    GUI_ADV_AF       = 205,
-    GUI_ADV_TONEMAP  = 206,
-    GUI_ADV_AO       = 207,
-    GUI_ADV_AA       = 208,
-    GUI_ADV_SHADOWS  = 209,
+    GUI_GENERAL = 100, GUI_GAMEPLAY, GUI_DISPLAY, GUI_SOUND, GUI_CONTROLS,
+    GUI_RENDERERS, GUI_IMAGE, GUI_LIGHTING, GUI_VULKAN, GUI_SCREEN,
+    GUI_PROFILE, GUI_NOTE, GUI_NOTE2, GUI_SHARPNESS, GUI_SHARPNESS_LABEL,
+    GUI_JKGM, GUI_PRECACHE, GUI_FOG
 };
 
-static char16_t adv_preset_text[64]   = {0};
-static char16_t adv_backend_text[64]  = {0};
-static char16_t adv_rt_text[64]       = {0};
-static char16_t adv_upscaler_text[64] = u"Upscaling: native resolution";
-static char16_t adv_hdr_text[64]      = u"Display output: SDR";
-static char16_t adv_af_text[64]       = {0};
-static char16_t adv_tonemap_text[64]  = {0};
-static char16_t adv_ao_text[64]       = {0};
-static char16_t adv_aa_text[64]       = {0};
-static char16_t adv_shadows_text[64]  = {0};
-static char16_t adv_hdr16_text[64]    = u"HDR 16F Pipeline + Dither";
-static char16_t adv_pbr_text[64]      = u"GPU Lighting + PBR";
-static char16_t adv_filt8_text[64]    = u"8-bit Modern Filtering";
+static char16_t profileText[64];
+static char16_t sharpnessText[32];
+static char16_t optionText[GFX_RASTER_TAA - GFX_CLASSIC + 1][64];
 
 static char16_t render_level[256] = {0};
 static char16_t gamma_level[256] = {0};
@@ -62,7 +46,14 @@ static int slider_images[2] = {JKGUI_BM_SLIDER_BACK, JKGUI_BM_SLIDER_THUMB};
 void jkGuiDisplay_FovDraw(jkGuiElement *element, jkGuiMenu *menu, tVBuffer *vbuf, int redraw);
 void jkGuiDisplay_FramelimitDraw(jkGuiElement *element, jkGuiMenu *menu, tVBuffer *vbuf, int redraw);
 
-static jkGuiElement jkGuiDisplay_aElements[32] = {
+static void jkGuiDisplay_SharpnessDraw(jkGuiElement *element, jkGuiMenu *menu, tVBuffer *vbuf, int redraw);
+
+// The original 640x480 layout has room for two columns below the page tabs.
+#define TAB(id, x) { ELEMENT_TEXTBUTTON, id, 2, NULL, 3, {x, 116, 120, 32}, 1 }
+#define OPTION(id, x, y) { ELEMENT_TEXTBUTTON, id, 0, NULL, 3, {x, y, 300, 30}, 1 }
+#define NOTE(id, y) { ELEMENT_TEXT, id, 0, NULL, 3, {4, y, 632, 22}, 1 }
+
+static jkGuiElement jkGuiDisplay_aElements[] = {
     { ELEMENT_TEXT,        0,            0, NULL,                   3, {0, 410, 640, 20},   1, 0, NULL,                        0, 0, 0, {0}, 0},
     { ELEMENT_TEXT,        0,            6, "GUI_SETUP",            3, {20, 20, 600, 40},   1, 0, NULL,                        0, 0, 0, {0}, 0},
     { ELEMENT_TEXTBUTTON,  GUI_GENERAL,  2, "GUI_GENERAL",          3, {20, 80, 120, 40},   1, 0, "GUI_GENERAL_HINT",          0, 0, 0, {0}, 0},
@@ -73,170 +64,102 @@ static jkGuiElement jkGuiDisplay_aElements[32] = {
     { ELEMENT_TEXTBUTTON,  1,            2, "GUI_OK",               3, {440, 430, 200, 40}, 1, 0, NULL,                        0, 0, 0, {0}, 0},
     { ELEMENT_TEXTBUTTON, -1,            2, "GUI_CANCEL",           3, {0, 430, 200, 40},   1, 0, NULL,                        0, 0, 0, {0}, 0},
 
-    // 9
-    {ELEMENT_TEXT,         0,            0, "GUIEXT_FOV",                 3, {20, 130, 300, 30}, 1,  0, 0, 0, 0, 0, {0}, 0},
-    {ELEMENT_SLIDER,       0,            0, (const char*)(FOV_MAX - FOV_MIN),                    0, {10, 160, 320, 30}, 1, 0, "GUIEXT_FOV_HINT", jkGuiDisplay_FovDraw, 0, slider_images, {0}, 0},
-    {ELEMENT_TEXT,         0,            0, slider_val_text,        3, {20, 190, 300, 30}, 1,  0, 0, 0, 0, 0, {0}, 0},
-    {ELEMENT_CHECKBOX,     0,            0, "GUIEXT_FOV_VERTICAL",    0, {20, 210, 200, 40}, 1,  0, NULL, 0, 0, 0, {0}, 0},
-    {ELEMENT_CHECKBOX,     0,            0, "GUIEXT_EN_FULLSCREEN",    0, {400, 150, 200, 40}, 1,  0, NULL, 0, 0, 0, {0}, 0},
-    {ELEMENT_CHECKBOX,     0,            0, "GUIEXT_EN_HIDPI",    0, {400, 180, 200, 40}, 1,  0, NULL, 0, 0, 0, {0}, 0},
-    {ELEMENT_CHECKBOX,     0,            0, "GUIEXT_EN_TEXTURE_FILTERING",    0, {400, 210, 200, 40}, 1,  0, NULL, 0, 0, 0, {0}, 0},
-    {ELEMENT_CHECKBOX,     0,            0, "GUIEXT_EN_SQUARE_ASPECT",    0, {20, 240, 300, 40}, 1,  0, NULL, 0, 0, 0, {0}, 0},
+    // Screen
+    {ELEMENT_TEXT,     0, 0, "GUIEXT_FOV",               3, {20, 151, 300, 22}, 1},
+    {ELEMENT_SLIDER,   0, 0, (const char*)(FOV_MAX - FOV_MIN), 0, {10, 174, 320, 26}, 1, 0, "GUIEXT_FOV_HINT", jkGuiDisplay_FovDraw, 0, slider_images},
+    {ELEMENT_TEXT,     0, 0, NULL,                       3, {20, 199, 300, 20}, 1},
+    {ELEMENT_CHECKBOX, 0, 0, "GUIEXT_FOV_VERTICAL",      0, {20, 220, 310, 28}, 1},
+    {ELEMENT_CHECKBOX, 0, 0, "GUIEXT_EN_FULLSCREEN",     0, {370, 157, 260, 28}, 1},
+    {ELEMENT_CHECKBOX, 0, 0, "GUIEXT_EN_HIDPI",          0, {370, 186, 260, 28}, 1},
+    {ELEMENT_CHECKBOX, 0, 0, "GUIEXT_EN_TEXTURE_FILTERING", 0, {370, 215, 260, 28}, 1},
+    {ELEMENT_CHECKBOX, 0, 0, "GUIEXT_EN_SQUARE_ASPECT",  0, {20, 249, 310, 28}, 1},
+    {ELEMENT_TEXT,     0, 0, "GUIEXT_FPS_LIMIT",         3, {20, 280, 300, 22}, 1},
+    {ELEMENT_SLIDER,   0, 0, (const char*)(FPS_LIMIT_MAX - FPS_LIMIT_MIN), 0, {10, 305, 320, 26}, 1, 0, "GUIEXT_FPS_LIMIT_HINT", jkGuiDisplay_FramelimitDraw, 0, slider_images},
+    {ELEMENT_TEXT,     0, 0, NULL,                       3, {20, 332, 300, 22}, 1},
+    {ELEMENT_CHECKBOX, 0, 0, "GUIEXT_EN_VSYNC",          0, {20, 358, 310, 28}, 1},
+    {ELEMENT_CHECKBOX, 0, 0, "GUIEXT_EN_SABER_GLOW",     0, {370, 244, 260, 28}, 1, 0, "GUIEXT_EN_SABER_GLOW_HINT"},
+    {ELEMENT_CHECKBOX, 0, 0, NULL,                       0, {370, 273, 260, 28}, 1},
 
-    // 17
-    {ELEMENT_TEXT,         0,            0, "GUIEXT_FPS_LIMIT",                 3, {20, 280, 300, 30}, 1,  0, 0, 0, 0, 0, {0}, 0},
-    {ELEMENT_SLIDER,       0,            0, (const char*)(FPS_LIMIT_MAX - FPS_LIMIT_MIN),                    0, {10, 310, 320, 30}, 1, 0, "GUIEXT_FPS_LIMIT_HINT", jkGuiDisplay_FramelimitDraw, 0, slider_images, {0}, 0},
-    {ELEMENT_TEXT,         0,            0, slider_val_text_2,        3, {20, 340, 300, 30}, 1,  0, 0, 0, 0, 0, {0}, 0},
-    {ELEMENT_CHECKBOX,     0,            0, "GUIEXT_EN_VSYNC",    0, {20, 360, 300, 40}, 1,  0, NULL, 0, 0, 0, {0}, 0},
-    
-    // 21
-    {ELEMENT_CHECKBOX,     0,            0, "GUIEXT_EN_BLOOM",    0, {400, 240, 300, 40}, 1,  0, NULL, 0, 0, 0, {0}, 0},
-
-    // 22
-    {ELEMENT_CHECKBOX,     0,            0, "GUIEXT_EN_SSAO",    0, {400, 270, 300, 40}, 1,  0, NULL, 0, 0, 0, {0}, 0},
-    
     // 23
-    { ELEMENT_TEXT,        0,            0, "GUIEXT_SSAA_MULT",            2, {400, 340, 120, 20},   1, 0, NULL,                        0, 0, 0, {0}, 0},
-    { ELEMENT_TEXTBOX,      0,            0, NULL,    100, {530, 340, 80, 20}, 1,  0, NULL, 0, 0, 0, {0}, 0},
+    { ELEMENT_TEXT,        0,            0, "GUIEXT_SSAA_MULT",            2, {370, 315, 145, 20},   1, 0, NULL,                        0, 0, 0, {0}, 0},
+    { ELEMENT_TEXTBOX,      0,            0, NULL,    100, {530, 315, 80, 20}, 1,  0, NULL, 0, 0, 0, {0}, 0},
     
     // 25
-    { ELEMENT_TEXT,        0,            0, "GUIEXT_GAMMA_VAL",            2, {400, 365, 120, 20},   1, 0, NULL,                        0, 0, 0, {0}, 0},
-    { ELEMENT_TEXTBOX,      0,            0, NULL,    100, {530, 365, 80, 20}, 1,  0, NULL, 0, 0, 0, {0}, 0},
+    { ELEMENT_TEXT,        0,            0, "GUIEXT_GAMMA_VAL",            2, {370, 344, 145, 20},   1, 0, NULL,                        0, 0, 0, {0}, 0},
+    { ELEMENT_TEXTBOX,      0,            0, NULL,    100, {530, 344, 80, 20}, 1,  0, NULL, 0, 0, 0, {0}, 0},
 
     // 27
-    { ELEMENT_TEXT,        0,            0, "GUIEXT_HUD_SCALE",            2, {400, 390, 120, 20},   1, 0, NULL,                        0, 0, 0, {0}, 0},
-    { ELEMENT_TEXTBOX,      0,            0, NULL,    100, {530, 390, 80, 20}, 1,  0, NULL, 0, 0, 0, {0}, 0},
+    { ELEMENT_TEXT,        0,            0, "GUIEXT_HUD_SCALE",            2, {370, 373, 145, 20},   1, 0, NULL,                        0, 0, 0, {0}, 0},
+    { ELEMENT_TEXTBOX,      0,            0, NULL,    100, {530, 373, 80, 20}, 1,  0, NULL, 0, 0, 0, {0}, 0},
 
-    { ELEMENT_TEXTBUTTON,  GUI_ADVANCED, 2, "GUI_ADVANCED",               3, {220, 430, 200, 40}, 1, 0, NULL,                        0, 0, 0, {0}, 0},
+    TAB(GUI_SCREEN, 20), TAB(GUI_RENDERERS, 140), TAB(GUI_IMAGE, 260),
+    TAB(GUI_LIGHTING, 380), TAB(GUI_VULKAN, 500),
+    {ELEMENT_TEXT, GUI_PROFILE, 0, NULL, 3, {156, 430, 328, 40}, 1},
+    NOTE(GUI_NOTE, 371), NOTE(GUI_NOTE2, 393),
 
-    // 30, Added: colored saber glow, under SSAO
-    {ELEMENT_CHECKBOX,     0,            0, "GUIEXT_EN_SABER_GLOW",    0, {400, 300, 300, 40}, 1,  0, "GUIEXT_EN_SABER_GLOW_HINT", 0, 0, 0, {0}, 0},
+    OPTION(GFX_CLASSIC, 15, 173), OPTION(GFX_RASTER, 325, 173),
+    OPTION(GFX_MODERN, 15, 213),  OPTION(GFX_HYBRID, 325, 213),
+    OPTION(GFX_ULTRA, 15, 253),   OPTION(GFX_PATH, 325, 253),
+#ifdef RDRASTER_SOFTWARE_RENDERER
+    OPTION(GFX_SOFTWARE, 15, 311),
+#endif
+    OPTION(GFX_BACKEND, 325, 311),
+
+    OPTION(GFX_AA, 15, 157),    OPTION(GFX_TONEMAP, 325, 157),
+    OPTION(GFX_AF, 15, 190),    OPTION(GFX_DITHER, 325, 190),
+    OPTION(GFX_PALETTE, 15, 223), OPTION(GFX_BLOOM, 325, 223),
+    OPTION(GFX_HDR, 15, 256),   OPTION(GFX_AO, 325, 256),
+    {ELEMENT_TEXT, GUI_SHARPNESS_LABEL, 0, NULL, 3, {160, 298, 320, 26}, 1},
+    {ELEMENT_SLIDER, GUI_SHARPNESS, 0, (const char*)100, 0, {160, 327, 320, 28}, 1, 0, NULL, jkGuiDisplay_SharpnessDraw, 0, slider_images},
+
+    OPTION(GFX_LIGHTS, 15, 166), OPTION(GFX_SSR, 325, 166),
+    OPTION(GFX_SHADOWS, 15, 203), OPTION(GFX_SSGI, 325, 203),
+    OPTION(GFX_PBR, 15, 240), OPTION(GFX_VELOCITY, 325, 240),
+    {ELEMENT_CHECKBOX, GUI_JKGM, 0, "GUIEXT_EN_JKGFXMOD", 0, {35, 294, 290, 30}, 1, 0, "GUIEXT_EN_JKGFXMOD_HINT"},
+    {ELEMENT_CHECKBOX, GUI_PRECACHE, 0, "GUIEXT_EN_TEXTURE_PRECACHE", 0, {335, 294, 290, 30}, 1, 0, "GUIEXT_EN_TEXTURE_PRECACHE_HINT"},
+#ifdef JK_HAS_LEVEL_FOG
+    {ELEMENT_CHECKBOX, GUI_FOG, 0, "GUIEXT_EN_LEVEL_FOG", 0, {35, 328, 290, 30}, 1, 0, "GUIEXT_EN_LEVEL_FOG_HINT"},
+#endif
+
+    OPTION(GFX_RT, 15, 180), OPTION(GFX_RASTER_TAA, 325, 180),
+    OPTION(GFX_BOUNCES, 15, 226), OPTION(GFX_SAMPLES, 325, 226),
+    OPTION(GFX_MICROMAPS, 170, 272),
 
     { ELEMENT_END,         0,            0, NULL,                   0, {0},                 0, 0, NULL,                        0, 0, 0, {0}, 0},
 };
 
 static jkGuiMenu jkGuiDisplay_menu = { jkGuiDisplay_aElements, 0, 0xFF, 0xE1, 0x0F, 0, 0, jkGui_stdBitmaps, jkGui_stdFonts, 0, 0, "thermloop01.wav", "thrmlpu2.wav", 0, 0, 0, 0, 0, 0 };
 
-#ifdef JK_HAS_LEVEL_FOG
-#define ADV_IDX_FOG      11
-#define ADV_IDX_MODERN   12
-#else
-#define ADV_IDX_MODERN   11
-#endif
+#undef TAB
+#undef OPTION
+#undef NOTE
 
-#define ADV_IDX_PRESET   (ADV_IDX_MODERN + 0)
-#define ADV_IDX_BACKEND  (ADV_IDX_MODERN + 1)
-#define ADV_IDX_RT       (ADV_IDX_MODERN + 2)
-#define ADV_IDX_UPSCALER (ADV_IDX_MODERN + 3)
-#define ADV_IDX_HDR      (ADV_IDX_MODERN + 4)
-#define ADV_IDX_AF       (ADV_IDX_MODERN + 5)
-#define ADV_IDX_TONEMAP  (ADV_IDX_MODERN + 6)
-#define ADV_IDX_AO       (ADV_IDX_MODERN + 7)
-#define ADV_IDX_AA       (ADV_IDX_MODERN + 8)
-#define ADV_IDX_SHADOWS  (ADV_IDX_MODERN + 9)
-#define ADV_IDX_HDR16    (ADV_IDX_MODERN + 10)
-#define ADV_IDX_PBR      (ADV_IDX_MODERN + 11)
-#define ADV_IDX_FILT8    (ADV_IDX_MODERN + 12)
-
-static jkGuiElement jkGuiDisplay_aElementsAdvanced[32] = { 
-    { ELEMENT_TEXT,        0,            0, NULL,                   3, {0, 410, 640, 20},   1, 0, NULL,                        0, 0, 0, {0}, 0},
-    { ELEMENT_TEXT,        0,            6, "GUI_SETUP",            3, {20, 20, 600, 40},   1, 0, NULL,                        0, 0, 0, {0}, 0},
-    { ELEMENT_TEXTBUTTON,  GUI_GENERAL,  2, "GUI_GENERAL",          3, {20, 80, 120, 40},   1, 0, "GUI_GENERAL_HINT",          0, 0, 0, {0}, 0},
-    { ELEMENT_TEXTBUTTON,  GUI_GAMEPLAY, 2, "GUI_GAMEPLAY",         3, {140, 80, 120, 40},  1, 0, "GUI_GAMEPLAY_HINT",         0, 0, 0, {0}, 0},
-    { ELEMENT_TEXTBUTTON,  GUI_DISPLAY,  2, "GUI_DISPLAY",          3, {260, 80, 120, 40},  1, 0, "GUI_DISPLAY_HINT",          0, 0, 0, {0}, 0},
-    { ELEMENT_TEXTBUTTON,  GUI_SOUND,    2, "GUI_SOUND",            3, {380, 80, 120, 40},  1, 0, "GUI_SOUND_HINT",            0, 0, 0, {0}, 0},
-    { ELEMENT_TEXTBUTTON,  GUI_CONTROLS, 2, "GUI_CONTROLS",         3, {500, 80, 120, 40},  1, 0, "GUI_CONTROLS_HINT",         0, 0, 0, {0}, 0},
-    
-    { ELEMENT_TEXTBUTTON,  1,            2, "GUI_OK",               3, {440, 430, 200, 40}, 1, 0, NULL,                        0, 0, 0, {0}, 0},
-    { ELEMENT_TEXTBUTTON, -1,            2, "GUI_CANCEL",           3, {0, 430, 200, 40},   1, 0, NULL,                        0, 0, 0, {0}, 0},
-    
-    { ELEMENT_CHECKBOX,    0,            0, "GUIEXT_EN_JKGFXMOD",            0, {20, 140, 290, 30},  1, 0, "GUIEXT_EN_JKGFXMOD_HINT",          0, 0, 0, {0}, 0},
-    { ELEMENT_CHECKBOX,    0,            0, "GUIEXT_EN_TEXTURE_PRECACHE",   0, {20, 170, 290, 30},  1, 0, "GUIEXT_EN_TEXTURE_PRECACHE_HINT",          0, 0, 0, {0}, 0},
-#ifdef JK_HAS_LEVEL_FOG
-    { ELEMENT_CHECKBOX,    0,            0, "GUIEXT_EN_LEVEL_FOG",          0, {20, 200, 290, 30},  1, 0, "GUIEXT_EN_LEVEL_FOG_HINT",          0, 0, 0, {0}, 0},
-#endif
-    /* Opt-in Modern Graphics Phases 1-3 controls */
-    { ELEMENT_TEXTBUTTON,  GUI_ADV_PRESET,   0, NULL, 0, {20,  238, 290, 28}, 1, 0, NULL, 0, 0, 0, {0}, 0},
-    { ELEMENT_TEXTBUTTON,  GUI_ADV_BACKEND,  0, NULL, 0, {20,  270, 290, 28}, 1, 0, NULL, 0, 0, 0, {0}, 0},
-    { ELEMENT_TEXTBUTTON,  GUI_ADV_RT,       0, NULL, 0, {20,  302, 290, 28}, 1, 0, NULL, 0, 0, 0, {0}, 0},
-    { ELEMENT_TEXT,        0,                0, NULL, 0, {20,  334, 290, 28}, 1, 0, NULL, 0, 0, 0, {0}, 0},
-    { ELEMENT_TEXT,        0,                0, NULL, 0, {20,  366, 290, 28}, 1, 0, NULL, 0, 0, 0, {0}, 0},
-
-    { ELEMENT_TEXTBUTTON,  GUI_ADV_AF,       0, NULL, 0, {335, 140, 285, 28}, 1, 0, NULL, 0, 0, 0, {0}, 0},
-    { ELEMENT_TEXTBUTTON,  GUI_ADV_TONEMAP,  0, NULL, 0, {335, 172, 285, 28}, 1, 0, NULL, 0, 0, 0, {0}, 0},
-    { ELEMENT_TEXTBUTTON,  GUI_ADV_AO,       0, NULL, 0, {335, 204, 285, 28}, 1, 0, NULL, 0, 0, 0, {0}, 0},
-    { ELEMENT_TEXTBUTTON,  GUI_ADV_AA,       0, NULL, 0, {335, 236, 285, 28}, 1, 0, NULL, 0, 0, 0, {0}, 0},
-    { ELEMENT_TEXTBUTTON,  GUI_ADV_SHADOWS,  0, NULL, 0, {335, 268, 285, 28}, 1, 0, NULL, 0, 0, 0, {0}, 0},
-
-    { ELEMENT_CHECKBOX,    0,                0, NULL, 0, {335, 304, 285, 28}, 1, 0, NULL, 0, 0, 0, {0}, 0},
-    { ELEMENT_CHECKBOX,    0,                0, NULL, 0, {335, 336, 285, 28}, 1, 0, NULL, 0, 0, 0, {0}, 0},
-    { ELEMENT_CHECKBOX,    0,                0, NULL, 0, {335, 368, 285, 28}, 1, 0, NULL, 0, 0, 0, {0}, 0},
-    
-    { ELEMENT_END,         0,            0, NULL,                   0, {0},                 0, 0, NULL,                        0, 0, 0, {0}, 0},
-};
-
-static void jkGuiDisplay_SetAdvLabel(char16_t* dst, size_t cap, const char* prefix, const char* val)
+static jkGuiElement *jkGuiDisplay_Find(int id)
 {
-    char tmp[64];
-    stdString_snprintf(tmp, sizeof(tmp), "%s: %s", prefix, val ? val : "off");
-    stdString_CharToWchar(dst, tmp, (int)(cap - 1));
-    dst[cap - 1] = 0;
+    return jkGuiRend_MenuGetClickableById(&jkGuiDisplay_menu, id);
 }
 
-static void jkGuiDisplay_RefreshAdvancedModernLabels(const std3D_modernConfig_t* cfg)
+static void jkGuiDisplay_SharpnessDraw(jkGuiElement *element, jkGuiMenu *menu, tVBuffer *vbuf, int redraw)
 {
-    char afBuf[16];
-    if (cfg->anisotropy > 0) {
-        stdString_snprintf(afBuf, sizeof(afBuf), "%dx", cfg->anisotropy);
-    } else {
-        stdString_SafeStrCopy(afBuf, "off", sizeof(afBuf));
-    }
-
-    jkGuiDisplay_SetAdvLabel(adv_preset_text,   64, "Preset",   std3D_modernPresetToString(cfg->preset));
-#if OPENJKDF2_VULKAN_BACKEND
-    jkGuiDisplay_SetAdvLabel(adv_backend_text, 64, "Renderer", std3D_modernBackendToString(cfg->rendererBackend));
-    jkGuiDisplay_SetAdvLabel(adv_rt_text, 64, "RT Mode", cfg->rendererBackend == STD3D_BACKEND_VULKAN
-        ? std3D_modernRtModeToString(cfg->rtMode) : "off");
-#else
-    jkGuiDisplay_aElementsAdvanced[ADV_IDX_BACKEND].type = ELEMENT_TEXT;
-    jkGuiDisplay_aElementsAdvanced[ADV_IDX_RT].type = ELEMENT_TEXT;
-    jkGuiDisplay_SetAdvLabel(adv_backend_text, 64, "Renderer", "OpenGL");
-    jkGuiDisplay_SetAdvLabel(adv_rt_text, 64, "RT Mode", "Vulkan not built");
-#endif
-    jkGuiDisplay_SetAdvLabel(adv_af_text,       64, "Aniso",    afBuf);
-    jkGuiDisplay_SetAdvLabel(adv_tonemap_text,  64, "Tonemap",  std3D_modernTonemapToString(cfg->tonemapMode));
-    jkGuiDisplay_SetAdvLabel(adv_ao_text,       64, "AO",       std3D_modernAoModeToString(cfg->aoMode));
-    jkGuiDisplay_SetAdvLabel(adv_aa_text,       64, "AA",       std3D_modernAaModeToString(cfg->aaMode));
-    jkGuiDisplay_SetAdvLabel(adv_shadows_text,  64, "Shadows",  std3D_modernShadowsToString(cfg->shadows));
-
-    jkGuiDisplay_aElementsAdvanced[ADV_IDX_PRESET].wstr   = adv_preset_text;
-    jkGuiDisplay_aElementsAdvanced[ADV_IDX_BACKEND].wstr  = adv_backend_text;
-    jkGuiDisplay_aElementsAdvanced[ADV_IDX_RT].wstr       = adv_rt_text;
-    jkGuiDisplay_aElementsAdvanced[ADV_IDX_UPSCALER].wstr = adv_upscaler_text;
-    jkGuiDisplay_aElementsAdvanced[ADV_IDX_HDR].wstr      = adv_hdr_text;
-    jkGuiDisplay_aElementsAdvanced[ADV_IDX_AF].wstr       = adv_af_text;
-    jkGuiDisplay_aElementsAdvanced[ADV_IDX_TONEMAP].wstr  = adv_tonemap_text;
-    jkGuiDisplay_aElementsAdvanced[ADV_IDX_AO].wstr       = adv_ao_text;
-    jkGuiDisplay_aElementsAdvanced[ADV_IDX_AA].wstr       = adv_aa_text;
-    jkGuiDisplay_aElementsAdvanced[ADV_IDX_SHADOWS].wstr  = adv_shadows_text;
-    jkGuiDisplay_aElementsAdvanced[ADV_IDX_HDR16].wstr    = adv_hdr16_text;
-    jkGuiDisplay_aElementsAdvanced[ADV_IDX_PBR].wstr      = adv_pbr_text;
-    jkGuiDisplay_aElementsAdvanced[ADV_IDX_FILT8].wstr    = adv_filt8_text;
-
-    jkGuiDisplay_aElementsAdvanced[ADV_IDX_HDR16].selectedTextEntry = cfg->hdrPipeline ? 1 : 0;
-    jkGuiDisplay_aElementsAdvanced[ADV_IDX_PBR].selectedTextEntry   = (cfg->gpuLighting || cfg->pbrMaterials) ? 1 : 0;
-    jkGuiDisplay_aElementsAdvanced[ADV_IDX_FILT8].selectedTextEntry = cfg->modernFiltering8bit ? 1 : 0;
+    jkGuiElement *label = jkGuiDisplay_Find(GUI_SHARPNESS_LABEL);
+    jk_snwprintf(sharpnessText, 32, u"CAS sharpness   %d%%", element->selectedTextEntry);
+    label->wstr = sharpnessText;
+    jkGuiRend_SliderDraw(element, menu, vbuf, redraw);
+    jkGuiRend_UpdateAndDrawClickable(label, menu, 1);
 }
-
-static jkGuiMenu jkGuiDisplay_menuAdvanced = { jkGuiDisplay_aElementsAdvanced, 0, 0xFF, 0xE1, 0x0F, 0, 0, jkGui_stdBitmaps, jkGui_stdFonts, 0, 0, "thermloop01.wav", "thrmlpu2.wav", 0, 0, 0, 0, 0, 0 };
-
 
 void jkGuiDisplay_Startup()
 {
     flex32_t ftmp;
     jkGui_InitMenu(&jkGuiDisplay_menu, jkGui_stdBitmaps[JKGUI_BM_BK_SETUP]);
-    jkGui_InitMenu(&jkGuiDisplay_menuAdvanced, jkGui_stdBitmaps[JKGUI_BM_BK_SETUP]);
-    jkGuiDisplay_RefreshAdvancedModernLabels(std3D_modernGetConfig());
+    jkGuiDisplay_aElements[22].wstr = u"Colored Projectile Glow";
+    jkGuiDisplay_Find(GUI_SCREEN)->wstr = u"Screen";
+    jkGuiDisplay_Find(GUI_RENDERERS)->wstr = u"Renderers";
+    jkGuiDisplay_Find(GUI_IMAGE)->wstr = u"Image";
+    jkGuiDisplay_Find(GUI_LIGHTING)->wstr = u"Lighting";
+    jkGuiDisplay_Find(GUI_VULKAN)->wstr = u"Vulkan";
+    jkGuiDisplay_Find(GUI_PROFILE)->wstr = profileText;
+    jkGuiDisplay_Find(GUI_SHARPNESS_LABEL)->wstr = sharpnessText;
     jkGuiDisplay_aElements[24].wstr = render_level;
 
     jkGuiDisplay_aElements[26].wstr = gamma_level;
@@ -284,124 +207,158 @@ void jkGuiDisplay_FramelimitDraw(jkGuiElement *element, jkGuiMenu *menu, tVBuffe
     jkGuiRend_UpdateAndDrawClickable(&jkGuiDisplay_aElements[19], menu, 1);
 }
 
-int jkGuiDisplay_ShowAdvanced()
+static const char *const presetNames[] = {
+    "Classic OpenGL", "Modern OpenGL", "Ultra OpenGL",
+    "Vulkan Raster", "Vulkan Hybrid", "Vulkan Path Tracing"
+};
+
+static void jkGuiDisplay_Option(int id, const char *name, const char *value)
 {
-    int v0; // esi
-    std3D_modernConfig_t editCfg = *std3D_modernGetConfig();
+    jkGuiElement *element = jkGuiDisplay_Find(id);
+    char16_t *text = optionText[id - GFX_CLASSIC];
+    char label[64];
+    stdString_snprintf(label, sizeof(label), "%s%s%s", name, value ? "   " : "", value ? value : "");
+    stdString_CharToWchar(text, label, 64);
+    element->wstr = text;
+}
 
-    jkGui_sub_412E20(&jkGuiDisplay_menuAdvanced, 100, 104, 100);
-    jkGuiDisplay_aElementsAdvanced[9].selectedTextEntry = jkPlayer_bEnableJkgm;
-    jkGuiDisplay_aElementsAdvanced[10].selectedTextEntry = jkPlayer_bEnableTexturePrecache;
-#ifdef JK_HAS_LEVEL_FOG
-    jkGuiDisplay_aElementsAdvanced[ADV_IDX_FOG].selectedTextEntry = jkPlayer_bEnableFog;
-#endif
-    jkGuiDisplay_RefreshAdvancedModernLabels(&editCfg);
-    
-    jkGuiRend_MenuSetReturnKeyShortcutElement(&jkGuiDisplay_menuAdvanced, &jkGuiDisplay_aElementsAdvanced[7]);
-    jkGuiRend_MenuSetEscapeKeyShortcutElement(&jkGuiDisplay_menuAdvanced, &jkGuiDisplay_aElementsAdvanced[8]);
-    jkGuiSetup_sub_412EF0(&jkGuiDisplay_menuAdvanced, 0);
+static void jkGuiDisplay_Page(int page, const jkGraphicsDraft *draft)
+{
+    static const char *const aa[] = {"Off", "MSAA 4x", "MSAA 8x", "SMAA", "TAA"};
+    static const char *const ao[] = {"Off", "SSAO", "GTAO"};
+    static const char *const bloom[] = {"Off", "Legacy", "Dual Kawase"};
+    static const char *const tone[] = {"Off", "AgX", "ACES", "Neutral"};
+    static const char *const shadows[] = {"Off", "PCF", "PCSS"};
+    static const char *const rt[] = {"Raster", "Hybrid", "Path tracing"};
+    const std3D_modernConfig_t *c = &draft->config;
+    int vk = HAS_VULKAN && c->rendererBackend == STD3D_BACKEND_VULKAN;
+    int preset = jkGraphics_MatchingPreset(draft);
+    const char *profile = preset ? presetNames[preset - GFX_CLASSIC] :
+        !vk ? "Custom OpenGL" : c->rtMode == STD3D_RT_OFF ? "Custom Vulkan Raster" :
+        c->rtMode == STD3D_RT_HYBRID ? "Custom Vulkan Hybrid" : "Custom Vulkan Path";
+    if (!HAS_VULKAN && c->rendererBackend == STD3D_BACKEND_VULKAN)
+        profile = "OpenGL fallback";
+    if (draft->software) profile = "Software (CPU)";
+    stdString_CharToWchar(profileText, profile, 64);
 
-    while (1)
-    {
-        v0 = jkGuiRend_DisplayAndReturnClicked(&jkGuiDisplay_menuAdvanced);
-
-        // Combined switches change both fields only on an actual toggle.
-        // Merely pressing OK must preserve independently configured cvars.
-        int hdrChecked = !!jkGuiDisplay_aElementsAdvanced[ADV_IDX_HDR16].selectedTextEntry;
-        if (hdrChecked != !!editCfg.hdrPipeline) {
-            editCfg.hdrPipeline = editCfg.ditherOutput = hdrChecked;
-        }
-        int pbrChecked = !!jkGuiDisplay_aElementsAdvanced[ADV_IDX_PBR].selectedTextEntry;
-        if (pbrChecked != !!(editCfg.gpuLighting || editCfg.pbrMaterials)) {
-            editCfg.gpuLighting = editCfg.pbrMaterials = pbrChecked;
-            if (!pbrChecked) editCfg.shadows = STD3D_SHADOWS_OFF;
-        }
-        editCfg.modernFiltering8bit = jkGuiDisplay_aElementsAdvanced[ADV_IDX_FILT8].selectedTextEntry ? 1 : 0;
-
-        if (v0 == GUI_ADV_PRESET) {
-            int nextPreset = (editCfg.preset + 1) % 4;
-#if !OPENJKDF2_VULKAN_BACKEND
-            if (nextPreset == STD3D_PRESET_PATHTRACE) nextPreset = STD3D_PRESET_CLASSIC;
-#endif
-            std3D_modernApplyPreset(&editCfg, (std3D_modernPreset_t)nextPreset);
-            jkGuiDisplay_RefreshAdvancedModernLabels(&editCfg);
-            continue;
-        }
-        if (v0 == GUI_ADV_BACKEND) {
-            editCfg.rendererBackend = (editCfg.rendererBackend + 1) % 2;
-            if (editCfg.rendererBackend == STD3D_BACKEND_OPENGL)
-                editCfg.rtMode = STD3D_RT_OFF;
-            jkGuiDisplay_RefreshAdvancedModernLabels(&editCfg);
-            continue;
-        }
-        if (v0 == GUI_ADV_RT) {
-            editCfg.rtMode = (editCfg.rtMode + 1) % 3;
-            if (editCfg.rtMode > STD3D_RT_OFF) {
-                editCfg.rendererBackend = STD3D_BACKEND_VULKAN;
-            }
-            jkGuiDisplay_RefreshAdvancedModernLabels(&editCfg);
-            continue;
-        }
-        if (v0 == GUI_ADV_AF) {
-            static const int afSteps[5] = { 0, 2, 4, 8, 16 };
-            int idx = 0;
-            for (int i = 0; i < 5; ++i) {
-                if (editCfg.anisotropy == afSteps[i]) { idx = i; break; }
-            }
-            editCfg.anisotropy = afSteps[(idx + 1) % 5];
-            jkGuiDisplay_RefreshAdvancedModernLabels(&editCfg);
-            continue;
-        }
-        if (v0 == GUI_ADV_TONEMAP) {
-            editCfg.tonemapMode = (editCfg.tonemapMode + 1) % 4;
-            jkGuiDisplay_RefreshAdvancedModernLabels(&editCfg);
-            continue;
-        }
-        if (v0 == GUI_ADV_AO) {
-            editCfg.aoMode = (editCfg.aoMode + 1) % 3;
-            jkGuiDisplay_RefreshAdvancedModernLabels(&editCfg);
-            continue;
-        }
-        if (v0 == GUI_ADV_AA) {
-            editCfg.aaMode = (editCfg.aaMode + 1) % 5;
-            jkGuiDisplay_RefreshAdvancedModernLabels(&editCfg);
-            continue;
-        }
-        if (v0 == GUI_ADV_SHADOWS) {
-            editCfg.shadows = (editCfg.shadows + 1) % 3;
-            if (editCfg.shadows > STD3D_SHADOWS_OFF) {
-                editCfg.gpuLighting = 1;
-            }
-            jkGuiDisplay_RefreshAdvancedModernLabels(&editCfg);
-            continue;
-        }
-
-        if ( v0 != -1 )
-        {
-            jkPlayer_bEnableJkgm = jkGuiDisplay_aElementsAdvanced[9].selectedTextEntry;
-            jkPlayer_bEnableTexturePrecache = jkGuiDisplay_aElementsAdvanced[10].selectedTextEntry;
-#ifdef JK_HAS_LEVEL_FOG
-            jkPlayer_bEnableFog = !!jkGuiDisplay_aElementsAdvanced[ADV_IDX_FOG].selectedTextEntry;
-#endif
-            std3D_modernSetConfig(&editCfg);
-            jkPlayer_PullModernGraphicsConfig();
-
-            std3D_PurgeEntireTextureCache();
-            std3D_UpdateSettings();
-
-            jkPlayer_WriteConf(jkPlayer_playerShortName);
-        }
-        break;
+    // A single modal menu keeps the screen text fields and checkbox state
+    // intact across page changes. Only visible controls receive focus.
+    jkGui_sub_412E20(&jkGuiDisplay_menu, GUI_RENDERERS, GUI_SCREEN, page);
+    for (jkGuiElement *e = &jkGuiDisplay_aElements[9]; e->type != ELEMENT_END; ++e) {
+        int id = e->hoverId;
+        if (id == 0) e->bIsVisible = page == GUI_SCREEN;
+        else if (id == GFX_SOFTWARE) e->bIsVisible = page == GUI_RENDERERS;
+        else if (id >= GFX_CLASSIC && id <= GFX_BACKEND)
+            e->bIsVisible = page == GUI_RENDERERS && (HAS_VULKAN || id < GFX_RASTER);
+        else if ((id >= GFX_AA && id <= GFX_DITHER) || id == GUI_SHARPNESS || id == GUI_SHARPNESS_LABEL)
+            e->bIsVisible = page == GUI_IMAGE;
+        else if ((id >= GFX_LIGHTS && id <= GFX_VELOCITY) || (id >= GUI_JKGM && id <= GUI_FOG))
+            e->bIsVisible = page == GUI_LIGHTING;
+        else if (id >= GFX_RT && id <= GFX_RASTER_TAA)
+            e->bIsVisible = page == GUI_VULKAN && HAS_VULKAN && (vk || id == GFX_RT);
+        else if (id == GUI_VULKAN) e->bIsVisible = HAS_VULKAN;
     }
-    return v0;
+
+    jkGuiElement *note = jkGuiDisplay_Find(GUI_NOTE);
+    jkGuiElement *note2 = jkGuiDisplay_Find(GUI_NOTE2);
+    note->bIsVisible = page != GUI_SCREEN;
+    note2->bIsVisible = page != GUI_SCREEN || std3D_modernHasProcessOverrides();
+    char value[16];
+    switch (page) {
+        case GUI_RENDERERS:
+            for (int id = GFX_CLASSIC; id <= GFX_PATH; ++id) {
+                char label[48];
+                stdString_snprintf(label, sizeof(label), id == preset ? "> %s <" : "%s", presetNames[id - GFX_CLASSIC]);
+                jkGuiDisplay_Option(id, label, NULL);
+                jkGuiDisplay_Find(id)->textType = 2;
+            }
+#ifdef RDRASTER_SOFTWARE_RENDERER
+            jkGuiDisplay_Option(GFX_SOFTWARE, "Software (CPU)", draft->software ? "On" : "Off");
+#endif
+            jkGuiDisplay_Option(GFX_BACKEND, "GPU backend", vk ? "Vulkan" : "OpenGL");
+            note->wstr = u"Choose a preset to replace the advanced settings.";
+            note2->wstr = HAS_VULKAN ? u"Switch the backend alone to keep custom image and lighting."
+                                     : u"This build supports OpenGL only.";
+            break;
+        case GUI_IMAGE:
+            if (vk)
+                jkGuiDisplay_Option(GFX_AA, "Vulkan raster AA", c->aaMode == STD3D_AA_TAA ? "TAA" : "Off");
+            else
+                jkGuiDisplay_Option(GFX_AA, "Anti-aliasing", aa[c->aaMode]);
+            stdString_snprintf(value, sizeof(value), "%dx", c->anisotropy);
+            jkGuiDisplay_Option(GFX_AF, "Anisotropy", c->anisotropy ? value : "Off");
+            jkGuiDisplay_Option(GFX_PALETTE, "8-bit filtering", c->modernFiltering8bit ? "Modern" : "Classic");
+            jkGuiDisplay_Option(GFX_HDR, "HDR buffer", c->hdrPipeline ? "16-bit" : "Auto");
+            jkGuiDisplay_Option(GFX_TONEMAP, "Tone mapping", tone[c->tonemapMode]);
+            jkGuiDisplay_Option(GFX_DITHER, "Dithering", c->ditherOutput ? "On" : "Off");
+            jkGuiDisplay_Option(GFX_BLOOM, "Bloom", bloom[jkGraphics_Bloom(draft)]);
+            jkGuiDisplay_Option(GFX_AO, "Occlusion", ao[jkGraphics_AO(draft)]);
+            note->wstr = u"Click an option to cycle values. Output is SDR.";
+            note2->wstr = vk ? u"Vulkan uses tone mapping, dithering, CAS and raster AA."
+                             : u"Modern 8-bit filtering enables anisotropy on palette textures.";
+            break;
+        case GUI_LIGHTING:
+            jkGuiDisplay_Option(GFX_LIGHTS, "GPU lighting", c->gpuLighting ? "On" : "Off");
+            jkGuiDisplay_Option(GFX_SHADOWS, "Shadows", shadows[c->shadows]);
+            jkGuiDisplay_Option(GFX_PBR, "PBR materials", c->pbrMaterials ? "On" : "Off");
+            jkGuiDisplay_Option(GFX_SSR, "Reflections (SSR)", c->ssrMode ? "On" : "Off");
+            jkGuiDisplay_Option(GFX_SSGI, "Indirect light (SSGI)", c->ssgiMode ? "On" : "Off");
+            jkGuiDisplay_Option(GFX_VELOCITY, "Motion vectors", c->motionVectors ? "On" : "Auto");
+            note->wstr = u"OpenGL shadows require GPU lighting.";
+            note2->wstr = vk ? u"These light and material settings apply to OpenGL."
+                             : u"TAA generates motion vectors automatically.";
+            break;
+        case GUI_VULKAN:
+            jkGuiDisplay_Option(GFX_RT, vk ? "Vulkan mode" : "Select Vulkan", vk ? rt[c->rtMode] : NULL);
+            jkGuiDisplay_Option(GFX_RASTER_TAA, "Raster TAA", c->aaMode == STD3D_AA_TAA ? "On" : "Off");
+            stdString_snprintf(value, sizeof(value), "%d", c->rtBounces);
+            jkGuiDisplay_Option(GFX_BOUNCES, "Path bounces", value);
+            stdString_snprintf(value, sizeof(value), "%d", c->rtSpp);
+            jkGuiDisplay_Option(GFX_SAMPLES, "Samples per pixel", value);
+            jkGuiDisplay_Option(GFX_MICROMAPS, "Opacity micromaps", c->rtOpacityMicromaps ? "If supported" : "Off");
+            note->wstr = vk ? u"Only path tracing uses the bounce and sample counts."
+                            : u"Select Vulkan first, then click the mode to cycle.";
+            note2->wstr = u"Ray tracing needs hardware support. Fallback is raster or OpenGL.";
+            break;
+    }
+    if (page == GUI_SCREEN && vk && !draft->software) {
+        note2->bIsVisible = 1;
+        note2->wstr = u"Vulkan renders at window size with fixed scene gamma.";
+    }
+    if (draft->software && page != GUI_SCREEN)
+        note2->wstr = u"Software is on. Choose a GPU preset to use hardware effects.";
+    if (std3D_modernHasProcessOverrides())
+        note2->wstr = u"Launch overrides active. OK saves your profile for later.";
+}
+
+// Keep untouched cvars at full precision even though the display rounds them.
+static flex_t jkGuiDisplay_Number(const char16_t *field, flex_t original, float maximum)
+{
+    char16_t before[64];
+    char text[256];
+    char trailing;
+    float parsed;
+    jk_snwprintf(before, 64, u"%.2f", (double)original);
+    if (!__wcscmp(before, field)) return original;
+    stdString_WcharToChar(text, field, 255);
+    text[255] = 0;
+    if (_sscanf(text, "%f %c", &parsed, &trailing) != 1 ||
+        !isfinite(parsed) || parsed <= 0.0f || parsed > maximum)
+        return original;
+    return parsed;
 }
 
 int jkGuiDisplay_Show()
 {
     flex32_t ftmp;
-    int v0; // esi
+    int result;
 
-    jkGui_sub_412E20(&jkGuiDisplay_menu, 102, 104, 102);
+    jkGraphicsDraft draft = { *std3D_modernGetConfig(), jkPlayer_enableBloom, jkPlayer_enableSSAO, 0 };
+#ifdef RDRASTER_SOFTWARE_RENDERER
+    draft.software = rdroid_bSoftwareRenderer;
+#endif
+    std3D_modernSanitize(&draft.config);
+    jkGui_sub_412E20(&jkGuiDisplay_menu, GUI_GENERAL, GUI_CONTROLS, GUI_DISPLAY);
     jkGuiRend_MenuSetReturnKeyShortcutElement(&jkGuiDisplay_menu, &jkGuiDisplay_aElements[7]);
     jkGuiRend_MenuSetEscapeKeyShortcutElement(&jkGuiDisplay_menu, &jkGuiDisplay_aElements[8]);
     jkGuiSetup_sub_412EF0(&jkGuiDisplay_menu, 0);
@@ -415,9 +372,13 @@ int jkGuiDisplay_Show()
 
     jkGuiDisplay_aElements[18].selectedTextEntry = jkPlayer_fpslimit - FPS_LIMIT_MIN;
     jkGuiDisplay_aElements[20].selectedTextEntry = jkPlayer_enableVsync;
-    jkGuiDisplay_aElements[21].selectedTextEntry = jkPlayer_enableBloom;
-    jkGuiDisplay_aElements[22].selectedTextEntry = jkPlayer_enableSSAO;
-    jkGuiDisplay_aElements[30].selectedTextEntry = jkPlayer_enableSaberGlow; // Added
+    jkGuiDisplay_aElements[21].selectedTextEntry = jkPlayer_enableSaberGlow;
+    jkGuiDisplay_aElements[22].selectedTextEntry = jkPlayer_enableProjectileGlow;
+    jkGuiDisplay_Find(GUI_JKGM)->selectedTextEntry = jkPlayer_bEnableJkgm;
+    jkGuiDisplay_Find(GUI_PRECACHE)->selectedTextEntry = jkPlayer_bEnableTexturePrecache;
+#ifdef JK_HAS_LEVEL_FOG
+    jkGuiDisplay_Find(GUI_FOG)->selectedTextEntry = jkPlayer_bEnableFog;
+#endif
 
     ftmp = jkPlayer_ssaaMultiple;
     jk_snwprintf(render_level, 255, u"%.2f", ftmp);
@@ -426,14 +387,25 @@ int jkGuiDisplay_Show()
     ftmp = jkPlayer_hudScale;
     jk_snwprintf(hud_level, 255, u"%.2f", ftmp);
 
-continue_menu:
-    v0 = jkGuiRend_DisplayAndReturnClicked(&jkGuiDisplay_menu);
-    if (v0 == GUI_ADVANCED)
-    {
-        jkGuiDisplay_ShowAdvanced();
-        goto continue_menu;
+    int page = GUI_SCREEN;
+    for (;;) {
+        jkGuiDisplay_Page(page, &draft);
+        jkGuiElement *slider = jkGuiDisplay_Find(GUI_SHARPNESS);
+        int initial = (int)(draft.config.casSharpness * 100.0f + 0.5f);
+        slider->selectedTextEntry = initial;
+        result = jkGuiRend_DisplayAndReturnClicked(&jkGuiDisplay_menu);
+        // Preserve arbitrary cvar precision when the slider was not touched.
+        if (page == GUI_IMAGE && slider->selectedTextEntry != initial)
+            draft.config.casSharpness = slider->selectedTextEntry / 100.0f;
+        if (result >= GUI_RENDERERS && result <= GUI_SCREEN)
+            page = result;
+        else if (result >= GFX_CLASSIC && result <= GFX_RASTER_TAA)
+            jkGraphics_Change(&draft, result, HAS_VULKAN);
+        else
+            break;
     }
-    else if ( v0 != -1 )
+
+    if (result == 1)
     {
         jkPlayer_fov = FOV_MIN + jkGuiDisplay_aElements[10].selectedTextEntry;
         jkPlayer_fovIsVertical = jkGuiDisplay_aElements[12].selectedTextEntry;
@@ -443,46 +415,32 @@ continue_menu:
         jkPlayer_enableOrigAspect = jkGuiDisplay_aElements[16].selectedTextEntry;
         jkPlayer_fpslimit = FPS_LIMIT_MIN + jkGuiDisplay_aElements[18].selectedTextEntry;
         jkPlayer_enableVsync = jkGuiDisplay_aElements[20].selectedTextEntry;
-        jkPlayer_enableBloom = jkGuiDisplay_aElements[21].selectedTextEntry;
-        jkPlayer_enableSSAO = jkGuiDisplay_aElements[22].selectedTextEntry;
-        jkPlayer_enableSaberGlow = !!jkGuiDisplay_aElements[30].selectedTextEntry; // Added
+        jkPlayer_enableBloom = draft.legacyBloom;
+        jkPlayer_enableSSAO = draft.legacySsao;
+        jkPlayer_enableSaberGlow = !!jkGuiDisplay_aElements[21].selectedTextEntry;
+        jkPlayer_enableProjectileGlow = !!jkGuiDisplay_aElements[22].selectedTextEntry;
+        int jkgmChanged = jkPlayer_bEnableJkgm != jkGuiDisplay_Find(GUI_JKGM)->selectedTextEntry;
+        jkPlayer_bEnableJkgm = jkGuiDisplay_Find(GUI_JKGM)->selectedTextEntry;
+        jkPlayer_bEnableTexturePrecache = jkGuiDisplay_Find(GUI_PRECACHE)->selectedTextEntry;
+#ifdef JK_HAS_LEVEL_FOG
+        jkPlayer_bEnableFog = !!jkGuiDisplay_Find(GUI_FOG)->selectedTextEntry;
+#endif
+#ifdef RDRASTER_SOFTWARE_RENDERER
+        rdroid_bSoftwareRenderer = draft.software;
+#endif
+        std3D_modernSetConfig(&draft.config);
+        jkPlayer_PullModernGraphicsConfig();
 
-        char tmp[256];
-        stdString_WcharToChar(tmp, render_level, 255);
-
-        if(_sscanf(tmp, "%f", &ftmp) != 1) {
-            jkPlayer_ssaaMultiple = 1.0;
-        }
-        else {
-            jkPlayer_ssaaMultiple = ftmp;
-        }
-
-        stdString_WcharToChar(tmp, gamma_level, 255);
-        if(_sscanf(tmp, "%f", &ftmp) != 1) {
-            jkPlayer_gamma = 1.0;
-        }
-        else {
-            jkPlayer_gamma = ftmp;
-        }
-
-        stdString_WcharToChar(tmp, hud_level, 255);
-        if(_sscanf(tmp, "%f", &ftmp) != 1) {
-            jkPlayer_hudScale = 1.0;
-        }
-        else {
-            jkPlayer_hudScale = ftmp;
-        }
-
-        if (jkPlayer_hudScale > 100.0) {
-            jkPlayer_hudScale = 100.0;
-        }
+        jkPlayer_ssaaMultiple = jkGuiDisplay_Number(render_level, jkPlayer_ssaaMultiple, 8.0f);
+        jkPlayer_gamma = jkGuiDisplay_Number(gamma_level, jkPlayer_gamma, 100.0f);
+        jkPlayer_hudScale = jkGuiDisplay_Number(hud_level, jkPlayer_hudScale, 100.0f);
 
         jkPlayer_WriteConf(jkPlayer_playerShortName);
 
-        // Make sure filter settings get applied
+        if (jkgmChanged) std3D_PurgeEntireTextureCache();
         std3D_UpdateSettings();
     }
-    return v0;
+    return result;
 }
 
 void jkGuiDisplay_sub_4149C0(){}

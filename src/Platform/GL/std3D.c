@@ -1745,6 +1745,10 @@ static void std3D_PresentSWWorld(void)
     glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, menu_ibo_triangle);
     glBufferData(GL_ELEMENT_ARRAY_BUFFER, 6 * sizeof(GLushort), menu_data_elements, GL_STREAM_DRAW);
     glDrawElements(GL_TRIANGLES, 6, GL_UNSIGNED_SHORT, 0);
+    if (stdCapture_IsActive() && jkGame_isDDraw)
+        fprintf(stderr, "capture: frame=%u renderer=software world=%dx%d\n",
+                (unsigned)rdroid_frameTrue, w, h);
+
 
     glDisableVertexAttribArray(programMenu_attribute_v_uv);
     glDisableVertexAttribArray(programMenu_attribute_v_color);
@@ -3349,6 +3353,17 @@ void std3D_DrawSceneFbo()
         std3D_probeDrawBloom = draw_bloom;
         std3D_probeDrawSSAO = draw_ssao;
     }
+
+#ifdef RDRASTER_SOFTWARE_RENDERER
+    // The CPU already supplied the whole world and HUD. Clear the backing
+    // target for transparent palette entries without drawing a GPU world
+    // behind it or reporting the inactive GPU profile in the capture.
+    if (Video_swWorldPresentPending && Video_pSwWorldBuffer && Video_pSwWorldBuffer->sdlSurface) {
+        glBindFramebuffer(GL_FRAMEBUFFER, std3D_windowFbo);
+        glClear(GL_COLOR_BUFFER_BIT);
+        return;
+    }
+#endif
 
     // Finalize captured world-space scene BEFORE Phase 3 Vulkan / Phase 2 GL PBR consume it,
     // because jkGame_UpdateDisplay calls std3D_DrawMenu -> std3D_DrawSceneFbo BEFORE rdFinishFrame.

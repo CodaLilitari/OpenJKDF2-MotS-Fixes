@@ -1035,13 +1035,17 @@ int vk_pathtrace_render_frame(vk_pathtrace_t* pt, vk_context_t* ctx,
         pt->lastEffectiveMode = effMode;
     }
 
+    /* Raster with AA off must stay steady even if RT fell back, motion
+     * vectors are requested or a dormant upscaler request is stored. */
+    int temporal = effMode != STD3D_RT_OFF || localCfg.aaMode == STD3D_AA_TAA;
+
     /* Populate Scene UBO */
     vk_scene_ubo_t ubo;
     memset(&ubo, 0, sizeof(ubo));
     if (scene) {
         memcpy(ubo.view,               scene->camera.view,               sizeof(float) * 16u);
-        memcpy(ubo.proj,               scene->camera.proj,               sizeof(float) * 16u);
-        memcpy(ubo.viewProj,           scene->camera.viewProj,           sizeof(float) * 16u);
+        memcpy(ubo.proj, temporal ? scene->camera.proj : scene->camera.projUnjittered, sizeof(ubo.proj));
+        memcpy(ubo.viewProj, temporal ? scene->camera.viewProj : scene->camera.viewProjUnjittered, sizeof(ubo.viewProj));
         memcpy(ubo.viewProjUnjittered, scene->camera.viewProjUnjittered, sizeof(float) * 16u);
         memcpy(ubo.invViewProj,        scene->camera.invViewProj,        sizeof(float) * 16u);
         memcpy(ubo.prevViewProj,       scene->camera.prevViewProj,       sizeof(float) * 16u);
@@ -1073,8 +1077,8 @@ int vk_pathtrace_render_frame(vk_pathtrace_t* pt, vk_context_t* ctx,
 
         ubo.fogEndDensity[0] = scene->fogEnd;
         ubo.fogEndDensity[1] = scene->fogDensity;
-        ubo.fogEndDensity[2] = scene->camera.jitterXY[0];
-        ubo.fogEndDensity[3] = scene->camera.jitterXY[1];
+        ubo.fogEndDensity[2] = temporal ? scene->camera.jitterXY[0] : 0.0f;
+        ubo.fogEndDensity[3] = temporal ? scene->camera.jitterXY[1] : 0.0f;
     } else {
         std3D_sceneMat4Identity(ubo.view);
         std3D_sceneMat4Identity(ubo.proj);
@@ -1086,8 +1090,7 @@ int vk_pathtrace_render_frame(vk_pathtrace_t* pt, vk_context_t* ctx,
         ubo.skyFog1[0] = 0.10f; ubo.skyFog1[1] = 0.15f; ubo.skyFog1[2] = 0.25f;
     }
 
-    int useTemporal = pt->historyValid && scene && scene->camera.hasPrevViewProj &&
-                      (effMode > STD3D_RT_OFF || localCfg.aaMode == STD3D_AA_TAA || localCfg.upscaler != STD3D_UPSCALER_OFF);
+    int useTemporal = temporal && pt->historyValid && scene && scene->camera.hasPrevViewProj;
 
     ubo.counts[0] = rt->stats.totalTriCount;
     ubo.counts[1] = rt->stats.staticTriCount;

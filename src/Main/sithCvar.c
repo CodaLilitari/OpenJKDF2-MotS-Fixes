@@ -115,6 +115,11 @@ int sithCvar_LoadVar(tSithCvar* pCvar, const char* pFpath)
     char tmp[SITHCVAR_MAX_STRLEN];
     if (!pCvar) return 0;
 
+    // The JSON getters write missing keys immediately. A legacy or partial
+    // profile must not inherit another player's opt-in renderer settings.
+    if (pCvar->flags & CVARFLAG_MODERN_GRAPHICS)
+        pCvar->val = pCvar->defaultVal;
+
     switch (pCvar->type) {
         case CVARTYPE_BOOL:
             pCvar->boolVal = stdJSON_GetBool(pFpath, pCvar->pName, pCvar->val);
@@ -444,6 +449,14 @@ int sithCvar_UpdateLinkInternal(tSithCvar* pCvar)
             break;
     }
 
+#ifdef QOL_IMPROVEMENTS
+    // Console edits to CAS and HDR use flex_t backing variables. Copy them
+    // into the editable profile before a subsequent save pulls from it.
+    if (pCvar->flags & CVARFLAG_MODERN_GRAPHICS) {
+        jkPlayer_SyncModernGraphicsConfig();
+        sithCvar_UpdateValInternal(pCvar); // Reflect sanitized values in console queries.
+    }
+#endif
     if ((pCvar->flags & CVARFLAG_RESETHUD) && jkHud_bOpened) {
         jkHud_Close();
         jkHud_Open();

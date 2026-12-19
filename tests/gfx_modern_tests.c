@@ -31,6 +31,7 @@
 #include <string.h>
 
 #include "Platform/std3D_modern.h"
+#include "Platform/SDL2/jkGraphicsOptions.h"
 #include "Platform/std3D_scene.h"
 
 #ifdef GFX_TEST_ENABLE_EGL
@@ -119,6 +120,61 @@ static void clear_modern_env(void)
 /* ============================================================================
  * Phase 1 Tests: Config Defaults, Presets, Sanitization, CLI, Env, Math
  * ============================================================================ */
+
+static void test_graphics_menu(void)
+{
+    jkGraphicsDraft draft = {0};
+    std3D_modernConfig_t *cfg = &draft.config;
+    std3D_modernInitDefaults(cfg);
+    CHECK(jkGraphics_MatchingPreset(&draft) == GFX_CLASSIC, "New player starts with Classic OpenGL");
+    jkGraphics_Change(&draft, GFX_SOFTWARE, 0);
+    CHECK(draft.software && !jkGraphics_MatchingPreset(&draft), "CPU renderer supersedes the GPU profile");
+    jkGraphics_Change(&draft, GFX_PATH, 0);
+    jkGraphics_Change(&draft, GFX_RT, 0);
+    CHECK(draft.software && std3D_modernIsClassicDefault(cfg), "Vulkan actions unavailable in GL-only build");
+    for (int id = GFX_CLASSIC; id <= GFX_PATH; ++id) {
+        draft.legacySsao = draft.legacyBloom = draft.software = 1;
+        jkGraphics_Change(&draft, id, 1);
+        CHECK(jkGraphics_MatchingPreset(&draft) == id, "Every renderer has an unambiguous selection");
+        CHECK(!draft.software && !draft.legacyBloom && !draft.legacySsao, "Preset clears legacy overrides");
+        CHECK(cfg->rendererBackend == (id >= GFX_RASTER ? STD3D_BACKEND_VULKAN : STD3D_BACKEND_OPENGL),
+              "Renderer button selects its backend");
+        CHECK(cfg->rtMode == (id == GFX_PATH ? STD3D_RT_PATHTRACED_GI :
+              id == GFX_HYBRID ? STD3D_RT_HYBRID : STD3D_RT_OFF), "Renderer button selects its RT mode");
+    }
+    jkGraphics_Change(&draft, GFX_CLASSIC, 1);
+    jkGraphics_Change(&draft, GFX_HDR, 1);
+    jkGraphics_Change(&draft, GFX_PBR, 1);
+    CHECK(cfg->hdrPipeline && !cfg->ditherOutput && !cfg->gpuLighting && cfg->pbrMaterials &&
+          !jkGraphics_MatchingPreset(&draft), "HDR, dithering, lighting and PBR can be set independently");
+    jkGraphics_Change(&draft, GFX_SHADOWS, 1);
+    CHECK(cfg->shadows == STD3D_SHADOWS_PCF && cfg->gpuLighting, "Enabling shadows enables lighting");
+    jkGraphics_Change(&draft, GFX_LIGHTS, 1);
+    CHECK(!cfg->shadows && !cfg->gpuLighting && cfg->pbrMaterials, "Lighting off also stops shadows");
+    draft.legacyBloom = draft.legacySsao = 1;
+    CHECK(jkGraphics_Bloom(&draft) == 1 && jkGraphics_AO(&draft) == 1, "Show legacy passes");
+    for (int i = 0; i < 2; ++i) {
+        jkGraphics_Change(&draft, GFX_BLOOM, 1);
+        jkGraphics_Change(&draft, GFX_AO, 1);
+    }
+    CHECK(!jkGraphics_Bloom(&draft) && !jkGraphics_AO(&draft), "Off also disables legacy passes");
+    jkGraphics_Change(&draft, GFX_BACKEND, 1);
+    jkGraphics_Change(&draft, GFX_AA, 1);
+    CHECK(cfg->aaMode == STD3D_AA_TAA && cfg->pbrMaterials && cfg->hdrPipeline, "Vulkan raster toggles TAA and keeps customization");
+    jkGraphics_Change(&draft, GFX_RT, 1);
+    jkGraphics_Change(&draft, GFX_RT, 1);
+    for (int i = 0; i < 8; ++i) {
+        jkGraphics_Change(&draft, GFX_BOUNCES, 1);
+        jkGraphics_Change(&draft, GFX_SAMPLES, 1);
+        CHECK(cfg->rtBounces >= 1 && cfg->rtBounces <= 4 && cfg->rtSpp >= 1 && cfg->rtSpp <= 8,
+              "Path quality stays within supported limits");
+    }
+    CHECK(cfg->rtMode == STD3D_RT_PATHTRACED_GI && cfg->rtBounces == 2 && cfg->rtSpp == 1,
+          "RT modes selectable and quality controls wrap");
+    jkGraphics_Change(&draft, GFX_BACKEND, 1);
+    CHECK(cfg->rendererBackend == STD3D_BACKEND_OPENGL && cfg->rtMode == STD3D_RT_OFF,
+          "Switching back to GL clears RT requests");
+}
 
 static void test_phase1_defaults_and_presets(void)
 {
@@ -1397,6 +1453,23 @@ static void test_phase3_vulkan_headless_and_upscalers(void)
               memcmp(reference, rgba, frameBytes) == 0,
               "Missing TLAS falls back to the same raster image");
 
+        /* Even a stored upscaler or motion-vector request cannot jitter a
+         * non-temporal raster fallback after the player disables AA. */
+        std3D_sceneCamera_t originalCamera = scene.camera;
+        std3D_modernConfig_t noAa = ptCfg;
+        noAa.aaMode = STD3D_AA_OFF;
+        scene.camera.hasPrevViewProj = 1;
+        scene.camera.jitterXY[0] = 0.01f;
+        scene.camera.proj[8] += 0.01f;
+        scene.camera.viewProj[8] += 0.01f;
+        vk_scene_ubo_t *ubo = (vk_scene_ubo_t*)pt.uboBuf.mapped;
+        CHECK(vk_pathtrace_render_frame(&pt, &vk, &rt, NULL, &scene, &noAa) &&
+              pt.stats.lastRtFallback && !ubo->flags[2] && ubo->fogEndDensity[2] == 0.0f &&
+              !memcmp(ubo->proj, scene.camera.projUnjittered, sizeof(ubo->proj)) &&
+              !memcmp(ubo->viewProj, scene.camera.viewProjUnjittered, sizeof(ubo->viewProj)),
+              "Vulkan fallback stays unjittered with raster AA off");
+        scene.camera = originalCamera;
+
         /* An alpha-zero panel should be indistinguishable from no panel for primary,
          * shadow and AO rays, even with OMM requested. Keep the frame seed fixed. */
         scene.lightCount = 2;
@@ -1567,6 +1640,7 @@ int main(int argc, char** argv)
     }
     (void)shaderDir;
 
+    test_graphics_menu();
     test_phase1_defaults_and_presets();
     test_phase1_cli_env_and_strings();
     test_phase1_hdr_dither_and_8bit_expansion_math();

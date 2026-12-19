@@ -329,7 +329,7 @@ if [ "$RUN_AUDIT" -eq 1 ]; then
     BAD_LIC=0
     GFX_FILES=(
         "${GFX_ENGINE[@]}" CMakeLists.txt cmake_modules/{config_platform_deps,plat_vulkan}.cmake
-        src/Engine/sithRender.h src/Gameplay/jkSaber.h src/World/jkPlayer.h
+        src/Engine/sithRender.h src/Gameplay/jkSaber.h src/World/jkPlayer.h src/Platform/SDL2/jkGraphicsOptions.h
         src/Platform/GL/{gl_modern_pbr,gl_modern_post,jkgm}.h src/Platform/std3D_{modern,scene}.h
         src/Platform/Vulkan/vk_{backend,dispatch,pathtrace,rt,upscalers}.h
         tests/{gfx_modern_tests,gl_pbr_draw,gl_scene_history}.c

@@ -50,7 +50,23 @@ Vendor library probing and GPU capability flags describe what is available. The 
 
 ## 2. Graphics Presets
 
-Use **Setup → Display → Advanced Display** for saved preferences. A process override leaves the stored profile intact. The `r_gfxPreset` field records the selected preset. Writing that field alone does not expand the table into the other cvars. Values below are configuration requests. Backend support and fallback determine the result.
+Use **Setup → Display** for saved preferences. Choose a page in the second row. Changes stay in a draft while you move between pages. **OK** saves all five pages for the current player. **Cancel** or Escape discards the whole draft. The footer identifies your chosen profile. It shows **Custom** after individual changes. Hardware fallback can affect which renderer draws the frame.
+
+| Page | Controls |
+| --- | --- |
+| Screen | FOV, aspect ratio, frame limit, VSync, fullscreen, HiDPI, texture filtering, saber and projectile glow, supersampling, gamma and HUD scale |
+| Renderers | Classic, Modern or Ultra OpenGL, Vulkan Raster, Vulkan Hybrid or Vulkan Path Tracing. Desktop builds also offer Software (CPU). |
+| Image | Anti-aliasing, anisotropy, 8-bit filtering, HDR scene buffer, tone mapping, dithering, bloom, ambient occlusion and the CAS sharpness slider |
+| Lighting | GPU lighting, shadows, PBR materials, reflections, indirect light, motion vectors, JKGM texture replacements, precaching and level fog where built |
+| Vulkan | Raster, Hybrid or Path tracing, raster TAA, path bounces (1–4), samples per pixel (1–8), and opacity micromaps when supported |
+
+- Click a preset to replace the advanced settings and clear any legacy bloom, SSAO and software overrides. Vulkan Raster and Hybrid start with Modern settings. The GPU backend switch keeps custom image and lighting settings. Switching to OpenGL clears the RT mode. Software keeps the GPU configuration for later.
+- Click an option to cycle values. OpenGL shadows turn on GPU lighting. Turning GPU lighting off disables shadows. PBR stays independent. OpenGL may allocate HDR and motion buffers automatically for effects that need them.
+- Vulkan renders at window resolution with fixed scene gamma and bloom. Its raster AA switch and the Image page share the AA setting. RT also uses temporal denoising. OpenGL-specific settings are kept for OpenGL and fallback. With no Vulkan backend in the build, the Vulkan choices are hidden.
+- SDR is the current display output. Vendor upscaling, frame generation, ray reconstruction, SER, low-latency SDK modes and HDR display metadata are experimental requests without working output in this path. The menu exposes working controls only. A stored upscaler request cannot force jitter when Vulkan raster AA is off.
+- Launch overrides affect the session. The menu edits the saved player profile and warns when overrides are active. To test the saved choice, restart without graphics flags or environment overrides.
+
+The `r_gfxPreset` field records the selected preset. Writing that field alone does not expand the table into the other cvars. Values below are configuration requests. Backend support and fallback determine the result.
 
 | Setting | `classic` (0) | `modern` (1) | `ultra` (2) | `pathtrace` (3) |
 | :--- | :---: | :---: | :---: | :---: |

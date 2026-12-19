@@ -275,39 +275,40 @@ void jkPlayer_StartupVars()
 #ifdef QOL_IMPROVEMENTS
     {
         std3D_modernConfig_t* mcfg = std3D_modernGetConfig();
+        const uint32_t gfxFlags = CVARFLAG_LOCAL | CVARFLAG_MODERN_GRAPHICS;
         /* Modern graphics Phases 1, 2, 3 cvars (all default to classic-compatible OFF) */
-        sithCvar_RegisterInt("r_gfxPreset",              STD3D_PRESET_CLASSIC,      &mcfg->preset,                      CVARFLAG_LOCAL);
+        sithCvar_RegisterInt("r_gfxPreset",              STD3D_PRESET_CLASSIC,      &mcfg->preset,                      gfxFlags);
         /* Phase 1 */
-        sithCvar_RegisterInt("r_anisotropy",             0,                         &mcfg->anisotropy,                  CVARFLAG_LOCAL);
-        sithCvar_RegisterBool("r_modernFiltering8bit",   0,                         &mcfg->modernFiltering8bit,         CVARFLAG_LOCAL);
-        sithCvar_RegisterBool("r_hdrPipeline",           0,                         &mcfg->hdrPipeline,                 CVARFLAG_LOCAL);
-        sithCvar_RegisterInt("r_tonemapMode",            STD3D_TONEMAP_OFF,         &mcfg->tonemapMode,                 CVARFLAG_LOCAL);
-        sithCvar_RegisterBool("r_ditherOutput",          0,                         &mcfg->ditherOutput,                CVARFLAG_LOCAL);
-        sithCvar_RegisterInt("r_bloomQuality",           STD3D_BLOOM_LEGACY,        &mcfg->bloomQuality,                CVARFLAG_LOCAL);
-        sithCvar_RegisterInt("r_aoMode",                 STD3D_AO_OFF,              &mcfg->aoMode,                      CVARFLAG_LOCAL);
-        sithCvar_RegisterInt("r_aaMode",                 STD3D_AA_OFF,              &mcfg->aaMode,                      CVARFLAG_LOCAL);
-        sithCvar_RegisterFlex("r_casSharpness",          0.0,                       &jkPlayer_r_casSharpness,           CVARFLAG_LOCAL);
+        sithCvar_RegisterInt("r_anisotropy",             0,                         &mcfg->anisotropy,                  gfxFlags);
+        sithCvar_RegisterBool("r_modernFiltering8bit",   0,                         &mcfg->modernFiltering8bit,         gfxFlags);
+        sithCvar_RegisterBool("r_hdrPipeline",           0,                         &mcfg->hdrPipeline,                 gfxFlags);
+        sithCvar_RegisterInt("r_tonemapMode",            STD3D_TONEMAP_OFF,         &mcfg->tonemapMode,                 gfxFlags);
+        sithCvar_RegisterBool("r_ditherOutput",          0,                         &mcfg->ditherOutput,                gfxFlags);
+        sithCvar_RegisterInt("r_bloomQuality",           STD3D_BLOOM_LEGACY,        &mcfg->bloomQuality,                gfxFlags);
+        sithCvar_RegisterInt("r_aoMode",                 STD3D_AO_OFF,              &mcfg->aoMode,                      gfxFlags);
+        sithCvar_RegisterInt("r_aaMode",                 STD3D_AA_OFF,              &mcfg->aaMode,                      gfxFlags);
+        sithCvar_RegisterFlex("r_casSharpness",          0.0,                       &jkPlayer_r_casSharpness,           gfxFlags);
         /* Phase 2 */
-        sithCvar_RegisterBool("r_gpuLighting",           0,                         &mcfg->gpuLighting,                 CVARFLAG_LOCAL);
-        sithCvar_RegisterInt("r_shadows",                STD3D_SHADOWS_OFF,         &mcfg->shadows,                     CVARFLAG_LOCAL);
-        sithCvar_RegisterBool("r_pbrMaterials",          0,                         &mcfg->pbrMaterials,                CVARFLAG_LOCAL);
-        sithCvar_RegisterBool("r_ssrMode",               0,                         &mcfg->ssrMode,                     CVARFLAG_LOCAL);
-        sithCvar_RegisterBool("r_ssgiMode",              0,                         &mcfg->ssgiMode,                    CVARFLAG_LOCAL);
-        sithCvar_RegisterBool("r_motionVectors",         0,                         &mcfg->motionVectors,               CVARFLAG_LOCAL);
+        sithCvar_RegisterBool("r_gpuLighting",           0,                         &mcfg->gpuLighting,                 gfxFlags);
+        sithCvar_RegisterInt("r_shadows",                STD3D_SHADOWS_OFF,         &mcfg->shadows,                     gfxFlags);
+        sithCvar_RegisterBool("r_pbrMaterials",          0,                         &mcfg->pbrMaterials,                gfxFlags);
+        sithCvar_RegisterBool("r_ssrMode",               0,                         &mcfg->ssrMode,                     gfxFlags);
+        sithCvar_RegisterBool("r_ssgiMode",              0,                         &mcfg->ssgiMode,                    gfxFlags);
+        sithCvar_RegisterBool("r_motionVectors",         0,                         &mcfg->motionVectors,               gfxFlags);
         /* Phase 3 */
-        sithCvar_RegisterInt("r_rendererBackend",        STD3D_BACKEND_OPENGL,      &mcfg->rendererBackend,             CVARFLAG_LOCAL);
-        sithCvar_RegisterInt("r_rtMode",                 STD3D_RT_OFF,              &mcfg->rtMode,                      CVARFLAG_LOCAL);
-        sithCvar_RegisterInt("r_rtBounces",              2,                         &mcfg->rtBounces,                   CVARFLAG_LOCAL);
-        sithCvar_RegisterInt("r_rtSpp",                  1,                         &mcfg->rtSpp,                       CVARFLAG_LOCAL);
-        sithCvar_RegisterBool("r_rtOpacityMicromaps",    0,                         &mcfg->rtOpacityMicromaps,          CVARFLAG_LOCAL);
-        sithCvar_RegisterBool("r_rtSER",                 0,                         &mcfg->rtSER,                       CVARFLAG_LOCAL);
-        sithCvar_RegisterInt("r_hdrDisplay",             STD3D_HDR_SDR,             &mcfg->hdrDisplay,                  CVARFLAG_LOCAL);
-        sithCvar_RegisterFlex("r_hdrPaperWhiteNits",     200.0,                     &jkPlayer_r_hdrPaperWhiteNits,      CVARFLAG_LOCAL);
-        sithCvar_RegisterFlex("r_hdrPeakNits",           1000.0,                    &jkPlayer_r_hdrPeakNits,            CVARFLAG_LOCAL);
-        sithCvar_RegisterInt("r_upscaler",               STD3D_UPSCALER_OFF,        &mcfg->upscaler,                    CVARFLAG_LOCAL);
-        sithCvar_RegisterBool("r_rayReconstruction",     0,                         &mcfg->rayReconstruction,           CVARFLAG_LOCAL);
-        sithCvar_RegisterInt("r_frameGen",               STD3D_FRAMEGEN_OFF,        &mcfg->frameGen,                    CVARFLAG_LOCAL);
-        sithCvar_RegisterInt("r_lowLatency",             STD3D_LATENCY_OFF,         &mcfg->lowLatency,                  CVARFLAG_LOCAL);
+        sithCvar_RegisterInt("r_rendererBackend",        STD3D_BACKEND_OPENGL,      &mcfg->rendererBackend,             gfxFlags);
+        sithCvar_RegisterInt("r_rtMode",                 STD3D_RT_OFF,              &mcfg->rtMode,                      gfxFlags);
+        sithCvar_RegisterInt("r_rtBounces",              2,                         &mcfg->rtBounces,                   gfxFlags);
+        sithCvar_RegisterInt("r_rtSpp",                  1,                         &mcfg->rtSpp,                       gfxFlags);
+        sithCvar_RegisterBool("r_rtOpacityMicromaps",    0,                         &mcfg->rtOpacityMicromaps,          gfxFlags);
+        sithCvar_RegisterBool("r_rtSER",                 0,                         &mcfg->rtSER,                       gfxFlags);
+        sithCvar_RegisterInt("r_hdrDisplay",             STD3D_HDR_SDR,             &mcfg->hdrDisplay,                  gfxFlags);
+        sithCvar_RegisterFlex("r_hdrPaperWhiteNits",     200.0,                     &jkPlayer_r_hdrPaperWhiteNits,      gfxFlags);
+        sithCvar_RegisterFlex("r_hdrPeakNits",           1000.0,                    &jkPlayer_r_hdrPeakNits,            gfxFlags);
+        sithCvar_RegisterInt("r_upscaler",               STD3D_UPSCALER_OFF,        &mcfg->upscaler,                    gfxFlags);
+        sithCvar_RegisterBool("r_rayReconstruction",     0,                         &mcfg->rayReconstruction,           gfxFlags);
+        sithCvar_RegisterInt("r_frameGen",               STD3D_FRAMEGEN_OFF,        &mcfg->frameGen,                    gfxFlags);
+        sithCvar_RegisterInt("r_lowLatency",             STD3D_LATENCY_OFF,         &mcfg->lowLatency,                  gfxFlags);
 
         /* The linked values are persistent. Launch overrides belong to the renderer only. */
         jkPlayer_SyncModernGraphicsConfig();
@@ -896,6 +897,7 @@ int jkPlayer_ReadConf(char16_t *name)
         }
 #ifdef QOL_IMPROVEMENTS
         // Unfortunately we have to live with our past mistakes and keep all of this parsing.
+        jkPlayer_enableBloom = jkPlayer_enableSSAO = 0;
         jkPlayer_ParseLegacyExt();
 
         // New JSON parsing
@@ -944,6 +946,13 @@ int jkPlayer_ReadConf(char16_t *name)
 #endif
 
 #ifdef QOL_IMPROVEMENTS
+        // Seed older profiles before the cvar reader writes missing keys.
+        // Existing cvars still take precedence over the legacy values.
+        sithCvar_SetBool("r_enableBloom", jkPlayer_enableBloom);
+        sithCvar_SetBool("r_enableSSAO", jkPlayer_enableSSAO);
+#ifdef RDRASTER_SOFTWARE_RENDERER
+        sithCvar_SetBool("r_softwareRenderer", 0);
+#endif
         sithCvar_LoadLocals(ext_fpath_cvars);
         jkPlayer_SyncModernGraphicsConfig();
 
