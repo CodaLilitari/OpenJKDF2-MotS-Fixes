@@ -20,7 +20,7 @@ SERVER = (
     "network_sessions.py", "paths.py", "png_util.py", "scenario_runner.py",
     "server.py", "session_manager.py", "tests/live_network.py", "tests/test_mcp_server.py",
 )
-README = """# OpenJKDF2 MotS Fixes MCP 1.1.0
+README = """# OpenJKDF2 MotS Fixes MCP 1.2.0
 
 Use this Python 3.11+ kit on Linux or WSL to inspect a game or test both
 players together. It includes 15 tools, a sample configuration, smoke tests

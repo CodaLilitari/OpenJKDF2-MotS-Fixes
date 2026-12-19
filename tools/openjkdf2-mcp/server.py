@@ -35,7 +35,7 @@ from paths import (
 from session_manager import SessionManager
 from network_sessions import network_specs
 
-VERSION = "1.1.0"
+VERSION = "1.2.0"
 SERVER_NAME = "openjkdf2-mcp"
 SERVER_INSTRUCTIONS = (
     "OpenJKDF2-MotS-Fixes single-player and paired loopback co-op or multiplayer MCP server. "
@@ -163,6 +163,18 @@ def build_tool_specs(
         },
     }
 
+    shared_options = {
+        "startup": {"type": "string", "description": "Absolute path to a dedicated mod directory. Its contents are copied into each session."},
+        "episode_files": {"type": "array", "items": {"type": "string"}, "maxItems": 32},
+        "cog_prefixes": {
+            "oneOf": [
+                {"type": "array", "items": {"type": "string"}, "minItems": 1, "maxItems": 16},
+                {"type": "string"},
+            ],
+            "description": "Optional COG script filename prefixes for OPENJKDF2_AGENT_COG_PREFIXES (e.g. ['*'] or ['gb_', '01_']).",
+        },
+        "puppet_trace": {"type": "boolean", "default": False, "description": "Enable OPENJKDF2_PUPPET_TRACE=1 stdout trace."},
+    }
     input_step_schema: dict[str, Any] = {
         "type": "object",
         "properties": {
@@ -304,21 +316,12 @@ def build_tool_specs(
                     "map": {"type": "string"},
                     "binary": binary_schema,
                     "data_root": root_schema,
-                    "startup": {"type": "string"},
-                    "episode_files": {"type": "array", "items": {"type": "string"}, "maxItems": 32},
+                    **shared_options,
                     "backend": backend_schema,
                     "software": {"type": "boolean", "default": True},
                     "audio": {"type": "boolean", "default": False},
                     "width": {"type": "integer", "minimum": 640, "maximum": 4096, "default": 1024},
                     "height": {"type": "integer", "minimum": 480, "maximum": 2160, "default": 768},
-                    "cog_prefixes": {
-                        "oneOf": [
-                            {"type": "array", "items": {"type": "string"}, "minItems": 1, "maxItems": 16},
-                            {"type": "string"},
-                        ],
-                        "description": "Optional COG script filename prefixes for OPENJKDF2_AGENT_COG_PREFIXES (e.g. ['*'] or ['gb_', '01_']).",
-                    },
-                    "puppet_trace": {"type": "boolean", "default": False, "description": "Enable OPENJKDF2_PUPPET_TRACE=1 stdout trace."},
                     "max_seconds": {"type": "number", "minimum": 10, "maximum": 3600, "default": 300},
                     "startup_timeout": {"type": "number", "minimum": 5, "maximum": 120, "default": 60},
                     "wait_for_level": {"type": "boolean", "default": False},
@@ -456,27 +459,19 @@ def build_tool_specs(
                     "game": {"type": "string", "enum": ["jk", "mots"], "description": "Optional override for scenario.launch.game."},
                     "binary": binary_schema,
                     "data_root": root_schema,
-                    "startup": {"type": "string"},
-                    "episode_files": {"type": "array", "items": {"type": "string"}, "maxItems": 32},
+                    **shared_options,
                     "backend": backend_schema,
                     "software": {"type": "boolean", "default": True},
                     "audio": {"type": "boolean", "default": False},
                     "width": {"type": "integer", "minimum": 640, "maximum": 4096, "default": 1024},
                     "height": {"type": "integer", "minimum": 480, "maximum": 2160, "default": 768},
-                    "cog_prefixes": {
-                        "oneOf": [
-                            {"type": "array", "items": {"type": "string"}, "minItems": 1, "maxItems": 16},
-                            {"type": "string"},
-                        ],
-                    },
-                    "puppet_trace": {"type": "boolean", "default": False},
                     "timeout_seconds": {"type": "number", "minimum": 1, "maximum": 3600, "default": 180},
                     "build_report": {"type": "boolean", "default": True},
                 },
             },
             handler=lambda a: run_scenario_tool(a, config, registry),
         ),
-        *network_specs(manager, input_step_schema),
+        *network_specs(manager, input_step_schema, shared_options),
     ]
 
 

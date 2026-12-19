@@ -2,7 +2,7 @@
 
 `tools/openjkdf2-mcp/server.py` is a **Python 3.11+ standard-library-only** (zero external `pip` dependencies) local stdio [Model Context Protocol (MCP)](https://modelcontextprotocol.io/) server for `OpenJKDF2-MotS-Fixes`.
 
-Version 1.1.0 exposes 15 tools. For a local two-player test, start with [Local co-op and multiplayer pairs](#local-co-op-and-multiplayer-pairs).
+Version 1.2.0 exposes 15 tools. For a local two-player test, start with [Local co-op and multiplayer pairs](#local-co-op-and-multiplayer-pairs).
 
 - **`-capture` (`sed-engine-capture-v1` + `sdl-offscreen` EGL)**: posed multi-shot camera inspection in JK1 and MotS (single-player and `-mp` character model checks).
 - **`-renderprobe`**: post-composite backbuffer PNG captures with bloom/SSAO toggles, `.png.txt` metadata sidecars, and `RENDERPROBE_JKGM_UPLOAD` JSON receipts.
@@ -179,8 +179,20 @@ Both `game` and `mode` are required. Omit both `episode` and `map` to use the st
 | --- | --- | --- |
 | `width`, `height` | 640 × 480 | 640–4096 by 480–2160 pixels per engine |
 | `software` | `true` | Requests software rendering for both engines |
+| `startup` | omitted | Absolute path to a nonempty mod directory copied to both sessions and mounted with `-path startup` |
+| `episode_files` | omitted | Up to 32 absolute GOB or GOO paths copied into each episode directory |
+| `puppet_trace` | `false` | Record animation track diagnostics on both players |
+| `cog_prefixes` | omitted | Same COG script prefixes as `session_start`, applied on both players |
 | `max_seconds` | 300 | 10–3600 seconds of shared play time, starting when both players are ready |
 | `startup_timeout` | 60 | 5–120 seconds per startup wait. Allow additional time in your MCP client for both launches and synchronization. |
+
+For a mod test, use a dedicated folder containing only the intended mod assets. Each session makes a private copy of the game data and the mod. Provide the episode name and map as well when selecting an added level.
+
+```json
+{"game":"jk","mode":"multiplayer","startup":"/home/player/mods/practice","puppet_trace":true,"cog_prefixes":["weap_"]}
+```
+
+Before launching the client, the server compares its engine, game, install marker and staged file names, sizes and hashes with the host. A mismatch stops the pair. On success, `network_start.stagedAssets` includes a combined SHA-256, file counts and hashes for up to 64 added or mod archives. `archiveCount` and `archivesTruncated` indicate whether more were staged than shown. The full file lists are in each session's `session.json` until cleanup. Matching files establish what was staged. Use the active tracks, COG state or another observation specific to the mod to establish what actually played.
 
 Keep the returned `pair_id` for the other four tools. Both `network_start` and `network_state` return `ok`, `ready`, `pair_id`, and a `host` and `client` object, each containing `session_id` and `state`. Check `ready` before sending input. You can also use either member's `session_id` with `session_state`, `session_input`, `session_capture` or `session_logs`.
 

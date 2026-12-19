@@ -1,6 +1,6 @@
 # openjkdf2-mcp
 
-Version 1.1.0 provides 15 local stdio tools for `OpenJKDF2-MotS-Fixes` using the Python 3.11+ standard library.
+Version 1.2.0 provides 15 local stdio tools for `OpenJKDF2-MotS-Fixes` using the Python 3.11+ standard library.
 
 ## Files
 
@@ -39,6 +39,8 @@ Version 1.1.0 provides 15 local stdio tools for `OpenJKDF2-MotS-Fixes` using the
 ## Local two-player check
 
 Use a Linux SDL build with agent hooks and GameNetworkingSockets (`PLATFORM_GNS`). Supply your own licensed JK or MotS data. The pair runs two private SDL offscreen processes over loopback with an automatically selected port.
+
+For modded play, `network_start` accepts one shared `startup` directory, `episode_files`, `puppet_trace` and `cog_prefixes`. Check `stagedAssets` against the intended archives, then check the live states for the expected behavior.
 
 1. Call `network_start` with `{"game":"mots","mode":"coop"}`. You can also use `"game":"jk"` or `"mode":"multiplayer"`.
 2. Use the returned `pair_id` with `network_state`. Wait for `ready`, then send a host or client sequence with `network_input`.

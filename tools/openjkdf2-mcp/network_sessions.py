@@ -22,6 +22,7 @@ DEFAULT_LEVELS = {
     ("mots", "multiplayer"): ("JKM_MP", "mdm02_freezer.jkl"),
 }
 ROLES = ("host", "client")
+PAIR_OPTIONS = ("startup", "episode_files", "cog_prefixes", "puppet_trace")
 
 
 def _only(args, allowed):
@@ -94,7 +95,7 @@ class NetworkSessions:
 
     def start(self, args: dict[str, Any]) -> dict[str, Any]:
         _only(args, {"game", "mode", "episode", "map", "width", "height", "software",
-                     "max_seconds", "startup_timeout"})
+                     "max_seconds", "startup_timeout", *PAIR_OPTIONS})
         game, mode, episode, level = _level(args)
         if len(self.manager.list_sessions()) + 2 > MAX_ACTIVE_SESSIONS:
             raise ToolExecutionError("Two free engine sessions are required")
@@ -110,10 +111,13 @@ class NetworkSessions:
                       width=args.get("width", 640), height=args.get("height", 480),
                       software=args.get("software", True), startup_timeout=timeout,
                       max_seconds=min(3600, lifetime + 2 * timeout + 30))
+        launch.update({key: args[key] for key in PAIR_OPTIONS if key in args})
+        staged = None
         try:
             for role in ROLES:
                 result = self.manager._start(launch, network=f"{mode}-{role}:{port}",
-                                             pair_id=pair_id, role=role)
+                                             pair_id=pair_id, role=role, expected_stage=staged)
+                staged = result["stagedAssets"]
                 sid, state = result["session_id"], result["state"]
                 deadline = time.monotonic() + timeout
                 last_skip = 0.0
@@ -127,7 +131,8 @@ class NetworkSessions:
                             end = time.monotonic() + lifetime
                             for member in self._members(pair_id).values():
                                 member.deadline_mono = end
-                            return dict(pair, maxSeconds=lifetime)
+                            return dict(pair, maxSeconds=lifetime, stagedAssets=staged,
+                                        puppetTrace=result["puppetTrace"], cogPrefixes=result["cogPrefixes"])
                     now = time.monotonic()
                     if now >= deadline:
                         raise ToolExecutionError(f"{role} did not synchronize on {episode}/{level} "
@@ -190,7 +195,7 @@ class NetworkSessions:
         return self.manager.session_stop({"session_id": members["host"].session_id})
 
 
-def network_specs(manager, input_step_schema):
+def network_specs(manager, input_step_schema, shared_options):
     net = NetworkSessions(manager)
     step = deepcopy(input_step_schema)
     for field in ("action", "op"):
@@ -208,7 +213,9 @@ def network_specs(manager, input_step_schema):
     return [
         spec("network_start", "Start a private offscreen GNS host and client on loopback. Choose campaign "
              "co-op or regular multiplayer. Supply both episode and map or omit both for stock defaults. "
-             "Returns pair_id, host/client session IDs and synchronized state.", net.start, {
+             "Both players use the same optional mod, extra episodes and trace settings. "
+             "Returns pair_id, session IDs, synchronized state and verified staging hashes.", net.start, {
+                 **{k: deepcopy(shared_options[k]) for k in PAIR_OPTIONS},
                  "game": {"type": "string", "enum": ["jk", "mots"]},
                  "mode": {"type": "string", "enum": ["coop", "multiplayer"]},
                  "episode": {"type": "string", "maxLength": 31},
