@@ -9,6 +9,18 @@ identified separately by package and version in the `licenses` directory.
 
 No LucasArts game data is included in the package.
 
+## Optional graphics components
+
+Release builds use [Khronos Vulkan-Headers](https://github.com/KhronosGroup/Vulkan-Headers/tree/v1.4.341).
+See `licenses/Vulkan-Headers-LICENSE.md` and the accompanying license texts.
+The graphics driver supplies the Vulkan runtime.
+
+The Windows release includes the optional Vulkan loader and upscaler from
+[AMD FidelityFX 2.4.0](https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK/tree/v2.4.0/Kits/FidelityFX).
+The terms and component notices are in `licenses/FidelityFX-license.md`.
+See `GRAPHICS_BUILD.txt` for the exact revisions and file hashes.
+The game loads these two DLLs only when FSR is selected.
+
 ## curl 8.0.0-DEV
 
 The Windows target embeds the vendored curl sources under

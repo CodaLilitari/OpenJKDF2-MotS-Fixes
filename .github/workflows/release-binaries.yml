@@ -14,6 +14,7 @@ on:
       - .github/workflows/release-binaries.yml
       - .github/workflows/windows-x64-retail-fidelity.yml
       - scripts/ci/package_release_linux.sh
+      - scripts/ci/release_graphics.sh
       - docs/BINARY_RELEASES.md
 
 permissions:
@@ -62,6 +63,8 @@ jobs:
           unzip -tq "$name"
           unzip -Z1 "$name" > contents.txt
           for file in openjkdf2-64.exe libdatachannel.dll libGameNetworkingSockets.dll OpenAL32.dll \
+                      amd_fidelityfx_loader_vk.dll amd_fidelityfx_upscaler_vk.dll \
+                      licenses/FidelityFX-license.md GRAPHICS_BUILD.txt MODERN_GRAPHICS.md \
                       HOW-TO-PLAY.md THIRD_PARTY_NOTICES.md SOURCE_URL.txt SHA256SUMS.txt; do
             grep -qxF "$file" contents.txt || { echo "The package has no $file" >&2; exit 1; }
           done
@@ -103,7 +106,9 @@ jobs:
             libcurl4-openssl-dev protobuf-compiler libx11-dev libxext-dev libxcursor-dev \
             libxinerama-dev libxi-dev libxrandr-dev libxss-dev libxxf86vm-dev libxtst-dev \
             libxfixes-dev libxkbcommon-dev libwayland-dev wayland-protocols libasound2-dev \
-            libpulse-dev libdbus-1-dev libudev-dev patchelf
+            libpulse-dev libdbus-1-dev libudev-dev patchelf glslc
+      - name: Verify the pinned Vulkan headers
+        run: bash scripts/ci/release_graphics.sh linux
       - name: Install source generators
         shell: bash
         run: |
@@ -115,7 +120,9 @@ jobs:
         env:
           CC: clang
           CXX: clang++
-        run: bash scripts/check_desktop_source_build.sh "$RUNNER_TEMP/game-build" "$RUNNER_TEMP/receipts"
+        run: |
+          bash scripts/check_desktop_source_build.sh "$RUNNER_TEMP/game-build" "$RUNNER_TEMP/receipts"
+          test -s "$RUNNER_TEMP/game-build/generated/vk_shaders_spv.h"
       - name: Package it
         id: package
         shell: bash
@@ -126,6 +133,7 @@ jobs:
           else
             name="OpenJKDF2-MotS-Fixes-test-${GITHUB_SHA:0:8}-linux-x64"
           fi
+          export RELEASE_GRAPHICS_DIR="$RUNNER_TEMP/release-graphics"
           archive=$(bash scripts/ci/package_release_linux.sh "$RUNNER_TEMP/game-build" "$RUNNER_TEMP/release" "$name" | tail -1)
           test -s "$archive" && test -s "$archive.sha256"
           cat "$archive.sha256"

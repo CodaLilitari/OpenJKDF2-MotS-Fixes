@@ -7,13 +7,30 @@ Dark Forces II support.
 
 **[Download the latest release](https://github.com/CodaLilitari/OpenJKDF2-MotS-Fixes/releases/latest)** for Windows x64 or Linux x86-64. Each release has ready-to-run games built from its tag, plus the tagged source. You need your own Jedi Knight or Mysteries of the Sith game data. To build it yourself, including for macOS on Intel and Apple Silicon, the build guide has the pinned dependencies and launch commands for each platform. [Playing a release build](docs/BINARY_RELEASES.md) · [All releases](https://github.com/CodaLilitari/OpenJKDF2-MotS-Fixes/releases) · [Desktop build guide](docs/DESKTOP_SOURCE_RELEASE.md)
 
+## What's new in `mots-fixes-2026.12.19.1`
+
+Vespera's experimental **campaign co-op** and **graphics options** are now
+part of the main game for both Jedi Knight and Mysteries of the Sith.
+
+- Choose **Co-op** on the main menu to host or join a campaign. Use the same
+  desktop release, game and episode as your friends. For a first session,
+  [start a fresh mission over LAN](docs/BINARY_RELEASES.md#experimental-campaign-co-op).
+- **Classic OpenGL** remains the default. Open **Setup → Display → Renderers**
+  to try Modern or Ultra OpenGL, Vulkan or software rendering.
+  [Graphics options and fallback](docs/BINARY_RELEASES.md#graphics-options)
+
+## Other features
+
 When it starts, the game asks GitHub whether a newer fork release is out. If one is, a notice in the menus opens the release's page. The console's `update` command gives the same answer. [Release check](docs/RELEASE_CHECK.md)
 
 The native roleplay system includes 16 embedded animations and six optional mapper scripts. It starts enabled and can be toggled with `rp_enabled`. [Roleplay guide](docs/ROLEPLAY_MOD.md)
 
-The native Linux agent workspace provides opt-in input, state and capture commands for an isolated game session. [Agent workspace guide](docs/AGENT_WORKSPACE.md)
+Developers can use the [Linux agent workspace](docs/AGENT_WORKSPACE.md)
+and [local MCP server](docs/OPENJKDF2_MCP.md) to inspect and control an
+isolated game session. This requires a separate opt-in Linux build. Player
+builds keep the agent hooks off.
 
-The JK Zone connection lets desktop players join and host [jediknight.zone](https://jediknight.zone) games, playing alongside the browser players there. It brings the site's lobby and room chat into the game, gets each host's level and mod, and makes direct WebRTC links. It also supports the browser build's optional hit rules, Hit what you see. [JK Zone guide](docs/JKZONE.md) · [Joining step by step](docs/JKZONE_JOINING.md)
+For competitive multiplayer, the JK Zone connection lets desktop players join and host [jediknight.zone](https://jediknight.zone) games, playing alongside the browser players there. It brings the site's lobby and room chat into the game, gets each host's level and mod, and makes direct WebRTC links. It also supports the browser build's optional hit rules, Hit what you see. [JK Zone guide](docs/JKZONE.md) · [Joining step by step](docs/JKZONE_JOINING.md)
 
 ## Original fork fixes and credit
 

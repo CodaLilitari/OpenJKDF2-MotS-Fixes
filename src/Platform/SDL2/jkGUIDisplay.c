@@ -307,7 +307,7 @@ static void jkGuiDisplay_Page(int page, const jkGraphicsDraft *draft)
             jkGuiDisplay_Option(GFX_DITHER, "Dithering", c->ditherOutput ? "On" : "Off");
             jkGuiDisplay_Option(GFX_BLOOM, "Bloom", bloom[jkGraphics_Bloom(draft)]);
             jkGuiDisplay_Option(GFX_AO, "Occlusion", ao[jkGraphics_AO(draft)]);
-            note->wstr = u"Click an option to cycle values. Output is SDR.";
+            note->wstr = u"Click an option to cycle values.";
             note2->wstr = vk ? u"Vulkan uses tone mapping, dithering, CAS and raster AA."
                              : u"Modern 8-bit filtering enables anisotropy on palette textures.";
             break;

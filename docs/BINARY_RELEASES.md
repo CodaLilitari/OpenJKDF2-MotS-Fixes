@@ -11,7 +11,7 @@ Forces II or Mysteries of the Sith. The Steam version works. On a Mac,
 Open the release's page (the newest is always at
 [releases/latest](https://github.com/CodaLilitari/OpenJKDF2-MotS-Fixes/releases/latest))
 and pick the file for your computer under **Assets**. `<version>` is the
-release's tag without its `mots-fixes-` prefix, such as `2026.12.09.2`:
+release's tag without its `mots-fixes-` prefix, such as `2026.12.19.1`:
 
 | File | For |
 | --- | --- |
@@ -78,6 +78,59 @@ $env:OPENJKMOTS_ROOT = 'C:\Games\Mysteries of the Sith'
 ```
 
 On Linux, it's `./openjkdf2 -motsCompat`.
+
+## Experimental campaign co-op
+
+Vespera's co-op mode is included in `mots-fixes-2026.12.19.1` for both
+Jedi Knight and Mysteries of the Sith. Start with a fresh mission on a LAN.
+
+1. Everyone should run the same desktop release with the same game, episode
+   and mods. For MotS, everyone starts with `-motsCompat`.
+2. The host chooses **Co-op → Host Co-op → Valve GNS (LAN / Direct IP)**,
+   picks an episode, level and difficulty, then clicks **OK**. Share the
+   host's LAN address and the port shown on the host screen.
+3. Other players choose **Co-op → Join Co-op** and the same connection.
+   Enter the host's address and port together, for example `192.168.1.20:27020`.
+   Wait for the room to appear, select it and click **OK**.
+4. At **Mission Complete**, finish choosing Jedi powers and click **Ready**.
+   If you reopen **Jedi Powers**, click **Ready** again afterwards.
+
+Keep a separate copy of saves you care about. Campaign scripts, cutscenes,
+level changes and restoring a co-op save still need testing across both
+games. **JK Zone Online** depends on relay compatibility. If the room
+doesn't appear, try direct IP on your LAN. Browser players can't join
+these campaigns.
+
+## Graphics options
+
+**Classic OpenGL** is the default. In **Setup → Display → Renderers**, pick
+a preset first, then adjust **Image**, **Lighting** or **Vulkan**. Changing
+presets replaces those adjustments. **OK** saves all pages for this player.
+**Cancel** discards the changes. If a new renderer causes problems, choose
+**Classic OpenGL** again and click **OK**.
+
+Vulkan needs a compatible driver. If ray tracing is unavailable, the game can
+fall back to raster rendering, and if Vulkan fails it can fall back to OpenGL.
+With a Vulkan renderer selected, the Windows x64 package offers two additional
+options on the **Vulkan** page.
+
+- **FSR 3.1** can reduce the resolution of the 3D scene while keeping the HUD
+  at window resolution. Only the Windows package bundles AMD's optional
+  FidelityFX DLLs. Keep them beside the executable. They may need the x64
+  Microsoft Visual C++ Redistributable. If FSR can't start, the game uses
+  native resolution. Frame generation is unavailable.
+- **HDR output → Auto scRGB** is experimental. Enable HDR in Windows first
+  and use an HDR display in windowed or borderless mode. **Paper white** and
+  **Peak** adjust brightness during Vulkan gameplay. Menus, captures,
+  exclusive fullscreen and unsupported displays use SDR. The extra frame
+  transfers can reduce performance. The **Image** page's HDR buffer only
+  changes internal rendering precision.
+
+## Linux developer tools
+
+Player builds keep agent hooks off. The [local MCP server](https://github.com/CodaLilitari/OpenJKDF2-MotS-Fixes/blob/mots-fixes-2026.12.19.1/docs/OPENJKDF2_MCP.md)
+uses a separate Linux build with `OPENJKDF2_AGENT_HOOKS=ON`. You can play
+co-op and change graphics settings without it.
 
 ## Updating
 

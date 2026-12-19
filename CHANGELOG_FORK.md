@@ -4,10 +4,23 @@ This file records behavior, compatibility, build, and validation changes made
 for this fork.  Upstream history remains available in Git; this log describes
 the fork-specific delta and the evidence used to justify it.
 
-## Unreleased · Optional level fog
+## 2026-12-19 · Campaign co-op and graphics options (`mots-fixes-2026.12.19.1`)
 
+- Vespera's experimental **Co-op** menu is part of the main game for Jedi
+  Knight and Mysteries of the Sith. Hosts pick the episode, level and rules.
+  Players can vote on story choices and mark themselves ready between
+  missions. Use matching desktop builds and keep backup saves while testing.
+  [Hosting and joining](docs/BINARY_RELEASES.md#experimental-campaign-co-op)
+- Vespera's optional renderers and per-player graphics settings are under
+  **Setup → Display**. Classic OpenGL stays the default. The Windows x64
+  package includes optional AMD FSR 3.1 libraries and experimental scRGB
+  output for Vulkan gameplay on HDR displays.
+  [Graphics options](docs/BINARY_RELEASES.md#graphics-options)
+- The [local MCP server](docs/OPENJKDF2_MCP.md) supports inspection, capture
+  and supervised play in a separate Linux developer build. Agent hooks stay
+  off in player builds.
 - Integrated Vespera's depth fog renderer with signed starts, a per-player
-  Advanced Display checkbox, and [authoring guidance](docs/level-fog.md).
+  checkbox on **Display → Lighting**, and [authoring guidance](docs/level-fog.md).
   The default is off. Profiles are supplied by mods or the player.
   The host test covers profile lookup, blending, toggles and level transitions.
 

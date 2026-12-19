@@ -70,6 +70,12 @@ copy_license lib/libdatachannel/deps/plog/LICENSE plog-LICENSE-MIT.txt
 copy_license lib/mbedtls/LICENSE Mbed-TLS-LICENSE.txt
 copy_license resource/ssl/cacert.pem Mozilla-NSS-cacert-source.pem
 
+cp "$source_root/docs/MODERN_GRAPHICS.md" "$stage/"
+if [[ -n "${RELEASE_GRAPHICS_DIR:-}" ]]; then
+    cp "$RELEASE_GRAPHICS_DIR/GRAPHICS_BUILD.txt" "$stage/"
+    cp "$RELEASE_GRAPHICS_DIR/khronos/LICENSE.md" "$stage/licenses/Vulkan-Headers-LICENSE.md"
+    cp -r "$RELEASE_GRAPHICS_DIR/khronos/LICENSES" "$stage/licenses/Vulkan-Headers"
+fi
 cp "$source_root/docs/BINARY_RELEASES.md" "$stage/HOW-TO-PLAY.md"
 cp "$source_root/README.md" "$stage/README-OpenJKDF2.md"
 cp "$source_root/CHANGELOG_FORK.md" "$source_root/THIRD_PARTY_NOTICES.md" "$stage/"
@@ -113,8 +119,7 @@ if grep -E 'not found|undefined symbol:' "$stage/LINKAGE.txt"; then exit 1; fi
     done | sort -u | while read -r library; do
         # What the package carries itself, and the loader, which is glibc's.
         if [[ -e "$stage/$library" || "$library" == ld-linux* ]]; then continue; fi
-        path=$(cd "$stage" && ldd ./openjkdf2 ./libGameNetworkingSockets.so ./libdatachannel.so \
-            | awk -v lib="$library" '$1 == lib && $3 ~ /^\// { print $3; exit }')
+        path=$(awk -v lib="$library" '$1 == lib && $3 ~ /^\// { print $3; exit }' "$stage/LINKAGE.txt")
         package='?'
         if [[ -n "$path" ]]; then
             real=$(readlink -f "$path")

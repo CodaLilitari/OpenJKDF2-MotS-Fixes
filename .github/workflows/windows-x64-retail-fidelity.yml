@@ -43,6 +43,7 @@ jobs:
             file \
             make \
             mingw-w64 \
+            glslc \
             libegl-dev \
             libgl-dev \
             libgl1-mesa-dri \
@@ -83,6 +84,9 @@ jobs:
           python3 -B src/Tests/run_host_regressions.py run \
             --output "$RUNNER_TEMP/host-regression-results"
 
+      - name: Verify the pinned graphics build inputs
+        run: bash scripts/ci/release_graphics.sh windows
+
       - name: Configure the full Windows x64 build
         run: |
           OPENJKDF2_RELEASE_COMMIT="$(git rev-parse HEAD)" \
@@ -91,7 +95,12 @@ jobs:
             -S . \
             -B "$BUILD_DIR" \
             --toolchain "$GITHUB_WORKSPACE/cmake_modules/toolchain_mingw.cmake" \
+            -DOPENJKDF2_ENABLE_VULKAN=ON \
+            -DOPENJKDF2_ENABLE_FIDELITYFX=ON \
+            -DOPENJKDF2_FIDELITYFX_SDK_DIR="$RUNNER_TEMP/release-graphics/ffx" \
             -DCMAKE_BUILD_TYPE=Release
+          cmake --build "$BUILD_DIR" --target openjkdf2_vulkan_shaders --parallel 2
+          test -s "$BUILD_DIR/generated/vk_shaders_spv.h"
 
       - name: Build host protobuf tools
         run: |
@@ -312,6 +321,22 @@ jobs:
           done
 
           test "$missing" -eq 0
+
+      - name: Add the optional hash-pinned FSR provider and graphics notices
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(cat "$RUNNER_TEMP/SOURCE_COMMIT.txt")" = "$GITHUB_SHA"
+          inputs="$RUNNER_TEMP/release-graphics"
+          # Dynamically loaded only on request. Keep the main DLL closure independent.
+          for dll in amd_fidelityfx_loader_vk.dll amd_fidelityfx_upscaler_vk.dll; do
+            file "$inputs/ffx/signedbin/$dll" | grep -E 'PE32\+.*x86-64'
+            cp "$inputs/ffx/signedbin/$dll" "$PACKAGE_DIR/"
+          done
+          cp "$inputs/ffx/docs/license.md" "$PACKAGE_DIR/licenses/FidelityFX-license.md"
+          cp "$VULKAN_SDK/LICENSE.md" "$PACKAGE_DIR/licenses/Vulkan-Headers-LICENSE.md"
+          cp -r "$VULKAN_SDK/LICENSES" "$PACKAGE_DIR/licenses/Vulkan-Headers"
+          cp "$inputs/GRAPHICS_BUILD.txt" docs/MODERN_GRAPHICS.md "$PACKAGE_DIR/"
 
       - name: Write reproducibility records and archive
         shell: bash
