@@ -831,9 +831,14 @@ void jkGuiMultiplayer_sub_413E50(int idx)
     char v10[32]; // [esp+8h] [ebp-20h] BYREF
 
 #ifdef PLATFORM_WSRELAY
-    // Keep the room visible for discovery, including on a lobby whose web
-    // status lacks mode flags. A link can select it but cannot submit Ok.
-    if ( stdComm_WSRelay_IsCampaign(idx) && !stdComm_WSRelay_CanJoinCampaign(idx) )
+    int campaign = stdComm_WSRelay_IsCampaign(idx);
+#ifdef QOL_IMPROVEMENTS
+    // The relay already picked the host. A local address has no meaning here.
+    jkGuiRend_SetVisibleAndDraw(&jkGuiMultiplayer_aElements3[11], &jkGuiMultiplayer_menu3,
+                                !campaign && !stdComm_Imperial_bActive);
+#endif
+    // Keep incompatible rooms visible, but never offer a password box or OK.
+    if ( campaign && !stdComm_WSRelay_CanJoinCampaign(idx) )
     {
         jkGui_guid_556040 = jkGuiMultiplayer_aEntries[idx].guidInstance;
         memset(jkGuiMultiplayer_stru_556168.field_300, 0, sizeof(jkGuiMultiplayer_stru_556168.field_300));
@@ -866,7 +871,12 @@ void jkGuiMultiplayer_sub_413E50(int idx)
         }
         v6 = jkGuiMultiplayer_aEntries[idx].numPlayers;
         v2 = jkStrings_GetUniStringWithFallback("GUI_NUM_PLAYERS");
-        jk_snwprintf(jkGuiMultiplayer_stru_556168.field_100, 0x80u, v2, v6, v7, v8, v9);
+#ifdef PLATFORM_WSRELAY
+        if (campaign)
+            jk_snwprintf(jkGuiMultiplayer_stru_556168.field_100, 0x80u, u"Players  %d / %d", v6, v7);
+        else
+#endif
+            jk_snwprintf(jkGuiMultiplayer_stru_556168.field_100, 0x80u, v2, v6, v7, v8, v9);
         jkGui_guid_556040 = jkGuiMultiplayer_aEntries[idx].guidInstance;
         if ( (jkGuiMultiplayer_aEntries[idx].sessionFlags & SESSIONFLAG_PASSWORD) != 0 )
         {
