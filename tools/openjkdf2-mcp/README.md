@@ -40,6 +40,8 @@ Version 1.2.0 provides 15 local stdio tools for `OpenJKDF2-MotS-Fixes` using the
 
 Use a Linux SDL build with agent hooks and GameNetworkingSockets (`PLATFORM_GNS`). Supply your own licensed JK or MotS data. The default pair uses two SDL offscreen processes and a local GNS port.
 
+For modded play, `network_start` accepts one shared `startup` directory, `episode_files`, `puppet_trace` and `cog_prefixes`. Check `stagedAssets` against the intended archives, then check the live states for the expected behavior.
+
 1. Call `network_start` with `{"game":"mots","mode":"coop"}`. You can also use `"game":"jk"` or `"mode":"multiplayer"`.
 2. Use the returned `pair_id` with `network_state`. Wait for `ready`, then send a host or client sequence with `network_input`.
 3. Check the effect in both rosters with `network_state`. Use `network_capture` for host and client images.

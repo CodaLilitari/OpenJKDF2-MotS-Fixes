@@ -734,6 +734,102 @@ class TestToolsEndToEnd(unittest.TestCase):
         self.assertFalse(list(self.sessions_dir.iterdir()))
         self._verify_source_unmodified()
 
+    def test_pair_rejects_matching_but_unrequested_world(self):
+        state = self.manager.session_state
+
+        def wrong_world(args):
+            result = state(args)
+            result["state"]["world"] = "different.jkl"
+            return result
+
+        with mock.patch.object(self.manager, "session_state", side_effect=wrong_world):
+            result, _, error = self._call("network_start", {"game": "jk", "mode": "coop"})
+            self.assertTrue(error)
+            self.assertIn("loaded world differs", str(result))
+        self.assertFalse(self.manager.list_sessions())
+        self.assertFalse(list(self.sessions_dir.iterdir()))
+
+    def test_mod_pair_stages_and_reports_identical_files(self):
+        startup = self.tmpdir / "mod"
+        startup.mkdir()
+        mod = startup / "test.gob"
+        mod.write_bytes(b"fixture mod")
+        extra = self.tmpdir / "practice.gob"
+        extra.write_bytes(b"fixture level")
+        result, _, error = self._call("network_start", {
+            "game": "jk", "mode": "multiplayer", "startup": str(startup),
+            "episode_files": [str(extra)], "puppet_trace": True, "cog_prefixes": ["test_"],
+        })
+        self.assertFalse(error, result)
+        self.assertTrue(result["ready"])
+        receipt = result["stagedAssets"]
+        self.assertEqual(receipt["startupFileCount"], 1)
+        self.assertEqual(receipt["episodeFileCount"], 1)
+        self.assertEqual(receipt["archiveCount"], 2)
+        self.assertFalse(receipt["archivesTruncated"])
+        self.assertEqual(receipt["archives"], [
+            {"path": "episode/practice.gob", "sha256": hashlib.sha256(extra.read_bytes()).hexdigest()},
+            {"path": "startup/test.gob", "sha256": hashlib.sha256(mod.read_bytes()).hexdigest()},
+        ])
+        self.assertNotIn(str(self.tmpdir), json.dumps(receipt))
+        for seat in self.manager.list_sessions():
+            root = Path(seat["session_dir"])
+            run = json.loads((root / "run.json").read_text())
+            self.assertEqual(run["stagedAssets"], receipt)
+            self.assertTrue(run["puppetTrace"])
+            self.assertEqual(run["cogPrefixes"], ["test_"])
+            self.assertEqual(run["command"][-2:], ["-path", "startup"])
+            for row in receipt["archives"]:
+                self.assertEqual(hashlib.sha256((root / row["path"]).read_bytes()).hexdigest(), row["sha256"])
+        self.assertFalse(self._call("network_stop", {"pair_id": result["pair_id"]})[2])
+        self.assertFalse(list(self.sessions_dir.iterdir()))
+        self._verify_source_unmodified()
+
+    def test_stage_hash_includes_archives_beyond_preview(self):
+        from session_manager import _stage_receipt
+        rows = [{"path": f"startup/{i:03d}.gob", "size": 1, "sha256": "0" * 64} for i in range(65)]
+        manifest = {"game": "jk", "files": rows, "installMarkerSha256": "1" * 64}
+        first = _stage_receipt(manifest, "2" * 64, self.tmpdir, [])
+        self.assertTrue(first["archivesTruncated"])
+        self.assertEqual(first["archiveCount"], 65)
+        self.assertEqual(len(first["archives"]), 64)
+        rows[-1]["sha256"] = "a" * 64
+        second = _stage_receipt(manifest, "2" * 64, self.tmpdir, [])
+        self.assertEqual(first["archives"], second["archives"])
+        self.assertNotEqual(first["sha256"], second["sha256"])
+
+    def test_pair_rejects_changed_mod_before_client_launch(self):
+        startup = self.tmpdir / "mod"
+        startup.mkdir()
+        mod = startup / "test.goo"
+        mod.write_bytes(b"first")
+        start = self.manager._start
+
+        def change_between_seats(args, **kwargs):
+            if kwargs["role"] == "client":
+                mod.write_bytes(b"other")
+            return start(args, **kwargs)
+
+        with mock.patch.object(self.manager, "_start", side_effect=change_between_seats):
+            result, _, error = self._call("network_start", {
+                "game": "mots", "mode": "coop", "startup": str(startup),
+            })
+        self.assertTrue(error)
+        self.assertIn("differ between host and client", result["error"])
+        self.assertFalse(self.manager.list_sessions())
+        self.assertFalse(list(self.sessions_dir.iterdir()))
+        self._verify_source_unmodified()
+
+    def test_pair_rejects_invalid_mod_and_trace_settings(self):
+        empty = self.tmpdir / "empty"
+        empty.mkdir()
+        for bad in ({"startup": "relative"}, {"startup": str(empty)}, {"puppet_trace": "yes"},
+                    {"episode_files": [str(self.fake_bin)]}, {"cog_prefixes": []}):
+            result, _, error = self._call("network_start", {"game": "jk", "mode": "coop", **bad})
+            self.assertTrue(error, (bad, result))
+            self.assertFalse(self.manager.list_sessions())
+            self.assertFalse(list(self.sessions_dir.iterdir()))
+
     def test_pair_refuses_arbitrary_targets_and_role_injection(self):
         for bad in ({"address": "192.0.2.1"}, {"port": 3000}, {"mode": "other"},
                     {"map": "a.jkl"}, {"episode": "jk1", "map": "../a.jkl"},
@@ -760,9 +856,23 @@ class TestToolsEndToEnd(unittest.TestCase):
             launch.assert_not_called()
         self.assertFalse(list(self.sessions_dir.iterdir()))
 
+    def test_zone_rejects_mod_and_trace_options_before_launch(self):
+        args = dict(game="mots", mode="coop", transport="jkzone", allow_live_relay=True)
+        with mock.patch("session_manager.subprocess.Popen") as launch:
+            for option in ({"startup": str(self.tmpdir)}, {"episode_files": ["added.goo"]},
+                           {"cog_prefixes": ["weap_"]}, {"puppet_trace": True}):
+                result, _, error = self._call("network_start", {**args, **option})
+                self.assertTrue(error, option)
+                self.assertIn("require local GNS", str(result))
+            launch.assert_not_called()
+        self.assertFalse(self.manager.list_sessions())
+        self.assertFalse(list(self.sessions_dir.iterdir()))
+
     def test_zone_handoff_input_and_cleanup(self):
         args = dict(game="mots", mode="coop", transport="jkzone", allow_live_relay=True)
-        inherited = dict(OPENJKDF2_AGENT_ZONE_ROOM="123", OPENJKDF2_AGENT_ZONE_NAME="stale",
+        args["puppet_trace"] = False
+        inherited = dict(OPENJKDF2_PUPPET_TRACE="1", OPENJKDF2_AGENT_COG_PREFIXES="weap_",
+                         OPENJKDF2_AGENT_ZONE_ROOM="123", OPENJKDF2_AGENT_ZONE_NAME="stale",
                          OPENJKDF2_AGENT_ZONE_PASSWORD="stale", OPENJKDF2_JKZONE_DIRECT="1",
                          OPENJKDF2_JKZONE="wss://example.invalid", OPENJKDF2_COOP_RELAY="stale")
         with mock.patch.dict(os.environ, inherited), mock.patch(
@@ -787,6 +897,11 @@ class TestToolsEndToEnd(unittest.TestCase):
                 self.assertEqual(env["OPENJKDF2_AGENT_ZONE_NAME"], pair["roomName"])
                 self.assertEqual(env["OPENJKDF2_AGENT_ZONE_PASSWORD"], password)
                 self.assertEqual(env["OPENJKDF2_JKZONE_DIRECT"], "0")
+                self.assertNotIn("OPENJKDF2_PUPPET_TRACE", env)
+                self.assertNotIn("OPENJKDF2_AGENT_COG_PREFIXES", env)
+                self.assertFalse(pair["puppetTrace"])
+                self.assertIsNone(pair["cogPrefixes"])
+                self.assertEqual(pair["stagedAssets"], members[role].run_record["stagedAssets"])
                 for key in ("OPENJKDF2_JKZONE", "OPENJKDF2_COOP_RELAY"):
                     self.assertEqual(env[key], "wss://jediknight.zone/relay")
                 folder = members[role].session_dir

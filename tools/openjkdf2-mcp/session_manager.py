@@ -3,6 +3,8 @@ from __future__ import annotations
 
 from contextlib import ExitStack
 from dataclasses import dataclass, field
+import hashlib
+import json
 import os
 from pathlib import Path
 import re
@@ -238,6 +240,29 @@ class _EngineExitedEarly(Exception):
         self.returncode = returncode
 
 
+def _stage_receipt(manifest, binary_hash, startup, episode_files):
+    """Canonicalize relative paths and hashes only. Do not expose local source paths."""
+    rows = sorted((item["path"], item["size"], item["sha256"]) for item in manifest["files"])
+    startup_rows = [row for row in rows if row[0].startswith("startup/")]
+    if startup is not None and not startup_rows:
+        raise ToolExecutionError("The selected startup directory contains no mod files")
+    extra = {"episode/" + path.name for path in episode_files}
+    archives = [{"path": path, "sha256": digest} for path, _, digest in rows
+                if path in extra or (path.startswith("startup/") and path.lower().endswith((".gob", ".goo")))]
+    content = [manifest["game"], binary_hash, manifest["installMarkerSha256"], rows]
+    return {
+        "sha256": hashlib.sha256(json.dumps(content, separators=(",", ":")).encode()).hexdigest(),
+        "binarySha256": binary_hash,
+        "fileCount": len(rows),
+        "startupFileCount": len(startup_rows),
+        "episodeFileCount": len(extra),
+        # Cap replies even for loose-file mods. Each session retains the complete manifest.
+        "archiveCount": len(archives),
+        "archivesTruncated": len(archives) > 64,
+        "archives": archives[:64],
+    }
+
+
 class SessionManager:
     """Manages active and recently-stopped live -agent engine sessions."""
 
@@ -324,7 +349,8 @@ class SessionManager:
 
     def _start(self, args: dict[str, Any], *, pair_id: str | None = None,
                role: str | None = None, network: str | None = None,
-               zone: ZoneLaunch | None = None) -> dict[str, Any]:
+               zone: ZoneLaunch | None = None,
+               expected_stage: dict[str, Any] | None = None) -> dict[str, Any]:
         allowed = {
             "game", "episode", "map",
             "binary", "data_root", "startup", "episode_files",
@@ -384,7 +410,7 @@ class SessionManager:
         session_dir = sessions_root / session_id
 
         try:
-            agent_workspace.prepare_session(
+            manifest = agent_workspace.prepare_session(
                 data_root,
                 session_dir,
                 game=game,
@@ -422,6 +448,7 @@ class SessionManager:
         unset_env = [key for key in os.environ if key.startswith("OPENJKDF2_AGENT_ZONE_")]
         unset_env.extend(["OPENJKDF2_JKZONE", "OPENJKDF2_COOP_RELAY", "OPENJKDF2_JKZONE_DIRECT"])
         if zone is not None:
+            unset_env.extend(["OPENJKDF2_PUPPET_TRACE", "OPENJKDF2_AGENT_COG_PREFIXES"])
             extra_env.update(
                 OPENJKDF2_AGENT_ZONE_NAME=zone.name,
                 OPENJKDF2_AGENT_ZONE_PASSWORD=zone.password,
@@ -464,6 +491,11 @@ class SessionManager:
         child: subprocess.Popen[Any] | None = None
 
         try:
+            if pair_id:
+                staged = _stage_receipt(manifest, binary_hash, startup_path, episode_files)
+                if expected_stage is not None and staged != expected_stage:
+                    raise ToolExecutionError("Staged assets or binary differ between host and client")
+                run_record["stagedAssets"] = staged
             # Exclusive run.json marker matching agent_workspace.run_session.
             with (session_dir / "run.json").open("x", encoding="utf-8") as stream:
                 stream.write("{}\n")
@@ -597,6 +629,7 @@ class SessionManager:
                 "cogPrefixes": cog_prefixes_str.split(",") if cog_prefixes_str is not None else None,
                 "maxSeconds": max_seconds,
                 "levelReady": bool(state_obj.get("levelActive")) and state_obj.get("player") is not None,
+                **({"stagedAssets": staged} if pair_id else {}),
                 "ping": ping_result,
                 "state": state_obj,
             }

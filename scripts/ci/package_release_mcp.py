@@ -11,7 +11,7 @@ import zipfile
 
 ROOT = Path(__file__).resolve().parents[2]
 FILES = (
-    "LICENSE.md", "docs/AGENT_WORKSPACE.md", "docs/OPENJKDF2_MCP.md",
+    "LICENSE.md", "docs/AGENT_WORKSPACE.md", "docs/OPENJKDF2_MCP.md", "docs/JKZONE_COOP_PROTOCOL.md",
     "scripts/agent_workspace.py", "scripts/agent_report.py", "scripts/agent_scenario.py",
     "examples/agent/jk-smoke.json", "examples/agent/mots-smoke.json",
 )
@@ -45,7 +45,9 @@ python3 -B tools/openjkdf2-mcp/tests/live_network.py --config /absolute/config.j
 To create a short password-locked room on the public JK Zone relay, use
 `--live-jkzone` on the co-op command above with an agent built from this
 commit with `PLATFORM_JKZONE`. The room is visible to other players.
-The default command uses local GNS.
+The default command uses local GNS. With GNS, network_start accepts a
+shared mod directory, extra episodes, COG filters and puppet tracing.
+Both players must have identical staged files before the client launches.
 
 [Engine source](https://github.com/CodaLilitari/OpenJKDF2-MotS-Fixes)
 """

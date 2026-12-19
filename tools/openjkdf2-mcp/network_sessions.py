@@ -22,6 +22,7 @@ DEFAULT_LEVELS = {
     ("mots", "multiplayer"): ("JKM_MP", "mdm02_freezer.jkl"),
 }
 ROLES = ("host", "client")
+PAIR_OPTIONS = ("startup", "episode_files", "cog_prefixes", "puppet_trace")
 
 
 def _only(args, allowed):
@@ -108,7 +109,7 @@ class NetworkSessions:
 
     def start(self, args: dict[str, Any]) -> dict[str, Any]:
         _only(args, {"game", "mode", "episode", "map", "width", "height", "software",
-                     "max_seconds", "startup_timeout", "transport", "allow_live_relay"})
+                     "max_seconds", "startup_timeout", "transport", "allow_live_relay", *PAIR_OPTIONS})
         game, mode, episode, level = _level(args)
         transport = args.get("transport", "gns")
         if transport not in ("gns", "jkzone"):
@@ -118,6 +119,9 @@ class NetworkSessions:
             raise ToolExecutionError("Only transport=jkzone requires allow_live_relay=true on each start")
         if live and (mode != "coop" or (episode, level) != DEFAULT_LEVELS[game, "coop"]):
             raise ToolExecutionError("JK Zone requires co-op on the stock opening mission")
+        if live and (any(key in args for key in ("startup", "episode_files", "cog_prefixes"))
+                     or args.get("puppet_trace", False) is not False):
+            raise ToolExecutionError("Shared mods, added episodes and tracing require local GNS")
         active = self.manager.list_sessions()
         if len(active) + 2 > MAX_ACTIVE_SESSIONS:
             raise ToolExecutionError("Two free engine sessions are required")
@@ -137,11 +141,15 @@ class NetworkSessions:
                       width=args.get("width", 640), height=args.get("height", 480),
                       software=args.get("software", True), startup_timeout=timeout,
                       max_seconds=lifetime if live else min(3600, lifetime + 2 * timeout + 30))
+        launch.update({key: args[key] for key in PAIR_OPTIONS if key in args})
+        staged = None
         try:
             for role in ROLES:
                 token = f"jkzone-{role}" if live else f"{mode}-{role}:{port}"
                 result = self.manager._start(launch, network=token,
-                                             pair_id=pair_id, role=role, zone=zone)
+                                             pair_id=pair_id, role=role, zone=zone,
+                                             expected_stage=staged)
+                staged = result["stagedAssets"]
                 sid, state = result["session_id"], result["state"]
                 deadline = time.monotonic() + timeout
                 last_skip = 0.0
@@ -156,12 +164,15 @@ class NetworkSessions:
                             break
                         pair = self.state({"pair_id": pair_id})
                         if pair["ready"]:
+                            if any(pair[seat]["state"]["world"].casefold() != level.casefold() for seat in ROLES):
+                                raise ToolExecutionError("The loaded world differs from the requested map")
                             # Only local pairs get a fresh play budget after synchronization.
                             if not live:
                                 end = time.monotonic() + lifetime
                                 for member in self._members(pair_id).values():
                                     member.deadline_mono = end
-                            return dict(pair, maxSeconds=lifetime)
+                            return dict(pair, maxSeconds=lifetime, stagedAssets=staged,
+                                        puppetTrace=result["puppetTrace"], cogPrefixes=result["cogPrefixes"])
                     now = time.monotonic()
                     if now >= deadline:
                         raise ToolExecutionError(f"{role} did not synchronize on {episode}/{level} "
@@ -237,7 +248,7 @@ class NetworkSessions:
         return self.manager.session_stop({"session_id": members["host"].session_id})
 
 
-def network_specs(manager, input_step_schema):
+def network_specs(manager, input_step_schema, shared_options):
     net = NetworkSessions(manager)
     step = deepcopy(input_step_schema)
     for field in ("action", "op"):
@@ -253,13 +264,14 @@ def network_specs(manager, input_step_schema):
         })
 
     return [
-        spec("network_start", "Start two offscreen engines. Local GNS supports co-op and multiplayer. "
-             "Supply both episode and map or omit both for stock defaults. JK Zone requires explicit "
+        spec("network_start", "Start two offscreen engines. Local GNS supports co-op and multiplayer with shared mods, "
+             "extra episodes and tracing. Supply both episode and map or omit both for stock defaults. JK Zone requires explicit "
              "allow_live_relay=true and stock opening co-op. It advertises a temporary password-protected "
-             "room on the public relay. Returns pair_id, transport, synchronized state and, for JK Zone, "
+             "room on the public relay. Returns staging hashes, pair_id, transport, synchronized state and, for JK Zone, "
              "roomName and roomId.", net.start, {
                  "transport": {"type": "string", "enum": ["gns", "jkzone"], "default": "gns"},
                  "allow_live_relay": {"type": "boolean", "default": False},
+                 **{k: deepcopy(shared_options[k]) for k in PAIR_OPTIONS},
                  "game": {"type": "string", "enum": ["jk", "mots"]},
                  "mode": {"type": "string", "enum": ["coop", "multiplayer"]},
                  "episode": {"type": "string", "maxLength": 31},

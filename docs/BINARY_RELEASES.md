@@ -11,7 +11,7 @@ Forces II or Mysteries of the Sith. The Steam version works. On a Mac,
 Open the release's page (the newest is always at
 [releases/latest](https://github.com/CodaLilitari/OpenJKDF2-MotS-Fixes/releases/latest))
 and pick the file for your computer under **Assets**. `<version>` is the
-release's tag without its `mots-fixes-` prefix, such as `2026.12.19.2`:
+release's tag without its `mots-fixes-` prefix, such as `2026.12.19.4`:
 
 | File | For |
 | --- | --- |
@@ -143,12 +143,13 @@ options on the **Vulkan** page.
 
 ## Linux developer tools
 
-Player builds keep agent hooks off. The [local MCP server](https://github.com/CodaLilitari/OpenJKDF2-MotS-Fixes/blob/mots-fixes-2026.12.19.2/docs/OPENJKDF2_MCP.md)
-comes in a separate ZIP with scripts, examples and tests. Version 1.1.0
-has 15 tools, including control of both sides of a local co-op or multiplayer
-session. For paired tests, build the same tag on Linux with GameNetworkingSockets
-and `OPENJKDF2_AGENT_HOOKS=ON`. Playing co-op needs only the player download
-and your game data.
+Player builds keep agent hooks off. The [MCP 1.2.0 kit](https://github.com/CodaLilitari/OpenJKDF2-MotS-Fixes/blob/mots-fixes-2026.12.19.4/docs/OPENJKDF2_MCP.md)
+comes in a separate ZIP with scripts, examples and tests. Its 15 tools
+include local two-player tests with shared mods and an opt-in live JK Zone
+test for each stock campaign opener. For paired tests, build the same tag
+on Linux with GameNetworkingSockets and `OPENJKDF2_AGENT_HOOKS=ON`.
+Live relay tests also require `PLATFORM_JKZONE`. Playing co-op needs only
+the player download and your game data.
 
 ## Updating
 
