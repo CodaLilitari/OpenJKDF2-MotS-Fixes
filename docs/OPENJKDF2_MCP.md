@@ -106,7 +106,7 @@ Runs `-renderprobe` to capture 3 post-composite backbuffer PNGs (including HUD a
 Stages a fresh isolated `-agent` session via `agent_workspace.prepare_session`, starts a supervised single-player engine process (zero Xvfb on `backend: "sdl-offscreen"`), waits for agent `ping`, and returns `session_id`, `session_dir`, `pid`, `ping`, and initial `state`.
 
 - **Required params**: `game`, `episode`, `map`.
-- **Optional params**: `binary`, `data_root`, `startup`, `episode_files`, `backend` (`"sdl-offscreen"` | `"xvfb"` | `"native"`), `software` (`true`), `audio` (`false`), `width` (`1024`), `height` (`768`), `cog_prefixes` (list of 1–16 tokens such as `["*"]` or `["gb_", "01_"]`, sets `OPENJKDF2_AGENT_COG_PREFIXES`), `puppet_trace` (`false`, sets `OPENJKDF2_PUPPET_TRACE=1`), `max_seconds` (`300`, max `3600` enforced by watchdog reaper), `startup_timeout` (`30`), `wait_for_level` (`false`), `dismiss_briefing` (`false`, taps `Escape` on cutscene/video states `guiState ∈ {1,4,8,10,12,15}` and `Enter` on briefing menus until `levelActive: true`, `menuActive: false`, `player != null`).
+- **Optional params**: `binary`, `data_root`, `startup`, `episode_files`, `backend` (`"sdl-offscreen"` | `"xvfb"` | `"native"`), `software` (`true`), `audio` (`false`), `width` (`1024`), `height` (`768`), `cog_prefixes` (list of 1–16 tokens such as `["*"]` or `["gb_", "01_"]`, sets `OPENJKDF2_AGENT_COG_PREFIXES`), `puppet_trace` (`false`, sets `OPENJKDF2_PUPPET_TRACE=1`), `max_seconds` (`300`, max `3600` enforced by watchdog reaper), `startup_timeout` (`60`), `wait_for_level` (`false`), `dismiss_briefing` (`false`, taps `Escape` on cutscene/video states `guiState ∈ {1,4,8,10,12,15}` and `Enter` on briefing menus until `levelActive: true`, `menuActive: false`, `player != null`).
 
 ### 5. `session_state`
 Queries read-only live telemetry from `session_id`: `monotonicMs`, `renderedFrame`, `guiState`, `menuActive`, `levelActive`, `worldLoaded`, `gameTimeMs`, `paused`, `windowSize`, `drawableSize`, `pointer`, `heldKeys`, `heldButtons`, `world`, `paths`, `cogs` (filtered by `cog_prefixes`, default `gb_`), `render`, `graphics` (`requestedBackend`, `sdlVideoDriver`, `sdlVersion`, `glVendor`, `glRenderer`, `glVersion`), `roleplay`, and `player` (including `position`, `velocity`, `health`, `headPYR`, `orientationPYR`, `sectorLight`, `weapon`, `inventory`, and `puppetTracks`).
@@ -140,7 +140,7 @@ Reads bounded tails and diagnostic matches (reusing `agent_report.MATCHERS`: mod
 ### 9. `session_stop`
 Sends `release` and `quit`, waits up to `grace_seconds` for clean exit (force-killing the process group only on timeout), stops any owned Xvfb, updates `run.json`, optionally builds a portable HTML/PNG report via `scripts/agent_report.py` (`build_report: true`), and optionally deletes the session directory (`cleanup: true`, mutually exclusive with `build_report: true`).
 
-- **Required params**: `session_id`. Optional: `build_report` (`false`), `cleanup` (`false`), `grace_seconds` (`5`).
+- **Required params**: `session_id`. Optional: `build_report` (`false`), `cleanup` (`false`), `grace_seconds` (`15`).
 
 ### 10. `run_scenario`
 Validates and runs a bounded JSON mod smoke scenario (`scenario` inline object or `scenario_path`) in an isolated subprocess via `scripts/agent_scenario.py`, supporting `backend: "sdl-offscreen" | "xvfb" | "native"`, `cog_prefixes`, `puppet_trace`, and HTML/PNG report generation (`build_report: true` default).

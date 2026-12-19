@@ -322,7 +322,7 @@ class SessionManager:
         height = check_whole_int("height", args.get("height", 768), 480, 2160)
         puppet_trace = check_bool("puppet_trace", args.get("puppet_trace", False))
         max_seconds = check_finite_number("max_seconds", args.get("max_seconds", 300.0), 10.0, 3600.0)
-        startup_timeout = check_finite_number("startup_timeout", args.get("startup_timeout", 30.0), 5.0, 120.0)
+        startup_timeout = check_finite_number("startup_timeout", args.get("startup_timeout", 60.0), 5.0, 120.0)
         wait_for_level = check_bool("wait_for_level", args.get("wait_for_level", False))
         dismiss_briefing = check_bool("dismiss_briefing", args.get("dismiss_briefing", False))
 
@@ -777,7 +777,7 @@ class SessionManager:
         session_id: str,
         *,
         reason: str = "client-stop",
-        grace_seconds: float = 5.0,
+        grace_seconds: float = 15.0,
         build_report: bool = False,
         cleanup: bool = False,
     ) -> dict[str, Any]:
@@ -873,7 +873,7 @@ class SessionManager:
             raise ToolExecutionError("session_id must be a non-empty string")
         build_report = check_bool("build_report", args.get("build_report", False))
         cleanup = check_bool("cleanup", args.get("cleanup", False))
-        grace_seconds = check_finite_number("grace_seconds", args.get("grace_seconds", 5.0), 0.5, 30.0)
+        grace_seconds = check_finite_number("grace_seconds", args.get("grace_seconds", 15.0), 0.5, 30.0)
         if build_report and cleanup:
             raise ToolExecutionError("Cannot combine build_report=true with cleanup=true (cleanup deletes the report)")
         return self._stop_session_internal(

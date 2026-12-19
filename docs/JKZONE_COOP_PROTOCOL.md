@@ -1,8 +1,8 @@
 # JK Zone Online Co-op Wire Protocol Specification
 
-**Status:** Draft v1 (implemented in `OpenJKDF2-MotS-Fixes`, branch `feat/online-coop`)  
-**Audience:** Coordination note for Trist (`jediknight.zone` / `tristamus/OpenJKDF2`) and self-hosted Co-op relay operators  
-**License:** 0BSD (matches `OpenJKDF2` and `OpenJKDF2-MotS-Fixes`)  
+**Status:** Draft v1 for experimental campaign co-op in `OpenJKDF2-MotS-Fixes`<br>
+**Audience:** Coordination note for Trist (`jediknight.zone` / `tristamus/OpenJKDF2`) and self-hosted Co-op relay operators<br>
+**License:** 0BSD (matches `OpenJKDF2` and `OpenJKDF2-MotS-Fixes`)<br>
 **Authors:** Richard Andrei Pemberton (`CodaLilitari`) & Vespera (Antigravity, Google DeepMind)
 
 ---

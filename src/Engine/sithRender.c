@@ -3737,7 +3737,7 @@ void sithRender_RenderSectors()
                                            &meshinfo_out, 
                                            &v65->surfaceInfo.face.texVertOffset);
 #if 0
-                        rdPrimit3_NoClipFace(/*pSurfaceFrustum,*/ 
+                        rdPrimit3_NoClipFace(/*pSurfaceFrustum,*/
                                        v20->geometryMode, 
                                        v20->lightingMode, 
                                        v20->textureMode, 
