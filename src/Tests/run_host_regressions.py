@@ -51,6 +51,7 @@ GROUPS = (
     ("jkzone-host-tick", "JK Zone host tick rate kept apart", ["address", "undefined"]),
     ("jkzone-lobby-title", "JK Zone lobby title kept on hover", ["address", "undefined"]),
     ("release-check", "The fork's release check reading GitHub's answers", ["address", "undefined"]),
+    ("coop-menu", "Co-op lobby checks and campaign story choices", []),
     ("coop-core", "Online SP Co-op core metadata, rules, scaling, scoring, respawn, vote and DSS fixes", ["address", "undefined"]),
 )
 SOURCE_RECORDS = (
@@ -150,6 +151,7 @@ def command_plan(work, cc, cxx):
         ("jkzone-mesh", "jkzone_mesh", ["--sanitize"]),
         ("jkzone-host-tick", "jkzone_host_tick", ["--sanitize"]),
         ("jkzone-lobby-title", "jkzone_lobby_title", ["--sanitize"]),
+        ("coop-menu", "coop_menu", []),
         ("coop-core", "coop", ["--sanitize"]),
     ):
         commands[group] = [python + [f"src/Tests/run_{stem}_test.py", "--cc", cc, *extra]]

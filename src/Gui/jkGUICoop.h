@@ -13,7 +13,7 @@ void jkGuiCoop_Shutdown(void);
 int  jkGuiCoop_Show(void);
 int  jkGuiCoop_ShowCharacterSelect(void);
 int  jkGuiCoop_ShowIntermissionReady(int bIsHost);
-int  jkGuiCoop_ShowStoryVote(void);
+int  jkGuiCoop_ShowStoryVote(void); // jkCoopStoryVoteChoice, NONE on disconnect
 
 #ifdef __cplusplus
 }

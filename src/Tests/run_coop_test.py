@@ -64,6 +64,11 @@ JKCOOP_FUNCTIONS = (
     ("jkCoop_IsHostCheatsAllowed", r"^int jkCoop_IsHostCheatsAllowed\("),
     ("jkCoop_IsForceAlignmentLocked", r"^int jkCoop_IsForceAlignmentLocked\("),
     ("jkCoop_GetActivePlayerCount", r"^int jkCoop_GetActivePlayerCount\("),
+    ("jkCoop_IsSharedQuestBin", r"^int jkCoop_IsSharedQuestBin\("),
+    ("jkCoop_ApplySharedBinLocally", r"^static void jkCoop_ApplySharedBinLocally\("),
+    ("jkCoop_SendSessionConfig", r"^void jkCoop_SendSessionConfig\("),
+    ("jkCoop_SyncAllSharedStateTo", r"^void jkCoop_SyncAllSharedStateTo\("),
+    ("jkCoop_SaveState", r"^void jkCoop_SaveState\("),
     ("jkCoop_IsBossActor", r"^int jkCoop_IsBossActor\("),
     ("jkCoop_ComputeEnemyHealthScale", r"^flex_t jkCoop_ComputeEnemyHealthScale\("),
     ("jkCoop_ComputeActorKillScoreDelta", r"^int jkCoop_ComputeActorKillScoreDelta\("),
@@ -85,6 +90,20 @@ JKCOOP_FUNCTIONS = (
     ("jkCoop_SendVotePacket", r"^static void jkCoop_SendVotePacket\("),
     ("jkCoop_StoryVoteBegin", r"^void jkCoop_StoryVoteBegin\("),
     ("jkCoop_StoryVoteCast", r"^void jkCoop_StoryVoteCast\("),
+    ("jkCoop_ComputeConnectedMask", r"^static uint32_t jkCoop_ComputeConnectedMask\("),
+    ("jkCoop_SendReadyPacket", r"^static void jkCoop_SendReadyPacket\("),
+    ("jkCoop_IntermissionBegin", r"^void jkCoop_IntermissionBegin\("),
+    ("jkCoop_IntermissionEnd", r"^void jkCoop_IntermissionEnd\("),
+    ("jkCoop_AreAllPlayersReady", r"^int jkCoop_AreAllPlayersReady\("),
+    ("jkCoop_SetLocalReady", r"^void jkCoop_SetLocalReady\("),
+    ("jkCoop_HostReleaseBarrier", r"^void jkCoop_HostReleaseBarrier\("),
+    ("jkCoop_IsBarrierReleased", r"^int jkCoop_IsBarrierReleased\("),
+    ("jkCoop_RunIntermissionReady", r"^int jkCoop_RunIntermissionReady\("),
+    ("jkCoop_StoryVoteSubmitLocal", r"^void jkCoop_StoryVoteSubmitLocal\("),
+    ("jkCoop_RunStoryVote", r"^int jkCoop_RunStoryVote\("),
+    ("jkCoop_NotifyPlayerCountChanged", r"^void jkCoop_NotifyPlayerCountChanged\("),
+    ("jkCoop_ProcessReady", r"^static int jkCoop_ProcessReady\("),
+    ("jkCoop_ProcessVote", r"^static int jkCoop_ProcessVote\("),
     ("jkCoop_GetVoteState", r"^void jkCoop_GetVoteState\("),
 )
 
@@ -125,6 +144,7 @@ def extract_production(directory: Path) -> dict[str, bytes]:
     for marker, desc in (
         (r"^typedef struct jkCoopSessionConfig\b", "jkCoopSessionConfig"),
         (r"^typedef struct jkCoopCheckpoint\b", "jkCoopCheckpoint"),
+        (r"^typedef enum jkCoopIntermissionStage\b", "jkCoopIntermissionStage"),
         (r"^typedef enum jkCoopStoryVoteChoice\b", "jkCoopStoryVoteChoice"),
         (r"^typedef struct jkCoopVoteState\b", "jkCoopVoteState"),
         (r"^typedef struct jkCoopReadyState\b", "jkCoopReadyState"),
@@ -151,7 +171,7 @@ def extract_production(directory: Path) -> dict[str, bytes]:
         "SithThing* jkCoop_GetAnyLivingPlayerThing(void);",
         "int jkCoop_StoryVoteResolve(int lightVotes, int darkVotes, int hostVote);",
     ]
-    coop_parts = list(coop_decls)
+    coop_parts = re.findall(r"^#define JK_COOP_INV_FLAG_.*$", coop_src, re.M) + coop_decls
     for desc, pattern in JKCOOP_FUNCTIONS:
         coop_parts.append(extract_block(coop_src, pattern, desc))
     (directory / "actual_jkcoop_core.inc").write_text("\n\n".join(coop_parts) + "\n", encoding="utf-8")

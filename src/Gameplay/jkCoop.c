@@ -658,14 +658,6 @@ void jkCoop_SetRescaleCallback(void (*fnRescale)(int numPlayers))
     s_fnRescaleActors = fnRescale;
 }
 
-void jkCoop_NotifyPlayerCountChanged(void)
-{
-    if (!jkCoop_IsActive() || !sithNet_isServer)
-        return;
-    if (jkCoop_IsEnemyScalingEnabled() && s_fnRescaleActors)
-        s_fnRescaleActors(jkCoop_GetActivePlayerCount());
-}
-
 static int jkCoop_IsThingAlivePlayer(const SithThing* pThing)
 {
     if (!pThing || pThing->type != SITH_THING_PLAYER)
@@ -745,20 +737,26 @@ int jkCoop_IsSharedQuestBin(int binIdx)
 
 static void jkCoop_ApplySharedBinLocally(int binIdx, flex_t amt, int flags, int bAvailable)
 {
-    if (binIdx < 0 || binIdx >= SITHBIN_NUMBINS)
+    if (!jkCoop_IsSharedQuestBin(binIdx))
         return;
 
     int doAmt = (flags == 0) || ((flags & JK_COOP_INV_FLAG_SET_AMT) != 0);
     int doAvail = ((flags & JK_COOP_INV_FLAG_SET_AVAIL) != 0) || (flags == 0 && bAvailable >= 0);
 
-    if (jkCoop_IsSharedQuestBin(binIdx))
+    // The first COG update can be amount-only or availability-only. Join
+    // and save packets send both fields, so seed the other one from play.
+    jkCoopSharedBinEntry* entry = &s_sharedBins[binIdx];
+    if (!entry->valid && sithPlayer_g_pLocalPlayer)
     {
-        s_sharedBins[binIdx].valid = 1;
-        if (doAmt)
-            s_sharedBins[binIdx].amount = (flex32_t)amt;
-        if (doAvail && bAvailable >= 0)
-            s_sharedBins[binIdx].available = bAvailable ? 1 : 0;
+        const SithInventoryItem* item = &sithPlayer_g_pLocalPlayer->aItems[binIdx];
+        entry->amount = (flex32_t)item->amount;
+        entry->available = (item->state & SITHINVENTORY_ITEM_AVAILABLE) != 0;
     }
+    entry->valid = 1;
+    if (doAmt)
+        entry->amount = (flex32_t)amt;
+    if (doAvail && bAvailable >= 0)
+        entry->available = bAvailable ? 1 : 0;
 
     uint32_t limit = jkPlayer_maxPlayers;
     if (limit > 32)
@@ -782,7 +780,7 @@ static void jkCoop_ApplySharedBinLocally(int binIdx, flex_t amt, int flags, int 
 
 void jkCoop_SyncSharedInv(int binIdx, flex_t amt, int flags, int bAvailable, int idTo)
 {
-    if (binIdx < 0 || binIdx >= SITHBIN_NUMBINS)
+    if (!jkCoop_IsSharedQuestBin(binIdx))
         return;
 
     jkCoop_ApplySharedBinLocally(binIdx, amt, flags, bAvailable);
@@ -809,15 +807,12 @@ void jkCoop_SyncSharedInv(int binIdx, flex_t amt, int flags, int bAvailable, int
 
 void jkCoop_SyncGoalFlags(int goalIdx, int flags, int bClear, int idTo)
 {
-    int binIdx = SITHBIN_GOAL00 + goalIdx;
-    if (goalIdx < 0 || binIdx >= SITHBIN_NUMBINS)
+    if (goalIdx < 0 || goalIdx >= SITHBIN_NUMBINS - SITHBIN_GOAL00)
         return;
-    if (Main_bMotsCompat && binIdx >= SITHBIN_MOTS_NONE && binIdx <= SITHBIN_MOTS_CARBO_GUN)
+    int binIdx = SITHBIN_GOAL00 + goalIdx;
+    if (!jkCoop_IsSharedQuestBin(binIdx))
         return;
 
-    uint32_t limit = jkPlayer_maxPlayers;
-    if (limit > 32)
-        limit = 32;
     int curVal = 0;
     if (sithPlayer_g_pLocalPlayer)
         curVal = (int)sithPlayer_g_pLocalPlayer->aItems[binIdx].amount;
@@ -825,14 +820,7 @@ void jkCoop_SyncGoalFlags(int goalIdx, int flags, int bClear, int idTo)
         curVal = (int)s_sharedBins[binIdx].amount;
 
     int newVal = bClear ? (curVal & ~flags) : (curVal | flags);
-    s_sharedBins[binIdx].valid = 1;
-    s_sharedBins[binIdx].amount = (flex32_t)newVal;
-
-    for (uint32_t i = 0; i < limit; ++i)
-    {
-        if (jkPlayer_playerInfos[i].pLocalPlayer)
-            jkPlayer_playerInfos[i].aItems[binIdx].amount = (flex_t)newVal;
-    }
+    jkCoop_ApplySharedBinLocally(binIdx, (flex_t)newVal, JK_COOP_INV_FLAG_SET_AMT, -1);
 
     if (sithNet_isServer && idTo == -1 && !bClear && (flags & GOAL_COMPLETE) != 0)
     {
@@ -1359,19 +1347,18 @@ static int jkCoop_FindOffsetAroundSpot(SithThing* pMover, SithSector* pBaseSecto
         rdVector3 normDir;
         rdVector_Scale3(&normDir, &dir, (flex_t)(1.0 / (double)dist));
 
-        int rayFlags = RAYCAST_400 | RAYCAST_10 | RAYCAST_2;
-        if (!pMover)
-            rayFlags |= RAYCAST_1;
+        rdVector3 cand;
+        rdVector_Add3(&cand, &basePosCopy, &dir);
+        SithSector* pCandSec = sithWorld_g_pCurrentWorld
+            ? sithSector_FindSectorAtPos(sithWorld_g_pCurrentWorld, &cand)
+            : NULL;
+        if (!pCandSec || (pCandSec->flags & SITH_SECTOR_FALLDEATH))
+            continue;
 
-        sithCollision_SearchForCollisions(
-            pBaseSector,
-            pMover,
-            &basePosCopy,
-            &normDir,
-            dist,
-            radius,
-            rayFlags);
-
+        // Sweep the world, including walls. RAYCAST_10 would only test
+        // floors. Ignore things here because the ray starts inside a teammate.
+        sithCollision_SearchForCollisions(pBaseSector, NULL, &basePosCopy,
+            &normDir, dist, radius, RAYCAST_1 | RAYCAST_2);
         int blocked = 0;
         for (SithCollision* pHit = sithCollision_PopStack(); pHit; pHit = sithCollision_PopStack())
         {
@@ -1380,6 +1367,19 @@ static int jkCoop_FindOffsetAroundSpot(SithThing* pMover, SithSector* pBaseSecto
                 blocked = 1;
                 break;
             }
+        }
+        sithCollision_DecreaseStackLevel();
+        if (blocked)
+            continue;
+
+        // Check occupancy at the destination using the multiplayer spawn
+        // query. This also works while the respawning thing is still dead.
+        rdVector3 zero;
+        rdVector_Zero3(&zero);
+        sithCollision_SearchForCollisions(pCandSec, NULL, &cand,
+            &zero, 0, radius, RAYCAST_400 | RAYCAST_80 | RAYCAST_2);
+        for (SithCollision* pHit = sithCollision_PopStack(); pHit; pHit = sithCollision_PopStack())
+        {
             if ((pHit->type & SITHCOLLISION_THING) != 0 && pHit->pThingCollided && pHit->pThingCollided != pMover)
             {
                 if (pHit->pThingCollided->type == SITH_THING_PLAYER || pHit->pThingCollided->type == SITH_THING_ACTOR)
@@ -1393,25 +1393,12 @@ static int jkCoop_FindOffsetAroundSpot(SithThing* pMover, SithSector* pBaseSecto
 
         if (!blocked)
         {
-            rdVector3 cand;
-            rdVector_Add3(&cand, &basePosCopy, &dir);
-            SithSector* pCandSec = sithWorld_g_pCurrentWorld
-                ? sithSector_FindSectorAtPos(sithWorld_g_pCurrentWorld, &cand)
-                : pBaseSector;
-            if (!pCandSec)
-                pCandSec = pBaseSector;
-            if ((pCandSec->flags & SITH_SECTOR_FALLDEATH) == 0)
-            {
-                *pOutPos = cand;
-                *ppOutSector = pCandSec;
-                return 1;
-            }
+            *pOutPos = cand;
+            *ppOutSector = pCandSec;
+            return 1;
         }
     }
-
-    *pOutPos = *pBasePos;
-    *ppOutSector = pBaseSector;
-    return 1;
+    return 0;
 }
 
 void jkCoop_RecordCheckpoint(SithSector* pSector, const rdVector3* pPos, const rdVector3* pPyr)
@@ -1469,7 +1456,6 @@ int jkCoop_FindSafeRespawnSpot(SithThing* pDeadPlayer, SithSector** ppOutSector,
     uint32_t limit = jkPlayer_maxPlayers;
     if (limit > 32)
         limit = 32;
-    SithThing* pFallbackAlive = NULL;
     for (uint32_t i = 0; i < limit; ++i)
     {
         if (i == 0 && jkGuiNetHost_bIsDedicated)
@@ -1486,18 +1472,6 @@ int jkCoop_FindSafeRespawnSpot(SithThing* pDeadPlayer, SithSector** ppOutSector,
                 rdMatrix_ExtractAngles34(&pMate->orient, pOutPyr);
                 return 1;
             }
-        }
-        else if (!pFallbackAlive && jkCoop_IsThingAlivePlayer(pMate) && pMate->sector && (pMate->sector->flags & SITH_SECTOR_FALLDEATH) == 0)
-        {
-            pFallbackAlive = pMate;
-        }
-    }
-    if (pFallbackAlive)
-    {
-        if (jkCoop_FindOffsetAroundSpot(pDeadPlayer, pFallbackAlive->sector, &pFallbackAlive->position, pOutPos, ppOutSector))
-        {
-            rdMatrix_ExtractAngles34(&pFallbackAlive->orient, pOutPyr);
-            return 1;
         }
     }
 
@@ -1562,21 +1536,10 @@ int jkCoop_WarpToHostOrTeammate(SithThing* pPlayer)
 
     SithSector* pSec = NULL;
     rdVector3 pos, pyr;
-    // Prefer host (slot 0) if alive and not self, else any living teammate / checkpoint.
-    if (jkPlayer_playerInfos[0].pLocalPlayer &&
-        jkPlayer_playerInfos[0].pLocalPlayer != pPlayer &&
-        jkCoop_IsThingAlivePlayer(jkPlayer_playerInfos[0].pLocalPlayer) &&
-        jkPlayer_playerInfos[0].pLocalPlayer->sector &&
-        (jkPlayer_playerInfos[0].pLocalPlayer->sector->flags & SITH_SECTOR_FALLDEATH) == 0)
-    {
-        SithThing* pHost = jkPlayer_playerInfos[0].pLocalPlayer;
-        jkCoop_FindOffsetAroundSpot(pPlayer, pHost->sector, &pHost->position, &pos, &pSec);
-        rdMatrix_ExtractAngles34(&pHost->orient, &pyr);
-    }
-    else if (!jkCoop_FindSafeRespawnSpot(pPlayer, &pSec, &pos, &pyr))
-    {
+    // The respawn search already tries host slot 0 first. Reuse the same
+    // fallback chain when that host is falling or has no clear adjacent spot.
+    if (!jkCoop_FindSafeRespawnSpot(pPlayer, &pSec, &pos, &pyr))
         return 0;
-    }
 
     if (pPlayer == sithPlayer_g_pLocalPlayerThing)
     {
@@ -1904,7 +1867,7 @@ int jkCoop_RunIntermissionReady(void)
         return 1;
 
     if (s_fnUiIntermissionReady && !Main_bHeadless)
-        return s_fnUiIntermissionReady(sithNet_isServer ? 1 : 0);
+        return s_fnUiIntermissionReady(sithNet_isServer ? 1 : 0) > 0;
 
     // Headless / fallback network-pumped barrier
     jkCoop_SetLocalReady(1, JK_COOP_STAGE_READY);
@@ -1912,12 +1875,15 @@ int jkCoop_RunIntermissionReady(void)
     while (!jkCoop_IsBarrierReleased())
     {
         jkCoop_PumpNetwork();
+        if (!jkCoop_IsActive() || sithMulti_quitGameState == 2)
+            return 0;
         if (sithNet_isServer && jkCoop_AreAllPlayersReady())
         {
             jkCoop_HostReleaseBarrier();
             break;
         }
-        if (stdPlatform_GetTimeMsec() - startMs > 15000u)
+        // Let the host force-release first and allow time for delivery.
+        if (stdPlatform_GetTimeMsec() - startMs > (sithNet_isServer ? 15000u : 20000u))
         {
             if (sithNet_isServer)
                 jkCoop_HostReleaseBarrier();
@@ -1925,7 +1891,8 @@ int jkCoop_RunIntermissionReady(void)
         }
         jkCoop_SleepMs(10);
     }
-    return 1;
+    // A timeout can force a host release, never a unilateral client advance.
+    return jkCoop_IsBarrierReleased();
 }
 
 static void jkCoop_RecountVotes(void)
@@ -1939,10 +1906,12 @@ static void jkCoop_RecountVotes(void)
 
     for (uint32_t i = 0; i < limit; ++i)
     {
-        if (i == 0 && jkGuiNetHost_bIsDedicated)
+        if ((i == 0 && jkGuiNetHost_bIsDedicated) || !(jkPlayer_playerInfos[i].flags & 1))
+        {
+            s_vote.playerVotes[i] = JK_COOP_VOTE_NONE;
             continue;
-        if ((jkPlayer_playerInfos[i].flags & 1) != 0)
-            ++total;
+        }
+        ++total;
         if (s_vote.playerVotes[i] == JK_COOP_VOTE_LIGHT)
             ++light;
         else if (s_vote.playerVotes[i] == JK_COOP_VOTE_DARK)
@@ -1984,6 +1953,33 @@ static void jkCoop_SendVotePacket(int idTo, uint8_t subOp, int playerIdx, int ch
     sithMessage_g_outputstream = savedOut;
 }
 
+void jkCoop_NotifyPlayerCountChanged(void)
+{
+    if (!jkCoop_IsActive() || !sithNet_isServer)
+        return;
+    if (jkCoop_IsEnemyScalingEnabled() && s_fnRescaleActors)
+        s_fnRescaleActors(jkCoop_GetActivePlayerCount());
+
+    // A departing player may be the last one the party was waiting for.
+    // Clear their participation before the slot can be reused.
+    if (s_ready.active && !s_ready.released)
+    {
+        s_ready.connectedMask = jkCoop_ComputeConnectedMask();
+        s_ready.readyMask &= s_ready.connectedMask;
+        for (unsigned i = 0; i < 32; ++i)
+            if (!(s_ready.connectedMask & (1u << i)))
+                s_ready.playerStages[i] = JK_COOP_STAGE_NONE;
+        if (jkCoop_AreAllPlayersReady())
+            s_ready.released = 1;
+        jkCoop_SendReadyPacket(-1, 0);
+    }
+    if (s_vote.active && !s_vote.resolved)
+    {
+        jkCoop_RecountVotes();
+        jkCoop_SendVotePacket(-1, 0, 0, s_vote.hostVote);
+    }
+}
+
 void jkCoop_StoryVoteBegin(void)
 {
     _memset(&s_vote, 0, sizeof(s_vote));
@@ -1994,12 +1990,13 @@ void jkCoop_StoryVoteBegin(void)
 
 void jkCoop_StoryVoteCast(int playerIdx, int choice)
 {
-    if (playerIdx < 0 || playerIdx >= 32)
+    if (!s_vote.active || s_vote.resolved || playerIdx < 0 || playerIdx >= JKPLAYER_NUM_INFOS ||
+        (uint32_t)playerIdx >= jkPlayer_maxPlayers || !(jkPlayer_playerInfos[playerIdx].flags & 1) ||
+        (playerIdx == 0 && jkGuiNetHost_bIsDedicated))
         return;
     if (choice != JK_COOP_VOTE_LIGHT && choice != JK_COOP_VOTE_DARK)
         return;
 
-    s_vote.active = 1;
     s_vote.playerVotes[playerIdx] = (uint8_t)choice;
     if (playerIdx == playerThingIdx)
         s_vote.localVote = choice;
@@ -2015,7 +2012,8 @@ void jkCoop_StoryVoteSubmitLocal(int choice)
     if (choice != JK_COOP_VOTE_LIGHT && choice != JK_COOP_VOTE_DARK)
         return;
 
-    s_vote.active = 1;
+    if (!s_vote.active || s_vote.resolved)
+        return;
     s_vote.localVote = choice;
     s_vote.playerVotes[idx] = (uint8_t)choice;
 
@@ -2050,7 +2048,11 @@ int jkCoop_RunStoryVote(void)
 {
     jkCoop_StoryVoteBegin();
     if (s_fnUiStoryVote && !Main_bHeadless)
-        return s_fnUiStoryVote();
+    {
+        int result = s_fnUiStoryVote();
+        s_vote.active = 0;
+        return result;
+    }
 
     // Headless / fallback: submit Light vote and pump until resolved
     jkCoop_StoryVoteSubmitLocal(JK_COOP_VOTE_LIGHT);
@@ -2058,16 +2060,24 @@ int jkCoop_RunStoryVote(void)
     while (!s_vote.resolved)
     {
         jkCoop_PumpNetwork();
-        if (stdPlatform_GetTimeMsec() - startMs > 10000u)
+        if (!jkCoop_IsActive() || sithMulti_quitGameState == 2)
         {
-            s_vote.resolved = 1;
+            s_vote.active = 0;
+            return JK_COOP_VOTE_NONE;
+        }
+        if (stdPlatform_GetTimeMsec() - startMs > (sithNet_isServer ? 10000u : 15000u))
+        {
             if (sithNet_isServer)
-                jkCoop_SendVotePacket(-1, 0, 0, s_vote.winner);
+            {
+                s_vote.resolved = 1;
+                jkCoop_SendVotePacket(-1, 0, 0, s_vote.hostVote);
+            }
             break;
         }
         jkCoop_SleepMs(10);
     }
-    return s_vote.winner ? s_vote.winner : JK_COOP_VOTE_LIGHT;
+    s_vote.active = 0;
+    return s_vote.resolved ? s_vote.winner : JK_COOP_VOTE_NONE;
 }
 
 // ---------------------------------------------------------------------------
@@ -2108,6 +2118,8 @@ static int jkCoop_ProcessSharedInv(SithMessage* pMsg)
     if ((flags & JK_COOP_INV_FLAG_BASELINE) != 0)
     {
         // Level-startup baseline grant from Host -> Client.
+        if (sithNet_isServer || !jkCoop_IsBaselineRelevantBin(binIdx))
+            return 0;
         if (sithPlayer_g_pLocalPlayer)
         {
             SithInventoryItem* pItem = &sithPlayer_g_pLocalPlayer->aItems[binIdx];
@@ -2133,14 +2145,15 @@ static int jkCoop_ProcessSharedInv(SithMessage* pMsg)
         return 1;
     }
 
-    jkCoop_ApplySharedBinLocally(binIdx, (flex_t)amt, (int)flags, (int)bAvail);
+    if (!jkCoop_IsSharedQuestBin(binIdx))
+        return 0;
 
     // When a client picks up a shared quest item/key (pow_key*.cog runs on taker),
     // host mirrors it across all players and re-broadcasts to all peers.
-    if (sithNet_isServer && jkCoop_IsSharedQuestBin(binIdx) && pMsg->netMsg.idx != 0 && pMsg->netMsg.idx != (uint32_t)stdComm_dplayIdSelf)
-    {
+    if (sithNet_isServer && pMsg->netMsg.idx != 0 && pMsg->netMsg.idx != (uint32_t)stdComm_dplayIdSelf)
         jkCoop_SyncSharedInv(binIdx, (flex_t)amt, (int)flags, (int)bAvail, -1);
-    }
+    else
+        jkCoop_ApplySharedBinLocally(binIdx, (flex_t)amt, (int)flags, (int)bAvail);
     return 1;
 }
 
@@ -2158,22 +2171,10 @@ static int jkCoop_ProcessGoal(SithMessage* pMsg)
     (void)bClear;
 
     int binIdx = SITHBIN_GOAL00 + (int)goalIdx;
-    if (goalIdx < 0 || binIdx >= SITHBIN_NUMBINS)
-        return 0;
-    if (Main_bMotsCompat && binIdx >= SITHBIN_MOTS_NONE && binIdx <= SITHBIN_MOTS_CARBO_GUN)
+    if (goalIdx < 0 || !jkCoop_IsSharedQuestBin(binIdx))
         return 0;
 
-    s_sharedBins[binIdx].valid = 1;
-    s_sharedBins[binIdx].amount = (flex32_t)newVal;
-
-    uint32_t limit = jkPlayer_maxPlayers;
-    if (limit > 32)
-        limit = 32;
-    for (uint32_t i = 0; i < limit; ++i)
-    {
-        if (jkPlayer_playerInfos[i].pLocalPlayer)
-            jkPlayer_playerInfos[i].aItems[binIdx].amount = (flex_t)newVal;
-    }
+    jkCoop_ApplySharedBinLocally(binIdx, (flex_t)newVal, JK_COOP_INV_FLAG_SET_AMT, -1);
     return 1;
 }
 
@@ -2492,6 +2493,9 @@ static int jkCoop_ProcessReady(SithMessage* pMsg)
     if (subOp == 3)
         return 1; // keepalive heartbeat
 
+    if (!sithNet_isServer && pMsg->netMsg.idx != sithNet_serverNetId)
+        return 0;
+
     if (subOp == 2)
     {
         if (jkCoop_IsCutsceneSyncEnabled())
@@ -2505,14 +2509,15 @@ static int jkCoop_ProcessReady(SithMessage* pMsg)
 
     if (sithNet_isServer && subOp == 1)
     {
-        if (pIdx < 32)
-        {
-            s_ready.playerStages[pIdx] = stage;
-            if (readyMask & (1u << pIdx))
-                s_ready.readyMask |= (1u << pIdx);
-            else
-                s_ready.readyMask &= ~(1u << pIdx);
-        }
+        if (pIdx >= JKPLAYER_NUM_INFOS || pIdx >= jkPlayer_maxPlayers ||
+            !(jkPlayer_playerInfos[pIdx].flags & 1) ||
+            jkPlayer_playerInfos[pIdx].playerNetId != (uint32_t)pMsg->netMsg.idx)
+            return 0;
+        s_ready.playerStages[pIdx] = stage;
+        if (readyMask & (1u << pIdx))
+            s_ready.readyMask |= (1u << pIdx);
+        else
+            s_ready.readyMask &= ~(1u << pIdx);
         s_ready.connectedMask = jkCoop_ComputeConnectedMask();
         if (jkCoop_AreAllPlayersReady())
             s_ready.released = 1;
@@ -2555,13 +2560,19 @@ static int jkCoop_ProcessVote(SithMessage* pMsg)
 
     if (sithNet_isServer && subOp == 1)
     {
+        if (pIdx >= JKPLAYER_NUM_INFOS || pIdx >= jkPlayer_maxPlayers ||
+            jkPlayer_playerInfos[pIdx].playerNetId != (uint32_t)pMsg->netMsg.idx)
+            return 0;
         jkCoop_StoryVoteCast((int)pIdx, (int)choice);
         return 1;
     }
 
     if (!sithNet_isServer && subOp == 0)
     {
-        s_vote.active = 1;
+        if (!s_vote.active || s_vote.resolved || pMsg->netMsg.idx != sithNet_serverNetId)
+            return 0;
+        if (winner != JK_COOP_VOTE_LIGHT && winner != JK_COOP_VOTE_DARK)
+            return 0;
         if (pIdx < 32 && (choice == JK_COOP_VOTE_LIGHT || choice == JK_COOP_VOTE_DARK))
             s_vote.playerVotes[pIdx] = choice;
         s_vote.lightVotes = lightVotes;

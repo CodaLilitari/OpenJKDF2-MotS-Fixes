@@ -13,7 +13,8 @@
 #define JKZONE_FORWARD_VOID(call) do { } while (0)
 #endif
 #include "Dss/sithMulti.h"
-#include "Gameplay/jkCoop.h"
+#include "Main/Main.h"
+#include "Platform/Networking/jkCoopJoin.h"
 #include "General/stdString.h"
 #include "stdPlatform.h"
 #include "jk.h"
@@ -95,7 +96,6 @@ static SDL_Mutex* stdComm_EnumThread_mutex = NULL;
 extern char16_t jkGuiMultiplayer_ipText[256];
 char jkGuiMultiplayer_ipText_conv[256];
 static int sithDplayGNS_numEnumd = 0;
-extern int Main_bVerboseNetworking;
 
 typedef bool (*GameNetworkingSockets_Init_t)( const SteamNetworkingIdentity *pIdentity, SteamNetworkingErrMsg &errMsg );
 typedef ISteamNetworkingUtils* (*SteamNetworkingUtils_t)(void);
@@ -763,6 +763,7 @@ public:
     {
         id = 0xFFFFFFFF;
         m_closed = 0;
+        m_waitingForInfo = false;
 
         // Select instance to use.  For now we'll always use the default.
         m_pInterface = g_SteamNetworkingSockets();
@@ -800,10 +801,16 @@ public:
 
     void RunStep()
     {
-        //printf("Client runstep\n");
-        //PollIncomingMessages();
         PollConnectionStateChanges();
-        //TickBroadcastIn();
+        if (m_waitingForInfo && m_hConnection != k_HSteamNetConnection_Invalid)
+        {
+            PollIncomingMessages();
+            if (id != 0xFFFFFFFF)
+            {
+                m_waitingForInfo = false;
+                Hack_ResetClients();
+            }
+        }
     }
 
     void Run()
@@ -828,6 +835,10 @@ public:
             *pIdOut = 1;
             return 2;
         }
+
+        // The initial info packet is consumed only by RunStep.
+        if (m_waitingForInfo && m_hConnection != k_HSteamNetConnection_Invalid)
+            return -1;
 
         ISteamNetworkingMessage *pIncomingMsg = nullptr;
         int numMsgs = m_pInterface->ReceiveMessagesOnConnection( m_hConnection, &pIncomingMsg, 1 );
@@ -923,6 +934,19 @@ public:
         jkGuiMultiplayer_dword_5564E8 -= 10000;
     }
 
+    bool WaitForInfo()
+    {
+        const auto end = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+        while (id == 0xFFFFFFFF && m_hConnection != k_HSteamNetConnection_Invalid &&
+               std::chrono::steady_clock::now() < end)
+        {
+            RunStep();
+            if (id == 0xFFFFFFFF)
+                sleep_ms(10);
+        }
+        return id != 0xFFFFFFFF && m_hConnection != k_HSteamNetConnection_Invalid;
+    }
+
     uint32_t id = 0xFFFFFFFF;
 private:
 
@@ -934,6 +958,7 @@ private:
     int m_closed = 0;
     int m_hostDisconnected = 0;
     int m_hackFallback = 0;
+    bool m_waitingForInfo = false;
 
     void PollIncomingMessages()
     {
@@ -969,15 +994,13 @@ private:
                 {
                     sithDplayGNS_lastCoopMeta = cfg;
                     sithDplayGNS_bHasCoopMeta = 1;
-                    if (stdComm_dword_8321E0 && (sithDplayGNS_storedEntryEnum.multiModeFlags & MULTIMODEFLAG_COOP))
-                    {
-                        jkCoop_ApplySessionConfig(&cfg);
-                    }
                 }
             }
 
-            // Hack?
-            if (stdComm_dword_8321E0)
+            // The live Co-op welcome is committed by stdComm_Open, after
+            // checking the campaign. Discovery must never change game state.
+            if (stdComm_dword_8321E0 && !(sithDplayGNS_storedEntryEnum.multiModeFlags & MULTIMODEFLAG_COOP)
+                && !(jkGuiMultiplayer_aEntries[0].multiModeFlags & MULTIMODEFLAG_COOP))
             {
                 sithMulti_multiModeFlags = sithDplayGNS_storedEntryEnum.multiModeFlags;
                 sithNet_MultiModeFlags = sithDplayGNS_storedEntryEnum.multiModeFlags;
@@ -1068,10 +1091,9 @@ private:
 
             case k_ESteamNetworkingConnectionState_Connected:
                 Printf( "Connected to server OK" );
-                while (id == 0xFFFFFFFF) {
-                    PollIncomingMessages();
-                }
-                Hack_ResetClients();
+                // Never spin indefinitely in the callback while waiting
+                // for the session header. RunStep also polls after connect.
+                m_waitingForInfo = true;
                 break;
 
             default:
@@ -1292,6 +1314,11 @@ int stdComm_Open(int idx, char16_t* pwPassword)
     JKZONE_FORWARD(stdComm_JKZone_Open(idx, pwPassword));
     DirectPlay_EnumSessions2();
 
+    const bool isCoop = !!(jkGuiMultiplayer_aEntries[idx].multiModeFlags & MULTIMODEFLAG_COOP);
+    if (isCoop && (stdComm_GNS_bForceStubs || !sithDplayGNS_bHasCoopMeta ||
+                   !jkCoop_CanJoin(&sithDplayGNS_lastCoopMeta, Main_bMotsCompat)))
+        return 0x80004005;
+
     stdComm_dword_8321E8 = 0;
     stdComm_dword_8321E0 = 1;
     stdComm_dplayIdSelf = DirectPlay_CreatePlayer(jkPlayer_playerShortName, 0);
@@ -1299,20 +1326,30 @@ int stdComm_Open(int idx, char16_t* pwPassword)
     stdComm_dplayIdSelf = 2; // HACK
     jkGuiMultiplayer_checksumSeed = jkGuiMultiplayer_aEntries[idx].checksumSeed;
 
-    if (jkGuiMultiplayer_aEntries[idx].multiModeFlags & MULTIMODEFLAG_COOP)
-    {
-        sithMulti_multiModeFlags = jkGuiMultiplayer_aEntries[idx].multiModeFlags;
-        sithNet_MultiModeFlags = jkGuiMultiplayer_aEntries[idx].multiModeFlags;
-        if (sithDplayGNS_bHasCoopMeta)
-        {
-            jkCoop_ApplySessionConfig(&sithDplayGNS_lastCoopMeta);
-        }
-    }
-
     if (stdComm_GNS_bForceStubs)
         return 0;
 
     client.Init(addrServer);
+    if (isCoop)
+    {
+        // The discovery socket has closed. Only the new connection's
+        // welcome can determine this level's difficulty and static objects.
+        sithDplayGNS_bHasCoopMeta = 0;
+        if (!client.WaitForInfo() ||
+            !(sithDplayGNS_storedEntryEnum.multiModeFlags & MULTIMODEFLAG_COOP) ||
+            !sithDplayGNS_bHasCoopMeta || !jkCoop_CanJoin(&sithDplayGNS_lastCoopMeta, Main_bMotsCompat))
+        {
+            client.Shutdown();
+            stdComm_dword_8321E0 = 0;
+            stdComm_dplayIdSelf = 0;
+            return 0x80004005;
+        }
+        jkGuiMultiplayer_aEntries[idx] = sithDplayGNS_storedEntryEnum;
+        jkGuiMultiplayer_checksumSeed = sithDplayGNS_storedEntryEnum.checksumSeed;
+        sithMulti_multiModeFlags = sithDplayGNS_storedEntryEnum.multiModeFlags;
+        sithNet_MultiModeFlags = sithDplayGNS_storedEntryEnum.multiModeFlags;
+        jkCoop_ApplySessionConfig(&sithDplayGNS_lastCoopMeta);
+    }
     return 0;
 }
 

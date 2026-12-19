@@ -322,7 +322,7 @@ LABEL_22:
                             sithComm_msgInProgress = 0; // Added
                         }
                     }
-                    else if ( v2 >= DSS_COOP_MIN && v2 <= DSS_COOP_MAX )
+                    else if ( v2 >= DSS_COOP_MIN && v2 <= DSS_COOP_MAX && sithMulti_IsCoop() )
                     {
                         sithComm_msgInProgress = v2;
                         jkCoop_ProcessMessage(&sithComm_netMsgTmp);
@@ -345,7 +345,7 @@ LABEL_22:
               || sithComm_netMsgTmp.netMsg.cogMsgId == DSS_JOINREQUEST
               || sithComm_netMsgTmp.netMsg.cogMsgId == DSS_RESET
               || sithComm_netMsgTmp.netMsg.cogMsgId == DSS_LEAVEJOIN
-              || (sithComm_netMsgTmp.netMsg.cogMsgId >= DSS_COOP_MIN && sithComm_netMsgTmp.netMsg.cogMsgId <= DSS_COOP_MAX)
+              || (sithComm_netMsgTmp.netMsg.cogMsgId >= DSS_COOP_MIN && sithComm_netMsgTmp.netMsg.cogMsgId <= DSS_COOP_MAX && sithMulti_IsCoop())
               || (g_submodeFlags & 8) != 0 )
             {
                 goto LABEL_14;

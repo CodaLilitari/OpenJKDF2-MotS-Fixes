@@ -51,7 +51,7 @@ When a relay does **not** advertise `coop` in `lobby ...`:
 1. Desktop clients send standard `list jk1` or `list mots`.
 2. **Normal Multiplayer Join (`jkGUIMultiplayer.c`)** filters **out** any listed room where `(entry.multiModeFlags & MULTIMODEFLAG_COOP) != 0`.
 3. **Co-op Join (`jkGUICoop.c`)** lists **only** rooms where `(entry.multiModeFlags & MULTIMODEFLAG_COOP) != 0`.
-4. **Browser DM safety:** If a browser client on an unmodified relay ever attempts to join an unmodded Co-op room, the trailing `"JKCP"` bytes (Section 3) fail `mods.js`'s `"JKMD"` tail check cleanly ("unrecognized mod description") rather than loading a broken session. For full UX isolation (hiding Co-op rooms from browser room lists entirely), adding the `MULTIMODEFLAG_COOP` (`0x10000`) filter in `list jk1` / `list mots` and implementing `list jk1-coop` / `list mots-coop` on `jediknight.zone` is recommended.
+4. **Browser clients** depend on the relay and browser implementation. Desktop filtering cannot hide a room from another client. Use the separate lists above when browser isolation matters.
 
 ### 2.3 Configurable Self-Hosted Co-op Relay URL
 
@@ -121,7 +121,7 @@ typedef struct GNSInfoPacket
 #pragma pack(pop)
 ```
 
-Backward compatibility: `GNSClient::PollIncomingMessages()` accepts both legacy packets (`sizeof(int) + sizeof(jkMultiEntry)`) and extended packets (`sizeof(GNSInfoPacket)`), decoding `coopMeta` via `jkCoop_DecodeMeta()` whenever `m_cbSize >= sizeof(GNSInfoPacket)` and applying host difficulty & Co-op rules prior to `.jkl` loading.
+GNS still accepts legacy session entries for ordinary multiplayer. Co-op requires an extended entry. After discovery the client connects again and waits up to five seconds for the new connection's header. The live entry supplies the level, checksum, difficulty and rules. A missing or incompatible header aborts the join before level loading.
 
 ---
 
@@ -140,7 +140,7 @@ No changes to the `"JKMT"` P2P transfer protocol (`jkzone_xfer.cpp`) are require
 ### 5.1 Version & Capability Gating
 
 - **Transport netcode:** Remains `STDCOMM_JKZONE_NETCODE = 2` so desktop clients can coexist on `jediknight.zone` without splitting the relay infrastructure.
-- **Co-op protocol check:** Joining a Co-op room checks `cfg.protocolVersion == JK_COOP_PROTOCOL_VERSION` (`1`). If a host advertises a newer/older `"JKCP"` version, the client rejects the join cleanly in UI with a version-mismatch message before loading any level.
+- **Co-op settings** must be present for the selected room and the live welcome. Both must identify the current game (JK or MotS), protocol version 1 and a difficulty in the range 0–2. The menu disables joining if the listing lacks compatible settings. JK Zone checks the live welcome before content transfer and applies the settings only when content is ready. Neither transport may substitute cached settings from the other. The level loader needs the host difficulty to assign matching object indices.
 - **Extended Co-op DSS packets:** All Co-op gameplay sync packets use IDs `0x4350..0x4358` (`DSS_COOP_CONFIG` through `DSS_COOP_SKILL_TARGET`, ASCII `'C','P'` namespace), strictly above `DSS_MAX` (`66`). Legacy engines ignore unknown message IDs past `DSS_MAX` without crashing or altering `sithMessage_aTypeFuncs[65]`.
 
 ### 5.2 Why Hit Rules Default to Classic (HWYS Off) in Co-op

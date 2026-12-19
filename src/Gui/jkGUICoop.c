@@ -23,7 +23,7 @@
 #include "Main/Main.h"
 #include "Dss/sithGamesave.h"
 #include "Dss/sithMulti.h"
-#include "Gameplay/jkCoop.h"
+#include "Platform/Networking/jkCoopJoin.h"
 #include "Gameplay/sithPlayer.h"
 #include "World/jkPlayer.h"
 #include "Win95/stdComm.h"
@@ -827,13 +827,11 @@ static void jkGuiCoop_UpdateJoinDetails(int rowIdx, int bRedraw)
     if (bValid)
     {
         jkMultiEntry* pE = &jkGuiMultiplayer_aEntries[realIdx];
-        jkCoopSessionConfig cfg;
+        jkCoopSessionConfig cfg = {0};
         int hasMeta = jkGuiCoop_GetEntryMeta(realIdx, &cfg);
-        if (!hasMeta)
-            jkCoop_InitDefaultConfig(&cfg);
-
-        char diffName[16];
-        jkGuiCoop_FormatDifficultyName(cfg.difficulty, diffName, sizeof(diffName));
+        char diffName[16] = "Unknown";
+        if (hasMeta)
+            jkGuiCoop_FormatDifficultyName(cfg.difficulty, diffName, sizeof(diffName));
 
         char line1[160];
         char nameBuf[64];
@@ -855,16 +853,23 @@ static void jkGuiCoop_UpdateJoinDetails(int rowIdx, int bRedraw)
         stdString_CharToWchar(jkGuiCoop_wDetail2, line2, 159);
         jkGuiCoop_wDetail2[159] = 0;
 
-        char rulesBuf[160];
-        jkGuiCoop_FormatRulesSummary(cfg.rules, rulesBuf, sizeof(rulesBuf));
-        stdString_CharToWchar(jkGuiCoop_wDetail3, rulesBuf, 159);
-        jkGuiCoop_wDetail3[159] = 0;
+        if (hasMeta)
+        {
+            char rulesBuf[160];
+            jkGuiCoop_FormatRulesSummary(cfg.rules, rulesBuf, sizeof(rulesBuf));
+            stdString_CharToWchar(jkGuiCoop_wDetail3, rulesBuf, 159);
+            jkGuiCoop_wDetail3[159] = 0;
+        }
 
-        if (hasMeta && cfg.protocolVersion != JK_COOP_PROTOCOL_VERSION)
+        if (!hasMeta)
+        {
+            stdString_SafeWStrCopy(jkGuiCoop_wDetail4, u"Missing or incompatible Co-op settings", 160);
+        }
+        else if (!jkCoop_CanJoin(&cfg, Main_bMotsCompat))
         {
             char line4[160];
-            snprintf(line4, sizeof(line4), "Incompatible Co-op protocol v%u (this build uses v%u)",
-                     (unsigned)cfg.protocolVersion, (unsigned)JK_COOP_PROTOCOL_VERSION);
+            snprintf(line4, sizeof(line4), "Incompatible campaign or Co-op protocol (v%u)",
+                     (unsigned)cfg.protocolVersion);
             stdString_CharToWchar(jkGuiCoop_wDetail4, line4, 159);
             jkGuiCoop_wDetail4[159] = 0;
         }
@@ -879,6 +884,7 @@ static void jkGuiCoop_UpdateJoinDetails(int rowIdx, int bRedraw)
 
         int bNeedPw = !!(pE->sessionFlags & SESSIONFLAG_PASSWORD);
         int bClosed = !!(pE->sessionFlags & SESSIONFLAG_20);
+        int canJoin = !bClosed && hasMeta && jkCoop_CanJoin(&cfg, Main_bMotsCompat);
         if (bClosed)
         {
             stdString_SafeWStrCopy(jkGuiCoop_wDetail2, jkStrings_GetUniStringWithFallback("GUINET_GAMECLOSED"), 160);
@@ -888,13 +894,13 @@ static void jkGuiCoop_UpdateJoinDetails(int rowIdx, int bRedraw)
         {
             jkGuiRend_SetVisibleAndDraw(&jkGuiCoop_aJoinElements[COOPJOIN_PW_LBL], &jkGuiCoop_menuJoin, bNeedPw);
             jkGuiRend_SetVisibleAndDraw(&jkGuiCoop_aJoinElements[COOPJOIN_PW_BOX], &jkGuiCoop_menuJoin, bNeedPw);
-            jkGuiRend_SetVisibleAndDraw(&jkGuiCoop_aJoinElements[COOPJOIN_OK_BTN], &jkGuiCoop_menuJoin, !bClosed);
+            jkGuiRend_SetVisibleAndDraw(&jkGuiCoop_aJoinElements[COOPJOIN_OK_BTN], &jkGuiCoop_menuJoin, canJoin);
         }
         else
         {
             jkGuiCoop_aJoinElements[COOPJOIN_PW_LBL].bIsVisible = bNeedPw;
             jkGuiCoop_aJoinElements[COOPJOIN_PW_BOX].bIsVisible = bNeedPw;
-            jkGuiCoop_aJoinElements[COOPJOIN_OK_BTN].bIsVisible = !bClosed;
+            jkGuiCoop_aJoinElements[COOPJOIN_OK_BTN].bIsVisible = canJoin;
         }
     }
     else
@@ -1489,7 +1495,7 @@ static void jkGuiCoop_ReadyIdle(jkGuiMenu* pMenu)
 {
     jkCoop_PumpNetwork();
 
-    if (!sithNet_isMulti)
+    if (!sithNet_isMulti || sithMulti_quitGameState == 2)
     {
         pMenu->lastClicked = -1;
         return;
@@ -1537,6 +1543,11 @@ int jkGuiCoop_ShowIntermissionReady(int bIsHost)
         jkGuiRend_MenuSetEscapeKeyShortcutElement(&jkGuiCoop_menuReady, &jkGuiCoop_aReadyElements[COOPREADY_QUIT_BTN]);
         int clicked = jkGuiRend_DisplayAndReturnClicked(&jkGuiCoop_menuReady);
 
+        if (!sithNet_isMulti || sithMulti_quitGameState == 2)
+        {
+            ret = -1;
+            break;
+        }
         if (clicked == 1 || jkCoop_IsBarrierReleased())
         {
             ret = 1;
@@ -1544,8 +1555,7 @@ int jkGuiCoop_ShowIntermissionReady(int bIsHost)
         }
         if (clicked == -1)
         {
-            if (!sithNet_isMulti ||
-                jkGuiDialog_YesNoDialog(jkStrings_GetUniStringWithFallback("GUI_ABORT_GAME"),
+            if (jkGuiDialog_YesNoDialog(jkStrings_GetUniStringWithFallback("GUI_ABORT_GAME"),
                                         jkStrings_GetUniStringWithFallback("GUI_CONFIRM_ABORT")))
             {
                 ret = -1;
@@ -1655,7 +1665,12 @@ static void jkGuiCoop_VoteIdle(jkGuiMenu* pMenu)
 
     jkCoopVoteState vs;
     jkCoop_GetVoteState(&vs);
-    if (vs.resolved || !sithNet_isMulti)
+    if (!sithNet_isMulti || sithMulti_quitGameState == 2)
+    {
+        pMenu->lastClicked = -1;
+        return;
+    }
+    if (vs.resolved)
     {
         pMenu->lastClicked = (vs.winner == JK_COOP_VOTE_DARK) ? JKGUICOOP_BTN_VOTE_B : JKGUICOOP_BTN_VOTE_A;
         return;
@@ -1678,19 +1693,22 @@ int jkGuiCoop_ShowStoryVote(void)
     stdBitmap_EnsureData(jkGui_stdBitmaps[JKGUI_BM_BK_DECISION]);
     jkGui_SetModeMenu(jkGui_stdBitmaps[JKGUI_BM_BK_DECISION]->palette);
 
-    jkCoop_StoryVoteBegin();
+    // jkCoop_RunStoryVote owns initialization. Keep the three possible
+    // results distinct all the way to jkMain_ChoiceShow.
     jkGuiCoop_RefreshVoteUi(0);
 
-    int bLight = 1;
+    int winner = JK_COOP_VOTE_NONE;
     for (;;)
     {
         int clicked = jkGuiRend_DisplayAndReturnClicked(&jkGuiCoop_menuVote);
         jkCoopVoteState vs;
         jkCoop_GetVoteState(&vs);
 
+        if (!sithNet_isMulti || sithMulti_quitGameState == 2)
+            break;
         if (vs.resolved)
         {
-            bLight = (vs.winner != JK_COOP_VOTE_DARK);
+            winner = vs.winner;
             break;
         }
         if (clicked == JKGUICOOP_BTN_VOTE_A)
@@ -1704,9 +1722,11 @@ int jkGuiCoop_ShowStoryVote(void)
 
         jkCoop_PumpNetwork();
         jkCoop_GetVoteState(&vs);
-        if (vs.resolved || !sithNet_isMulti)
+        if (!sithNet_isMulti || sithMulti_quitGameState == 2)
+            break;
+        if (vs.resolved)
         {
-            bLight = (vs.winner != JK_COOP_VOTE_DARK);
+            winner = vs.winner;
             break;
         }
         jkGuiCoop_RefreshVoteUi(0);
@@ -1714,7 +1734,7 @@ int jkGuiCoop_ShowStoryVote(void)
 
     jkGui_SetModeGame();
     stdBitmap_UnloadData(jkGui_stdBitmaps[JKGUI_BM_BK_DECISION]);
-    return bLight;
+    return winner;
 }
 
 // ---------------------------------------------------------------------------
@@ -1980,12 +2000,11 @@ static int jkGuiCoop_ShowJoinScreen(void)
         // Check "JKCP" protocol version before attempting join.
         jkCoopSessionConfig cfg;
         int hasMeta = jkGuiCoop_GetEntryMeta(realIdx, &cfg);
-        if (hasMeta && cfg.protocolVersion != JK_COOP_PROTOCOL_VERSION)
+        if (!(pE->multiModeFlags & MULTIMODEFLAG_COOP) || (pE->sessionFlags & SESSIONFLAG_20)
+            || !hasMeta || !jkCoop_CanJoin(&cfg, Main_bMotsCompat))
         {
-            char16_t wErr[160];
-            jk_snwprintf(wErr, 160, u"Host uses Co-op protocol v%u, but this build uses v%u.",
-                         (unsigned)cfg.protocolVersion, (unsigned)JK_COOP_PROTOCOL_VERSION);
-            jkGuiDialog_ErrorDialog(jkStrings_GetUniStringWithFallback("GUINET_JOINERROR"), wErr);
+            jkGuiDialog_ErrorDialog(jkStrings_GetUniStringWithFallback("GUINET_JOINERROR"),
+                                    u"Closed room or incompatible Co-op settings. Check the game and version.");
             continue;
         }
 
@@ -2026,7 +2045,7 @@ static int jkGuiCoop_ShowJoinScreen(void)
                 return -1;
             }
             else if (hr == STDCOMM_JKZONE_COOP_VERSION)
-                jk_snwprintf(wErr, 256, u"This Co-op room uses an incompatible Co-op protocol version.");
+                jk_snwprintf(wErr, 256, u"Missing or incompatible Co-op settings. Check the game and version.");
             else if (hr == STDCOMM_JKZONE_NEWER)
                 jk_snwprintf(wErr, 256, u"Host plays a newer JK Zone netcode than this build (%d).", STDCOMM_JKZONE_NETCODE);
             else if (hr == STDCOMM_JKZONE_OLDER)
@@ -2061,32 +2080,10 @@ static int jkGuiCoop_ShowJoinScreen(void)
             continue;
         }
 
-        // Apply welcomed/advertised host difficulty & Co-op rules BEFORE .jkl load!
-        jkCoopSessionConfig joinedCfg;
-        int hasJoinedMeta = 0;
-#ifdef PLATFORM_JKZONE
-        if (stdComm_JKZone_bActive)
-            hasJoinedMeta = stdComm_JKZone_GetJoinedCoopMeta(&joinedCfg);
-#endif
-#ifdef PLATFORM_GNS
-        if (!hasJoinedMeta)
-            hasJoinedMeta = stdComm_GNS_GetLastCoopMeta(&joinedCfg);
-#endif
-        if (!hasJoinedMeta && hasMeta)
-        {
-            joinedCfg = cfg;
-            hasJoinedMeta = 1;
-        }
-        if (hasJoinedMeta)
-            jkCoop_ApplySessionConfig(&joinedCfg);
-        else
-        {
-            jkCoop_InitDefaultConfig(&joinedCfg);
-            jkCoop_ApplySessionConfig(&joinedCfg);
-        }
-
+        // Both transports have validated and applied the current welcome.
+        // Never replace it with a prior listing or the other transport's cache.
         jkGuiCoop_ApplyCharacterToEngine();
-        sithMulti_multiModeFlags = pE->multiModeFlags | MULTIMODEFLAG_COOP;
+        sithMulti_multiModeFlags = pE->multiModeFlags;
         sithNet_MultiModeFlags = sithMulti_multiModeFlags;
 
         char epGob[32];

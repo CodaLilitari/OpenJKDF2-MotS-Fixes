@@ -30,6 +30,7 @@ import argparse
 import json
 import os
 from pathlib import Path
+from concurrent.futures import ThreadPoolExecutor
 import re
 import shlex
 import shutil
@@ -42,7 +43,7 @@ import time
 
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-DEFAULT_BUILD_DIR = Path("/root/.gemini/antigravity/scratch/openjkdf2-coop-build")
+DEFAULT_BUILD_DIR = Path(os.environ.get("OPENJKDF2_COOP_BUILD", REPO_ROOT.parent / "openjkdf2-coop-build"))
 DEFAULT_JK1_ROOT = Path("/opt/starweird-retail-readiness/debian32/games/official-jk101-classic32")
 DEFAULT_MOTS_ROOT = Path("/opt/starweird-retail-readiness/debian32/games/mots-cd-stock-v2")
 
@@ -308,6 +309,12 @@ static int run_host(const char* scenario, int port, int isMots, const char* epis
         scenario, sithWorld_g_pCurrentWorld->map_jkl_fname, jkPlayer_setDiff,
         sithMulti_IsCoop(), sithWorld_g_pCurrentWorld->numThingsLoaded, actors0, jkPlayer_maxPlayers);
     emit_json("host_ready", buf);
+    const char* readyFile = getenv("OPENJKDF2_TEST_HOST_READY");
+    if (readyFile) {
+        FILE* ready = fopen(readyFile, "wb");
+        if (!ready) return 7;
+        fclose(ready);
+    }
 
     // Wait up to 20s for Client 2 to connect and spawn.
     SithThing* pPeer = NULL;
@@ -646,9 +653,8 @@ static int run_client(const char* scenario, int port, int isMots, int expectedDi
     jkMultiEntry entry = jkGuiMultiplayer_aEntries[0];
     int entryIsCoop = !!(entry.multiModeFlags & MULTIMODEFLAG_COOP);
 
-    sithMulti_multiModeFlags = entry.multiModeFlags;
-    sithMulti_SetCoopMode(entryIsCoop);
-
+    // Let the production join path activate co-op and select difficulty.
+    // Pre-setting the flags here would hide a broken transport.
     int openRes = stdComm_Open(0, u"");
     if (openRes != 0)
     {
@@ -657,6 +663,14 @@ static int run_client(const char* scenario, int port, int isMots, int expectedDi
         return 4;
     }
 
+    entry = jkGuiMultiplayer_aEntries[0];
+    if (!(sithMulti_multiModeFlags & MULTIMODEFLAG_COOP) ||
+        !(sithNet_MultiModeFlags & MULTIMODEFLAG_COOP))
+    {
+        fprintf(stderr, "Co-op missing from live welcome before load\n");
+        shutdown_engine_headless();
+        return 4;
+    }
     int diffSyncedBeforeLoad = jkPlayer_setDiff;
     int coopCfgDiffBeforeLoad = jkCoop_GetDifficulty();
 
@@ -1002,7 +1016,7 @@ def verify_scenario(name: str, host_ev: dict, client_ev: dict) -> list[str]:
     check(hd.get("connected", 0) >= 2, f"Host expected >=2 connected players: {hd}")
     check(cd.get("connected", 0) >= 2, f"Client expected >=2 connected players: {cd}")
     check(
-        hr.get("diff") == cd.get("diffBeforeLoad") == cd.get("diffAfterLoad"),
+        hr.get("diff") == cd.get("diffBeforeLoad") == cd.get("coopCfgDiff") == cd.get("diffAfterLoad"),
         f"Difficulty mismatch across JKCP sync: host={hr.get('diff')} client_before={cd.get('diffBeforeLoad')} client_after={cd.get('diffAfterLoad')}",
     )
 
@@ -1110,20 +1124,34 @@ def run_scenario(driver: Path, build_dir: Path, stage_dir: Path, work_dir: Path,
         "--done-file", str(done_file),
     ]
 
+    host_env = make_env(host_dir)
+    ready_file = work_dir / f"{name}_host_ready.flag"
+    host_env["OPENJKDF2_TEST_HOST_READY"] = str(ready_file)
     host_proc = subprocess.Popen(
-        host_cmd, cwd=host_dir, env=make_env(host_dir),
+        host_cmd, cwd=host_dir, env=host_env,
         stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, start_new_session=True,
     )
     client_proc = None
     try:
-        # Wait briefly for host socket bind before launching client.
-        time.sleep(1.0)
-        client_proc = subprocess.Popen(
-            client_cmd, cwd=client_dir, env=make_env(client_dir),
-            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, start_new_session=True,
-        )
-        host_out, host_err = host_proc.communicate(timeout=60)
-        client_out, client_err = client_proc.communicate(timeout=60)
+        # Drain both processes concurrently. Loader output can fill a pipe
+        # before the other process finishes, especially on verbose builds.
+        with ThreadPoolExecutor(max_workers=2) as readers:
+            host_result = readers.submit(host_proc.communicate, timeout=120)
+            until = time.monotonic() + 60
+            while not ready_file.exists() and not host_result.done() and time.monotonic() < until:
+                time.sleep(0.05)
+            if not ready_file.exists():
+                stop_proc(host_proc)
+                host_out, host_err = host_result.result()
+                return False, {"scenario": name, "error": "host did not load the level",
+                               "host_out_tail": host_out[-1200:], "host_err_tail": host_err[-1200:]}
+            client_proc = subprocess.Popen(
+                client_cmd, cwd=client_dir, env=make_env(client_dir),
+                stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, start_new_session=True,
+            )
+            client_result = readers.submit(client_proc.communicate, timeout=60)
+            host_out, host_err = host_result.result()
+            client_out, client_err = client_result.result()
     except subprocess.TimeoutExpired:
         stop_proc(host_proc)
         if client_proc:

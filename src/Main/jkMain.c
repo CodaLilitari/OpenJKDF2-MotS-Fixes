@@ -1821,8 +1821,17 @@ void jkMain_VideoLeave(int a1, int a2)
     {
         if ( sithMulti_IsCoop() )
         {
-            jkCoop_RunIntermissionReady();
+            int ready = jkCoop_RunIntermissionReady();
             jkCoop_IntermissionEnd();
+            if (!ready)
+            {
+                sithMulti_Shutdown();
+                if (jkGuiRend_menuNestDepth)
+                    jkGuiRend_bStateChangePending = 1;
+                jkSmack_stopTick = 1;
+                jkSmack_nextGuiState = JK_GAMEMODE_MAIN;
+                return;
+            }
         }
         jkMain_StartNextLevelInEpisode(0, 1);
     }

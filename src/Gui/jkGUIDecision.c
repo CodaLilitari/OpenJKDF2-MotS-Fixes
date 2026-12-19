@@ -7,9 +7,6 @@
 #include "jk.h"
 #include "Gui/jkGUIRend.h"
 #include "Gui/jkGUI.h"
-#ifndef TARGET_NO_MULTIPLAYER_MENUS
-#include "Gui/jkGUICoop.h"
-#endif
 #include "Gameplay/jkCoop.h"
 
 enum jkGuiDecisionButton_t
@@ -47,7 +44,7 @@ int jkGuiDecision_Show()
 {
 #ifndef TARGET_NO_MULTIPLAYER_MENUS
     if ( jkCoop_IsActive() )
-        return jkGuiCoop_ShowStoryVote();
+        return jkCoop_RunStoryVote() == JK_COOP_VOTE_LIGHT;
 #endif
 
     // Added

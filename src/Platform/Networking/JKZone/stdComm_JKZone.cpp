@@ -11,7 +11,7 @@
 
 #include "Win95/stdComm.h"
 #include "Dss/sithMulti.h"
-#include "Gameplay/jkCoop.h"
+#include "Platform/Networking/jkCoopJoin.h"
 #include "General/stdString.h"
 extern "C" {
 #include "Platform/wuRegistry.h" // no extern "C" of its own
@@ -555,20 +555,6 @@ static void HandleText(const std::string& text)
             J.storedTailEnum = tail;
             J.joinedHasCoop = hasCoop;
             J.joinedCoop = coopCfg;
-            if (entry.multiModeFlags & MULTIMODEFLAG_COOP)
-            {
-                // PvE Co-op always uses Classic hit rules and applies host difficulty/rules before .jkl load.
-                stdComm_JKZone_SetHitRules(STDCOMM_JKZONE_HITS_CLASSIC, STDCOMM_JKZONE_REACH_DEFAULT);
-                if (hasCoop && coopCfg.protocolVersion == JK_COOP_PROTOCOL_VERSION)
-                    jkCoop_ApplySessionConfig(&coopCfg);
-            }
-            else
-            {
-                // The host's hit rules (its hello says so again in the match).
-                TakeEntryHits(&entry);
-            }
-            sithMulti_multiModeFlags = J.storedEntryEnum.multiModeFlags;
-            sithNet_MultiModeFlags = J.storedEntryEnum.multiModeFlags;
             J.joining = false;
             J.joined = true;
         }
@@ -1216,12 +1202,13 @@ int stdComm_JKZone_Open(int idx, char16_t* pwPassword)
         return (err == JOINERR_FULL) ? 0x8877014A : 0x80004005; // GUINET_GAMEFULL / GUINET_NOGAMECONNECT
     }
 
-    // Check Co-op protocol version compatibility before downloading content or loading level.
-    if ((J.storedEntryEnum.multiModeFlags & MULTIMODEFLAG_COOP) &&
-        J.joinedHasCoop && J.joinedCoop.protocolVersion != JK_COOP_PROTOCOL_VERSION)
+    // A room can change between the listing and the welcome. Do not
+    // start content transfer or change gameplay settings on a mismatch.
+    const bool isCoop = !!(J.storedEntryEnum.multiModeFlags & MULTIMODEFLAG_COOP);
+    if (isCoop != J.coopMode ||
+        (isCoop && (!J.joinedHasCoop || !jkCoop_CanJoin(&J.joinedCoop, Main_bMotsCompat))))
     {
-        Logf("JKZone: room %d uses Co-op protocol v%u (this build uses v%u).",
-             J.shownRooms[idx], (unsigned)J.joinedCoop.protocolVersion, (unsigned)JK_COOP_PROTOCOL_VERSION);
+        Logf("JKZone: room %d has incompatible or missing Co-op settings.", J.shownRooms[idx]);
         net.SendText("leave");
         ResetSession();
         return STDCOMM_JKZONE_COOP_VERSION;
@@ -1260,6 +1247,17 @@ int stdComm_JKZone_Open(int idx, char16_t* pwPassword)
         return STDCOMM_JKZONE_NEEDS_CONTENT;
     }
 
+    if (isCoop)
+    {
+        stdComm_JKZone_SetHitRules(STDCOMM_JKZONE_HITS_CLASSIC, STDCOMM_JKZONE_REACH_DEFAULT);
+        jkCoop_ApplySessionConfig(&J.joinedCoop);
+        jkGuiMultiplayer_aEntries[idx] = J.storedEntryEnum;
+        jkGuiMultiplayer_checksumSeed = J.storedEntryEnum.checksumSeed;
+    }
+    else
+        TakeEntryHits(&J.storedEntryEnum);
+    sithMulti_multiModeFlags = J.storedEntryEnum.multiModeFlags;
+    sithNet_MultiModeFlags = J.storedEntryEnum.multiModeFlags;
     stdComm_JKZone_ResetClients();
     return 0;
 }
