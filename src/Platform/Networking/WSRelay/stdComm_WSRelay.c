@@ -581,6 +581,8 @@ EM_JS(void, wsrelay_js_connect, (int netcode), {
             if (from > 1 && !net.isHost) net.heardFrom(from);
             if (Module.jkNetStats && Module.jkNetStats.take(from, data, via, seq !== undefined)) return;
             if (seq !== undefined) data.jkSeq = seq;
+            // Receipt metadata on the queued ArrayBuffer only, never on the wire.
+            if (via === 'relay') data.jkRelayed = true;
             net.queue.push(data);
         };
 
@@ -3132,6 +3134,7 @@ EM_JS(int, wsrelay_js_recv, (void* pOut, int maxLen, int* pIsText, int* pSeq), {
     queue.taken = taken;
     HEAP32[pSeq >> 2] = 0;
     HEAP32[(pSeq >> 2) + 1] = 0;
+    HEAP32[(pSeq >> 2) + 2] = data.jkRelayed ? 1 : 0;
     if (typeof data === 'string') {
         stringToUTF8(data, pOut, maxLen);
         HEAP32[pIsText >> 2] = 1;
@@ -3149,8 +3152,8 @@ EM_JS(int, wsrelay_js_recv, (void* pOut, int maxLen, int* pIsText, int* pSeq), {
 });
 
 static uint8_t wsrelay_recvBuf[WSRELAY_MAX_RECV];
-// Whether the packet in wsrelay_recvBuf came on the fast lane, and its number.
-static int32_t wsrelay_aRecvSeq[2];
+// Fast-lane flag, sequence and the transport used by this particular packet.
+static int32_t wsrelay_aRecvSeq[3];
 static uint8_t wsrelay_sendBuf[WSRELAY_MAX_PACKET];
 static char wsrelay_textBuf[1024];
 
@@ -3902,7 +3905,7 @@ static void wsrelay_HandleText(char* pText)
 static void wsrelay_PumpControl()
 {
     int isText = 0;
-    int32_t aSeq[2];
+    int32_t aSeq[3];
     int len;
     while ((len = wsrelay_js_recv(wsrelay_recvBuf, sizeof(wsrelay_recvBuf), &isText, aSeq)) >= 0)
     {
@@ -4154,6 +4157,11 @@ static const char* wsrelay_HostGoneReason()
     if (wsrelay_msecRelayLost && stdPlatform_GetTimeMsec() - wsrelay_msecRelayLost >= WSRELAY_LOBBY_GRACE_MS)
         return "lost contact with the relay, and there's no direct link to the host";
     return NULL;
+}
+
+int stdComm_WSRelay_ReceivedViaRelay(void)
+{
+    return !stdComm_Imperial_bActive && !stdComm_WSRelay_bViewer && wsrelay_aRecvSeq[2];
 }
 
 int stdComm_WSRelay_RecvSeq(uint32_t* pSeq)

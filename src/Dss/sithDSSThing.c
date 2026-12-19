@@ -365,6 +365,9 @@ int sithDSSThing_ProcessPos(SithMessage *pMsg)
     }
     if ( pThing->type == SITH_THING_PLAYER )
     {
+#ifdef SITHINTERP_COOP
+        sithInterp_CoopPacket(pThing, pMsg);
+#endif
         rdVector_Zero3(&lookTmp);
         lookTmp.x = NETMSG_POPF32();
         sithActor_SetHeadPYR(pThing, &lookTmp);

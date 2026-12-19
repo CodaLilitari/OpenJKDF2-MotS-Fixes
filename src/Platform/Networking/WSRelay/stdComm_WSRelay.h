@@ -208,6 +208,7 @@ extern int stdComm_WSRelay_fireGuid;
 // The number the game packet being handled came with on the fast lane, if
 // it did (returns 1).
 int stdComm_WSRelay_RecvSeq(uint32_t* pSeq);
+int stdComm_WSRelay_ReceivedViaRelay(void);
 
 // When this game sent player toId its position update numbered seq, by
 // stdComm_WSRelay_Now's clock (ms), or -1 if it doesn't know.

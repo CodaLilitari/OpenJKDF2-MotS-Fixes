@@ -13,6 +13,123 @@
 
 int sithInterp_mode = SITHINTERP_MODE_DEFAULT;
 
+#ifdef SITHINTERP_COOP
+#include "sithCoopInterp.h"
+#include "Dss/sithMulti.h"
+#include "Gameplay/sithPlayer.h"
+#include "World/jkPlayer.h"
+#include "Engine/sithIntersect.h"
+#include "Platform/Networking/WSRelay/stdComm_WSRelay.h"
+#include <emscripten/emscripten.h>
+
+// Campaigns have exactly one remote player. Neither the simulation pose
+// nor the packets are changed. The renderer moves its temporary view for
+// the whole player, including the weapon and saber.
+static struct
+{
+    SithThing* player;
+    uint32_t signature;
+    SithSector* sector;
+    double received, drawTime;
+    CoopTurn yaw;
+    CoopPosition position;
+    int firstDraw;
+} coopView;
+
+static int sithInterp_CoopEligible(SithThing* t)
+{
+    return t->type == SITH_THING_PLAYER && t != sithPlayer_g_pLocalPlayerThing
+        && t->moveType == SITH_MT_PHYSICS && t->sector && t->actorParams.health > 0
+        && !(t->flags & (SITH_TF_DISABLED | SITH_TF_DEAD | SITH_TF_DESTROYED))
+        && !(t->attach_flags & (SITH_ATTACH_THING | SITH_ATTACH_THINGFACE | SITH_ATTACH_NOMOVE))
+        && !(g_submodeFlags & 8) && !stdComm_WSRelay_bViewer && sithMulti_IsCoop()
+        && (sithInterp_mode == SITHINTERP_MODE_THINGS || sithInterp_mode == SITHINTERP_MODE_ALL);
+}
+
+void sithInterp_CoopPacket(SithThing* t, const SithMessage* msg)
+{
+    if (!sithMulti_IsCoop() || t == sithPlayer_g_pLocalPlayerThing) return;
+    // Use the engine's actual basis. The retail angle table slightly
+    // quantizes the packet angle, otherwise a standing player jitters.
+    float yaw = atan2f(-t->orient.lvec.x, t->orient.lvec.y) * (180.0f / 3.14159265359f);
+    if (!sithInterp_CoopEligible(t) || !isfinite(yaw) || msg->netMsg.msgId
+        || !stdComm_WSRelay_ReceivedViaRelay() || !t->actorParams.pPlayer
+        || t->actorParams.pPlayer->pLocalPlayer != t
+        || t->actorParams.pPlayer->playerNetId != msg->netMsg.idx)
+    {
+        if (coopView.player == t) coopView.player = NULL;
+        return;
+    }
+    double now = emscripten_get_now();
+    int reset = coopView.player != t || coopView.signature != t->signature
+        || now - coopView.received > 650 || now < coopView.received;
+    coopTurn_Start(&coopView.yaw, yaw, now, reset);
+    coopView.received = now;
+    coopView.player = t;
+    coopView.signature = t->signature;
+    if (reset) coopView.firstDraw = 1;
+}
+
+static void sithInterp_CoopRotate(rdVector3* v, float c, float s)
+{
+    float x = v->x;
+    v->x = c*x - s*v->y;
+    v->y = s*x + c*v->y;
+}
+
+int sithInterp_CoopDraw(SithThing* t, rdMatrix34* pose, int blended)
+{
+    if (coopView.player != t) return 0;
+    double now = coopView.drawTime;
+    if (coopView.signature != t->signature || !sithInterp_CoopEligible(t)
+        || now - coopView.received > 650 || now < coopView.received)
+    {
+        coopView.player = NULL;
+        return 0;
+    }
+    if (!blended)
+    {
+        *pose = t->orient;
+        pose->scale = t->position;
+    }
+    // No filtering across sectors, respawns or discontinuities. Check
+    // against the real sector too, since the engine culls at the true pose.
+    float xyz[3] = { pose->scale.x, pose->scale.y, pose->scale.z };
+    CoopPosition* p = &coopView.position;
+    int reset = coopView.firstDraw || t->sector != coopView.sector;
+    coopPosition_Draw(p, xyz, now, reset);
+    coopView.sector = t->sector;
+    coopView.firstDraw = 0;
+    rdVector3 pos = { p->draw[0], p->draw[1], p->draw[2] };
+    int moved = 0;
+    if (fabsf(pos.x - xyz[0]) + fabsf(pos.y - xyz[1]) + fabsf(pos.z - xyz[2]) > 0.00001f)
+    {
+        if (sithIntersect_IsSphereInSector(&pos, 0, t->sector))
+        {
+            pose->scale = pos;
+            moved = 1;
+        }
+        else
+            coopPosition_Draw(p, xyz, now, 1);
+    }
+
+    // Rotate the existing orthogonal basis around world up, leaving
+    // pitch, roll and animation alone. Never extrapolate through a stall.
+    if (coopView.yaw.from != coopView.yaw.to && now - coopView.yaw.start < COOP_TURN_MS
+        && fabsf(pose->lvec.z) < 0.999f)
+    {
+        float target = coopTurn_At(&coopView.yaw, now) * (3.14159265359f / 180.0f);
+        float diff = target - atan2f(-pose->lvec.x, pose->lvec.y);
+        float c = cosf(diff), s = sinf(diff);
+        sithInterp_CoopRotate(&pose->rvec, c, s);
+        sithInterp_CoopRotate(&pose->lvec, c, s);
+        sithInterp_CoopRotate(&pose->uvec, c, s);
+        return 1;
+    }
+    return moved;
+}
+#endif
+
 uint32_t sithInterp_unexplainedSnaps = 0;
 uint32_t sithInterp_drawnShifted = 0;
 uint32_t sithInterp_framesArmed = 0;
@@ -71,6 +188,9 @@ static uint32_t sithInterp_numLogged = 0;
 
 void sithInterp_Reset()
 {
+#ifdef SITHINTERP_COOP
+    coopView.player = NULL;
+#endif
     if (++sithInterp_epoch == 0)
         sithInterp_epoch = 1;
     sithInterp_prevEpoch = 0;
@@ -220,6 +340,10 @@ void sithInterp_Arm()
     {
         sithInterp_bArmed = 1;
         sithInterp_alphaDraw = (sithInterp_mode == SITHINTERP_MODE_IDENTITY) ? 1.0 : sithInterp_alpha;
+#ifdef SITHINTERP_COOP
+        // Multiple passes of the same frame use one sample time.
+        if (coopView.player) coopView.drawTime = emscripten_get_now();
+#endif
         sithInterp_framesArmed++;
     }
     sithInterp_bTickValid = 0;

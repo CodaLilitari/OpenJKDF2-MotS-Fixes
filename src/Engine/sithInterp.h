@@ -41,6 +41,12 @@ extern "C" {
 
 #ifdef SITHINTERP_ENABLED
 
+#if defined(JKWEB_COOP) && defined(PLATFORM_WSRELAY) && defined(ARCH_WASM)
+#define SITHINTERP_COOP
+void sithInterp_CoopPacket(SithThing* t, const SithMessage* msg);
+int sithInterp_CoopDraw(SithThing* t, rdMatrix34* pose, int blended);
+#endif
+
 extern int sithInterp_mode;
 
 // Debug counters (read them from a debugger or a probe build; no console command yet).

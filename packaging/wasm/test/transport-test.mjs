@@ -660,9 +660,33 @@ function recv(game) {
         const len = game.js.wsrelay_js_recv(2048, 4096, 8000, 8008);
         if (len >= 0 && view.getInt32(8000, true)) continue;
         return { len, fast: view.getInt32(8008, true), seq: view.getUint32(8012, true),
+                 relayed: view.getInt32(8016, true),
                  n: len >= 16 ? view.getUint32(2048 + 12, true) : null };
     }
 }
+
+test('relay provenance follows each queued packet without extending the position message', async () => {
+    const world = makeWorld();
+    const [host] = await room(world, [2]);
+    // The transport can change before a batch drains. A missing fast
+    // sequence alone cannot tell reliable WebRTC from the relay.
+    const packets = [['relay', undefined], ['direct', undefined], ['direct', 9], ['relay', undefined]];
+    for (const [i, [path, seq]] of packets.entries()) {
+        const bytes = new Uint8Array(8 + position(i).length);
+        bytes.set(position(i), 8);
+        new DataView(bytes.buffer).setUint32(0, 2, true);
+        new DataView(bytes.buffer).setUint32(4, 1, true);
+        host.net.take(2, bytes.buffer, path, seq);
+    }
+    for (const [i, [path, seq]] of packets.entries()) {
+        const got = recv(host);
+        assert.equal(got.relayed, Number(path === 'relay'));
+        assert.equal(got.fast, Number(seq !== undefined));
+        assert.equal(got.len, 8 + position(i).length);
+        assert.equal(got.n, i);
+    }
+    assert.equal(recv(host).len, -1);
+});
 
 test('a fast lane update reaches the engine with its number, and its sender knows when it sent that one', async () => {
     const world = makeWorld();

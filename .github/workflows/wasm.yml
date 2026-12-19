@@ -50,6 +50,10 @@ jobs:
           node-version: 22
       - name: Check campaign co-op lobby and local content gates
         run: node packaging/wasm/test/campaign-lobby-test.mjs
+      - name: Check co-op relay interpolation
+        run: |
+          cc -std=c11 -O2 -Wall -Wextra -Werror packaging/wasm/test/coop-interp-test.c -lm -o "$RUNNER_TEMP/coop-interp-test"
+          "$RUNNER_TEMP/coop-interp-test"
       - name: Check campaign state and late joins
         run: python3 packaging/wasm/test/campaign-core-test.py --cc gcc --sanitize
       # The JSPI engine: no invoke_* or JavaScript exception imports (a

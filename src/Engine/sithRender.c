@@ -3669,9 +3669,21 @@ static int sithRender_InterpPush(SithThing *pThing, sithRender_InterpSaved* pSav
         }
         drawn.scale = posR;
     }
-    else if (!sithInterp_GetRenderPlacement(pThing, &drawn, &bTranslateOnly))
+    else
     {
-        return 0;
+        int blended = sithInterp_GetRenderPlacement(pThing, &drawn, &bTranslateOnly);
+#ifdef SITHINTERP_COOP
+        // A standing turn still needs drawing between packets, even if
+        // the last two physics steps have identical placement.
+        if (pThing->type == SITH_THING_PLAYER && !sithRender_InterpFollowsCamera(pThing)
+            && sithInterp_CoopDraw(pThing, &drawn, blended))
+        {
+            bTranslateOnly = 0;
+            blended = 1;
+        }
+#endif
+        if (!blended)
+            return 0;
     }
 
     if (bTranslateOnly)
