@@ -20,6 +20,21 @@ layout(set = 0, binding = 0, rgba16f) uniform readonly  image2D imgInColorVar;
 layout(set = 0, binding = 1, rgba16f) uniform readonly  image2D imgNormalRough;
 layout(set = 0, binding = 2, rgba16f) uniform readonly  image2D imgWorldPosDepth;
 layout(set = 0, binding = 3, rgba16f) uniform writeonly image2D imgOutColorVar;
+layout(set = 0, binding = 4, rgba16f) uniform readonly  image2D imgAlbedoMetallic;
+
+/* The 0.15 demodulation floor in hybrid and PT leaves darker texels scaled
+ * by albedo / 0.15 in the filtered signal. Protect those texture edges.
+ * Above the floor the signal is already independent of diffuse color. */
+vec3 residualAlbedo(ivec2 p)
+{
+    return clamp(imageLoad(imgAlbedoMetallic, p).rgb / 0.15, 0.0, 1.0);
+}
+
+float detailWeight(vec3 center, ivec2 p)
+{
+    vec3 diff = abs(center - residualAlbedo(p));
+    return 1.0 - smoothstep(0.0, 0.125, max(diff.r, max(diff.g, diff.b)));
+}
 
 float luminance(vec3 c)
 {
@@ -39,6 +54,7 @@ void main()
         return;
     }
 
+    vec3 centerDetail = residualAlbedo(pix);
     vec3  centerN  = normalize(imageLoad(imgNormalRough, pix).xyz);
     float centerZ  = centerWp.w;
     float centerL  = luminance(centerCV.rgb);
@@ -58,8 +74,9 @@ void main()
                 vec4 sWp = imageLoad(imgWorldPosDepth, p);
                 vec3 sN  = normalize(imageLoad(imgNormalRough, p).xyz);
                 if (sWp.w > 0.0 && abs(centerZ - sWp.w) < 0.14 * centerZ && dot(centerN, sN) > 0.85) {
-                    nbrSum += sCV.rgb;
-                    nbrCnt += 1.0;
+                    float w = detailWeight(centerDetail, p);
+                    nbrSum += sCV.rgb * w;
+                    nbrCnt += w;
                 }
             }
         }
@@ -99,7 +116,7 @@ void main()
             float wN = pow(max(dot(centerN, qN), 0.0), 48.0);
             float wL = exp(-abs(centerL - luminance(qCV.rgb)) / sigmaL);
             float wK = kernel[dx + 1] * kernel[dy + 1];
-            float w  = wK * wZ * wN * wL;
+            float w  = wK * wZ * wN * wL * detailWeight(centerDetail, q);
 
             sumColor += qCV.rgb * w;
             sumVar   += qCV.a * w * w;

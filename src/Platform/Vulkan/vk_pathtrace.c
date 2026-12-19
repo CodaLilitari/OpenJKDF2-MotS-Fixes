@@ -530,14 +530,14 @@ static int vk_create_rt_and_compute_pipelines(vk_pathtrace_t* pt, vk_context_t* 
                                     pt->svgfTempPipeLayout, &pt->svgfTempPipeline)) return 0;
     }
 
-    /* SVGF À-Trous: 4 storage images + push constants */
+    /* SVGF À-Trous: 5 storage images + push constants */
     {
-        VkDescriptorSetLayoutBinding ab[4];
+        VkDescriptorSetLayoutBinding ab[5];
         memset(ab, 0, sizeof(ab));
-        for (uint32_t i = 0; i < 4; ++i) {
+        for (uint32_t i = 0; i < 5; ++i) {
             ab[i].binding = i; ab[i].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE; ab[i].descriptorCount = 1; ab[i].stageFlags = VK_SHADER_STAGE_COMPUTE_BIT;
         }
-        VkDescriptorSetLayoutCreateInfo dslci = { VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO, NULL, 0, 4, ab };
+        VkDescriptorSetLayoutCreateInfo dslci = { VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO, NULL, 0, 5, ab };
         if (ctx->fn.CreateDescriptorSetLayout(ctx->device, &dslci, NULL, &pt->svgfAtrousSetLayout) != VK_SUCCESS) return 0;
         VkPushConstantRange pcr = { VK_SHADER_STAGE_COMPUTE_BIT, 0, (uint32_t)sizeof(vk_atrous_pc_t) };
         VkPipelineLayoutCreateInfo plci = { VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO, NULL, 0, 1, &pt->svgfAtrousSetLayout, 1, &pcr };
@@ -954,15 +954,16 @@ static void vk_update_descriptors(vk_pathtrace_t* pt, vk_context_t* ctx, vk_rt_s
         VkImageView inViews[3]  = { pt->svgfAccum[curSlot].view, pt->atrousPing.view, pt->atrousPong.view };
         VkImageView outViews[3] = { pt->atrousPing.view,         pt->atrousPong.view, pt->atrousPing.view };
         for (int pass = 0; pass < 3; ++pass) {
-            VkDescriptorImageInfo imgs[4] = {
+            VkDescriptorImageInfo imgs[5] = {
                 { VK_NULL_HANDLE, inViews[pass],                     VK_IMAGE_LAYOUT_GENERAL },
                 { VK_NULL_HANDLE, pt->normalRough[curSlot].view,     VK_IMAGE_LAYOUT_GENERAL },
                 { VK_NULL_HANDLE, pt->worldPosDepth[curSlot].view,   VK_IMAGE_LAYOUT_GENERAL },
-                { VK_NULL_HANDLE, outViews[pass],                    VK_IMAGE_LAYOUT_GENERAL }
+                { VK_NULL_HANDLE, outViews[pass],                    VK_IMAGE_LAYOUT_GENERAL },
+                { VK_NULL_HANDLE, pt->albedoMetallic.view,           VK_IMAGE_LAYOUT_GENERAL }
             };
-            VkWriteDescriptorSet ws[4];
+            VkWriteDescriptorSet ws[5];
             memset(ws, 0, sizeof(ws));
-            for (uint32_t i = 0; i < 4; ++i) {
+            for (uint32_t i = 0; i < 5; ++i) {
                 ws[i].sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET;
                 ws[i].dstSet = pt->svgfAtrousDescSets[pass];
                 ws[i].dstBinding = i;
@@ -970,7 +971,7 @@ static void vk_update_descriptors(vk_pathtrace_t* pt, vk_context_t* ctx, vk_rt_s
                 ws[i].descriptorType = VK_DESCRIPTOR_TYPE_STORAGE_IMAGE;
                 ws[i].pImageInfo = &imgs[i];
             }
-            ctx->fn.UpdateDescriptorSets(ctx->device, 4, ws, 0, NULL);
+            ctx->fn.UpdateDescriptorSets(ctx->device, 5, ws, 0, NULL);
         }
     }
 

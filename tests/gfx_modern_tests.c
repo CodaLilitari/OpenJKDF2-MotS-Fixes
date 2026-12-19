@@ -1422,6 +1422,57 @@ static void test_phase3_vulkan_headless_and_upscalers(void)
         printf("[INFO] Hybrid and PT cutout test, OMM active=%d\n",
                rt.stats.ommActive);
 
+        /* Only a flat, matte console and baked lighting. With no occluders,
+         * direct lights or reflections, hybrid should preserve raster detail. */
+        static uint8_t console[64 * 64 * 4];
+        for (unsigned i = 0; i < 64 * 64; ++i) {
+            int mark = (i % 8u == 3u && (i / 64u) % 8u == 3u);
+            memset(console + i * 4u, mark ? 245 : 18, 3);
+            console[i * 4u + 3] = 255;
+        }
+        std3D_sceneFrame_t panel = scene;
+        std3D_sceneTri_t faces[2] = { scene.tris[2], scene.tris[3] };
+        std3D_sceneMaterial_t matte = scene.materials[faces[0].matId];
+        matte.cpuAlbedoRgba = console;
+        matte.cpuAlbedoW = matte.cpuAlbedoH = 64;
+        panel.materials = &matte;
+        panel.materialCount = 1;
+        panel.tris = faces;
+        panel.triCount = 2;
+        panel.lightCount = 0;
+        for (int f = 0; f < 2; ++f) {
+            faces[f].matId = 0;
+            for (int v = 0; v < 3; ++v) {
+                std3D_sceneVertex_t* vert = &faces[f].v[v];
+                vert->uv[0] = (vert->pos[0] + 3.0f) / 6.0f;
+                vert->uv[1] = vert->pos[2] / 3.5f;
+            }
+        }
+        std3D_modernConfig_t detail = ptCfg;
+        detail.casSharpness = 0.0f;
+        detail.ditherOutput = 0;
+        for (int m = 0; m < 2; ++m) {
+            detail.rtMode = modes[m];
+            CHECK(vk_rt_update_scene(&rt, &vk, &panel, &detail) &&
+                  vk_pathtrace_render_frame(&pt, &vk, &rt, NULL, &panel, &detail) &&
+                  pt.stats.lastEffectiveRtMode == modes[m] &&
+                  vk_backend_readback_rgba8(&vk, m ? rgba : reference, frameBytes, NULL, NULL),
+                  "Render matte console in raster and hybrid modes");
+        }
+        int marks = 0, maxLoss = 0, maxBleed = 0;
+        for (size_t i = 0; i < frameBytes; i += 4) {
+            int delta = (int)reference[i] - (int)rgba[i];
+            if (reference[i] >= 150) {
+                ++marks;
+                if (delta > maxLoss) maxLoss = delta;
+            }
+            if (reference[i] < 24 && -delta > maxBleed) maxBleed = -delta;
+        }
+        printf("[INFO] Matte console: %d bright pixels, peak loss=%d, dark lift=%d (8-bit red)\n",
+               marks, maxLoss, maxBleed);
+        CHECK(marks >= 16 && maxLoss <= 3 && maxBleed <= 3,
+              "SVGF preserves bright console marks and dark surroundings");
+
         /* At 2048 static triangles the old sampled hash skipped odd indices. */
         std3D_sceneTri_t extra = scene.tris[0];
         for (int i = 6; i < 2048; ++i) {
