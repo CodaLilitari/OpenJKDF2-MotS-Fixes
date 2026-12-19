@@ -974,6 +974,22 @@ void jkCoop_RestoreCarryoverLoadout(SithThing* pPlayerThing)
         pPlr->curPower = s_carryoverLoadout.curPower;
     }
 
+    // The join handshake can reset the selected slot after shared state
+    // arrived. Apply the current quest ledger to that slot too.
+    if (!sithNet_isServer)
+    {
+        for (int i = 0; i < SITHBIN_NUMBINS; ++i)
+        {
+            if (!s_sharedBins[i].valid)
+                continue;
+            pPlr->aItems[i].amount = (flex_t)s_sharedBins[i].amount;
+            if (s_sharedBins[i].available)
+                pPlr->aItems[i].state |= SITHINVENTORY_ITEM_AVAILABLE;
+            else
+                pPlr->aItems[i].state &= ~SITHINVENTORY_ITEM_AVAILABLE;
+        }
+    }
+
     // Clients receive the host baseline before DSS_WELCOME assigns their slot.
     // Merge it once, after restoring any personal inventory from the last level.
     if (!sithNet_isServer && s_baselineLoadout.valid)

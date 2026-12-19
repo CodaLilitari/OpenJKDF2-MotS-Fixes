@@ -121,6 +121,7 @@ void jkMain_UnkShow(int a1, int a2);
 void jkMain_UnkTick(int a1);
 void jkMain_UnkLeave(int a1, int a2);
 int jkMain_LoadFile(char *a1);
+int jkMain_LoadCoopSave(char *episode, char *map, char *saveFile);
 int jkMain_loadFile2(char *pGobPath, char *pEpisodeName);
 int jkMain_LoadLevelSingleplayer(char *pGobPath, char *pEpisodeName);
 

@@ -298,6 +298,21 @@ void sithMulti_RemoveStaticThing(int guid)
     }
 }
 
+void sithMulti_ReconcileRestoredThings(void)
+{
+    // The save loader tears down the old world before replaying its things.
+    // Keep only real removals for the final stage of the next player's join.
+    int count = sithMulti_numRemovedStaticThings;
+    sithMulti_numRemovedStaticThings = 0;
+    for (int i = 0; i < count; ++i)
+    {
+        int guid = sithMulti_aRemovedStaticThingsExt[i];
+        SithThing* thing = sithThing_GetGuidThing(guid);
+        if (!thing || thing->guid != guid)
+            sithMulti_RemoveStaticThing(guid);
+    }
+}
+
 void sithMulti_Shutdown()
 {
     sithMessage_g_outputstream &= ~1u;

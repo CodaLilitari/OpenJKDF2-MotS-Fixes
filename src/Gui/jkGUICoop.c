@@ -1916,12 +1916,11 @@ static int jkGuiCoop_ShowHostScreen(void)
             continue;
         }
 
-        if (jkMain_loadFile2(episodeGob, mapJkl))
+        int scheduled = jkGuiCoop_bHasLoadedSave
+            ? jkMain_LoadCoopSave(episodeGob, mapJkl, jkGuiCoop_saveFile)
+            : jkMain_loadFile2(episodeGob, mapJkl);
+        if (scheduled)
         {
-            if (jkGuiCoop_bHasLoadedSave && jkGuiCoop_saveFile[0])
-            {
-                sithGamesave_Restore(jkGuiCoop_saveFile, 0, 0);
-            }
             launched = 1;
             break;
         }

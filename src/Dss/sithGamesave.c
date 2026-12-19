@@ -173,6 +173,9 @@ int sithGamesave_RestoreFile(char *fpath)
     int bIsOutdatedSave = 0;
     int bIsBinOnly = 0; // Added
     int bCoopHostReload = sithMulti_IsCoop() && sithNet_isServer;
+    jkCoopSessionConfig hostConfig;
+    if (bCoopHostReload)
+        jkCoop_GetSessionConfig(&hostConfig);
 #ifdef TARGET_DREAMCAST
     // Added: slim saves omit per-thing state, so they load like an outdated save
     // -- restore inventory and restart the level. Detected by the fixed slim
@@ -189,7 +192,8 @@ int sithGamesave_RestoreFile(char *fpath)
 
     if ( !stdConffile_OpenReadBytesBypass(fpath) )
         goto load_fail;
-    stdConffile_Read(&header, sizeof(sithGamesave_Header));
+    if (!stdConffile_Read(&header, sizeof(header)))
+        goto load_fail;
 
     if (!Main_bMotsCompat) {
         if ( header.version != 6 )
@@ -209,8 +213,14 @@ int sithGamesave_RestoreFile(char *fpath)
     
     if ( sithGamesave_funcRead )
         sithGamesave_funcRead();
-    stdConffile_Read(SrcStr, 32);
+    if (!stdConffile_Read(SrcStr, sizeof(SrcStr)))
+        goto load_fail;
+    SrcStr[sizeof(SrcStr)-1] = 0;
     _strtolower(SrcStr);
+    // A different world would require a fresh lobby and a new checksum.
+    if (bCoopHostReload && (bIsOutdatedSave || !sithWorld_g_pCurrentWorld ||
+        _strcmp(SrcStr, sithWorld_g_pCurrentWorld->map_jkl_fname)))
+        goto load_fail;
 
     // Added: Fix soundtrack on levels that use disk 2
 #ifdef QOL_IMPROVEMENTS
@@ -283,10 +293,12 @@ LABEL_11:
     stdConffile_Read((char*)&g_sithMode, sizeof(int32_t));
     stdConffile_Read((char*)&g_submodeFlags, sizeof(int32_t));
     if ( bCoopHostReload )
-        g_submodeFlags |= 1u;
+        g_submodeFlags = (g_submodeFlags | 1u) & ~8u;
     stdConffile_Read((char*)&sithSurface_byte_8EE668, sizeof(int32_t));
     stdConffile_Read((char*)&g_debugmodeFlags, sizeof(int32_t));
-    stdConffile_Read((char*)&jkPlayer_setDiff, sizeof(int32_t));
+    if (!stdConffile_Read((char*)&jkPlayer_setDiff, sizeof(int32_t)) ||
+        (bCoopHostReload && jkPlayer_setDiff != hostConfig.difficulty))
+        goto load_fail;
     stdConffile_Read((char*)&g_mapModeFlags, sizeof(int32_t));
 
     if (bIsOutdatedSave) {
@@ -351,6 +363,16 @@ skip_free_things:
         int bMsgOk = 1;
         if ( sithComm_netMsgTmp.netMsg.cogMsgId >= DSS_COOP_MIN && sithComm_netMsgTmp.netMsg.cogMsgId <= DSS_COOP_MAX )
             bMsgOk = jkCoop_ProcessMessage(&sithComm_netMsgTmp);
+        else if (bCoopHostReload && sithComm_netMsgTmp.netMsg.cogMsgId == DSS_THINGFULLDESC)
+        {
+            // Full thing records are accepted only during world synchronization.
+            // Scope the flag to this synchronous save record, never to live traffic.
+            g_submodeFlags |= 8u;
+            bMsgOk = sithMessage_Process(&sithComm_netMsgTmp);
+            g_submodeFlags &= ~8u;
+            if (!bMsgOk)
+                goto load_fail;
+        }
         else
             bMsgOk = sithMessage_Process(&sithComm_netMsgTmp);
 
@@ -408,13 +430,18 @@ skip_dss:
     if ( bCoopHostReload )
     {
         sithComm_version = Main_bMotsCompat ? 0x7D6 : 6;
+        // Preserve the advertised rules and difficulty across saved DSS config.
+        jkCoop_ApplySessionConfig(&hostConfig);
         sithMulti_SetCoopMode(1);
+        sithMulti_ReconcileRestoredThings();
         jkCoop_SyncAllSharedStateTo(-1);
         sithNet_bSyncScores = 1;
     }
     return 1;
 
 load_fail:
+    if (bCoopHostReload)
+        jkCoop_ApplySessionConfig(&hostConfig);
     stdConffile_Close();
     sithThing_LoadPostProcess();
     sithClose();

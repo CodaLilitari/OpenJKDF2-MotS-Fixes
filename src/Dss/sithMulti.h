@@ -122,6 +122,7 @@ int sithMulti_ProcessChat(SithMessage *pMsg);
 HRESULT sithMulti_CreatePlayer(const char16_t *a1, const char16_t *a2, const char *a3, const char *a4, int a5, int a6, int multiModeFlags, int rate, int a9);
 int sithMulti_Startup();
 void sithMulti_RemoveStaticThing(int guid);
+void sithMulti_ReconcileRestoredThings(void);
 void sithMulti_Shutdown();
 int sithMulti_SendJoinRequest(int sendto_id);
 MATH_FUNC int sithMulti_GetSpawnIdx(SithThing *pPlayerThing);

@@ -19,9 +19,10 @@ processes (Host + Client 2) communicating over real Valve GNS UDP loopback
   MotS:
     4. s1l1_rebelbase.jkl - Kyle hero, friendly Rebels do not attack Client 2,
                             shared objectives/keys sync, enemy scaling & scoreboard.
-    5. s2l1_palace.jkl    - Mara (marawalkplayer), Campaign Default Mara + custom skin,
+    5. Resume a freshly saved Rebel Base host, then join and check shared inventory.
+    6. s2l1_palace.jkl    - Mara (marawalkplayer), Campaign Default Mara + custom skin,
                             SP weapons/ammo/Force preserved across Co-op spawn.
-    6. s5l4_lowersith.jkl - Dark Kyle finale loads & soaks cleanly in 2-player Co-op.
+    7. s5l4_lowersith.jkl - Dark Kyle finale loads & soaks cleanly in 2-player Co-op.
 """
 
 from __future__ import annotations
@@ -82,6 +83,7 @@ E2E_DRIVER_C = r'''
 #include "AI/sithAICmd.h"
 #include "Cog/sithCog.h"
 #include "Dss/sithMulti.h"
+#include "Dss/sithGamesave.h"
 #include "Dss/jkDSS.h"
 #include "Win95/stdComm.h"
 #include "Gui/jkGUINetHost.h"
@@ -261,6 +263,10 @@ static int run_host(const char* scenario, int port, int isMots, const char* epis
     cfg.rules = rules;
     if (isMots)
         cfg.metaFlags |= JK_COOP_METAFLAG_MOTS;
+    int resume = strcmp(scenario, "mots_resume") == 0 && !getenv("OPENJKDF2_TEST_CREATE_SAVE");
+    if (resume) cfg.metaFlags |= JK_COOP_METAFLAG_FROMSAVE;
+    else if (strcmp(scenario, "mots_resume") == 0)
+        cfg.rules ^= JK_COOP_RULE_SYNC_CUTSCENES; // Fixture differs from the new lobby.
     jkCoop_SetSessionConfig(&cfg);
     jkCoop_ApplySessionConfig(&cfg);
     sithMulti_SetCoopMode(1);
@@ -286,7 +292,10 @@ static int run_host(const char* scenario, int port, int isMots, const char* epis
         return 3;
     }
 
-    if (!jkMain_loadFile2((char*)episode, (char*)map))
+    if (resume) jkSmack_currentGuiState = JK_GAMEMODE_GAMEPLAY;
+    int scheduled = resume ? jkMain_LoadCoopSave((char*)episode, (char*)map, "resume.jks")
+                           : jkMain_loadFile2((char*)episode, (char*)map);
+    if (!scheduled)
     {
         fprintf(stderr, "Host jkMain_loadFile2 failed: %s / %s\n", episode, map);
         shutdown_engine_headless();
@@ -299,6 +308,34 @@ static int run_host(const char* scenario, int port, int isMots, const char* epis
         fprintf(stderr, "Host world or local player missing after GameplayShow\n");
         shutdown_engine_headless();
         return 5;
+    }
+
+    if (strcmp(scenario, "mots_resume") == 0)
+    {
+        if (!resume)
+        {
+            jkCoop_SyncSharedInv(43, 1.0f, 0, 1, -1);
+            sithPlayer_g_pLocalPlayerThing->actorParams.health = 53.0f;
+            int saved = sithGamesave_Save("resume.jks", 1, 0, NULL);
+            if (saved) sithGamesave_Process();
+            shutdown_engine_headless();
+            return saved ? 0 : 6;
+        }
+        jkCoopSessionConfig active;
+        jkCoop_GetSessionConfig(&active);
+        char report[192];
+        snprintf(report, sizeof(report),
+                 "\"health\":%.1f,\"key\":%.1f,\"rules\":%u,\"meta\":%u",
+                 (double)sithPlayer_g_pLocalPlayerThing->actorParams.health,
+                 (double)sithPlayer_g_pLocalPlayer->aItems[43].amount,
+                 (unsigned)jkCoop_GetRules(), (unsigned)!!(active.metaFlags & JK_COOP_METAFLAG_FROMSAVE));
+        emit_json("restored", report);
+        if (active.rules != rules)
+        {
+            fprintf(stderr, "Restore changed lobby rules\n");
+            shutdown_engine_headless();
+            return 7;
+        }
     }
 
     int invuln0 = 0;
@@ -587,7 +624,7 @@ static int run_host(const char* scenario, int port, int isMots, const char* epis
             (double)saberBin, (double)energyBin, (double)manaBin, forceUnlocked);
         emit_json("host_done", buf);
     }
-    else if (strcmp(scenario, "mots_s5l4_lowersith") == 0)
+    else if (resume || strcmp(scenario, "mots_s5l4_lowersith") == 0)
     {
         int invuln = 0;
         int living = count_living_actors(&invuln);
@@ -977,6 +1014,14 @@ SCENARIOS = [
         "diff": 2,
     },
     {
+        "name": "mots_resume",
+        "game": "mots",
+        "episode": "JKM",
+        "map": "s1l1_rebelbase.jkl",
+        "port": 27126,
+        "diff": 2,
+    },
+    {
         "name": "mots_s2l1_palace",
         "game": "mots",
         "episode": "JKM",
@@ -1062,6 +1107,12 @@ def verify_scenario(name: str, host_ev: dict, client_ev: dict) -> list[str]:
         check(hd.get("scoreAfterHostile", 0) == hd.get("scoreStart", 0) + 1,
               f"MotS hostile kill score did not increment: {hd}")
 
+    elif name == "mots_resume":
+        state = host_ev.get("restored", {})
+        check(state.get("health") == 53 and state.get("key") == 1, f"Lost saved host state: {state}")
+        check(state.get("meta") == 1, f"Lost advertised save metadata: {state}")
+        check(cd.get("sharedKey43", 0) >= 1, f"Client missed restored quest key: {cd}")
+
     elif name == "mots_s2l1_palace":
         hero = hd.get("heroModel", "").lower()
         def_eff = hd.get("defaultEff", "").lower()
@@ -1129,6 +1180,17 @@ def run_scenario(driver: Path, build_dir: Path, stage_dir: Path, work_dir: Path,
     ]
 
     host_env = make_env(host_dir)
+    host_env.pop("OPENJKDF2_TEST_CREATE_SAVE", None)
+    if name == "mots_resume":
+        # Write a disposable save, exit, then start a fresh host before joining.
+        try:
+            saved = subprocess.run(host_cmd, cwd=host_dir,
+                                   env=dict(host_env, OPENJKDF2_TEST_CREATE_SAVE="1"),
+                                   capture_output=True, text=True, timeout=40)
+        except subprocess.TimeoutExpired:
+            return False, {"scenario": name, "error": "timeout creating fixture save"}
+        if saved.returncode or not list(host_dir.glob("player/*/resume.jks")):
+            return False, {"scenario": name, "error": "fixture save failed", "stderr": saved.stderr[-400:]}
     ready_file = work_dir / f"{name}_host_ready.flag"
     host_env["OPENJKDF2_TEST_HOST_READY"] = str(ready_file)
     host_proc = subprocess.Popen(

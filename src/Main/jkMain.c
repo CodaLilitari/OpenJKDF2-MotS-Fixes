@@ -78,6 +78,7 @@ jkEpisodeEntry* jkMain_pEpisodeEnt2 = NULL;
 
 // Added: Track whether the level being loaded is a cinematic JKL.
 int jkMain_bLoadingCinematicJkl = 0;
+static char jkMain_pendingCoopSave[128];
 // Added: Track standalone videos launched through Debug Play.
 static int jkMain_bDebugVideoPlayback = 0;
 
@@ -665,6 +666,7 @@ void jkMain_GameplayShow(int a1, int a2)
         jkMain_bLoadingCinematicJkl = 0;
         if ( !level_loaded )
         {
+            jkMain_pendingCoopSave[0] = 0;
             if ( jkGame_isDDraw )
             {
                 Windows_ShutdownGdi();
@@ -718,7 +720,8 @@ LABEL_28:
             {
                 // sithPlayer_Reset initialized each slot before synchronization.
                 // Reinitializing here would erase shared items received during join.
-                jkCoop_RestoreCarryoverLoadout(sithPlayer_g_pLocalPlayerThing);
+                if (sithNet_isServer)
+                    jkCoop_RestoreCarryoverLoadout(sithPlayer_g_pLocalPlayerThing);
                 sithInventory_g_bInitInventory = 0;
             }
             else
@@ -736,13 +739,37 @@ LABEL_28:
                 jkPlayer_InitSaber();
                 sithOpenPostProcess();
             }
+            // Local startup resets inventory after the client received its
+            // welcome. Finish the join with the host's grants and quest state.
+            if (!sithNet_isServer && sithMulti_IsCoop())
+                jkCoop_RestoreCarryoverLoadout(sithPlayer_g_pLocalPlayerThing);
             if ( sithNet_isMulti )
             {
                 if ( sithNet_isServer )
                 {
                     if ( sithMulti_IsCoop() )
                     {
+                        // Keep the level's starting supplies separate from the host's
+                        // personal save. Restore before opening the session to joiners.
                         jkCoop_CaptureLevelBaselineLoadout(sithPlayer_g_pLocalPlayerThing);
+                        if (jkMain_pendingCoopSave[0])
+                        {
+                            int ok = sithGamesave_RestoreFile(jkMain_pendingCoopSave);
+                            jkMain_pendingCoopSave[0] = 0;
+                            if (!ok)
+                            {
+                                sithMulti_Shutdown();
+                                jkMain_bInit = 0;
+                                jkMain_bLevelActive = 0;
+                                if (jkGuiRend_menuNestDepth)
+                                    jkGuiRend_bStateChangePending = 1;
+                                jkSmack_stopTick = 1;
+                                jkSmack_nextGuiState = JK_GAMEMODE_MAIN;
+                                jkGuiDialog_ErrorDialog(jkStrings_GetUniStringWithFallback("ERROR"),
+                                    u"Could not load the co-op save. Match the original map and difficulty.");
+                                return;
+                            }
+                        }
                         jkCoop_SendSessionConfig(-1);
                     }
                     DirectPlay_SetSessionFlagidk(1);
@@ -1117,8 +1144,22 @@ int jkMain_LoadFile(char *a1)
     return 0;
 }
 
+int jkMain_LoadCoopSave(char *episode, char *map, char *saveFile)
+{
+    char path[sizeof(jkMain_pendingCoopSave)];
+    if (!sithNet_isServer || !sithMulti_IsCoop() || !saveFile || !saveFile[0])
+        return 0;
+    int len = sithGamesave_GetProfilePath(path, sizeof(path), saveFile);
+    if (len <= 0 || (size_t)len >= sizeof(path) - 1 || !jkMain_loadFile2(episode, map))
+        return 0;
+    // loadFile2 schedules the world load. The save must be applied to that world.
+    stdString_SafeStrCopy(jkMain_pendingCoopSave, path, sizeof(jkMain_pendingCoopSave));
+    return 1;
+}
+
 int jkMain_loadFile2(char *pGobPath, char *pEpisodeName)
 {
+    jkMain_pendingCoopSave[0] = 0;
     BOOL v2; // esi
     int result; // eax
 
