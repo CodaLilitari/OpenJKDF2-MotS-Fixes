@@ -91,6 +91,7 @@ int jkRoleplay_SetTimeOfDayFloat(float hour);
 
 /* Chat Slash Commands & Console Entry Point */
 int jkRoleplay_TrySlashChat(const char* pText);
+void jkRoleplay_ApplySkinVoice(SithThing* pPlayer, const char* modelName);
 int jkRoleplay_ExecCommand(const char* pCmdLine);
 
 /* HUD Rendering */

@@ -2,6 +2,7 @@
 
 #include "Cog/sithCog.h"
 #include "Gameplay/sithPlayer.h"
+#include "Gameplay/jkRoleplay.h"
 #include "World/sithSoundClass.h"
 #include "Devices/sithSoundMixer.h"
 #include "World/sithSurface.h"
@@ -802,7 +803,11 @@ int sithDSSThing_ProcessPlayKeyMode(SithMessage *pMsg)
     return 1;
 }
 
-void sithDSSThing_SetModel(SithThing *pThing, int idTo)
+// Only /skin should switch voices. Plain COG model swaps keep the original
+// payload. Older receivers read the GUID and model and ignore the suffix.
+#define DSS_RP_SKIN_TAG 0x4E494B53u /* SKIN */
+
+static void sithDSSThing_SendModel(SithThing *pThing, int idTo, int roleplaySkin)
 {
     if (!pThing || pThing->renderData.type != RD_THING_MODEL3 )
         return;
@@ -815,10 +820,23 @@ void sithDSSThing_SetModel(SithThing *pThing, int idTo)
 
     NETMSG_PUSHS32(pThing->guid);
     NETMSG_PUSHSTR(pFname, 0x20);
+    if (roleplaySkin) {
+        NETMSG_PUSHU32(DSS_RP_SKIN_TAG);
+    }
 
     NETMSG_END(DSS_SETTHINGMODEL);
 
     sithComm_SendMsgToPlayer(&sithComm_netMsgTmp, idTo, 255, 1);
+}
+
+void sithDSSThing_SetModel(SithThing *pThing, int idTo)
+{
+    sithDSSThing_SendModel(pThing, idTo, 0);
+}
+
+void sithDSSThing_SetRoleplaySkin(SithThing *pThing, int idTo)
+{
+    sithDSSThing_SendModel(pThing, idTo, 1);
 }
 
 int sithDSSThing_ProcessSetModel(SithMessage *pMsg)
@@ -831,10 +849,13 @@ int sithDSSThing_ProcessSetModel(SithMessage *pMsg)
     if ( pThing )
     {
         NETMSG_POPSTR(model_3do_fname, 0x20);
+        int roleplaySkin = NETMSG_IN_LEFT(pMsg) == 4 && NETMSG_POPU32() == DSS_RP_SKIN_TAG;
         rdModel3* pModel = sithModel_Load(model_3do_fname, 1);
         if ( pModel )
         {
             sithThing_SetThingModel(pThing, pModel);
+            if (roleplaySkin)
+                jkRoleplay_ApplySkinVoice(pThing, pModel->filename);
             return 1;
         }
     }

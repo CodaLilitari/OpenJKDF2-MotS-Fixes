@@ -39,6 +39,7 @@
 #include "World/sithActor.h"
 #include "World/sithModel.h"
 #include "World/sithSector.h"
+#include "World/sithSoundClass.h"
 #include "World/sithSurface.h"
 #include "World/sithTemplate.h"
 #include "World/sithThing.h"
@@ -66,7 +67,7 @@
 
 #define JKRP_MAX_STANDALONE_KEYS 24
 #define JKRP_MAX_SPAWNED_PROPS   32
-#define JKRP_MAX_SKINS           128
+#define JKRP_MAX_SKINS           1024
 
 typedef struct jkRpStandaloneKey {
     int loaded;
@@ -171,6 +172,7 @@ static struct {
     int numSkins;
     int curSkinIdx;
     char skinModels[JKRP_MAX_SKINS][32];
+    char skinSounds[JKRP_MAX_SKINS][32];
 
     /* HUD Prompt & Notice telemetry */
     uint32_t lastProbeMs;
@@ -2030,11 +2032,16 @@ static void rp_load_skins_list(void)
         if (stdConffile_ReadLine() && sscanf(stdConffile_g_aLine, "nummodels: %d", &declared) == 1) {
             while (stdConffile_ReadLine() && s_rp.numSkins < JKRP_MAX_SKINS) {
                 int idx = 0;
-                char mname[64], sname[64];
-                if (sscanf(stdConffile_g_aLine, "%d: %31s %63s", &idx, mname, sname) == 3) {
-                    snprintf(s_rp.skinModels[s_rp.numSkins], sizeof(s_rp.skinModels[0]), "%.31s", mname);
-                    ++s_rp.numSkins;
-                }
+                // MotS may have a personality column after the two names.
+                // Read one extra character so overlong tokens cannot alias a skin.
+                char mname[33], sname[33];
+                if (sscanf(stdConffile_g_aLine, "%d: %32s %32s", &idx, mname, sname) != 3 ||
+                    strlen(mname) >= sizeof(s_rp.skinModels[0]) ||
+                    strlen(sname) >= sizeof(s_rp.skinSounds[0]))
+                    continue;
+                strcpy(s_rp.skinModels[s_rp.numSkins], mname);
+                strcpy(s_rp.skinSounds[s_rp.numSkins], sname);
+                ++s_rp.numSkins;
             }
         }
         stdConffile_Close();
@@ -2046,6 +2053,30 @@ static void rp_load_skins_list(void)
         for (size_t i = 0; i < sizeof(kDefaults) / sizeof(kDefaults[0]); ++i) {
             snprintf(s_rp.skinModels[s_rp.numSkins++], sizeof(s_rp.skinModels[0]), "%s", kDefaults[i]);
         }
+    }
+}
+
+void jkRoleplay_ApplySkinVoice(SithThing* pPlayer, const char* modelName)
+{
+    if (!s_cvarEnabled || !pPlayer || pPlayer->type != SITH_THING_PLAYER ||
+        !modelName || !sithWorld_g_pCurrentWorld)
+        return;
+
+    rp_load_skins_list();
+    // /skin identifies a model, not a MotS personality. Use the first mapping
+    // in roster order on both peers. Unlisted models keep the current voice.
+    for (int i = 0; i < s_rp.numSkins; ++i) {
+        char* sound = s_rp.skinSounds[i];
+        if (__strcmpi(modelName, s_rp.skinModels[i]) || !*sound || !__strcmpi(sound, "none"))
+            continue;
+
+        SithWorld* previous = sithWorld_g_pLastLoadedWorld;
+        sithWorld_g_pLastLoadedWorld = sithWorld_g_pCurrentWorld;
+        sithSoundClass* voice = sithSoundClass_Load(sound);
+        sithWorld_g_pLastLoadedWorld = previous;
+        if (voice)
+            sithSoundClass_SetThingClass(pPlayer, voice);
+        return;
     }
 }
 
@@ -2092,8 +2123,10 @@ static void rp_cmd_skin(const char* arg)
     }
 
     sithThing_SetThingModel(pPlayer, pModel);
+    // Re-selecting an unchanged mesh must also repair a stale voice.
+    jkRoleplay_ApplySkinVoice(pPlayer, pModel->filename);
     if (sithNet_isMulti) {
-        sithDSSThing_SetModel(pPlayer, -1);
+        sithDSSThing_SetRoleplaySkin(pPlayer, -1);
     }
 
     char msg[128];

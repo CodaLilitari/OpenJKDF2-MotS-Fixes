@@ -22,6 +22,18 @@ def find_compiler(preferred: str | None = None) -> str:
     raise RuntimeError("No C compiler found in PATH")
 
 
+def extract_functions(sources: dict[str, list[str]]) -> str:
+    functions = []
+    for path, names in sources.items():
+        source = (ROOT / "src" / path).read_text(encoding="utf-8")
+        for name in names:
+            match = re.search(rf"^(?:static )?(?:int|void) {name}\([^\n]*\)\n\{{[\s\S]*?^\}}", source, re.M)
+            if not match:
+                raise ValueError(f"Cannot find {name} in {path}")
+            functions.append(match.group())
+    return "\n\n".join(functions)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Run Roleplay Mod host unit tests (ASan + UBSan)")
     parser.add_argument("--cc", default=None, help="C compiler to use")
@@ -37,15 +49,15 @@ def main() -> int:
                 "jkRoleplay_StartupCommands", "rp_release_overrides",
             ],
         }
-        functions = []
-        for path, names in sources.items():
-            source = (ROOT / "src" / path).read_text(encoding="utf-8")
-            for name in names:
-                match = re.search(rf"^(?:static )?(?:int|void) {name}\([^\n]*\)\n\{{[\s\S]*?^\}}", source, re.M)
-                if not match:
-                    raise ValueError(f"Cannot find {name} in {path}")
-                functions.append(match.group())
-        (Path(tmpdir) / "roleplay_routing.inc").write_text("\n\n".join(functions), encoding="utf-8")
+        (Path(tmpdir) / "roleplay_routing.inc").write_text(extract_functions(sources), encoding="utf-8")
+
+        skin = {"Gameplay/jkRoleplay.c": ["rp_load_skins_list", "jkRoleplay_ApplySkinVoice", "rp_cmd_skin"]}
+        (Path(tmpdir) / "roleplay_skin.inc").write_text(extract_functions(skin), encoding="utf-8")
+        # Use the production roster limit so a regression to the old 128 rows is visible.
+        roleplay = (ROOT / "src/Gameplay/jkRoleplay.c").read_text(encoding="utf-8")
+        limit = re.search(r"^#define JKRP_MAX_SKINS\s+(\d+)", roleplay, re.M)
+        if not limit:
+            raise ValueError("Cannot find JKRP_MAX_SKINS")
 
         compile_cmd = [
             cc,
@@ -61,9 +73,11 @@ def main() -> int:
             f"-I{tmpdir}",
             str(ROOT / "src/Gameplay/jkRoleplayPure.c"),
         ]
-        for suite in ("test_roleplay_host", "test_roleplay_routing"):
+        for suite in ("test_roleplay_host", "test_roleplay_routing", "test_roleplay_skin"):
             binary = Path(tmpdir) / suite
             cmd = compile_cmd + [str(ROOT / f"src/Tests/{suite}.c"), "-lm", "-o", str(binary)]
+            if suite == "test_roleplay_skin":
+                cmd.insert(1, f"-DJKRP_MAX_SKINS={limit[1]}")
             print("$", " ".join(cmd), flush=True)
             subprocess.run(cmd, check=True)
             subprocess.run([str(binary)], check=True)
