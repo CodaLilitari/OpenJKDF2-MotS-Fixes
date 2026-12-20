@@ -2,7 +2,7 @@
 
 `tools/openjkdf2-mcp/server.py` is a **Python 3.11+ standard-library-only** (zero external `pip` dependencies) local stdio [Model Context Protocol (MCP)](https://modelcontextprotocol.io/) server for `OpenJKDF2-MotS-Fixes`.
 
-Version 1.2.0 exposes 15 tools. For a local two-player test, start with [Local co-op and multiplayer pairs](#local-co-op-and-multiplayer-pairs).
+Version 1.3.0-dev exposes 16 tools. For a local two-player test, start with [Local co-op and multiplayer pairs](#local-co-op-and-multiplayer-pairs).
 
 - **`-capture` (`sed-engine-capture-v1` + `sdl-offscreen` EGL)**: posed multi-shot camera inspection in JK1 and MotS (single-player and `-mp` character model checks).
 - **`-renderprobe`**: post-composite backbuffer PNG captures with bloom/SSAO toggles, `.png.txt` metadata sidecars, and `RENDERPROBE_JKGM_UPLOAD` JSON receipts.
@@ -154,7 +154,7 @@ Validates and runs a bounded JSON mod smoke scenario (`scenario` inline object o
 
 ## Local co-op and multiplayer pairs
 
-These five tools launch a host and a client on one Linux machine. Each uses the configured engine, its own staged game data and its own SDL offscreen display. A pair needs two free slots out of the server’s eight engine sessions. By default, the server chooses a local GNS port automatically. The GameNetworkingSockets (GNS) connection stays on loopback. The tools take no address, port or display arguments, even if you enabled native display access for other tools.
+These six tools launch a host and a client on one Linux machine. Each uses the configured engine, its own staged game data and its own SDL offscreen display. A pair needs two free slots out of the server’s eight engine sessions. By default, the server chooses a local GNS port automatically. The GameNetworkingSockets (GNS) connection stays on loopback. The tools take no address, port or display arguments, even if you enabled native display access for other tools.
 
 Use a build with both `OPENJKDF2_AGENT_HOOKS` and `PLATFORM_GNS`. The full Linux SDL configuration enables GNS. Supply your own licensed installation of the selected game, including the multiplayer episode for `multiplayer`. Allow enough disk space for two staged copies. The server provides no retail game data.
 
@@ -196,7 +196,7 @@ Shared mods, added episodes, COG filters and puppet tracing are available on loc
 
 Before launching the client, the server compares its engine, game, install marker and staged file names, sizes and hashes with the host. A mismatch stops the pair. On success, `network_start.stagedAssets` includes a combined SHA-256, file counts and hashes for up to 64 added or mod archives. `archiveCount` and `archivesTruncated` indicate whether more were staged than shown. The full file lists are in each session's `session.json` until cleanup. Matching files establish what was staged. Use the active tracks, COG state or another observation specific to the mod to establish what actually played.
 
-Keep the returned `pair_id` for the other four tools. Both `network_start` and `network_state` return `ok`, `ready`, `pair_id`, and a `host` and `client` object, each containing `session_id` and `state`. Check `ready` before sending input. With local GNS you can also use either member's `session_id` with `session_state`, `session_input`, `session_capture` or `session_logs`.
+Keep the returned `pair_id` for the other five tools. Both `network_start` and `network_state` return `ok`, `ready`, `pair_id`, and a `host` and `client` object, each containing `session_id` and `state`. Check `ready` before sending input. With local GNS you can also use either member's `session_id` with `session_state`, `session_input`, `session_capture` or `session_logs`.
 
 #### Live JK Zone relay
 
@@ -244,6 +244,22 @@ Call with `{"pair_id": "<pair_id>"}` to request both views concurrently. The res
 ### 15. `network_stop`
 
 Pass `{"pair_id": "<pair_id>"}` to stop both engines and remove both staged directories. Calling `session_stop` with either member's `session_id` also ends the entire pair. Paired sessions do not support `build_report`. Check each member’s `cleanExit` and `cleanedUp` fields in the stop result. Stop the pair when finished, including after a failed check. The session watchdog also ends the pair when its play budget expires or a member exits.
+
+### 16. `network_graphics_run`
+
+Sample a running pair without sending input. Start with `network_start`, wait for `ready`, then pass the returned ID.
+
+```json
+{"pair_id":"<pair_id>","count":3,"interval_ms":250,"include_image":true}
+```
+
+The default is three samples. Choose 2 to 8 samples and a minimum interval of 50 to 1,500 ms between sample starts. The default interval is 250 ms. Images are off by default. If enabled, each sample returns the host PNG followed by the client PNG. The combined base64 payload limit is 12 MiB. Reduce the count or resolution if the response would exceed it.
+
+Each element of `samples` records the actual server start offset in milliseconds and contains `host` and `client` receipts. Each includes the session, player slot, thing ID, backend, SDL video driver, GL renderer, dimensions, PNG SHA-256, frame number and engine timestamp. `levels.meanLuma8` measures the average of 0.2126 R + 0.7152 G + 0.0722 B over the entire displayed RGB8 frame, including HUD and flashes. `levels.allBlack` is true only if every channel is zero. Compare equivalent scenes and cameras when evaluating lighting. These measurements are also available from `session_capture` with `include_state` enabled.
+
+Each engine has its own clock. Concurrent requests can capture different simulation times. `renderedFrame` identifies the image. Health, sector and game time come from the subsequent state query, identified by `stateFrame`. Sampling includes readback and compression time, so use a separate profiler for FPS. The tool rejects an unready pair, changed world or player identity, missing renderer details and stale frames. It leaves the pair running. Call `network_stop` in cleanup even on errors.
+
+Use `--graphics` with the included live_network.py test for an additional metadata-only run. `--allow-hardware` lets the offscreen driver choose the device. Verify `glRenderer` to see what it selected. Both options preserve the selected transport. Local GNS remains the default.
 
 ---
 

@@ -9,8 +9,8 @@ import time
 from typing import Any
 import uuid
 
-from mcp_stdio import ToolExecutionError, ToolSpec
-from paths import check_bool, check_finite_number, validate_game
+from mcp_stdio import MAX_MESSAGE_BYTES, ToolExecutionError, ToolSpec
+from paths import check_bool, check_finite_number, check_whole_int, validate_game
 from session_manager import (
     CUTSCENE_GUI_STATES, MAX_ACTIVE_SESSIONS, ManagedSession, SessionManager, ZoneLaunch, _normalize_input_steps,
 )
@@ -22,6 +22,8 @@ DEFAULT_LEVELS = {
     ("mots", "multiplayer"): ("JKM_MP", "mdm02_freezer.jkl"),
 }
 ROLES = ("host", "client")
+# Leave room for both the text and structured versions of the metadata.
+MAX_RUN_IMAGE_BYTES = MAX_MESSAGE_BYTES * 3 // 4
 PAIR_OPTIONS = ("startup", "episode_files", "cog_prefixes", "puppet_trace")
 
 
@@ -95,6 +97,33 @@ def _ready(host, client, coop):
         slots.add(local)
         views.append((roster, net["coopDifficulty"], net["coopRules"]))
     return len(slots) == 2 and views[0] == views[1]
+
+
+def _graphics_ids(pair):
+    if not pair["ready"]:
+        raise ToolExecutionError("Both seats must be synchronized for a graphics run")
+    return (pair["pair_id"], pair["transport"], pair.get("roomId"), pair["host"]["state"]["world"],
+            tuple((pair[role]["session_id"], pair[role]["state"]["network"]["localPlayerIndex"],
+                   pair[role]["state"]["player"]["thingId"]) for role in ROLES))
+
+
+def _graphics_sample(shot, member):
+    state = shot["state"]
+    graphics = state.get("graphics") or {}
+    if (graphics.get("requestedBackend") != member.backend or not graphics.get("glRenderer")
+            or not graphics.get("sdlVideoDriver")):
+        raise ToolExecutionError(f"{member.role} did not confirm its graphics backend and renderer")
+    frame, stamp = shot.get("renderedFrame"), shot.get("monotonicMs")
+    if type(frame) is not int or frame < 0 or type(stamp) is not int or stamp < 0:
+        raise ToolExecutionError(f"{member.role} did not return a frame number and timestamp")
+    player = state["player"]
+    # Agent state is sampled immediately after the capture under the same seat lock.
+    return dict(session_id=shot["session_id"], renderedFrame=frame, monotonicMs=stamp,
+                width=shot["width"], height=shot["height"], pngSha256=shot["pngSha256"],
+                backend=member.backend, glRenderer=graphics["glRenderer"], sdlVideoDriver=graphics["sdlVideoDriver"],
+                localPlayerIndex=state["network"]["localPlayerIndex"], thingId=player["thingId"],
+                health=player.get("health"), sector=player.get("sector"), gameTimeMs=state.get("gameTimeMs"),
+                stateFrame=state.get("renderedFrame"), levels=shot["levels"])
 
 
 class NetworkSessions:
@@ -199,6 +228,10 @@ class NetworkSessions:
         _only(args, {"pair_id"})
         members = self._members(args.get("pair_id"))
         results = _parallel(members, lambda role, s: self.manager.session_state({"session_id": s.session_id}))
+        return self._pair_state(members, results)
+
+    @staticmethod
+    def _pair_state(members, results):
         host = members["host"]
         transport = host.run_record["transport"]
         room = {}
@@ -241,6 +274,47 @@ class NetworkSessions:
             dict(session_id=s.session_id, include_image=include)))
         return (dict(ok=True, pair_id=args["pair_id"], host=shots["host"][0], client=shots["client"][0]),
                 shots["host"][1] + shots["client"][1])
+
+    def graphics_run(self, args):
+        _only(args, {"pair_id", "count", "interval_ms", "include_image"})
+        count = check_whole_int("count", args.get("count", 3), 2, 8)
+        interval = check_whole_int("interval_ms", args.get("interval_ms", 250), 50, 1500)
+        include = check_bool("include_image", args.get("include_image", False))
+        pair_id = args.get("pair_id")
+        initial = self.state({"pair_id": pair_id})
+        expected = _graphics_ids(initial)
+        samples, images = [], []
+        remaining = MAX_RUN_IMAGE_BYTES
+        started = next_start = time.monotonic()
+        for index in range(count):
+            if index:
+                time.sleep(max(0, next_start - time.monotonic()))
+            members = self._members(pair_id)
+            if any(members[r].session_id != initial[r]["session_id"] for r in ROLES):
+                raise ToolExecutionError("Pair members changed during graphics run")
+            captured_at = time.monotonic()
+            next_start = captured_at + interval / 1000
+            shots = _parallel(members, lambda role, s: self.manager.session_capture(
+                dict(session_id=s.session_id, include_image=include, include_state=True)))
+            pair = self._pair_state(members, {r: shots[r][0] for r in ROLES})
+            if _graphics_ids(pair) != expected:
+                raise ToolExecutionError("World or player identity changed during graphics run")
+            sample = {"startOffsetMs": round(1000 * (captured_at - started), 2)}
+            for role in ROLES:
+                shot, pngs = shots[role]
+                seat = _graphics_sample(shot, members[role])
+                if samples and (seat["renderedFrame"] <= samples[-1][role]["renderedFrame"]
+                                or seat["monotonicMs"] < samples[-1][role]["monotonicMs"]):
+                    raise ToolExecutionError(f"{role} did not return a fresh frame")
+                remaining -= sum(len(image) for image in pngs)
+                if remaining < 0:
+                    raise ToolExecutionError("Graphics run image limit exceeded. Use fewer samples or include_image=false")
+                images.extend(pngs)
+                sample[role] = seat
+            samples.append(sample)
+        return (dict(ok=True, pair_id=pair_id, game=initial["game"], mode=initial["mode"],
+                     transport=initial["transport"], world=initial["host"]["state"]["world"],
+                     count=count, interval_ms=interval, samples=samples), images)
 
     def stop(self, args):
         _only(args, {"pair_id"})
@@ -290,6 +364,13 @@ def network_specs(manager, input_step_schema, shared_options):
              {**pair, "host": sequence, "client": sequence}),
         spec("network_capture", "Capture both live views concurrently. PNG order is host then client.",
              net.capture, {**pair, "include_image": {"type": "boolean", "default": True}}),
+        spec("network_graphics_run", "Sample a running synchronized pair without input. Each sample captures both "
+             "views concurrently, measures mean luma and black frames, then reads each seat's state. Frame numbers and clocks are per engine. "
+             "Optional PNGs are ordered host then client per sample, up to 12 MiB encoded.", net.graphics_run,
+             {**pair, "count": {"type": "integer", "minimum": 2, "maximum": 8, "default": 3},
+              "interval_ms": {"type": "integer", "minimum": 50, "maximum": 1500, "default": 250,
+                              "description": "Minimum interval between sample starts, in milliseconds."},
+              "include_image": {"type": "boolean", "default": False}}),
         spec("network_stop", "Stop both engines, remove both private staging directories and return exit results.",
              net.stop, pair),
     ]

@@ -780,7 +780,7 @@ class SessionManager:
             raise ToolExecutionError(f"Invalid capture filename returned by engine: {filename!r}")
         ppm_path = sess.session_dir / "agent" / filename
         png_path = ppm_path.with_suffix(".png")
-        conv = convert_ppm_file_to_png(ppm_path, png_path)
+        conv = convert_ppm_file_to_png(ppm_path, png_path, levels=include_state)
         raw_png = conv.pop("_raw_png")
 
         if cap.get("width") is not None and conv["width"] != cap["width"]:
@@ -805,6 +805,7 @@ class SessionManager:
         }
         if include_state:
             payload["state"] = state_obj
+            payload["levels"] = conv["levels"]
 
         images = [encode_base64_png(raw_png)] if include_image else []
         return payload, images

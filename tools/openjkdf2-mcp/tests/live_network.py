@@ -182,7 +182,8 @@ async def exercise(mcp, report):
     check(init["serverInfo"]["name"] == "openjkdf2-mcp", "Unexpected server")
     await mcp.send(method="notifications/initialized")
     listed = await mcp.request("tools/list", {})
-    missing = TOOLS - {t["name"] for t in listed["tools"]}
+    required = TOOLS | ({"network_graphics_run"} if report.get("graphicsRequested") else set())
+    missing = required - {t["name"] for t in listed["tools"]}
     check(not missing, f"Missing tools {sorted(missing)}")
 
     report["stage"] = "start"
@@ -191,7 +192,8 @@ async def exercise(mcp, report):
     if live:
         level.update(transport="jkzone", allow_live_relay=True)
     data, _ = await mcp.tool("network_start", timeout=180, game=report["game"], mode=report["mode"],
-                             width=640, height=480, max_seconds=60 if live else 240, **level)
+                             width=640, height=480, software=not report.get("allowHardware", False),
+                             max_seconds=60 if live else 240, **level)
     pair = report["pair_id"] = data["pair_id"]
     try:
         if live:
@@ -223,6 +225,18 @@ async def exercise(mcp, report):
                   f"Invalid {peer} PNG")
             digest = report["pngSha256"][peer] = hashlib.sha256(raw).hexdigest()
             check(digest == capture[peer]["pngSha256"], f"Wrong {peer} PNG digest or order")
+        if report.get("graphicsRequested"):
+            report["stage"] = "graphics"
+            run, images = await mcp.tool("network_graphics_run", pair_id=pair, timeout=60)
+            check(not images and run["pair_id"] == pair and len(run["samples"]) == 3,
+                  "Expected three metadata-only samples from this pair")
+            for sample in run["samples"]:
+                for peer in PEERS:
+                    receipt = sample[peer]
+                    check(receipt["session_id"] == sessions[peer] and receipt["glRenderer"]
+                          and receipt["stateFrame"] >= receipt["renderedFrame"],
+                          f"Inconsistent graphics receipt for {peer}")
+            report["graphics"] = run["samples"]
         if not live and report["game"] == "mots" and report["mode"] == "coop":
             await campaign_weapons(mcp, report)
         report["stage"] = "stop"
@@ -262,6 +276,9 @@ def main():
     parser.add_argument("--mission", choices=MISSIONS, help="Alternate MotS campaign start (default Rebel Base)")
     parser.add_argument("--live-jkzone", action="store_true",
                         help="Create a temporary, publicly listed password-locked JK Zone campaign and join it over the relay")
+    parser.add_argument("--graphics", action="store_true", help="Sample graphics and frame levels on both seats")
+    parser.add_argument("--allow-hardware", action="store_true",
+                        help="Allow driver-selected acceleration and report the actual renderer")
     args = parser.parse_args()
     if args.live_jkzone and (args.mode != "coop" or args.mission):
         parser.error("--live-jkzone requires the stock opening co-op mission")
@@ -270,6 +287,7 @@ def main():
     if not args.config.is_absolute():
         parser.error("--config requires an absolute path")
     report = {"ok": False, "transport": "jkzone" if args.live_jkzone else "gns", "game": args.game, "mode": args.mode, "mission": args.mission, "stage": "initialize"}
+    report.update(graphicsRequested=args.graphics or args.allow_hardware, allowHardware=args.allow_hardware)
     try:
         asyncio.run(run(args.config, report))
     except Exception as exc:

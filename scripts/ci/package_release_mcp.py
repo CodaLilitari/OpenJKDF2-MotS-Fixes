@@ -20,10 +20,10 @@ SERVER = (
     "network_sessions.py", "paths.py", "png_util.py", "scenario_runner.py",
     "server.py", "session_manager.py", "tests/live_network.py", "tests/test_mcp_server.py",
 )
-README = """# OpenJKDF2 MotS Fixes MCP 1.2.0
+README = """# OpenJKDF2 MotS Fixes MCP 1.3.0-dev
 
 Use this Python 3.11+ kit on Linux or WSL to inspect a game or test both
-players together. It includes 15 tools, a sample configuration, smoke tests
+players together. It includes 16 tools, a sample configuration, smoke tests
 and live network tests. Supply your own licensed game data.
 
 1. Clone the engine repository with submodules and check out the commit
@@ -39,7 +39,7 @@ and live network tests. Supply your own licensed game data.
 ```sh
 sha256sum -c SHA256SUMS.txt
 python3 -B tools/openjkdf2-mcp/tests/test_mcp_server.py
-python3 -B tools/openjkdf2-mcp/tests/live_network.py --config /absolute/config.json --game mots --mode coop
+python3 -B tools/openjkdf2-mcp/tests/live_network.py --config /absolute/config.json --game mots --mode coop --graphics
 ```
 
 To create a short password-locked room on the public JK Zone relay, use
