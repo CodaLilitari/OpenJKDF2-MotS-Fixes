@@ -297,6 +297,7 @@ void sithAICmd_OnDamagedByPlayer(SithAIControlBlock *actor, SithThing *pAttacker
     {
         if (sightRes == 0 || attackerDist <= actor->pClass->sightDistance)
         {
+            const int oldFlags = actor->flags;
             actor->flags &= ~(SITHAI_MODE_SLEEPING | SITHAI_MODE_SEARCHING);
             actor->flags |= (SITHAI_MODE_ACTIVE | SITHAI_MODE_TOUGHSKIN | SITHAI_MODE_HASDEST | SITHAI_MODE_ATTACKING);
             actor->pDistractor = pAttacker;
@@ -306,6 +307,11 @@ void sithAICmd_OnDamagedByPlayer(SithAIControlBlock *actor, SithThing *pAttacker
             actor->field_204 = sithTime_g_msecGameTime;
             sithAI_SetLookFrame(actor, &pAttacker->position);
             sithAI_sub_4EAD60(actor);
+
+            // Damage can wake an enemy outside the normal instinct update.
+            // Notify the fire instinct once so delayed shots use the armed animation.
+            if (!(oldFlags & SITHAI_MODE_ACTIVE))
+                sithAI_EmitEvent(actor, SITHAI_MODE_UNK100, oldFlags);
         }
     }
 }

@@ -578,6 +578,30 @@ static int run_host(const char* scenario, int port, int isMots, const char* epis
         jkCoop_SyncSharedInv(43, 1.0f, 0, 1, -1);
         jkCoop_SyncGoalFlags(0, 2, 0, -1);
 
+        // Stock Rebel Base stormtrooper on the landing pad. Wake it through
+        // player damage outside the host view, before the scoring fixture
+        // kills the first hostile. Inspect the fire mapping before any AI tick.
+        int damageWakeArmed = 0;
+        SithThing* trooper = sithThing_GetGuidThing(25);
+        if (trooper && trooper->type == SITH_THING_ACTOR && trooper->controlType == SITH_CT_AI
+            && trooper->sector && trooper->actor && trooper->puppet && trooper->pPuppetClass
+            && (trooper->actorParams.flags & SITH_AF_DELAYFIRE)
+            && (trooper->actor->flags & SITHAI_MODE_SLEEPING))
+        {
+            rdVector3 saved = pPeer->position;
+            SithSector* savedSector = pPeer->sector;
+            pPeer->position = trooper->position;
+            pPeer->position.x += 0.70f;
+            sithThing_SetSector(pPeer, trooper->sector, 0);
+            sithThing_DamageThing(trooper, pPeer, 1.0f, SITH_DAMAGE_ENERGY);
+            damageWakeArmed = trooper->actor->pDistractor == pPeer
+                && (trooper->actor->flags & SITHAI_MODE_ATTACKING)
+                && trooper->puppet->field_0 == 1
+                && trooper->pPuppetClass->modes[trooper->puppet->majorMode].keyframe[SITH_ANIM_FIRE].keyframe != NULL;
+            pPeer->position = saved;
+            sithThing_SetSector(pPeer, savedSector, 0);
+        }
+
         // Scoreboard: hostile kill (+1) and friendly kill (-1).
         int scoreStart = (hostSlot >= 0) ? jkPlayer_playerInfos[hostSlot].score : 0;
         int hostileDelta = pHostile ? jkCoop_ComputeActorKillScoreDelta(pHostile) : 0;
@@ -591,11 +615,12 @@ static int run_host(const char* scenario, int port, int isMots, const char* epis
         snprintf(buf, sizeof(buf),
             "\"role\":\"host\",\"scenario\":\"%s\",\"connected\":%d,\"heroModel\":\"%s\","
             "\"rebelFound\":%d,\"rebelAttackedPeer\":%d,\"hostileFound\":%d,"
+            "\"damageWakeArmed\":%d,"
             "\"hostileDelta\":%d,\"friendlyDelta\":%d,\"scoreStart\":%d,\"scoreAfterHostile\":%d",
             scenario, count_connected_players(),
             jkCoop_GetCampaignHeroModel() ? jkCoop_GetCampaignHeroModel() : "",
             pRebel ? 1 : 0, rebelAttackedPeer, pHostile ? 1 : 0,
-            hostileDelta, friendlyDelta, scoreStart, scoreAfterHostile);
+            damageWakeArmed, hostileDelta, friendlyDelta, scoreStart, scoreAfterHostile);
         emit_json("host_done", buf);
     }
     else if (strcmp(scenario, "mots_s2l1_palace") == 0)
@@ -1099,6 +1124,7 @@ def verify_scenario(name: str, host_ev: dict, client_ev: dict) -> list[str]:
 
     elif name == "mots_s1l1_rebelbase":
         check(hd.get("rebelFound") == 1, f"No friendly Rebel found in s1l1_rebelbase: {hd}")
+        check(hd.get("damageWakeArmed") == 1, f"Stormtrooper lacks a firing animation after peer damage: {hd}")
         check(hd.get("rebelAttackedPeer") == 0, f"Friendly Rebel attacked Client 2: {hd}")
         check(cd.get("sharedKey43", 0.0) >= 1.0, f"Shared quest key bin 43 did not sync to Client 2: {cd}")
         check((cd.get("goal0Flags", 0) & 2) != 0, f"Shared goal flag did not sync to Client 2: {cd}")
