@@ -315,7 +315,6 @@ static void writeEpisodeStrings(FILE *f,const EdEpisode &episode,const EdLevelHe
             write(key,r.title,r.intro);
         }
     }
-    fputs("END\n",f);
 }
 int edWriteGob(const EdModel *m,const char *path,const char *title,int multiplayer,const char *resources) {
     if(!m||!resources||!edValidate(m)) return 0;
@@ -336,7 +335,8 @@ int edWriteGob(const EdModel *m,const char *path,const char *title,int multiplay
     fputs("end\n",f);
     sizes[0]=(uint32_t)ftell(f)-offsets[0]; offsets[1]=(uint32_t)ftell(f);
     int ok=jkl(f,m,resources); sizes[1]=(uint32_t)ftell(f)-offsets[1];offsets[2]=(uint32_t)ftell(f);
-    writeEpisodeStrings(f,episode,m->header,title);sizes[2]=(uint32_t)ftell(f)-offsets[2];offsets[3]=(uint32_t)ftell(f);
+    writeEpisodeStrings(f,episode,m->header,title);
+    fputs("END\n",f);sizes[2]=(uint32_t)ftell(f)-offsets[2];offsets[3]=(uint32_t)ftell(f);
     const char *templates=strstr(resources,"World templates");if(templates){templates=strchr(templates,'\n');const char *end=templates?strstr(templates,"\nend"):NULL;if(end&&end>templates+1)fwrite(templates+1,1,end-templates-1,f);}
     fputc('\n',f);sizes[3]=(uint32_t)ftell(f)-offsets[3];offsets[4]=(uint32_t)ftell(f);fprintf(f,"%s\n",episode.rows[episode.current].file);sizes[4]=(uint32_t)ftell(f)-offsets[4];uint32_t directory=(uint32_t)ftell(f);
     char levelPath[64];snprintf(levelPath,sizeof(levelPath),"jkl\\%s",episode.rows[episode.current].file);
