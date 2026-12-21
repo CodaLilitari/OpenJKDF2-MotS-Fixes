@@ -86,7 +86,7 @@ def main():
         for target, extra in (("accelerated", []), ("retro", ["-DTARGET_RETRO_HOMEBREW",
                                                            "-Wno-unused-function", "-Wno-unused-variable"])):
             binary = work / (target + (".exe" if os.name == "nt" else ""))
-            command = [compiler, *flags, *extra, "-I", str(work),
+            command = [compiler, *flags, *extra, "-I", str(work), "-I", str(engine),
                        str(tests / "projectile_glow_test.c"), "-o", str(binary)]
             subprocess.run(command, cwd=work, check=True, timeout=90)
             subprocess.run([str(binary)], cwd=work, check=True, timeout=30)

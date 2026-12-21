@@ -32,7 +32,8 @@ typedef struct { char path[32]; rdFace face; } rdSprite;
 typedef struct { int type; rdModel3* model3; rdSprite* sprite3; } rdThing;
 typedef struct { rdVector3 saberGlowColor; } jkPlayerInfo;
 typedef struct SithThing { int type; flex_t light; int bExplicitThingLight; struct SithThing* pTemplate; rdThing renderData; SithSector* sector; jkPlayerInfo* playerInfo; } SithThing;
-enum {RD_THING_MODEL3=1, RD_THING_SPRITE3=2, SITH_THING_WEAPON=3};
+enum {RD_THING_MODEL3=1, RD_THING_SPRITE3=2, SITH_THING_WEAPON=3, SITH_THING_COG=4};
+static int jkTdir_active;
 static int rdroid_curAcceleration=1;
 static int jkPlayer_enableProjectileGlow=1, jkPlayer_enableSaberGlow=1, sithRender_bColoredLights;
 static int locks, lockCount;
@@ -106,6 +107,26 @@ static void testSolidBolts(void)
     assert(white.rgb.z>white.rgb.y);
 }
 
+static void testTdirLight(void)
+{
+    rdModel3 model = {.filename="BeamHeadTeal0.3do"};
+    SithThing shot = {.type=SITH_THING_COG, .light=1.0f, .renderData={RD_THING_MODEL3,&model,NULL}};
+    rdLight light = {{1,1,1},0};
+    assert(sithRender_PrepareThingLight(&light, &shot));
+    assert(light.intensity == 1.0f && light.rgb.x == 1 && light.rgb.y == 1 && light.rgb.z == 1);
+
+    jkTdir_active = 1;
+    assert(sithRender_PrepareThingLight(&light, &shot));
+    assert(light.intensity == .69f && light.rgb.y > light.rgb.z && light.rgb.z > light.rgb.x);
+
+    jkPlayer_enableProjectileGlow = 0;
+    light = (rdLight){{1,1,1},0};
+    assert(sithRender_PrepareThingLight(&light, &shot));
+    assert(light.intensity == 1.0f && light.rgb.x == 1 && light.rgb.y == 1 && light.rgb.z == 1);
+    jkPlayer_enableProjectileGlow = 1;
+    jkTdir_active = 0;
+}
+
 static void testOrb(void)
 {
     uint8_t data[]={1,2,1,99,99,1,0,1,99,99};
@@ -137,6 +158,7 @@ int main(void)
 {
     testCollectorLimits();
     testSolidBolts();
+    testTdirLight();
     testOrb();
     puts("projectile glow tests passed");
     return 0;
