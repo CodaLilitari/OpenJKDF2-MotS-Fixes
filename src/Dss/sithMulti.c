@@ -347,7 +347,7 @@ int sithMulti_GetSpawnIdx(SithThing *pPlayerThing)
     uint32_t v2; // ebp
     uint32_t v3; // ecx
     int *v4; // eax
-    int v5; // edx
+    uint32_t respawnMask;
     uint32_t v7; // ebx
     int v8; // edi
     SithCollision *i; // esi
@@ -367,7 +367,10 @@ int sithMulti_GetSpawnIdx(SithThing *pPlayerThing)
     v2 = 0;
     v11 = 0;
     v4 = v12;
-    v5 = pPlayerThing->actorParams.pPlayer->respawnMask;
+    respawnMask = pPlayerThing->actorParams.pPlayer->respawnMask;
+#if defined(QOL_IMPROVEMENTS) && defined(PLATFORM_WSRELAY)
+    const uint32_t numStarts = sithWorld_g_pCurrentWorld->numStartsBeforeSharing;
+#endif
     for (v3 = 0; v3 < jkPlayer_maxPlayers; v3++)
     {
         // Added: HACK for weird maps w/ <32 spawn points
@@ -375,7 +378,15 @@ int sithMulti_GetSpawnIdx(SithThing *pPlayerThing)
             realMaxSpawns = v3;
         }
 
-        if ( ((1 << v3) & v5) == 0 )
+        uint32_t bits = 1u << v3;
+#if defined(QOL_IMPROVEMENTS) && defined(PLATFORM_WSRELAY)
+        // A copy must respect both its own slot and the authored start it
+        // shares (sithThing_AddSharedStarts). A CTF lobby mask, for example,
+        // can exclude the bases without knowing about the extra slots.
+        if ( respawnMask && numStarts && v3 >= numStarts )
+            bits |= 1u << (v3 % numStarts);
+#endif
+        if ( !(bits & respawnMask) )
         {
             *v4 = v3;
             ++v2;
