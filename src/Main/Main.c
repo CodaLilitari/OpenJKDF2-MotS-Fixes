@@ -118,6 +118,7 @@ int32_t Main_bAutostart = 0;
 int32_t Main_bAutostartSp = 0;
 int32_t Main_bHeadless = 0;
 int32_t Main_bVerboseNetworking = 0;
+int32_t Main_bJKZoneDemo = 0;
 int32_t Main_bMotsCompat = 0;
 int32_t Main_bDwCompat = 0;
 int32_t Main_bDroidWorks = 0; // full DroidWorks game mode (implies Main_bDwCompat)
@@ -257,8 +258,9 @@ int Main_StartupDedicated(int bFullyDedicated)
     char* pRemoveExt;
     int bExplicitMap = 1;
     char aTmpPlayerShortName[32];
-    const char* defaultEpisode = Main_bMotsCompat ? "" : "JK1MP";
-    const char* defaultMap = Main_bMotsCompat ? "" : "m2.jkl";
+    int bPureDemo = !Main_bMotsCompat && !util_FileExists("episode/JK1MP.gob") && util_FileExists("episode/jk1mpdem.gob");
+    const char* defaultEpisode = Main_bMotsCompat ? "" : (bPureDemo ? "jk1mpdem" : "JK1MP");
+    const char* defaultMap = Main_bMotsCompat ? "" : (bPureDemo ? "m4.jkl" : "m2.jkl");
 
     jkSmack_stopTick = 1;
     jkSmack_nextGuiState = JK_GAMEMODE_TITLE;
@@ -804,6 +806,7 @@ void Main_Shutdown()
     Main_bAutostart = 0;
     Main_bHeadless = 0;
     Main_bVerboseNetworking = 0;
+    Main_bJKZoneDemo = 0;
     Main_bDwCompat = 0;
     Main_bDroidWorks = 0;
     Main_bDwCogVerbs = 0;
@@ -1004,6 +1007,10 @@ void Main_ParseCmdLine(char *cmdline)
         else if (!__strcmpi(pArgTok, "-verboseNetworking") || !__strcmpi(pArgTok, "/verboseNetworking") )
         {
             Main_bVerboseNetworking = 1;
+        }
+        else if (!__strcmpi(pArgTok, "-jkzoneDemo") || !__strcmpi(pArgTok, "/jkzoneDemo") )
+        {
+            Main_bJKZoneDemo = 1;
         }
         else if (!__strcmpi(pArgTok, "-motsCompat") || !__strcmpi(pArgTok, "/motsCompat"))
         {

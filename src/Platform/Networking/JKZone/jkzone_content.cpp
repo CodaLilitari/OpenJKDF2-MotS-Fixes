@@ -4,32 +4,61 @@
 
 #include "jkzone_content.h"
 #include "jkzone_util.h"
+#include "jkzone_ws.h"
 #include "jkzone_xfer.h"
 
 #ifdef PLATFORM_JKZONE
 
 #include "Main/Main.h"
 #include "General/stdString.h"
+extern "C" {
+#include "Main/jkEpisode.h" // no extern "C" of their own
+#include "Main/jkRes.h"
+}
 #include "stdPlatform.h"
 #include "jk.h"
 
+#include <curl/curl.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
+#include <filesystem>
 #include <mutex>
 #include <thread>
+#include <vector>
+
+namespace fs = std::filesystem;
 
 extern "C" void jkzone_LogLine(const char* pLine);
 
 namespace jkzone {
 namespace content {
 
+const char* const kDemoEpisodeSha256 = "b7bab76a6552fed1f5e7fe120625dafb037f21b4645f05914326974fa966bc92";
+const char* const kDemoEpisodeHttpPath = "/levels/demo/jk1mpdem.b7bab76a6552.gob";
+
 namespace {
 
 ProgressUiFn s_progress = nullptr;
 PumpUiFn s_pump = nullptr;
+std::string s_caBundle;
+std::string s_userAgent;
+
+std::string StripGobExt(const char* pGob)
+{
+    std::string gob = pGob ? pGob : "";
+    size_t dot = gob.rfind('.');
+    if (dot != std::string::npos)
+    {
+        std::string ext = gob.substr(dot);
+        if (!__strcmpi(ext.c_str(), ".gob") || !__strcmpi(ext.c_str(), ".goo"))
+            gob = gob.substr(0, dot);
+    }
+    return gob;
+}
 
 // Our mod's fingerprint, worked out once on a thread of its own (a big mod
 // takes a few seconds to read).
@@ -100,11 +129,20 @@ std::string ModFingerprint()
 
 std::string ModName()
 {
-    std::string path = CurrentModPath();
-    while (!path.empty() && (path.back() == '/' || path.back() == '\\'))
-        path.pop_back();
-    size_t slash = path.find_last_of("/\\");
-    std::string name = slash == std::string::npos ? path : path.substr(slash + 1);
+    std::string name;
+    const char* pEnv = getenv("OPENJKDF2_JKZONE_MOD_NAME");
+    if (pEnv && pEnv[0])
+    {
+        name = pEnv;
+    }
+    else
+    {
+        std::string path = CurrentModPath();
+        while (!path.empty() && (path.back() == '/' || path.back() == '\\'))
+            path.pop_back();
+        size_t slash = path.find_last_of("/\\");
+        name = slash == std::string::npos ? path : path.substr(slash + 1);
+    }
     if (name.size() > 63)
         name.resize(63);
     for (char& c : name)
@@ -216,6 +254,187 @@ void Startup()
     StartModFingerprint();
 }
 
+void SetHttpConfig(const std::string& caBundlePem, const std::string& userAgent)
+{
+    s_caBundle = caBundlePem;
+    s_userAgent = userAgent;
+}
+
+std::string LobbyHttpOrigin(const std::string& lobbyUrl)
+{
+    WsUrl u;
+    if (!ParseWsUrl(lobbyUrl, u))
+        return "";
+    std::string origin = std::string(u.tls ? "https://" : "http://") + u.host;
+    if ((u.tls && u.port != 443) || (!u.tls && u.port != 80))
+        origin += ":" + std::to_string(u.port);
+    return origin;
+}
+
+bool EnsureDemoEpisode(std::string& errText, const std::string& lobbyUrlOverride, bool bRefreshEpisodes)
+{
+    std::string existing = xfer::FindPath("episode/jk1mpdem.gob");
+    if (!existing.empty())
+    {
+        std::error_code ec;
+        uint64_t sz = fs::file_size(fs::path(existing), ec);
+        if (!ec && sz == kDemoEpisodeSize && xfer::FileSha256(existing) == kDemoEpisodeSha256)
+            return true;
+        Log("JKZone: episode/jk1mpdem.gob size/SHA-256 mismatch; downloading official demo episode");
+    }
+
+    std::string lobbyUrl = lobbyUrlOverride.empty() ? Net::Get().Url() : lobbyUrlOverride;
+    std::string origin = LobbyHttpOrigin(lobbyUrl);
+    if (origin.empty())
+    {
+        errText = "Can't determine the lobby HTTP origin to download the free demo level.";
+        return false;
+    }
+
+    std::string url = origin + kDemoEpisodeHttpPath;
+    Log("JKZone: downloading demo episode from " + url);
+
+    struct DlCtx
+    {
+        std::vector<uint8_t> body;
+        bool tooBig = false;
+        bool cancelled = false;
+        uint64_t lastPumpMs = 0;
+    } ctx;
+    ctx.body.reserve(kDemoEpisodeSize);
+
+    CURL* curl = curl_easy_init();
+    if (!curl)
+    {
+        errText = "Couldn't start HTTP download for demo jk1mpdem.gob.";
+        return false;
+    }
+
+    auto writeCb = [](char* ptr, size_t size, size_t nmemb, void* userdata) -> size_t {
+        DlCtx* c = (DlCtx*)userdata;
+        size_t total = size * nmemb;
+        if (c->body.size() + total > kDemoEpisodeSize)
+        {
+            c->tooBig = true;
+            return 0;
+        }
+        c->body.insert(c->body.end(), (const uint8_t*)ptr, (const uint8_t*)ptr + total);
+        return total;
+    };
+    auto progressCb = [](void* clientp, curl_off_t dltotal, curl_off_t dlnow, curl_off_t, curl_off_t) -> int {
+        DlCtx* c = (DlCtx*)clientp;
+        if (s_progress)
+            s_progress("jk1mpdem.gob", dlnow > 0 ? (uint64_t)dlnow : 0, dltotal > 0 ? (uint64_t)dltotal : kDemoEpisodeSize);
+        uint64_t now = NowMs();
+        if (s_pump && now - c->lastPumpMs >= 20)
+        {
+            c->lastPumpMs = now;
+            if (!s_pump())
+            {
+                c->cancelled = true;
+                return 1;
+            }
+        }
+        return 0;
+    };
+
+    curl_easy_setopt(curl, CURLOPT_URL, url.c_str());
+    curl_easy_setopt(curl, CURLOPT_FOLLOWLOCATION, 1L);
+    curl_easy_setopt(curl, CURLOPT_MAXREDIRS, 5L);
+    curl_easy_setopt(curl, CURLOPT_NOSIGNAL, 1L);
+    curl_easy_setopt(curl, CURLOPT_FAILONERROR, 1L);
+    curl_easy_setopt(curl, CURLOPT_CONNECTTIMEOUT_MS, 10000L);
+    curl_easy_setopt(curl, CURLOPT_TIMEOUT, 60L);
+    if (!s_userAgent.empty())
+        curl_easy_setopt(curl, CURLOPT_USERAGENT, s_userAgent.c_str());
+    curl_easy_setopt(curl, CURLOPT_WRITEFUNCTION, (size_t (*)(char*, size_t, size_t, void*))writeCb);
+    curl_easy_setopt(curl, CURLOPT_WRITEDATA, &ctx);
+    curl_easy_setopt(curl, CURLOPT_NOPROGRESS, 0L);
+    curl_easy_setopt(curl, CURLOPT_XFERINFOFUNCTION, (int (*)(void*, curl_off_t, curl_off_t, curl_off_t, curl_off_t))progressCb);
+    curl_easy_setopt(curl, CURLOPT_XFERINFODATA, &ctx);
+
+    if (origin.compare(0, 8, "https://") == 0)
+    {
+        curl_easy_setopt(curl, CURLOPT_SSL_VERIFYPEER, 1L);
+        curl_easy_setopt(curl, CURLOPT_SSL_VERIFYHOST, 2L);
+        curl_easy_setopt(curl, CURLOPT_SSLVERSION, (long)CURL_SSLVERSION_TLSv1_2);
+        if (!s_caBundle.empty())
+        {
+            struct curl_blob blob;
+            blob.data = (void*)s_caBundle.data();
+            blob.len = s_caBundle.size();
+            blob.flags = CURL_BLOB_COPY;
+            curl_easy_setopt(curl, CURLOPT_CAINFO, NULL);
+            curl_easy_setopt(curl, CURLOPT_CAPATH, NULL);
+            curl_easy_setopt(curl, CURLOPT_CAINFO_BLOB, &blob);
+            curl_easy_setopt(curl, CURLOPT_SSLCERTTYPE, "PEM");
+        }
+    }
+
+    CURLcode res = curl_easy_perform(curl);
+    long httpCode = 0;
+    curl_easy_getinfo(curl, CURLINFO_RESPONSE_CODE, &httpCode);
+    curl_easy_cleanup(curl);
+
+    if (ctx.cancelled)
+    {
+        errText = "The demo level download was cancelled.";
+        return false;
+    }
+    if (ctx.tooBig)
+    {
+        errText = "Downloaded jk1mpdem.gob exceeded expected demo size (674,061 bytes).";
+        return false;
+    }
+    if (res != CURLE_OK)
+    {
+        errText = std::string("Couldn't download demo jk1mpdem.gob from ") + url + ": " + curl_easy_strerror(res);
+        Log("JKZone: " + errText);
+        return false;
+    }
+    if (httpCode != 200)
+    {
+        errText = "Demo jk1mpdem.gob HTTP download failed (status " + std::to_string(httpCode) + ").";
+        Log("JKZone: " + errText);
+        return false;
+    }
+    if (ctx.body.size() != kDemoEpisodeSize)
+    {
+        errText = "Downloaded jk1mpdem.gob has wrong size (" + std::to_string(ctx.body.size()) + ", expected 674061).";
+        Log("JKZone: " + errText);
+        return false;
+    }
+
+    uint8_t digest[32];
+    Sha256::Hash(ctx.body.data(), ctx.body.size(), digest);
+    std::string sha = ToHex(digest, 32);
+    if (sha != kDemoEpisodeSha256)
+    {
+        errText = "Downloaded jk1mpdem.gob failed SHA-256 verification.";
+        Log("JKZone: demo jk1mpdem.gob SHA-256 mismatch (got " + sha + ")");
+        return false;
+    }
+
+    if (!xfer::InstallEpisode("jk1mpdem", "gob", ctx.body))
+    {
+        errText = "Couldn't save verified episode/jk1mpdem.gob into the episode folder.";
+        Log("JKZone: " + errText);
+        return false;
+    }
+
+    Log("JKZone: saved verified episode/jk1mpdem.gob (674061 B, SHA-256 " + sha.substr(0, 12) + ")");
+
+    if (bRefreshEpisodes && pHS)
+    {
+        char prevGob[32];
+        stdString_SafeStrCopy(prevGob, jkRes_episodeGobName, sizeof(prevGob));
+        jkEpisode_LoadVerify();
+        if (prevGob[0])
+            jkRes_LoadGob(prevGob);
+    }
+    return true;
+}
+
 void Shutdown()
 {
     xfer::CancelAll();
@@ -321,24 +540,42 @@ int JoinReady(const jkMultiEntry& entry, const std::string& tailHex, int room, s
     }
 
     // Then its level.
-    std::string gob = entry.episodeGobName;
-    size_t dot = gob.rfind('.');
-    if (dot != std::string::npos)
-        gob = gob.substr(0, dot);
+    if (IsDemoEpisode(entry.episodeGobName))
+    {
+        if (Main_bMotsCompat)
+        {
+            errText = "The free Jedi Knight demo can't be joined in Mysteries of the Sith mode.";
+            return CONTENT_FAILED;
+        }
+        if (!EnsureDemoEpisode(errText))
+            return CONTENT_FAILED;
+        return CONTENT_READY;
+    }
+
+    std::string gob = StripGobExt(entry.episodeGobName);
     int st = xfer::FetchMap(gob, GameExt(), errText, ProgressFor(gob + "." + GameExt()), PumpFn());
     return st == xfer::STATE_READY ? CONTENT_READY : CONTENT_FAILED;
 }
 
 void BeginHosting(const char* pEpisodeGob)
 {
-    std::string gob = pEpisodeGob ? pEpisodeGob : "";
-    size_t dot = gob.rfind('.');
-    if (dot != std::string::npos)
-        gob = gob.substr(0, dot);
+    HostMap(pEpisodeGob);
+    if (!CurrentModPath().empty() && !ModFingerprint().empty())
+        xfer::HostMod(CurrentModPath(), GameExt(), ModName());
+}
+
+void HostMap(const char* pEpisodeGob)
+{
+    std::string gob = StripGobExt(pEpisodeGob);
     if (!gob.empty())
         xfer::HostMap(gob, GameExt());
-    if (!CurrentModPath().empty() && !ModFingerprint().empty())
-        xfer::HostMod(CurrentModPath());
+}
+
+void HostNext(const char* pEpisodeGob)
+{
+    std::string gob = StripGobExt(pEpisodeGob);
+    if (!gob.empty())
+        xfer::HostNext(gob, GameExt());
 }
 
 void EndHosting()
@@ -369,10 +606,18 @@ void NextNamed(const char* pGob)
 
 bool NextReady(const char* pGob, std::string& errText)
 {
-    std::string gob = pGob ? pGob : "";
-    size_t dot = gob.rfind('.');
-    if (dot != std::string::npos)
-        gob = gob.substr(0, dot);
+    if (IsDemoEpisode(pGob))
+    {
+        if (Main_bMotsCompat)
+        {
+            errText = "The free Jedi Knight demo can't be loaded in Mysteries of the Sith mode.";
+            return false;
+        }
+        if (!EnsureDemoEpisode(errText))
+            return false;
+        return true;
+    }
+    std::string gob = StripGobExt(pGob);
     std::string what = gob + "." + GameExt();
     for (;;)
     {

@@ -13,9 +13,10 @@
 //   char gob[32], char jkl[64], char16_t title[48]
 // bEnd: the playlist is over and the game ends after the score screen.
 //
-// This desktop build follows a host that names levels; as a host it names
-// none (it has no playlist), so its joiners go by the episode's own order,
-// as games did before playlists.
+// This desktop build both follows a host that names levels and (when
+// JK_BOT_PLAYLIST or OPENJKDF2_JKZONE_PLAYLIST is configured) hosts its own
+// cross-episode playlist, naming the next level in DSS_ENDLEVEL and staging
+// custom .gob/.goo files via jkzone_xfer between rounds.
 
 #include "types.h"
 
@@ -28,6 +29,14 @@ extern "C" {
 #define JKZONE_LEVEL_GOB_LEN (32)
 #define JKZONE_LEVEL_JKL_LEN (64)
 #define JKZONE_LEVEL_TITLE_LEN (48)
+#define JKZONE_PLAYLIST_MAX (64)
+
+typedef struct jkZonePlaylistEntry
+{
+    char gob[JKZONE_LEVEL_GOB_LEN];
+    char jkl[JKZONE_LEVEL_JKL_LEN];
+    char16_t title[JKZONE_LEVEL_TITLE_LEN];
+} jkZonePlaylistEntry;
 
 typedef struct jkZoneNextLevel
 {
@@ -43,11 +52,23 @@ typedef struct jkZoneNextLevel
 
 extern jkZoneNextLevel jkZoneLevel_next;
 
+// Parse a comma/semicolon-separated playlist ("episode:map.jkl[,...]") into
+// the host playlist table. Returns the number of valid entries parsed.
+int jkZoneLevel_SetPlaylist(const char* pSpec, int bLoop);
+// Load host playlist from env JK_BOT_PLAYLIST (or OPENJKDF2_JKZONE_PLAYLIST)
+// and loop flag JK_BOT_CYCLE_MAPS (or OPENJKDF2_JKZONE_PLAYLIST_LOOP).
+int jkZoneLevel_LoadEnv(void);
+// Sync the host playlist cursor to the starting (episodeGob, mapJkl).
+void jkZoneLevel_HostSyncStart(const char* pEpisodeGob, const char* pMapJkl);
+int jkZoneLevel_PlaylistCount(void);
+int jkZoneLevel_PlaylistLoops(void);
+int jkZoneLevel_GetFirst(char* pGobOut, int gobLen, char* pJklOut, int jklLen);
+
 // A game is hosted or joined (jkMain_loadFile2): nothing is named yet.
 void jkZoneLevel_GameStarted(void);
 
-// The host, as its level ends: whether it names the next level
-// (jkZoneLevel_next, for jkDSS_SendEndLevel's tail). This build names none.
+// The host, as its level ends: advances/loops the configured playlist,
+// fills jkZoneLevel_next, and stages the next episode via stdComm_JKZone_HostNextLevel.
 int jkZoneLevel_HostPick(void);
 
 // A joiner, from the tail of the host's end-of-level message

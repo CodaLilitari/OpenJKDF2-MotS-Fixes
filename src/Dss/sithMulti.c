@@ -21,9 +21,13 @@
 #include "Main/Main.h"
 #include "AI/sithAI.h"
 #include "Devices/sithComm.h"
+#include "Devices/sithSoundMixer.h"
 #include "Dss/jkDSS.h"
 #include "Gameplay/jkCoop.h"
-#include "stdPlatform.h"
+#include "Gameplay/jkRoleplayPure.h"
+#ifdef PLATFORM_JKZONE
+#include "Platform/Networking/JKZone/stdComm_JKZone.h"
+#endif
 
 #define sithMulti_infoPrintf(fmt, ...) stdPlatform_Printf(fmt, ##__VA_ARGS__)
 #define sithMulti_verbosePrintf(fmt, ...) if (Main_bVerboseNetworking) \
@@ -353,7 +357,17 @@ int sithMulti_GetSpawnIdx(SithThing *pPlayerThing)
     SithThing *v10; // eax
     uint32_t v11; // [esp+10h] [ebp-90h]
     int v12[32]; // [esp+20h] [ebp-80h] BYREF
-    int realMaxSpawns = jkPlayer_maxPlayers;
+    // Preserve all loaded map spawns (e.g. CTF start-room walkplayers 16..31
+    // selected via respawnMask 0x0000FFFF) even if a peer truncated
+    // jkPlayer_maxPlayers to a smaller session player cap.
+    uint32_t spawnCount = jkPlayer_maxPlayers;
+    if (spawnCount > JKPLAYER_NUM_INFOS)
+        spawnCount = JKPLAYER_NUM_INFOS;
+    for (uint32_t s = spawnCount; s < JKPLAYER_NUM_INFOS; s++)
+    {
+        if (jkPlayer_playerInfos[s].pInSector)
+            spawnCount = s + 1;
+    }
 
     // Added: Spawn at start in co-op.
     if (sithMulti_IsCoop()) {
@@ -367,14 +381,9 @@ int sithMulti_GetSpawnIdx(SithThing *pPlayerThing)
     v11 = 0;
     v4 = v12;
     v5 = pPlayerThing->actorParams.pPlayer->respawnMask;
-    for (v3 = 0; v3 < jkPlayer_maxPlayers; v3++)
+    for (v3 = 0; v3 < spawnCount; v3++)
     {
-        // Added: HACK for weird maps w/ <32 spawn points
-        if (!jkPlayer_playerInfos[v3].pInSector && v3 < realMaxSpawns) {
-            realMaxSpawns = v3;
-        }
-
-        if ( ((1 << v3) & v5) == 0 )
+        if ( jkPlayer_playerInfos[v3].pInSector && (((1u << v3) & (uint32_t)v5) == 0) )
         {
             *v4 = v3;
             ++v2;
@@ -391,7 +400,6 @@ int sithMulti_GetSpawnIdx(SithThing *pPlayerThing)
     while ( 1 )
     {
         v8 = v12[v7];
-        v8 = v8 % realMaxSpawns; // Added: HACK for weird maps w/ <32 spawn points
         sithCollision_SearchForCollisions(
             jkPlayer_playerInfos[v8].pInSector,
             0,
@@ -902,11 +910,15 @@ void sithMulti_SyncPlayers(int idTo, int dpFlags)
 
     NETMSG_START;
 
+    uint32_t maxPlayers = jkPlayer_maxPlayers;
+    if (maxPlayers > JKPLAYER_NUM_INFOS)
+        maxPlayers = JKPLAYER_NUM_INFOS;
+
     NETMSG_PUSHS32(sithNet_MultiModeFlags);
     NETMSG_PUSHS32(sithNet_serverNetId);
-    NETMSG_PUSHS16(jkPlayer_maxPlayers)
+    NETMSG_PUSHS16(maxPlayers)
 
-    for (int i = 0; i < jkPlayer_maxPlayers; i++)
+    for (uint32_t i = 0; i < maxPlayers; i++)
     {
         SithPlayer* v6 = &jkPlayer_playerInfos[i];
         NETMSG_PUSHS32((sithNet_isServer && jkGuiNetHost_bIsDedicated && !i) ? v6->flags & ~2 : v6->flags);
@@ -967,7 +979,9 @@ int sithMulti_ProcessSyncPlayers(SithMessage *pMsg)
 
     sithNet_MultiModeFlags = v2;
     sithMulti_multiModeFlags = v2;
-    jkPlayer_maxPlayers = v4; // TODO cap this to JKPLAYER_NUM_INFOS?
+    if (v4 > JKPLAYER_NUM_INFOS)
+        v4 = JKPLAYER_NUM_INFOS;
+    jkPlayer_maxPlayers = v4;
     for (v3 = 0; v3 < jkPlayer_maxPlayers; v3++)
     {
         v6 = &jkPlayer_playerInfos[v3];
@@ -1145,13 +1159,31 @@ void sithMulti_InitTick(uint32_t tickrate)
     sithNet_dword_8C4BA8 = 0;
 }
 
+/* The map's player records also contain spawn positions. Keep that complete
+ * count in jkPlayer_maxPlayers for respawn masks and SyncPlayers, but admit
+ * only the configured session capacity (idx_13b4_related). */
+static int sithMulti_FindJoinSlot(void)
+{
+    uint32_t limit = jkPlayer_maxPlayers;
+    if (limit > JKPLAYER_NUM_INFOS)
+        limit = JKPLAYER_NUM_INFOS;
+    if (idx_13b4_related > 0 && (uint32_t)idx_13b4_related < limit)
+        limit = (uint32_t)idx_13b4_related;
+    for (uint32_t slot = 0; slot < limit; slot++)
+    {
+        SithPlayer *player = &jkPlayer_playerInfos[slot];
+        if ((player->flags & 2) != 0 && !player->playerNetId)
+            return (int)slot;
+    }
+    return -1;
+}
+
 int sithMulti_ProcessJoinRequest(SithMessage *pMsg)
 {
     int v1; // esi
     uint32_t v3; // eax
     SithPlayer* v4; // ecx
-    uint32_t v5; // ecx
-    SithPlayer* v6; // eax
+    int v5; // ecx
     uint32_t v7; // eax
     int *v8; // ecx
     uint32_t v9; // eax
@@ -1228,13 +1260,8 @@ int sithMulti_ProcessJoinRequest(SithMessage *pMsg)
                 return 1;
             }
         }
-        for (v5 = 0; v5 < jkPlayer_maxPlayers; v5++)
-        {
-            v6 = &jkPlayer_playerInfos[v5];
-            if ( (v6->flags & 2) != 0 && !v6->playerNetId )
-                break;
-        }
-        if ( v5 == jkPlayer_maxPlayers )
+        v5 = sithMulti_FindJoinSlot();
+        if (v5 < 0)
         {
             sithMulti_verbosePrintf("Too many players\n");
             NETMSG_START;
@@ -1370,6 +1397,14 @@ void sithMulti_Update(int msecDeltaTime)
     if (!sithNet_isMulti)
         return;
 
+#ifdef PLATFORM_JKZONE
+    // Added: publish local player's first-person POV weapon model, animations,
+    // sway, HUD bars, and palette flashes to the room's spectator feed
+    // (host and joiners alike).
+    if ( stdComm_JKZone_bActive )
+        stdComm_JKZone_FeedPovFrame();
+#endif
+
     sithThing_SyncThings();
     sithSurface_SyncSurfaces();
     sithSector_SyncSectors();
@@ -1390,6 +1425,12 @@ void sithMulti_Update(int msecDeltaTime)
     }
     else if ( sithNet_isServer )
     {
+#ifdef PLATFORM_JKZONE
+        // Added: spectator chat and periodic/on-demand JKF1 keyframes for
+        // the room's feed (stdComm_JKZone_FeedFrame calls sithMulti_FeedKeyframe).
+        if ( stdComm_JKZone_bActive )
+            stdComm_JKZone_FeedFrame();
+#endif
         if ( sithNet_bSyncScores )
         {
             sithNet_bSyncScores = 0;
@@ -1553,6 +1594,17 @@ void sithMulti_Update(int msecDeltaTime)
                             sithMulti_verbosePrintf("Last sync %x %x\n", sithMulti_newPlayerId, sithMulti_curWelcomePlayerNum);
                             jkPlayer_playerInfos[sithMulti_curWelcomePlayerNum].playerNetId = sithMulti_newPlayerId;
                             sithMulti_SyncPlayers(sithMulti_newPlayerId, 1);
+                            // Authoritatively send existing active players' current models/looks
+                            // directly over the reliable host channel before Welcome so late-joiners
+                            // never stay on default ky.3do (especially host + CTF team models).
+                            for (uint32_t i = 0; i < jkPlayer_maxPlayers && i < JKPLAYER_NUM_INFOS; i++)
+                            {
+                                if ((int)i == sithMulti_curWelcomePlayerNum)
+                                    continue;
+                                SithThing* pActive = jkPlayer_playerInfos[i].pLocalPlayer;
+                                if ((jkPlayer_playerInfos[i].flags & 1) && pActive)
+                                    jkDSS_SendPlayerLooksTo(pActive, sithMulti_newPlayerId);
+                            }
                             sithMulti_SendWelcome(sithMulti_newPlayerId, sithMulti_curWelcomePlayerNum, sithMulti_newPlayerId);
 
                             sithNet_bNeedsFullThingSyncForLeaveJoin = 0;
@@ -1571,6 +1623,127 @@ void sithMulti_Update(int msecDeltaTime)
         }
     }
 }
+
+#ifdef PLATFORM_JKZONE
+static int sithMulti_FeedPersistentKeyFlags(const char* keyFilename)
+{
+    if (!keyFilename || !keyFilename[0])
+        return -1;
+    if (!__strcmpi(keyFilename, JKRP_KEY_SIT_ARMED))
+        return JKRP_SIT_ARMED_FLAGS;
+    for (int i = 1; i <= JKRP_EMOTE_MAX; ++i) {
+        const jkRpEmoteSpec* spec = jkRoleplay_GetEmoteSpec(i);
+        if (spec && spec->isLockedPose && spec->keyFilename && !__strcmpi(keyFilename, spec->keyFilename))
+            return spec->playFlags;
+    }
+    return -1;
+}
+
+// Snapshot the actual player puppet so this also covers poses started by a guest.
+static void sithMulti_FeedPlayerPose(SithThing* player, int idTo)
+{
+#ifdef SITH_DEBUG_STRUCT_NAMES
+    rdPuppet* puppet = player->renderData.puppet;
+    if (player->type != SITH_THING_PLAYER ||
+        (player->flags & (SITH_TF_DEAD | SITH_TF_DISABLED)) || !puppet)
+        return;
+    for (int i = 0; i < RDPUPPET_MAX_TRACKS; ++i) {
+        rdPuppetTrack* track = &puppet->aTracks[i];
+        if (!track->status || (track->status & 8) || !track->keyframe ||
+            track->keyframe->id == (uint32_t)-1)
+            continue;
+        int flags = sithMulti_FeedPersistentKeyFlags(track->keyframe->name);
+        if (flags >= 0) {
+            sithDSSThing_PlayKey(player, track->keyframe, flags | RDKEYFRAME_RESTART_ACTIVE,
+                                 track->lowPri, track->field_130, idTo, 1);
+        }
+    }
+#else
+    (void)player;
+    (void)idTo;
+#endif
+}
+
+// Added: a keyframe for the room's feed (spectator mode): the world as the big
+// sync above sends it to a player joining now, all at once, to idTo (an id no
+// player has, which stdComm_JKZone_Send hands to the feed instead of the network).
+void sithMulti_FeedKeyframe(int idTo)
+{
+    SithWorld* pWorld = sithWorld_g_pCurrentWorld;
+    if (!pWorld)
+        return;
+
+    for (int i = 0; i < pWorld->numSurfaces; i++)
+    {
+        SithSurface* pSurf = &pWorld->surfaces[i];
+        if (pSurf->flags & SITH_SURFACE_CHANGED)
+            sithDSS_SurfaceStatus(pSurf, idTo, 1);
+    }
+
+    for (int i = 0; i < pWorld->numSectors; i++)
+    {
+        SithSector* pSector = &pWorld->aSectors[i];
+        if (pSector->flags & SITH_SECTOR_SYNC)
+            sithDSS_SectorStatus(pSector, idTo, 1);
+        else if (pSector->flags & SITH_SECTOR_ADJOINSOFF)
+            sithDSS_SectorFlags(pSector, idTo, 1);
+    }
+
+    // numThings is the highest thing index in use, as in stage 3.
+    for (int i = 0; i <= pWorld->numThings; i++)
+    {
+        SithThing* pThing = &pWorld->aThings[i];
+        if (!sithThing_CanSync(pThing) || pThing->type == SITH_THING_WEAPON || pThing->type == SITH_THING_EXPLOSION)
+            continue;
+        if ((pThing->guid & 0xFFFF0000) != 0)
+            sithDSSThing_FullDescription(pThing, idTo, 1);
+        else
+            sithDSSThing_UpdateState(pThing, idTo, 1);
+        sithDSSThing_Pos(pThing, idTo, 0);
+        if ((pThing->type == SITH_THING_CORPSE || ((pThing->type == SITH_THING_ACTOR || pThing->type == SITH_THING_PLAYER) && (pThing->flags & SITH_TF_DEAD)))
+            && pThing->renderData.puppet)
+            sithDSS_PuppetStatus(pThing, idTo, 255);
+    }
+
+    for (uint32_t i = 0; i < sithMulti_numRemovedStaticThings; i++)
+        sithDSSThing_DestroyThing(sithMulti_aRemovedStaticThings[i], idTo);
+
+    sithMulti_SyncPlayers(idTo, 1);
+
+    // And how each player looks, plus persistent roleplay poses.
+    for (uint32_t i = 0; i < jkPlayer_maxPlayers && i < JKPLAYER_NUM_INFOS; i++)
+    {
+        SithThing* player = jkPlayer_playerInfos[i].pLocalPlayer;
+        if ((jkPlayer_playerInfos[i].flags & 1) && player) {
+            jkDSS_SendPlayerLooksTo(player, idTo);
+            sithMulti_FeedPlayerPose(player, idTo);
+        }
+    }
+
+    // And the looping sounds playing on a thing (e.g. saber hum) or at a world
+    // spot (e.g. ambient wind started by a server COG timer).
+    for (int i = 0; i < SITH_MIXER_NUMPLAYINGSOUNDS; i++)
+    {
+        sithPlayingSound* pPlaying = &sithSoundMixer_aPlayingSounds[i];
+        if (pPlaying == sithSoundMixer_hCurAmbientChannel || !pPlaying->sound
+            || (pPlaying->flags & (SITHSOUNDFLAG_LOOP | SITHSOUNDFLAG_FADING)) != SITHSOUNDFLAG_LOOP)
+            continue;
+        int flags = pPlaying->flags & ~(SITHSOUNDFLAG_PLAYING | SITHSOUNDFLAG_PAUSED | SITHSOUNDFLAG_NO_3D
+                                        | SITHSOUNDFLAG_FADE_IN | SITHSOUNDFLAG_FADE_OUT);
+        if (flags & SITHSOUNDFLAG_FOLLOWSTHING)
+        {
+            if (!pPlaying->thing)
+                continue;
+            flags &= ~SITHSOUNDFLAG_ABSOLUTE;
+        }
+        else if (!(flags & SITHSOUNDFLAG_ABSOLUTE))
+            continue;
+        sithDSSThing_PlaySound((flags & SITHSOUNDFLAG_FOLLOWSTHING) ? pPlaying->thing : NULL, &pPlaying->pos,
+                               pPlaying->sound, pPlaying->anonymous_5, pPlaying->maxPosition, flags,
+                               pPlaying->refid, idTo, 1);
+    }
+}
+#endif
 
 uint32_t sithMulti_GetPlayerIndexByID(int playerID)
 {

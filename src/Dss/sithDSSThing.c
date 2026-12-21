@@ -895,19 +895,27 @@ int sithDSSThing_ProcessStopKey(SithMessage *pMsg)
     if ( !pPuppet )
         return 0;
 
-    uint32_t v3 = 0;
-    int arg1 = NETMSG_POPS32();
-    rdPuppetTrack* v4 = &pPuppet->aTracks[0];
-    for (int i = 0; i < 4; i++)
+    // A sender slot can be reused while the previous receiver slot is
+    // still fading. Prefer the live key, retaining a fading-only fallback
+    // so a second STOP can still shorten or cancel an existing fade.
+    int trackGUID = NETMSG_POPS32();
+    int selected = -1;
+    for (int i = 0; i < RDPUPPET_MAX_TRACKS; ++i)
     {
-        if ( v4->field_130 == arg1 )
+        const rdPuppetTrack* track = &pPuppet->aTracks[i];
+        if (!track->status || !track->keyframe || track->field_130 != trackGUID)
+            continue;
+        if (!(track->status & 8))
+        {
+            selected = i;
             break;
-        ++v3;
-        ++v4;
+        }
+        if (selected < 0)
+            selected = i;
     }
 
-    if ( v3 < 4 )
-        sithPuppet_StopKey(pPuppet, v3, NETMSG_POPF32());
+    if (selected >= 0)
+        sithPuppet_StopKey(pPuppet, selected, NETMSG_POPF32());
 
     return 1;
 }

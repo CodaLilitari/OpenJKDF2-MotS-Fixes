@@ -24,6 +24,7 @@
 #include "Main/jkQuakeConsole.h"
 #include "Main/jkTouchControls.h"
 #include "Engine/rdColormap.h"
+#include "Engine/rdPuppet.h"
 #include "Engine/sithCamera.h"
 #include "General/stdString.h"
 #include "Gameplay/jkRoleplay.h"
@@ -153,6 +154,18 @@ int jkGame_Update()
     static int jkGame_Update_End = 0;
 
     jkGame_Update_Start = stdPlatform_GetTimeMsec();
+
+    // Headless mode destroys the SDL window and GL context; skip 3D scene and
+    // 2D HUD rendering while keeping palette fades, POV animation track timing,
+    // frame counter, and the headless surface flip callback intact.
+    if (Main_bHeadless && !stdCapture_IsActive()) {
+        stdPalEffects_UpdatePalette(stdDisplay_GetPalette());
+        if (playerThings[playerThingIdx].povModel.model3 && playerThings[playerThingIdx].povModel.puppet) {
+            rdPuppet_UpdateTracks(playerThings[playerThingIdx].povModel.puppet, sithTime_g_frameTimeFlex);
+        }
+        ++Video_dword_5528A0;
+        return stdDisplay_DDrawGdiSurfaceFlip();
+    }
 
     // HACK HACK HACK: Adjust nearPlane depending on if we're using the scope/camera views
 #if defined(SDL2_RENDER) || defined(TARGET_RETRO_HOMEBREW)

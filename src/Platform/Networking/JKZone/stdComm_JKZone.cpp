@@ -3,6 +3,7 @@
 #ifdef PLATFORM_JKZONE
 
 #include "jkzone_net.h"
+#include "jkzone_feed.h"
 #include "jkzone_rtc.h"
 #include "jkzone_util.h"
 #include "jkzone_content.h"
@@ -18,8 +19,13 @@ extern "C" {
 }
 #include "Platform/Common/stdEmbeddedRes.h"
 extern "C" {
+#include "Devices/sithConsole.h" // no extern "C" of its own
+#include "General/stdMath.h"
+#include "General/stdPalEffects.h"
 #include "Gui/jkGUITitle.h" // no extern "C" of their own
 #include "Gui/jkGUIRend.h"
+#include "Main/jkHud.h"
+#include "Main/jkRes.h"
 #include "World/sithWorld.h"
 #include "Win95/Window.h"
 }
@@ -97,6 +103,7 @@ static struct
     int listHits[JKZONE_MAX_LISTED];
     bool listHasCoop[JKZONE_MAX_LISTED];
     jkCoopSessionConfig listCoop[JKZONE_MAX_LISTED];
+    bool listIsDemo[JKZONE_MAX_LISTED];
     int numShown = 0;
     int shownRooms[JKZONE_MAX_LISTED];
     std::string shownTails[JKZONE_MAX_LISTED];
@@ -105,7 +112,9 @@ static struct
     bool shownHasCoop[JKZONE_MAX_LISTED];
     jkCoopSessionConfig shownCoop[JKZONE_MAX_LISTED];
     bool listAsked = false, listReceived = false, listGaveUp = false, listUnshown = false;
-    bool listDropped = false, listMots = false, listCoopMode = false;
+    bool listDropped = false, listMots = false, listCoopMode = false, listDemo = false;
+    bool shownIsDemo[JKZONE_MAX_LISTED];
+    int demoModeOverride = -1;
     uint32_t listAskedAt = 0;
     int pendingRoom = -1;
 
@@ -132,6 +141,21 @@ static struct
     // with that number (stdComm_JKZone_RecvSeq).
     bool recvHasSeq = false;
     uint32_t recvSeq = 0;
+
+    // Spectator feed keyframe state (host).
+    bool keyframing = false;
+    char feedKeyLevel[176] = {0};
+
+    // Spectator first-person POV feed state (host and joiners; 'J' 'P' 0x504A).
+    uint8_t povSent[36] = {0};
+    bool povHasSent = false;
+    uint32_t povSentMs = 0;
+    uint8_t palSent[52] = {0};
+    bool palHasSent = false;
+    uint32_t palSentMs = 0;
+    stdPalEffect palLast = {0};
+    bool tracksHasSent = false;
+    uint32_t tracksSentMs = 0;
 
     uint8_t sendBuf[JKZONE_MAX_PACKET];
 } J;
@@ -277,6 +301,15 @@ static void ResetSession()
     J.recvSeq = 0;
     J.joinedHasCoop = false;
     memset(&J.joinedCoop, 0, sizeof(J.joinedCoop));
+    J.keyframing = false;
+    J.feedKeyLevel[0] = 0;
+    J.povHasSent = false;
+    J.povSentMs = 0;
+    J.palHasSent = false;
+    J.palSentMs = 0;
+    memset(&J.palLast, 0, sizeof(J.palLast));
+    J.tracksHasSent = false;
+    J.tracksSentMs = 0;
     s_clocks.clear();
     stdComm_JKZone_ResetHits();
     stdComm_JKZone_ResetMotion();
@@ -285,11 +318,27 @@ static void ResetSession()
     Net::Get().EndSession();
 }
 
+// PlacePlayers owns jkPlayer_maxPlayers (the map's walkplayer/spawn count).
+// CTF needs spawn indices 16..31 (respawnMask 0x0000FFFF) even when the room
+// player limit (J.storedEntry.maxPlayers) is smaller, so never truncate
+// jkPlayer_maxPlayers; cap session admission separately here and in
+// sithMulti_ProcessJoinRequest.
+static uint32_t SessionSlotLimit()
+{
+    uint32_t limit = jkPlayer_maxPlayers;
+    if (limit > JKPLAYER_NUM_INFOS)
+        limit = JKPLAYER_NUM_INFOS;
+    if (J.storedEntry.maxPlayers > 0 && (uint32_t)J.storedEntry.maxPlayers < limit)
+        limit = (uint32_t)J.storedEntry.maxPlayers;
+    return limit;
+}
+
 // Same count GNSServer::RealConnectedPlayers reports to joining clients.
 static int RealConnectedPlayers()
 {
     int amt = 0;
-    for (uint32_t i = 0; i < jkPlayer_maxPlayers; i++)
+    uint32_t limit = SessionSlotLimit();
+    for (uint32_t i = 0; i < limit; i++)
     {
         if (!i && jkGuiNetHost_bIsDedicated)
             continue;
@@ -309,10 +358,11 @@ static void Unwelcome(int id)
 // "too many players" once a joiner has loaded the level.
 static bool HasFreeSlot()
 {
+    uint32_t limit = SessionSlotLimit();
     for (size_t i = 0; i < J.welcomed.size();)
     {
         bool seated = false;
-        for (uint32_t j = 0; j < jkPlayer_maxPlayers; j++)
+        for (uint32_t j = 0; j < limit; j++)
         {
             if ((jkPlayer_playerInfos[j].flags & 2) && jkPlayer_playerInfos[j].playerNetId == (uint32_t)J.welcomed[i])
             {
@@ -326,7 +376,7 @@ static bool HasFreeSlot()
             i++;
     }
     int numFree = 0;
-    for (uint32_t j = 0; j < jkPlayer_maxPlayers; j++)
+    for (uint32_t j = 0; j < limit; j++)
         if ((jkPlayer_playerInfos[j].flags & 2) && !jkPlayer_playerInfos[j].playerNetId)
             numFree++;
     return numFree > (int)J.welcomed.size();
@@ -354,8 +404,9 @@ static void WelcomePeer(int id)
     entry.numPlayers = RealConnectedPlayers();
     entry.maxPlayers = J.storedEntry.maxPlayers;
 
-    if (J.storedEntry.maxPlayers > 0 && jkPlayer_maxPlayers > (uint32_t)J.storedEntry.maxPlayers)
-        jkPlayer_maxPlayers = J.storedEntry.maxPlayers;
+    // Never truncate jkPlayer_maxPlayers to J.storedEntry.maxPlayers: CTF maps
+    // require spawn points 16..31 (respawnMask 0x0000FFFF) to remain visible
+    // to SyncPlayers and sithMulti_GetSpawnIdx on both host and joiners.
 
     // With no slot left, a player count at the limit, which the joiner
     // takes as full before loading anything.
@@ -381,7 +432,8 @@ static void PeerLeft(int id)
     content::PeerLeft(id);
 
     // Only players who finished joining, like GNSServer.
-    for (uint32_t i = 0; i < jkPlayer_maxPlayers; i++)
+    uint32_t limit = jkPlayer_maxPlayers > JKPLAYER_NUM_INFOS ? JKPLAYER_NUM_INFOS : jkPlayer_maxPlayers;
+    for (uint32_t i = 0; i < limit; i++)
     {
         if (!i && jkGuiNetHost_bIsDedicated)
             continue;
@@ -451,14 +503,27 @@ static void HandleList(const std::string& args)
         const bool coop = (pEntry->multiModeFlags & MULTIMODEFLAG_COOP) != 0;
         if (!coop && (J.coopMode || J.listHasCoop[n]))
             continue;
-        // The free demo's games run different files: nobody can join across.
-        if (content::IsDemoEpisode(pEntry->episodeGobName))
-            continue;
+        // Never show JK1 Demo rooms in MotS mode. In JK1 mode: when demo-only
+        // mode (-jkzoneDemo / OPENJKDF2_JKZONE_DEMO=1) is active, list ONLY
+        // demo rooms (matching JKWeb Module.jkDemo); otherwise list both
+        // retail and [Demo] rooms.
+        bool isDemo = content::IsDemoEpisode(pEntry->episodeGobName);
+        if (Main_bMotsCompat)
+        {
+            if (isDemo)
+                continue;
+        }
+        else if (stdComm_JKZone_IsDemoMode())
+        {
+            if (!isDemo)
+                continue;
+        }
         int room = atoi(tRoom.c_str());
         J.listRooms[n] = room;
         pEntry->numPlayers = atoi(tPlayers.c_str());
         J.listHits[n] = EntryHits(pEntry);
         J.listPw[n] = lobbyPw;
+        J.listIsDemo[n] = isDemo;
         // The join screen keeps its selection by guidInstance, so each room
         // needs its own.
         memset(&pEntry->guidInstance, 0, sizeof(pEntry->guidInstance));
@@ -900,15 +965,19 @@ void stdComm_JKZone_Startup()
         wuRegistry_GetWString((LPCSTR)"jkzoneCoopLobby", J.coopLobbyW, 256, kDefaultLobby);
         Net& net = Net::Get();
         net.SetNetcode(STDCOMM_JKZONE_NETCODE);
-        net.SetUserAgent(std::string("OpenJKDF2-MotS-Fixes/") + openjkdf2_aReleaseVersion + " (JK Zone; " + openjkdf2_aReleaseCommitShort + ")");
+        std::string ua = std::string("OpenJKDF2-MotS-Fixes/") + openjkdf2_aReleaseVersion + " (JK Zone; " + openjkdf2_aReleaseCommitShort + ")";
+        net.SetUserAgent(ua);
+        std::string caPem;
 #ifndef PLATFORM_NO_CACERT_BLOB
         char* pCa = stdEmbeddedRes_Load("ssl/cacert.pem", NULL);
         if (pCa)
         {
+            caPem = pCa;
             net.SetCaBundle(pCa);
             free(pCa);
         }
 #endif
+        content::SetHttpConfig(caPem, ua);
         net.SetVerbose(!!Main_bVerboseNetworking);
         const char* pDirect = getenv("OPENJKDF2_JKZONE_DIRECT");
         net.SetDirectLinks(!(pDirect && !strcmp(pDirect, "0")));
@@ -1086,6 +1155,7 @@ static void ShowList()
         J.shownPw[shown] = J.listPw[i];
         J.shownHasCoop[shown] = J.listHasCoop[i];
         J.shownCoop[shown] = J.listCoop[i];
+        J.shownIsDemo[shown] = J.listIsDemo[i];
         // Back from restarting into this game's mod: select it again.
         if (J.shownRooms[shown] == J.pendingRoom)
         {
@@ -1122,12 +1192,14 @@ int stdComm_JKZone_EnumSessions()
         if (J.listDropped)
             PumpControl();
         J.listDropped = false;
-        if (J.listMots != !!Main_bMotsCompat || J.listCoopMode != J.coopMode)
+        bool wantDemo = !!stdComm_JKZone_IsDemoMode();
+        if (J.listMots != !!Main_bMotsCompat || J.listCoopMode != J.coopMode || J.listDemo != wantDemo)
         {
             ClearRoomList();
         }
         J.listMots = !!Main_bMotsCompat;
         J.listCoopMode = J.coopMode;
+        J.listDemo = wantDemo;
 
         // Both screens use the game's shared list. Only the Co-op shortcut
         // asks for an isolated list when the relay advertises one.
@@ -1178,7 +1250,8 @@ int stdComm_JKZone_Open(int idx, char16_t* pwPassword)
     // Room IDs belong to one endpoint and game. The shortcut only admits
     // campaigns, while Multiplayer can join either mode on this same socket.
     if (!ConfigureLobby() || idx < 0 || idx >= J.numShown ||
-        J.listMots != !!Main_bMotsCompat || J.listCoopMode != J.coopMode)
+        J.listMots != !!Main_bMotsCompat || J.listCoopMode != J.coopMode ||
+        J.listDemo != !!stdComm_JKZone_IsDemoMode())
         return 0x80004005;
     const int room = J.shownRooms[idx];
     const jkMultiEntry& listed = jkGuiMultiplayer_aEntries[idx];
@@ -1248,6 +1321,13 @@ int stdComm_JKZone_Open(int idx, char16_t* pwPassword)
     // A room can change between the listing and the welcome. Do not
     // start content transfer or change gameplay settings on a mismatch.
     const bool isCoop = !!(J.storedEntryEnum.multiModeFlags & MULTIMODEFLAG_COOP);
+    if (content::IsDemoEpisode(J.storedEntryEnum.episodeGobName) != J.shownIsDemo[idx])
+    {
+        Logf("JKZone: room %d changed demo mode.", room);
+        net.SendText("leave");
+        ResetSession();
+        return 0x80004005;
+    }
     if (isCoop != expectedCoop || isCoop != J.joinedHasCoop ||
         (isCoop && !jkCoop_CanJoin(&J.joinedCoop, Main_bMotsCompat)))
     {
@@ -1326,6 +1406,12 @@ void stdComm_JKZone_Close()
     ResetSession();
 }
 
+void stdComm_JKZone_HostNextLevel(const char* pGob)
+{
+    if (J.hosting && stdComm_bIsServer && pGob && pGob[0])
+        content::HostNext(pGob);
+}
+
 void stdComm_JKZone_NextLevelNamed(const char* pGob)
 {
     if (J.joined && !stdComm_bIsServer)
@@ -1334,6 +1420,25 @@ void stdComm_JKZone_NextLevelNamed(const char* pGob)
 
 int stdComm_JKZone_NextLevelReady(const char* pGob, char16_t* pErr, int maxChars)
 {
+    // On host, the level is already local (except demo jk1mpdem, which we
+    // verify/fetch so cross-episode playlists into Demo never fall back).
+    if (stdComm_bIsServer)
+    {
+        if (pGob && content::IsDemoEpisode(pGob))
+        {
+            std::string err;
+            UiProgressDone();
+            bool ok = content::EnsureDemoEpisode(err);
+            UiProgressDone();
+            if (!ok)
+            {
+                if (pErr && maxChars > 0)
+                    Utf8ToUtf16(err, (uint16_t*)pErr, (size_t)maxChars);
+                return 0;
+            }
+        }
+        return 1;
+    }
     std::string err;
     UiProgressDone();
     bool ok = content::NextReady(pGob, err);
@@ -1341,6 +1446,25 @@ int stdComm_JKZone_NextLevelReady(const char* pGob, char16_t* pErr, int maxChars
     if (!ok && pErr && maxChars > 0)
         Utf8ToUtf16(err, (uint16_t*)pErr, (size_t)maxChars);
     return ok ? 1 : 0;
+}
+
+int stdComm_JKZone_IsDemoMode(void)
+{
+    if (Main_bMotsCompat)
+        return 0;
+    if (J.demoModeOverride >= 0)
+        return J.demoModeOverride ? 1 : 0;
+    if (Main_bJKZoneDemo)
+        return 1;
+    const char* pEnv = getenv("OPENJKDF2_JKZONE_DEMO");
+    if (pEnv && pEnv[0] && strcmp(pEnv, "0") != 0 && __strcmpi(pEnv, "false") != 0 && __strcmpi(pEnv, "no") != 0 && __strcmpi(pEnv, "off") != 0)
+        return 1;
+    return 0;
+}
+
+void stdComm_JKZone_SetDemoMode(int bDemo)
+{
+    J.demoModeOverride = bDemo ? 1 : 0;
 }
 
 void stdComm_JKZone_DescribeLine(char* pOut, int maxLen)
@@ -1376,7 +1500,31 @@ int stdComm_JKZone_OpenHost(jkMultiEntry* pEntry)
 
     // Only ordinary multiplayer allows an offline start. A co-op campaign
     // must wait for the lobby to confirm it actually opened the room.
-    if (!EnsureOpen(JKZONE_CONNECT_MS))
+    bool lobbyOpen = EnsureOpen(JKZONE_CONNECT_MS);
+
+    // Hosting the free Demo episode from a retail install: verify/fetch
+    // episode/jk1mpdem.gob (exact SHA-256) so we never fall back to JK1MP.gob.
+    if (content::IsDemoEpisode(J.storedEntry.episodeGobName))
+    {
+        if (Main_bMotsCompat || isCoop)
+        {
+            Logf("JKZone: cannot host JK1 Demo episode in MotS or co-op mode.");
+            stdComm_bIsServer = 0;
+            return 0x80004005;
+        }
+        std::string demoErr;
+        UiProgressDone();
+        bool demoOk = content::EnsureDemoEpisode(demoErr);
+        UiProgressDone();
+        if (!demoOk)
+        {
+            Logf("JKZone: cannot host demo room: %s", demoErr.c_str());
+            stdComm_bIsServer = 0;
+            return 0x80004005;
+        }
+    }
+
+    if (!lobbyOpen)
     {
         if (isCoop)
         {
@@ -1436,12 +1584,23 @@ int stdComm_JKZone_GetSession_passwordidk(jkMultiEntry* pEntry)
 
 void stdComm_JKZone_SetSessionDesc(const char* pJklFname, DWORD maxPlayers)
 {
-    stdString_SafeStrCopy(J.storedEntry.mapJklFname, jkMain_aLevelJklFname, sizeof(J.storedEntry.mapJklFname));
+    const char* pJkl = (pJklFname && pJklFname[0]) ? pJklFname : jkMain_aLevelJklFname;
+    stdString_SafeStrCopy(J.storedEntry.mapJklFname, pJkl, sizeof(J.storedEntry.mapJklFname));
+    bool episodeChanged = false;
+    if (jkRes_episodeGobName[0])
+    {
+        episodeChanged = __strcmpi(J.storedEntry.episodeGobName, jkRes_episodeGobName) != 0;
+        stdString_SafeStrCopy(J.storedEntry.episodeGobName, jkRes_episodeGobName, sizeof(J.storedEntry.episodeGobName));
+    }
     // jkMain passes the smaller of the host's limit and the level's player
     // starts; with shared starts (sithThing_AddSharedStarts) that's the
     // host's limit unless the level has none.
     if (maxPlayers > 0 && maxPlayers <= JKPLAYER_NUM_INFOS)
         J.storedEntry.maxPlayers = maxPlayers;
+    if (J.hosting && episodeChanged)
+    {
+        content::HostMap(J.storedEntry.episodeGobName);
+    }
     UpdateLobby();
 }
 
@@ -1617,6 +1776,15 @@ static bool IsOwnPosition(const void* pData, uint32_t size)
 
 BOOL stdComm_JKZone_Send(DPID idFrom, DPID idTo, void* lpData, DWORD dwDataSize)
 {
+    // A keyframe's messages go to the room's feed, never to the network
+    // (stdComm_JKZone_FeedFrame).
+    if (idTo == JKZONE_FEED_KEY_ID)
+    {
+        if (J.keyframing)
+            feed::KeyPacket(lpData, (size_t)dwDataSize);
+        return 1;
+    }
+
     stdComm_JKZone_ResetClients();
 
     if (!J.hosting && !J.joined)
@@ -1643,6 +1811,307 @@ BOOL stdComm_JKZone_Send(DPID idFrom, DPID idTo, void* lpData, DWORD dwDataSize)
     return ok ? 1 : 0;
 }
 
+void stdComm_JKZone_FeedCopy(const void* pData, uint32_t size)
+{
+    if (!stdComm_JKZone_bActive || (!J.hosting && !J.joined) || !pData || !size)
+        return;
+    if (!feed::IsOpen())
+        return;
+    // Own-player position updates get an 8-byte MotionFeedTail so browser
+    // spectators smooth player motion on the sender's physics timeline.
+    if ((size == 4 + 52 || size == 4 + 64) && IsOwnPosition(pData, size))
+    {
+        uint8_t buf[4 + 64 + 8];
+        memcpy(buf, pData, size);
+        if (stdComm_JKZone_MotionFeedTail(buf + size))
+        {
+            feed::CopyPacket(buf, (size_t)size + 8);
+            return;
+        }
+    }
+    feed::CopyPacket(pData, (size_t)size);
+}
+
+void stdComm_JKZone_FeedFrame()
+{
+    if (!stdComm_JKZone_bActive || !J.hosting || !stdComm_bIsServer || !sithWorld_g_pCurrentWorld)
+        return;
+
+    // Spectators' messages ("<name> (watching): <text>") injected into match
+    // chat locally and broadcast to all players (and back to the feed).
+    std::string said;
+    while (feed::TakeSay(said))
+    {
+        if (said.empty())
+            continue;
+        if (said.size() > 126)
+            said.resize(126);
+        static char16_t saidWStr[256];
+        jk_snwprintf(saidWStr, 256, u"%S", said.c_str());
+        Logf("JKZone: feed say: %s", said.c_str());
+        sithConsole_AlertSound();
+        sithConsole_PrintWString(saidWStr);
+        sithMulti_SendChat(said.c_str(), -1, -1);
+    }
+
+    char level[176];
+    snprintf(level, sizeof(level), "%s/%s", jkRes_episodeGobName, jkMain_aLevelJklFname);
+    if (!feed::KeyWanted(strcmp(level, J.feedKeyLevel) != 0))
+        return;
+    stdString_SafeStrCopy(J.feedKeyLevel, level, sizeof(J.feedKeyLevel));
+
+    feed::KeyHeaderInfo hdr;
+    hdr.mots = !!Main_bMotsCompat;
+    hdr.episode = jkRes_episodeGobName;
+    hdr.map = jkMain_aLevelJklFname;
+    hdr.gameMs = (uint32_t)sithTime_g_msecGameTime;
+    hdr.modeFlags = (int)sithNet_MultiModeFlags;
+    hdr.checksum = (uint32_t)sithNet_checksum;
+    hdr.tail = J.hostTail;
+    hdr.sha = xfer::HostedMapSha(jkRes_episodeGobName, Main_bMotsCompat ? "goo" : "gob");
+
+    feed::KeyBegin(hdr);
+    J.keyframing = true;
+    sithMulti_FeedKeyframe(JKZONE_FEED_KEY_ID);
+    J.keyframing = false;
+    feed::KeyEnd();
+}
+
+// ---- First-person POV spectator feed ('J' 'P' = STDCOMM_JKZONE_POV_MSG) ----
+// Matches tristamus' OpenJKDF2 web-mp stdComm_WSRelay.c wire layout byte for
+// byte so browser spectators following a native player or bot in first person
+// render its POV gun/saber, raise/fire/swing tracks, sway, HUD, and flashes.
+// Sent strictly to the room's feed (feed::CopyPacket), never to other players.
+#define JKZONE_POV_EVERY_MS       (2000u)
+#define JKZONE_POV_STATE_EVERY_MS (500u)
+#define JKZONE_POV_MIN_MS         (100u)
+#define JKZONE_POV_STATE_LEN      (36)
+#define JKZONE_POV_PAL_LEN        (52)
+#define JKZONE_POV_TRACKS_MS      (500u)
+#define JKZONE_POV_TRACK_LEN      (28)
+#define JKZONE_POV_TRACKS_LEN     (8 + 4 * JKZONE_POV_TRACK_LEN)
+
+static int16_t PovClampS16(int v)
+{
+    return (int16_t)(v < -32768 ? -32768 : (v > 32767 ? 32767 : v));
+}
+
+static void ResetPovSent()
+{
+    J.povHasSent = false;
+    J.palHasSent = false;
+    J.tracksHasSent = false;
+}
+
+static bool PovSending()
+{
+    if (!stdComm_JKZone_bActive || (!J.hosting && !J.joined))
+        return false;
+    if (!sithPlayer_g_pLocalPlayerThing || !sithPlayer_g_pLocalPlayer
+        || playerThingIdx < 0 || playerThingIdx >= JKPLAYER_NUM_INFOS || playerThingIdx > 255)
+        return false;
+    if (!feed::IsOpen())
+    {
+        ResetPovSent();
+        return false;
+    }
+    return true;
+}
+
+static void PovSend(const uint8_t* pBody, int len)
+{
+    uint8_t buf[4 + 128];
+    uint16_t msgId = (uint16_t)STDCOMM_JKZONE_POV_MSG;
+    uint16_t resendId = 0;
+    if (len <= 0 || len > 128)
+        return;
+    memcpy(buf, &msgId, 2);
+    memcpy(buf + 2, &resendId, 2);
+    memcpy(buf + 4, pBody, (size_t)len);
+    feed::CopyPacket(buf, (size_t)len + 4);
+}
+
+static void PovPutEffect(uint8_t* p, const stdPalEffect* pEffect)
+{
+    if (!pEffect)
+    {
+        memset(p, 0, 24);
+        return;
+    }
+    float f[3] = { (float)pEffect->tint.x, (float)pEffect->tint.y, (float)pEffect->tint.z };
+    float fade = (float)pEffect->fade;
+    memcpy(p, f, 12);
+    p[12] = (uint8_t)stdMath_ClampInt(pEffect->add.x, 0, 255);
+    p[13] = (uint8_t)stdMath_ClampInt(pEffect->add.y, 0, 255);
+    p[14] = (uint8_t)stdMath_ClampInt(pEffect->add.z, 0, 255);
+    p[15] = 0;
+    memcpy(p + 16, &fade, 4);
+    p[20] = pEffect->filter.x ? 1 : 0;
+    p[21] = pEffect->filter.y ? 1 : 0;
+    p[22] = pEffect->filter.z ? 1 : 0;
+    p[23] = 0;
+}
+
+static void PovSendState()
+{
+    SithThing* pThing = sithPlayer_g_pLocalPlayerThing;
+    jkPlayerInfo* pInfo = &playerThings[playerThingIdx];
+    uint8_t body[JKZONE_POV_STATE_LEN];
+    jkHudValues hud;
+    memset(body, 0, sizeof(body));
+    jkHud_LocalValues(pThing, &hud);
+    int32_t modelId = pInfo->povModel.model3 ? (int32_t)pInfo->povModel.model3->id : -1;
+    uint16_t flags16 = (uint16_t)hud.flags;
+    float waggle[4] = {
+        (float)jkPlayer_waggleVec.x,
+        (float)jkPlayer_waggleVec.y,
+        (float)jkPlayer_waggleVec.z,
+        (float)jkPlayer_waggleMag
+    };
+    int16_t values[6] = {
+        PovClampS16(hud.health),
+        PovClampS16(hud.maxHealth),
+        PovClampS16(hud.shields),
+        PovClampS16(hud.force),
+        PovClampS16(hud.battery),
+        PovClampS16(hud.ammo)
+    };
+    body[0] = 1;
+    body[1] = (uint8_t)playerThingIdx;
+    memcpy(body + 2, &flags16, 2);
+    memcpy(body + 4, &modelId, 4);
+    memcpy(body + 8, waggle, 16);
+    memcpy(body + 24, values, 12);
+
+    uint32_t now = stdPlatform_GetTimeMsec();
+    uint32_t elapsed = (J.povHasSent && now >= J.povSentMs) ? (now - J.povSentMs) : JKZONE_POV_STATE_EVERY_MS;
+    bool changed = !J.povHasSent || memcmp(body, J.povSent, sizeof(body)) != 0;
+    bool modelNow = !J.povHasSent || memcmp(body + 4, J.povSent + 4, 4) != 0;
+    if (!modelNow && !(changed && elapsed >= JKZONE_POV_MIN_MS) && elapsed < JKZONE_POV_STATE_EVERY_MS)
+        return;
+    PovSend(body, sizeof(body));
+    memcpy(J.povSent, body, sizeof(body));
+    J.povHasSent = true;
+    J.povSentMs = now;
+}
+
+static void PovSendPal()
+{
+    // NewRequest returns -1 on exhaustion. GetEffectPointer indexes directly.
+    int first = sithPlayer_g_pLocalPlayer->palEffectsIdx1;
+    int second = sithPlayer_g_pLocalPlayer->palEffectsIdx2;
+    if ((unsigned)first >= 32 || (unsigned)second >= 32)
+        return;
+    stdPalEffect* p1 = stdPalEffects_GetEffectPointer(first);
+    stdPalEffect* p2 = stdPalEffects_GetEffectPointer(second);
+    if (!p1 || !p2)
+        return;
+
+    bool flash = p1->tint.x > J.palLast.tint.x + 0.001 || p1->tint.y > J.palLast.tint.y + 0.001
+              || p1->tint.z > J.palLast.tint.z + 0.001 || p1->add.x > J.palLast.add.x
+              || p1->add.y > J.palLast.add.y || p1->add.z > J.palLast.add.z;
+    J.palLast = *p1;
+
+    uint8_t body[JKZONE_POV_PAL_LEN];
+    memset(body, 0, sizeof(body));
+    body[0] = 4;
+    body[1] = (uint8_t)playerThingIdx;
+    PovPutEffect(body + 4, p1);
+    PovPutEffect(body + 28, p2);
+
+    uint32_t now = stdPlatform_GetTimeMsec();
+    uint32_t elapsed = (J.palHasSent && now >= J.palSentMs) ? (now - J.palSentMs) : JKZONE_POV_EVERY_MS;
+    bool changed = !J.palHasSent || memcmp(body + 28, J.palSent + 28, 24) != 0
+                || memcmp(body + 4 + 16, J.palSent + 4 + 16, 8) != 0;
+    if (!flash && !(changed && elapsed >= JKZONE_POV_MIN_MS) && elapsed < JKZONE_POV_EVERY_MS)
+        return;
+    PovSend(body, sizeof(body));
+    memcpy(J.palSent, body, sizeof(body));
+    J.palHasSent = true;
+    J.palSentMs = now;
+}
+
+static void PovSendTracks()
+{
+    jkPlayerInfo* pInfo = &playerThings[playerThingIdx];
+    rdModel3* pModel = pInfo->povModel.model3;
+    rdPuppet* pPuppet = pInfo->povModel.puppet;
+    uint32_t now = stdPlatform_GetTimeMsec();
+    uint32_t elapsed = (J.tracksHasSent && now >= J.tracksSentMs) ? (now - J.tracksSentMs) : JKZONE_POV_TRACKS_MS;
+    if (!pModel || !pPuppet || (J.tracksHasSent && elapsed < JKZONE_POV_TRACKS_MS))
+        return;
+    uint8_t body[JKZONE_POV_TRACKS_LEN];
+    memset(body, 0, sizeof(body));
+    int n = 0;
+    for (int i = 0; i < 4; i++)
+    {
+        rdPuppetTrack* pTrack = &pPuppet->aTracks[i];
+        if (!pTrack->status || !pTrack->keyframe || (pTrack->status & 8))
+            continue;
+        uint8_t* p = body + 8 + n * JKZONE_POV_TRACK_LEN;
+        int16_t pri[2] = { PovClampS16(pTrack->lowPri), PovClampS16(pTrack->highPri) };
+        int32_t vals[2] = { (int32_t)pTrack->keyframe->id, (int32_t)pTrack->status };
+        // This engine has one frame clock. Populate both viewer clocks.
+        float f[3] = { (float)pTrack->field_120, (float)pTrack->field_120, (float)pTrack->speed };
+        p[0] = (uint8_t)i;
+        memcpy(p + 2, pri, 4);
+        memcpy(p + 8, vals, 8);
+        memcpy(p + 16, f, 12);
+        n++;
+    }
+    int32_t modelId = (int32_t)pModel->id;
+    body[0] = 5;
+    body[1] = (uint8_t)playerThingIdx;
+    body[2] = (uint8_t)n;
+    memcpy(body + 4, &modelId, 4);
+    PovSend(body, 8 + n * JKZONE_POV_TRACK_LEN);
+    J.tracksHasSent = true;
+    J.tracksSentMs = now;
+}
+
+void stdComm_JKZone_FeedPovFrame()
+{
+    if (!PovSending())
+        return;
+    PovSendState();
+    PovSendPal();
+    PovSendTracks();
+}
+
+void stdComm_JKZone_FeedPovKey(int track, rdKeyframe* pKeyframe, int lowPri, int flags)
+{
+    if (!pKeyframe || track < 0 || track > 3 || !PovSending())
+        return;
+    rdModel3* pModel = playerThings[playerThingIdx].povModel.model3;
+    if (!pModel)
+        return;
+    // Send STATE first if the POV model just changed (weapon raise plays right
+    // after jkSetPOVModel so the viewer has the model before this PLAY arrives).
+    PovSendState();
+    uint8_t body[20];
+    int32_t vals[4] = { (int32_t)pModel->id, (int32_t)pKeyframe->id, (int32_t)lowPri, (int32_t)flags };
+    body[0] = 2;
+    body[1] = (uint8_t)playerThingIdx;
+    body[2] = (uint8_t)(int8_t)track;
+    body[3] = 0;
+    memcpy(body + 4, vals, 16);
+    PovSend(body, sizeof(body));
+}
+
+void stdComm_JKZone_FeedPovStop(int track, flex_t fadeSecs)
+{
+    if (track < 0 || track > 3 || !PovSending())
+        return;
+    uint8_t body[8];
+    float fade = (float)fadeSecs;
+    body[0] = 3;
+    body[1] = (uint8_t)playerThingIdx;
+    body[2] = (uint8_t)(int8_t)track;
+    body[3] = 0;
+    memcpy(body + 4, &fade, 4);
+    PovSend(body, sizeof(body));
+}
+
 int stdComm_JKZone_LobbyChecksPassword(int idx)
 {
     return idx >= 0 && idx < J.numShown && J.shownPw[idx];
@@ -1655,7 +2124,16 @@ void stdComm_JKZone_DescribeEntry(int idx, char16_t* pOut, int maxChars)
     pOut[0] = 0;
     if (idx < 0 || idx >= J.numShown)
         return;
-    std::string line = content::DescribeTail(J.shownTails[idx]);
+    std::string line;
+    if (J.shownIsDemo[idx])
+        line = "[Demo]";
+    std::string tailDesc = content::DescribeTail(J.shownTails[idx]);
+    if (!tailDesc.empty())
+    {
+        if (!line.empty())
+            line += ", ";
+        line += tailDesc;
+    }
     int hits = J.shownHits[idx];
     if (hits >= 0 && (hits & 0xFF) == 1)
     {

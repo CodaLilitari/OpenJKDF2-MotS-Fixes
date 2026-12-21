@@ -509,7 +509,9 @@ bool Install(const std::string& name, const std::string& ext, const std::vector<
         fs::remove(tmp, ec);
         return false;
     }
+#ifdef _WIN32
     fs::remove(target, ec);
+#endif
     fs::rename(tmp, target, ec);
     if (ec)
     {
@@ -814,6 +816,11 @@ bool TakeInfoLocked(Job& j)
         return false;
     }
     if (j.kind != KIND_MOD && i.ext != j.ext)
+    {
+        FailLocked(j, "other-game");
+        return false;
+    }
+    if (j.kind == KIND_MOD && !i.ext.empty() && !j.ext.empty() && i.ext != j.ext)
     {
         FailLocked(j, "other-game");
         return false;
@@ -1305,6 +1312,11 @@ std::string FileSha256(const std::string& path)
     return HexSha(out);
 }
 
+bool InstallEpisode(const std::string& name, const std::string& ext, const std::vector<uint8_t>& bytes)
+{
+    return Install(name, ext, bytes);
+}
+
 // --- Mods (mods.js)
 
 namespace {
@@ -1592,9 +1604,11 @@ void OnFrame(uint32_t from, const void* pData, size_t len, bool direct)
 
 // --- Host
 
-void HostMap(const std::string& name, const std::string& ext)
+namespace {
+
+void PrepareMapOffer(int kind, const std::string& name, const std::string& ext)
 {
-    PrepareOffer(KIND_MAP, Lower(name), [name, ext](Offer& o) {
+    PrepareOffer(kind, Lower(name), [name, ext](Offer& o) {
         Info& info = o.info;
         info.status = "none";
         info.name = name;
@@ -1639,18 +1653,39 @@ void HostMap(const std::string& name, const std::string& ext)
     });
 }
 
-void HostNext(const std::string& name, const std::string& ext)
+} // namespace
+
+void HostMap(const std::string& name, const std::string& ext)
 {
-    // This build hosts no playlist.
-    (void)name;
-    (void)ext;
+    {
+        std::lock_guard<std::mutex> g(S.lock);
+        auto it = S.offers.find(KIND_NEXT);
+        if (it != S.offers.end() && it->second->ready && it->second->name == Lower(name) && it->second->info.ext == ext)
+        {
+            auto promoted = std::make_shared<Offer>(*it->second);
+            promoted->kind = KIND_MAP;
+            promoted->waiting.clear();
+            S.offers[KIND_MAP] = promoted;
+            Log("JKZone: promoted staged %s.%s to current map offer", name.c_str(), ext.c_str());
+            return;
+        }
+    }
+    PrepareMapOffer(KIND_MAP, name, ext);
 }
 
-void HostMod(const std::string& dir)
+void HostNext(const std::string& name, const std::string& ext)
 {
-    PrepareOffer(KIND_MOD, "", [dir](Offer& o) {
+    PrepareMapOffer(KIND_NEXT, name, ext);
+}
+
+void HostMod(const std::string& dir, const std::string& ext, const std::string& name)
+{
+    std::string normExt = Lower(ext) == "goo" ? "goo" : "gob";
+    PrepareOffer(KIND_MOD, name, [dir, normExt, name](Offer& o) {
         Info& info = o.info;
         info.status = "none";
+        info.name = name;
+        info.ext = normExt;
         std::vector<ModFile> files;
         std::string err;
         if (!ListModFiles(dir, files, err))
@@ -1680,8 +1715,7 @@ void HostMod(const std::string& dir)
                 ranges.push_back(r);
             }
         }
-        std::string ext = "gob";
-        RetailIndex index(ext);
+        RetailIndex index(normExt);
         Plan plan = PlanShare(pack, ranges, index);
         if (!plan.ok)
         {
@@ -1693,8 +1727,12 @@ void HostMod(const std::string& dir)
         info.sha256 = ShaOf(pack.data(), pack.size());
         info.streamSize = plan.stream.size();
         info.refsBytes = plan.refsBytes;
+        if (plan.numRefs)
+            info.streamSha256 = ShaOf(plan.stream.data(), plan.stream.size());
         o.stream.swap(plan.stream);
-        Log("JKZone: ready to send the mod to joiners (%llu of %llu bytes to send)", (unsigned long long)info.streamSize, (unsigned long long)info.size);
+        Log("JKZone: ready to send the mod (%s, %s) to joiners (%llu of %llu bytes to send)",
+            name.empty() ? "unnamed" : name.c_str(), normExt.c_str(),
+            (unsigned long long)info.streamSize, (unsigned long long)info.size);
     });
 }
 
@@ -1828,6 +1866,65 @@ std::string Describe()
                 j.downloading ? std::to_string(j.bytes) + "/" + std::to_string(j.info.streamSize) + " bytes" : "asking");
     }
     return out.empty() ? "no transfers" : out;
+}
+
+std::string HostedMapSha(const std::string& name, const std::string& ext)
+{
+    std::string wantName = Lower(name);
+    size_t dot = wantName.rfind('.');
+    if (dot != std::string::npos && (wantName.substr(dot) == ".gob" || wantName.substr(dot) == ".goo"))
+        wantName = wantName.substr(0, dot);
+    std::string wantExt = Lower(ext);
+
+    std::lock_guard<std::mutex> g(S.lock);
+    auto it = S.offers.find(KIND_MAP);
+    if (it == S.offers.end())
+        return "";
+    const Offer& o = *it->second;
+    if (!o.ready || o.info.status != "ok")
+        return "";
+    if (Lower(o.name) != wantName || Lower(o.info.ext) != wantExt)
+        return "";
+    return o.info.sha256;
+}
+
+bool GetHostedOfferInfo(int kind, HostedOfferInfo& out)
+{
+    out = HostedOfferInfo();
+    std::lock_guard<std::mutex> g(S.lock);
+    auto it = S.offers.find(kind);
+    if (it == S.offers.end())
+        return false;
+    const Offer& o = *it->second;
+    out.ready = o.ready;
+    if (o.ready)
+    {
+        out.status = o.info.status;
+        out.name = o.info.name;
+        out.ext = o.info.ext;
+        out.size = o.info.size;
+        out.sha256 = o.info.sha256;
+        out.streamSize = o.info.streamSize;
+        out.refsBytes = o.info.refsBytes;
+        out.streamSha256 = o.info.streamSha256;
+    }
+    return true;
+}
+
+bool ReadHostedOfferRange(int kind, const std::string& sha256, uint64_t offset, size_t len, std::vector<uint8_t>& out)
+{
+    out.clear();
+    std::lock_guard<std::mutex> g(S.lock);
+    auto it = S.offers.find(kind);
+    if (it == S.offers.end())
+        return false;
+    const Offer& o = *it->second;
+    if (!o.ready || o.info.status != "ok" || o.info.sha256 != sha256)
+        return false;
+    if (offset > o.stream.size() || len > o.stream.size() - offset)
+        return false;
+    out.assign(o.stream.begin() + (size_t)offset, o.stream.begin() + (size_t)(offset + len));
+    return true;
 }
 
 } // namespace xfer

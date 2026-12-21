@@ -1166,10 +1166,10 @@ int jkMain_loadFile2(char *pGobPath, char *pEpisodeName)
     _strncpy(jkMain_aLevelJklFname, pEpisodeName, 0x7Fu);
     jkMain_aLevelJklFname[127] = 0;
     jkSmack_gameMode = 2;
-#if defined(QOL_IMPROVEMENTS) && defined(PLATFORM_JKZONE)
-    jkZoneLevel_GameStarted(); // Added: nothing named by an earlier game's host
-#endif
     jkRes_LoadGob(pGobPath);
+#if defined(QOL_IMPROVEMENTS) && defined(PLATFORM_JKZONE)
+    jkZoneLevel_GameStarted(); // Added: sync host playlist to starting episode/map; clear stale named level
+#endif
     if ( jkEpisode_mLoad.paEntries )
     {
         JK_FREE(jkEpisode_mLoad.paEntries);
@@ -1295,7 +1295,12 @@ static int jkMain_JKZoneSwitchEpisode(const char* pGob, const char* pJkl)
 {
     char aOld[64];
     if ( !__strcmpi(pGob, jkRes_episodeGobName) )
+    {
+        char aJkl[128];
+        stdString_SafeStrCopy(aJkl, pJkl, sizeof(aJkl));
+        jkEpisode_idk4(&jkEpisode_mLoad, aJkl);
         return 1;
+    }
     stdString_SafeStrCopy(aOld, jkRes_episodeGobName, sizeof(aOld));
     stdPlatform_Printf("OpenJKDF2: JK Zone: episode %s -> %s\n", aOld, pGob);
     if ( jkMain_JKZoneLoadEpisode(pGob, pJkl) )
@@ -1343,11 +1348,28 @@ static int jkMain_JKZoneFollowLevel(void)
     if ( !jkMain_JKZoneSwitchEpisode(aGob, aJkl) || !jkMain_JKZoneLevelExists(aJkl) )
     {
         stdPlatform_Printf("OpenJKDF2: JK Zone: no %s here\n", aName);
-        jk_snwprintf(wErr, 256, u"The host went on to %s, which isn't in this game: %s", wTitle, wName);
+        if ( sithNet_isServer )
+            jk_snwprintf(wErr, 256, u"The playlist's next level, %s, isn't in your game any more: %s", wTitle, wName);
+        else
+            jk_snwprintf(wErr, 256, u"The host went on to %s, which isn't in this game: %s", wTitle, wName);
         jkZoneLevel_SetError(wErr);
         return 1;
     }
     stdString_SafeStrCopy(jkMain_aLevelJklFname, aJkl, sizeof(jkMain_aLevelJklFname));
+    // MotS saber-only flag tracks the episode type across mixed playlists.
+    if ( Main_bMotsCompat && (sithMulti_multiModeFlags & MULTIMODEFLAG_1000) )
+    {
+        if ( jkEpisode_mLoad.type & JKM_EPISODE_SABER )
+        {
+            sithMulti_multiModeFlags |= MULTIMODEFLAG_2000;
+            sithNet_MultiModeFlags |= MULTIMODEFLAG_2000;
+        }
+        else
+        {
+            sithMulti_multiModeFlags &= ~MULTIMODEFLAG_2000;
+            sithNet_MultiModeFlags &= ~MULTIMODEFLAG_2000;
+        }
+    }
     return 1;
 }
 #endif
@@ -1370,6 +1392,7 @@ int jkMain_StartNextLevelInEpisode(int a1, int bIsAPath)
         jkSmack_stopTick = 1;
         if ( jkZoneLevel_next.bEnd )
         {
+            jkZoneLevel_LevelStarted();
             jkSmack_nextGuiState = JK_GAMEMODE_MAIN;
             return 0;
         }

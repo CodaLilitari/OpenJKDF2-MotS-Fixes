@@ -22,6 +22,26 @@
 #define jkHud_SortTeamScore_ADDR (0x004091A0)
 #define jkHud_Tally_ADDR (0x004091C0)
 
+// Status bars and crosshair for a player: locally from the local player thing,
+// or sent to the room's spectator feed for first-person viewers (stdComm_JKZone.cpp).
+typedef struct jkHudValues
+{
+    int health;
+    int maxHealth;
+    int shields;
+    int force;
+    int battery;
+    int ammo; // -999: the weapon takes none
+    int flags; // JKHUD_VALUES_*
+} jkHudValues;
+#define JKHUD_VALUES_FIELDLIGHT (0x1)
+#define JKHUD_VALUES_FORCESURGE (0x2)
+#define JKHUD_VALUES_SUPERSHIELDS (0x4)
+#define JKHUD_VALUES_SUPERWEAPON (0x8)
+#define JKHUD_VALUES_CROSSHAIR (0x10)
+#define JKHUD_VALUES_DEAD (0x20)
+void jkHud_LocalValues(SithThing* v4, jkHudValues* pOut);
+
 #ifdef QOL_IMPROVEMENTS
 BOOL jkHud_shouldCrosshairBeShownForWeapon(SithThing *player);
 #endif // DEBUG

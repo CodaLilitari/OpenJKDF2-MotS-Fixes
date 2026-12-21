@@ -83,6 +83,8 @@ bool ParseGob(const uint8_t* pData, size_t len, std::vector<GobEntry>& out);
 bool ParseGobFile(const std::string& path, std::vector<GobEntry>& out, uint64_t* pSize);
 // The SHA-256 of a file, hex; "" if it can't be read.
 std::string FileSha256(const std::string& path);
+// Atomically installs an episode GOB/GOO into episode/<name>.<ext>.
+bool InstallEpisode(const std::string& name, const std::string& ext, const std::vector<uint8_t>& bytes);
 
 // --- Mods: a folder of files the engine loads ahead of the game's own
 // (-path), packed into one GOB the same way everywhere (mods.js pack()), so
@@ -114,8 +116,8 @@ void OnFrame(uint32_t from, const void* pData, size_t len, bool direct);
 void HostMap(const std::string& name, const std::string& ext);
 // The same for the next level of our playlist (none in this build).
 void HostNext(const std::string& name, const std::string& ext);
-// Offers our mod: the folder's pack.
-void HostMod(const std::string& dir);
+// Offers our mod: the folder's pack (ext is "gob" for JK1 or "goo" for MotS).
+void HostMod(const std::string& dir, const std::string& ext = "gob", const std::string& name = "");
 // Not hosting any more.
 void Unhost();
 // A joiner left: what was on its way to it goes.
@@ -146,6 +148,25 @@ void CancelAll();
 
 // For the log and the console.
 std::string Describe();
+
+// Read-only accessors for the spectator feed (jkzone_feed.cpp): the hosted
+// custom episode GOB's SHA-256 (for JKF1 keyframe headers) and hosted offer
+// metadata / stream slices (for HTTP PUT feed uploads).
+struct HostedOfferInfo
+{
+    bool ready = false;
+    std::string status;
+    std::string name;
+    std::string ext;
+    uint64_t size = 0;
+    std::string sha256;
+    uint64_t streamSize = 0;
+    uint32_t refsBytes = 0;
+    std::string streamSha256;
+};
+std::string HostedMapSha(const std::string& name, const std::string& ext);
+bool GetHostedOfferInfo(int kind, HostedOfferInfo& out);
+bool ReadHostedOfferRange(int kind, const std::string& sha256, uint64_t offset, size_t len, std::vector<uint8_t>& out);
 
 // The game is exiting: the transfer thread stops.
 void Shutdown();

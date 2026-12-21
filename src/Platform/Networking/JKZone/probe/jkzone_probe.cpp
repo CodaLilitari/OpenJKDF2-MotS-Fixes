@@ -477,7 +477,7 @@ static int CmdHost(const Opts& o)
     if (!o.map.empty())
         xfer::HostMap(o.map, o.mots ? "goo" : "gob");
     if (!o.mod.empty())
-        xfer::HostMod(o.mod);
+        xfer::HostMod(o.mod, o.mots ? "goo" : "gob");
     int got = 0, gotDirect = 0, gotFast = 0;
     uint64_t until = NowMs() + (uint64_t)(o.seconds >= 0 ? o.seconds : 30) * 1000;
     while (NowMs() < until)

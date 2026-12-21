@@ -70,6 +70,19 @@ void stdComm_JKZone_EnumPlayers();
 int stdComm_JKZone_IdkSessionDesc(jkMultiEntry* pEntry);
 void stdComm_JKZone_ResetClients();
 
+// Spectator feed (jkzone_feed.cpp): synthetic destination id used while
+// sithMulti_FeedKeyframe emits a world snapshot into the room's feed (never
+// sent over the network), broadcast packet copy hook, per-frame host pump,
+// and first-person POV state/animation packets ('J' 'P' = 0x504A, matching
+// tristamus' OpenJKDF2 web-mp stdComm_WSRelay_FeedPov*).
+#define JKZONE_FEED_KEY_ID (0x7FFF4B46)
+#define STDCOMM_JKZONE_POV_MSG (0x504A)
+void stdComm_JKZone_FeedCopy(const void* pData, uint32_t size);
+void stdComm_JKZone_FeedFrame();
+void stdComm_JKZone_FeedPovFrame();
+void stdComm_JKZone_FeedPovKey(int track, rdKeyframe* pKeyframe, int lowPri, int flags);
+void stdComm_JKZone_FeedPovStop(int track, flex_t fadeSecs);
+
 // The lobby's address: what the address box holds while JK Zone is picked
 // (jkGuiMultiplayer_ipText), saved as "jkzoneLobby" in registry.json.
 // "jediknight.zone" by default; OPENJKDF2_JKZONE overrides it.
@@ -113,8 +126,15 @@ void stdComm_JKZone_DescribeLine(char* pOut, int maxLen);
 // Netcode 2: the next level the host named at a level's end (jkDSS), whose
 // GOB starts coming now if this game may not have the host's copy; and,
 // before it loads (jkMain), waiting for that: 0 with why in pErr.
+void stdComm_JKZone_HostNextLevel(const char* pGob);
 void stdComm_JKZone_NextLevelNamed(const char* pGob);
 int stdComm_JKZone_NextLevelReady(const char* pGob, char16_t* pErr, int maxChars);
+
+// Demo mode (-jkzoneDemo or OPENJKDF2_JKZONE_DEMO=1): in JK1 mode, filter
+// the lobby list to ONLY Demo rooms. When unset on retail JK1, list both
+// retail and [Demo] rooms. Always 0 in MotS mode.
+int stdComm_JKZone_IsDemoMode(void);
+void stdComm_JKZone_SetDemoMode(int bDemo);
 
 // Called while menus are up, so the lobby hears from us and our presence
 // follows the player's name and game.

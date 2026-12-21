@@ -77,7 +77,9 @@ public:
     void SetCoopChannel(bool on);
     bool CoopChannel();
     void SetUserAgent(const std::string& ua);
+    std::string UserAgent();
     void SetCaBundle(const std::string& pem);  // empty: the system's
+    std::string CaBundle();
     void SetVerbose(bool on);
     bool Verbose();
     // The player's game and name for hello. Sent at once when connected and
@@ -171,6 +173,8 @@ public:
     bool HaveTurn();
     // Ask the lobby for TURN credentials (a game in a room).
     void AskIce();
+    // Ask the lobby for this room's spectator feed token (when lobbyCan has "feed").
+    void AskFeed();
 
     // Shut everything down (the game is exiting).
     void Shutdown();

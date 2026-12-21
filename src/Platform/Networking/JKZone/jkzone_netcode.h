@@ -269,6 +269,17 @@ int stdComm_JKZone_SendOwnPos(SithThing* pThing, int toID, int dpFlags);
 // went to the buffer they're drawn from, or isn't needed because of it.
 int stdComm_JKZone_TakeMotion(SithThing* pThing, SithMessage* pMsg);
 
+// The 8 bytes after this game's own position update in its copy for the
+// room's feed (stdComm_JKZone_FeedCopy): the time it stands for on the
+// motion clock (u32 ms) and how many jumps (u16), as a timed update has them
+// (stdComm_JKZone_SendOwnPos), then STDCOMM_JKZONE_FEED_TIMED (u16), so the
+// page watching can tell it from another thing's update of the same length.
+// 0 while the motion clock isn't running.
+#ifndef STDCOMM_JKZONE_FEED_TIMED
+#define STDCOMM_JKZONE_FEED_TIMED (0x4654)
+#endif
+int stdComm_JKZone_MotionFeedTail(uint8_t* pOut);
+
 // Whether another player is drawn from the buffer this step: their own
 // physics and movement are skipped (sithThing_TickAll).
 int stdComm_JKZone_MotionDrawn(SithThing* pThing);

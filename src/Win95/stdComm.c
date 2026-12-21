@@ -192,6 +192,12 @@ int stdComm_SendToPlayer(SithMessage *msg, int sendto_id)
     if ( !jkPlayer_maxPlayers )
         return 1;
 
+#ifdef PLATFORM_JKZONE
+    // Added: one copy of each message to everyone, for the room's spectator
+    // feed (pages watching the match), while the lobby asks for one.
+    if (stdComm_JKZone_bActive)
+        stdComm_JKZone_FeedCopy(&msg->netMsg.cogMsgId, v2);
+#endif
     
     for (int i = 0; i < jkPlayer_maxPlayers; i++)
     {

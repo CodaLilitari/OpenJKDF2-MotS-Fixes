@@ -52,6 +52,24 @@ through joining and hosting with screenshots.
 To host, use **Multiplayer → Host Game** with JK Zone as the connection. The
 game goes up in the site's room list as browser hosts' games do.
 
+### Demo rooms, playlists and spectators
+
+In Jedi Knight, use `-jkzoneDemo` to list only Free Demo rooms. Retail
+installs can also join those rooms. The client verifies the demo episode
+before use. Mysteries of the Sith excludes Jedi Knight demo rooms.
+
+Hosts can set `OPENJKDF2_JKZONE_PLAYLIST` to a comma-separated list of
+`episode:map.jkl` entries, with an optional third field for the title.
+Set `OPENJKDF2_JKZONE_PLAYLIST_LOOP=1` to repeat the list. The room's
+player limit controls admissions. A 10-player room can still use all 32
+starts on a CTF map.
+
+A compatible lobby can request a spectator feed from a native game.
+The host sends world state, player appearances and requested assets.
+Clients supply first-person weapon, animation and HUD updates for
+compatible viewers. The lobby controls when the feed opens and closes.
+Reconnects can request the same assets again.
+
 ### Levels and mods
 
 If you join a game whose level you don't have, or whose copy differs from
@@ -124,6 +142,20 @@ network log there too.
   `OPENJKDF2_JKZONE=ws://127.0.0.1:8787/relay`.
 - `OPENJKDF2_JKZONE_DIRECT=0` turns direct links off, so everything goes
   through the lobby.
+- When a spectator asks the host for a mod or map, the host uploads the
+  asset to the match feed separately from player transfers. The worker
+  can use two connections sharing one rate limit. It reuses connections
+  within an asset and compresses 1 MiB blocks with raw DEFLATE when that
+  reduces size. A reconnect can request the same asset while a cancelled
+  upload from the previous feed is winding down.
+  Original file fingerprints, block indices and verification hashes stay
+  the same. Live game packets and keyframes use their existing connection.
+- Set `OPENJKDF2_JKZONE_FEED_KIBPS` before hosting to pace these uploads.
+  The default is 1024 KiB/s of encoded data. The accepted range is 128
+  through 4096. Try 2048 on a fast uplink, or 256 if uploading interferes
+  with play. Slow links retain a pause between blocks. The rate controls
+  average pacing and individual blocks can arrive in bursts. The direct
+  links setting only affects player connections.
 - Your chat id is saved as `jkzoneChatId`, as a browser keeps one. With it,
   the lobby can tell you apart from someone else using your name.
 - A JK Zone host's tick rate, on the Advanced screen, is kept apart from the
@@ -180,7 +212,8 @@ OPENJKDF2_JKZONE=ws://127.0.0.1:8787/relay ./openjkdf2
 | `jkzone_rtc.cpp` | Direct links: the browser build's peer protocol on libdatachannel's C API |
 | `jkzone_xfer.cpp`, `jkzone_content.cpp` | Levels and mods from the host, fingerprints, restarting into a mod |
 | `jkzone_lobby.cpp`, `jkzone_gui.c` | The in-game lobby screen: status and room chat |
-| `jkzone_level.c` | Netcode 2: the next level a host names |
+| `jkzone_level.c` | Host playlist and synchronized level changes |
+| `jkzone_feed.cpp` | Spectator packets, keyframes and compressed asset uploads |
 | `src/World/sithThing.c` | Netcode 1: shared starting places |
 | `jkzone_hits.c`, `jkzone_hitcheck.c` | Hit what you see: hellos, claims and the check a claim passes |
 | `jkzone_motion.c`, `jkzone_playout.c` | Drawing other players from their timed updates, and the timeline |
@@ -194,6 +227,18 @@ The build makes `jkzone_hitcheck_test` and `jkzone_playout_test` next to the
 game. They check the two parts of Hit what you see that need no engine
 against the browser build's own test cases. Each prints a count and exits 1
 if a check fails.
+
+The `jkzone_feed_test` target exercises packet framing, compression and
+pacing. The non-Windows `jkzone_demo_playlist_test` target covers mixed
+lobby lists, demo and playlist handling, spectator view packets and room
+capacity. The following offline checks exercise the receiver and host
+without opening a room or reading game assets.
+
+```sh
+python3 -B src/Tests/run_ctf_spawn_slot_test.py --sanitize
+python3 -B src/Tests/run_late_join_looks_test.py --sanitize
+python3 -B src/Tests/run_stop_key_test.py --sanitize
+```
 
 ## Credits
 

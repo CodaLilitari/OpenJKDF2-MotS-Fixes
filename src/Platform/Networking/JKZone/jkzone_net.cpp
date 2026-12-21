@@ -1,4 +1,5 @@
 #include "jkzone_net.h"
+#include "jkzone_feed.h"
 #include "jkzone_rtc.h"
 #include "jkzone_util.h"
 #include "jkzone_ws.h"
@@ -114,7 +115,10 @@ Net& Net::Get()
     return s;
 }
 
-Net::Net() : m(new Impl()) {}
+Net::Net() : m(new Impl())
+{
+    feed::SetAskCallback([]() { Net::Get().AskFeed(); });
+}
 
 Net::~Net()
 {
@@ -161,10 +165,22 @@ void Net::SetUserAgent(const std::string& ua)
     m->userAgent = ua;
 }
 
+std::string Net::UserAgent()
+{
+    std::lock_guard<std::mutex> g(m->lock);
+    return m->userAgent;
+}
+
 void Net::SetCaBundle(const std::string& pem)
 {
     std::lock_guard<std::mutex> g(m->lock);
     m->caBundle = pem;
+}
+
+std::string Net::CaBundle()
+{
+    std::lock_guard<std::mutex> g(m->lock);
+    return m->caBundle;
 }
 
 void Net::SetVerbose(bool on)
@@ -224,6 +240,7 @@ static void SayHello(Net::Impl* m)
 
 void Net::SetPresence(bool mots, const std::string& nameUtf8)
 {
+    feed::SetMots(mots);
     std::lock_guard<std::mutex> g(m->lock);
     m->presenceMots = mots;
     // The lobby shows 15 characters of a name (MAX_NAME); the game sends
@@ -287,8 +304,11 @@ bool Net::WaitOpen(int ms)
 
 void Net::Disconnect()
 {
-    std::lock_guard<std::mutex> g(m->lock);
-    m->game.want = false;
+    {
+        std::lock_guard<std::mutex> g(m->lock);
+        m->game.want = false;
+        feed::Stop("disconnected", true);
+    }
 }
 
 std::string Net::LastError()
@@ -335,6 +355,7 @@ void Net::EndSession()
         m->isHost = false;
         m->seat = Seat();
         m->hostEntry.clear();
+        feed::Stop("left the room", true);
     }
     rtc::End();
 }
@@ -671,6 +692,19 @@ void Net::AskIce()
     AskIceLocked(m);
 }
 
+// Called with the lock held.
+static void AskFeedLocked(Net::Impl* m)
+{
+    if (m->game.state == NET_OPEN && m->session && m->seat.room > 0 && LobbyCanLocked(m, "feed"))
+        m->game.ws->SendText("feed");
+}
+
+void Net::AskFeed()
+{
+    std::lock_guard<std::mutex> g(m->lock);
+    AskFeedLocked(m);
+}
+
 // ---------------------------------------------------------------------------
 // The watching socket
 
@@ -721,7 +755,9 @@ bool Net::PagePop(std::string& line)
 // The lobby's lines the network side takes itself. Called with the lock held.
 // Returns true if the engine doesn't get it.
 
-static bool HandleText(Net::Impl* m, const std::string& text, std::vector<std::pair<uint32_t, std::string>>& signals)
+static bool HandleText(Net::Impl* m, const std::string& text,
+                       std::vector<std::pair<uint32_t, std::string>>& signals,
+                       std::vector<std::string>& feedLines)
 {
     size_t sp = text.find(' ');
     std::string op = sp == std::string::npos ? text : text.substr(0, sp);
@@ -755,7 +791,12 @@ static bool HandleText(Net::Impl* m, const std::string& text, std::vector<std::p
     }
     if (op == "pong")
         return true;
-    if (op == "matched" || op == "watching" || op == "feed")
+    if (op == "feed")
+    {
+        feedLines.push_back(rest);
+        return true;
+    }
+    if (op == "matched" || op == "watching")
         return true;
     if (op == "lobby")
     {
@@ -771,6 +812,7 @@ static bool HandleText(Net::Impl* m, const std::string& text, std::vector<std::p
                 break;
             at = next + 1;
         }
+        AskFeedLocked(m);
         return true;
     }
     if (op == "signal")
@@ -805,8 +847,11 @@ static bool HandleText(Net::Impl* m, const std::string& text, std::vector<std::p
             rtc::SetMyId(s.id);
             AskIceLocked(m);
         }
+        AskFeedLocked(m);
         return true;
     }
+    if (op == "rejoined" || op == "rehosted")
+        AskFeedLocked(m);
     if (op == "list")
         m->listPw = LobbyCanLocked(m, "pw");
     // The host's TURN credentials for the link the new player offers.
@@ -911,6 +956,7 @@ static void ThreadMain(Net::Impl* m)
 {
     std::deque<WsFrame> frames;
     std::vector<std::pair<uint32_t, std::string>> signals;
+    std::vector<std::string> feedLines;
     std::vector<std::pair<uint32_t, std::string>> linkFrames;
     std::vector<std::pair<uint32_t, std::string>> xferFrames;
 
@@ -985,9 +1031,11 @@ static void ThreadMain(Net::Impl* m)
                 {
                     if (f.opcode == WS_TEXT)
                     {
+                        // Log only the command. Seat keys, feed tokens and ICE
+                        // credentials are carried in the arguments.
                         if (m->verbose)
-                            Log("JKZone >> %.120s", f.data.c_str());
-                        if (HandleText(m, f.data, signals))
+                            Log("JKZone >> %.32s", f.data.substr(0, f.data.find(' ')).c_str());
+                        if (HandleText(m, f.data, signals, feedLines))
                             continue;
                         InItem item;
                         item.isText = true;
@@ -1022,6 +1070,15 @@ static void ThreadMain(Net::Impl* m)
                         m->inbound.push_back(std::move(item));
                     }
                 }
+                // Dispatch in the same critical section as the seat update
+                // and session teardown. OnLobbyFeed only updates worker state.
+                // The worker releases its lock before asking Net for a new feed.
+                if (alive && m->game.want && m->session)
+                {
+                    for (const auto& fl : feedLines)
+                        feed::OnLobbyFeed(fl, m->seat.room, m->isHost, m->url, m->caBundle, m->userAgent);
+                }
+                feedLines.clear();
                 if (!alive)
                 {
                     int code = m->game.ws->CloseCode();
@@ -1080,7 +1137,7 @@ static void ThreadMain(Net::Impl* m)
             }
         }
 
-        // Signals go to the RTC side outside the lock (it calls back in).
+        // RTC signals may call back into the network layer.
         for (auto& s : signals)
             rtc::OnSignal(s.first, s.second);
         signals.clear();
@@ -1136,10 +1193,12 @@ void Net::Shutdown()
         m->started = false;
         m->quit = true;
     }
+    feed::Stop(nullptr, true);
     xfer::Shutdown();
     rtc::Shutdown();
     if (m->thread.joinable())
         m->thread.join();
+    feed::Shutdown();
 }
 
 } // namespace jkzone

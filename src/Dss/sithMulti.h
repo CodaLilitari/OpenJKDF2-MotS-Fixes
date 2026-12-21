@@ -149,6 +149,9 @@ void sithMulti_ProcessPlayerLost(int idPlayer);
 void sithMulti_InitTick(uint32_t tickrate);
 int sithMulti_ProcessJoinRequest(SithMessage *pMsg);
 void sithMulti_Update(int msecDeltaTime);
+#ifdef PLATFORM_JKZONE
+void sithMulti_FeedKeyframe(int idTo); // Added
+#endif
 uint32_t sithMulti_GetPlayerIndexByID(int playerID);
 int sithMulti_Ping(int idTo);
 int sithMulti_IsCoop(void);

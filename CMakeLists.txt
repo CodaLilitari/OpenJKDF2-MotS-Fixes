@@ -464,6 +464,7 @@ if(TARGET_USE_JKZONE AND (TARGET_LINUX OR TARGET_MACOS OR TARGET_WIN32))
         ${JKZONE_DIR}/jkzone_json.cpp
         ${JKZONE_DIR}/jkzone_lobby.cpp
         ${JKZONE_DIR}/jkzone_xfer.cpp
+        ${JKZONE_DIR}/jkzone_feed.cpp
     )
     if(NOT TARGET_LINUX)
         list(APPEND JKZONE_PROBE_SRCS ${CURL_SRCS} ${MBEDTLS_SRCS})
@@ -484,6 +485,8 @@ if(TARGET_USE_JKZONE AND (TARGET_LINUX OR TARGET_MACOS OR TARGET_WIN32))
         list(APPEND JKZONE_PROBE_SRCS ${JKZONE_PROBE_CA_C})
     endif()
     add_executable(jkzone_probe ${JKZONE_PROBE_SRCS})
+    target_link_libraries(jkzone_probe PRIVATE ZLIB::ZLIB)
+    target_include_directories(jkzone_probe PRIVATE ${ZLIB_INCLUDE_DIRS})
     add_dependencies(jkzone_probe generate_globals)
     if(TARGET_LINUX)
         target_link_libraries(jkzone_probe PRIVATE curl pthread)
@@ -512,6 +515,45 @@ if(TARGET_USE_JKZONE AND (TARGET_LINUX OR TARGET_MACOS OR TARGET_WIN32))
             add_test(NAME jkzone_${jkzone_test} COMMAND jkzone_${jkzone_test}_test)
         endif()
     endforeach()
+
+    add_executable(jkzone_feed_test
+        ${JKZONE_DIR}/test/jkzone_feed_test.cpp
+        ${JKZONE_DIR}/jkzone_feed.cpp
+        ${JKZONE_DIR}/jkzone_json.cpp
+        ${JKZONE_DIR}/jkzone_util.cpp)
+    target_compile_definitions(jkzone_feed_test PRIVATE JKZONE_FEED_CORE_ONLY)
+    target_link_libraries(jkzone_feed_test PRIVATE ZLIB::ZLIB)
+    target_include_directories(jkzone_feed_test PRIVATE ${ZLIB_INCLUDE_DIRS})
+    if(TARGET_BUILD_TESTS)
+        add_test(NAME jkzone_feed COMMAND jkzone_feed_test)
+    endif()
+
+    if(NOT TARGET_WIN32)
+        set(JKZONE_DEMO_PLAYLIST_TEST_SRCS
+            ${JKZONE_DIR}/test/jkzone_demo_playlist_test.cpp
+            ${JKZONE_DIR}/stdComm_JKZone.cpp
+            ${JKZONE_DIR}/jkzone_content.cpp
+            ${JKZONE_DIR}/jkzone_level.c
+            ${JKZONE_DIR}/jkzone_xfer.cpp
+            ${JKZONE_DIR}/jkzone_ws.cpp
+            ${JKZONE_DIR}/jkzone_util.cpp
+            ${JKZONE_DIR}/jkzone_json.cpp
+        )
+        if(NOT TARGET_LINUX)
+            list(APPEND JKZONE_DEMO_PLAYLIST_TEST_SRCS ${CURL_SRCS} ${MBEDTLS_SRCS})
+        endif()
+        add_executable(jkzone_demo_playlist_test ${JKZONE_DEMO_PLAYLIST_TEST_SRCS})
+        add_dependencies(jkzone_demo_playlist_test generate_globals)
+        target_compile_definitions(jkzone_demo_playlist_test PRIVATE PLATFORM_NO_CACERT_BLOB)
+        if(TARGET_LINUX)
+            target_link_libraries(jkzone_demo_playlist_test PRIVATE curl pthread)
+        elseif(TARGET_MACOS)
+            target_link_libraries(jkzone_demo_playlist_test PRIVATE "-framework CoreFoundation" "-framework SystemConfiguration")
+        endif()
+        if(TARGET_BUILD_TESTS)
+            add_test(NAME jkzone_demo_playlist COMMAND jkzone_demo_playlist_test)
+        endif()
+    endif()
 endif()
 
 # JK Zone's WebRTC library is built with the game (and the probe), and goes
