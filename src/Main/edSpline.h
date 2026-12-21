@@ -221,7 +221,17 @@ static int splineBuild(EdModel *out,const EdModel *source,const EdSpline *spline
         if(settings.closed&&settings.segments<3)return 0;
         std::vector<EdVec> centers(settings.segments+1),rights(settings.segments+1),ups(settings.segments+1),tangents(settings.segments+1);
         std::vector<double> parameters(settings.segments+1);
-        for(int i=0;i<=settings.segments;i++){double d=distances.back()*i/settings.segments;int k=(int)(std::lower_bound(distances.begin(),distances.end(),d)-distances.begin());if(k<1)k=1;
+        // Altered: use the exact endpoint. Multiplying and dividing the total length
+        // by the segment count can round above the last sample.
+        for(int i=0;i<=settings.segments;i++){
+            if(i==settings.segments){
+                parameters[i]=spans;
+                centers[i]=edSplinePosition(&settings,spans);
+                continue;
+            }
+            double d=distances.back()*i/settings.segments;
+            int k=(int)(std::lower_bound(distances.begin(),distances.end(),d)-distances.begin());
+            if(k<1)k=1;
             double u=distances[k]>distances[k-1]?(d-distances[k-1])/(distances[k]-distances[k-1]):0,t=spans*(k-1+u)/samples;centers[i]=edSplinePosition(&settings,t);parameters[i]=t;
         }
         for(int i=0;i<=settings.segments;i++){

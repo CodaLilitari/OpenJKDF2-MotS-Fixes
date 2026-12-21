@@ -1358,6 +1358,14 @@ static void splineWalkstructTests(void){
         EdModel legacy;CHECK(edSplineUpdate(&legacy,&big,&span)&&legacy.assetCount==1);legacy.count=rooms.count;legacy.c=rooms.c;
         CHECK(edSplineRepairWalkstructs(&legacy)==1&&legacy.assetCount==3&&edValidate(&legacy));local(legacy);
         span=partitioned.splines[0];span.points[1].position.y=2.6;CHECK(edSplineUpdate(&decoded,&partitioned,&span)&&decoded.assetCount==3&&decoded.objectCount==partitioned.objectCount);local(decoded);
+        // Added: the 12th sample of this 5.4-unit path must land on the authored end cap.
+        double endY=-1e30;
+        for(int mesh=0;mesh<decoded.meshCount;mesh++){
+            const EdCell &cell=decoded.meshes[mesh].geometry;
+            for(int f=0;f<cell.count;f++)for(int v=0;v<cell.f[f].count;v++)
+                endY=fmax(endY,cell.f[f].v[v].p.y);
+        }
+        CHECK(fabs(endY-span.points[1].position.y)<ED_EPS);
         span=decoded.splines[0];span.count=1;CHECK(edSplineUpdate(&partitioned,&decoded,&span)&&!partitioned.assetCount&&!partitioned.templateCount&&!partitioned.meshCount&&partitioned.objectCount==rooms.objectCount);
         puts("PASS: cross-sector spline pieces, legacy repair, local collision ownership, regeneration and cleanup");
     }
