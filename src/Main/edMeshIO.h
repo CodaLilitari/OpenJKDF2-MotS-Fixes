@@ -1,14 +1,51 @@
 #include <string>
 /* Standard 3DO 2.1 output plus versioned editable metadata. */
 #include "edWire.h"
-int edReadMeshData(EdModel *model,const unsigned char *bytes,unsigned int size){
+// Added: the saved JKL contains generated copies of the editable templates.
+// Remove those rows once, while the loaded metadata still identifies their
+// owners. Later edits, undo and deletion must use the document alone.
+static void edLevelIO_DetachTemplates(char* pResources,const EdModel* pModel)
+{
+    if (!pResources || !pModel->templateCount) return;
+    char* pOut = pResources;
+    bool bTemplates = false;
+    for (char* pRow = pResources; *pRow; )
+    {
+        char* pEnd = strchr(pRow,'\n');
+        size_t n = pEnd ? (size_t)(pEnd+1-pRow) : strlen(pRow);
+        char line[128], name[65];
+        size_t length = n < sizeof(line)-1 ? n : sizeof(line)-1;
+        for (size_t i=0; i<length; ++i) line[i] = (char)tolower((unsigned char)pRow[i]);
+        line[length] = 0;
+        bool bOwned = false;
+        int capacity;
+        if (sscanf(line," world templates %d",&capacity)==1) bTemplates = true;
+        else if (bTemplates && sscanf(line,"%64s",name)==1)
+        {
+            if (!strcmp(name,"end")) bTemplates = false;
+            else if (strlen(name)<64) bOwned = edTemplateIndex(pModel,name)>=0;
+        }
+        if (!bOwned)
+        {
+            if (pOut!=pRow) memmove(pOut,pRow,n);
+            pOut += n;
+        }
+        pRow += n;
+    }
+    *pOut = 0;
+}
+
+int edReadMeshData(EdModel *model,const unsigned char *bytes,unsigned int size,char* pResources){
     if(size<8||edCompare(bytes,"G3DO",4)||edNetLoad32(bytes+4)<1||edNetLoad32(bytes+4)>9)return 0;
     unsigned version=edNetLoad32(bytes+4);
     for(int legacy=0;legacy<=(version<5?1:0);legacy++){
         EdModel draft={};EdWire w={(unsigned char*)bytes,size,8,1,1,legacy};
         if(version>=3)edWireAssets(&w,&draft);else{edWireAssetsLegacy(&w,&draft);for(int a=0;w.ok&&a<draft.assetCount;a++)draft.assets[a].saved=1;}
         if(version>=2)edWireTemplates(&w,&draft);if(version>=4)edWireMeshRotations(&w,&draft);if(version>=5)edWireTerrain(&w,&draft);if(version>=6)edWireTerrainGroups(&w,&draft);if(version>=7)edWirePaint(&w,&draft);if(version>=8)edWireMeshLighting(&w,&draft);if(version>=9)edWireAssetLighting(&w,&draft);
-        if(w.ok&&w.at==size&&edMeshValidate(&draft)){model->templateCount=draft.templateCount;model->templates=draft.templates;model->assetCount=draft.assetCount;model->meshCount=draft.meshCount;model->assets=draft.assets;model->meshes=draft.meshes;return 1;}
+        if(w.ok&&w.at==size&&edMeshValidate(&draft)){model->templateCount=draft.templateCount;model->templates=draft.templates;model->assetCount=draft.assetCount;model->meshCount=draft.meshCount;model->assets=draft.assets;model->meshes=draft.meshes;
+            edLevelIO_DetachTemplates(pResources,model);
+            return 1;
+        }
     }return 0;
 }
 static int meshMaterialName(const char *resources,int id,char name[128]){

@@ -240,6 +240,72 @@ static void meshStationaryGrabTests(void){
     }
     puts("PASS: stationary/sub-grid mesh grabs preserve primitives and extrude the intended face");
 }
+// Added: exercise a second save after the JKL definitions and editable
+// metadata from the first save have both been loaded.
+static void savedTemplateTests(void)
+{
+    const char* pPath = "test-saved-templates.gob";
+    auto save = [&](const char* pManifest,std::string& jkl,std::string& sidecar,std::string& metadata) {
+        CHECK(edWriteGob(m,pPath,"Template test",0,pManifest));
+        FILE* pFile = fopen(pPath,"rb");
+        CHECK(pFile && !fseek(pFile,0,SEEK_END));
+        long size = ftell(pFile);
+        CHECK(size>12);
+        rewind(pFile);
+        std::vector<unsigned char> bytes(size);
+        CHECK(fread(bytes.data(),1,size,pFile)==(size_t)size);
+        fclose(pFile);
+        remove(pPath);
+        jkl.clear();sidecar.clear();metadata.clear();
+        unsigned dir=edNetLoad32(bytes.data()+8);
+        CHECK(dir<=bytes.size()-4);
+        unsigned count=edNetLoad32(bytes.data()+dir);
+        CHECK(count<=(bytes.size()-dir-4)/136);
+        for(unsigned i=0;i<count;i++){
+            const unsigned char* pEntry=bytes.data()+dir+4+136*i;
+            unsigned at=edNetLoad32(pEntry),length=edNetLoad32(pEntry+4);
+            CHECK((size_t)at+length<=bytes.size());
+            const char* pName=(const char*)pEntry+8;
+            if(!strcmp(pName,"jkl\\sithed.jkl"))jkl.assign((const char*)bytes.data()+at,length);
+            if(!strcmp(pName,"misc\\sithed_templates.tpl"))sidecar.assign((const char*)bytes.data()+at,length);
+            if(!strcmp(pName,"misc\\geosith_models.bin"))metadata.assign((const char*)bytes.data()+at,length);
+        }
+        CHECK(!jkl.empty()&&!sidecar.empty());
+    };
+    edDefault(m);
+    m->templateCount=2;
+    for(int i=0;i<2;i++){
+        EdTemplate& t=m->templates[i];
+        strcpy(t.name,i?"changed":"removed");strcpy(t.parent,"_decor");
+        t.count=1;strcpy(t.params[0].key,"size");strcpy(t.params[0].value,"0.25");
+    }
+    std::string jkl,sidecar,metadata;
+    save("SECTION: TEMPLATES\nWorld templates 2\n_decor none type=cog\nremoved_other _decor\nend\n",jkl,sidecar,metadata);
+    CHECK(!metadata.empty());
+    size_t start=jkl.find("SECTION: TEMPLATES"),end=jkl.find("\nend\n",start);
+    CHECK(start!=std::string::npos&&end!=std::string::npos);
+    const std::string saved=jkl.substr(start,end+5-start);
+    CHECK(saved.find("removed _decor size=0.25\n")!=std::string::npos);
+    std::string manifest=saved;
+    edDefault(m);
+    CHECK(!edReadMeshData(m,(const unsigned char*)metadata.data(),(unsigned)metadata.size()-1,manifest.data()));
+    CHECK(manifest==saved);
+    CHECK(edReadMeshData(m,(const unsigned char*)metadata.data(),(unsigned)metadata.size(),manifest.data()));
+    CHECK(m->templateCount==2);
+    m->templates[0]=m->templates[1];--m->templateCount;
+    strcpy(m->templates[0].params[0].value,"0.5");
+    save(manifest.c_str(),jkl,sidecar,metadata);
+    for(const auto* pText:{&jkl,&sidecar}){
+        CHECK(pText->find("removed _decor")==std::string::npos);
+        CHECK(pText->find("_decor none type=cog\nremoved_other _decor\n")!=std::string::npos);
+        size_t pos=pText->find("changed _decor size=0.5\n");
+        CHECK(pos!=std::string::npos&&pText->find("changed _decor")==pos);
+        CHECK(pText->find("changed _decor",pos+1)==std::string::npos);
+    }
+    CHECK(sidecar.find("SECTION:")==std::string::npos&&sidecar.find("World templates")==std::string::npos);
+    edDefault(m);
+    puts("PASS: deleted and edited templates stay in sync across JKL and TPL after reload");
+}
 static void meshTests(void){
     meshStationaryGrabTests();
     meshTopologyTests();
@@ -1576,9 +1642,9 @@ int main(int argc,char **argv) {
     edResetDoubleTap(&tap,0);CHECK(!edDoubleTap(&tap,1,UINT32_MAX-100,350));CHECK(!edDoubleTap(&tap,0,UINT32_MAX-50,350));CHECK(edDoubleTap(&tap,1,50,350));
     m=(EdModel*)edAlloc(sizeof(EdModel));backup=(EdModel*)edAlloc(sizeof(EdModel));CHECK(m&&backup);
     if(argc>1&&!strcmp(argv[1],"--storage-only")){dynamicStorageTests();edFree(m);edFree(backup);return 0;}
-    if(argc>1&&!strcmp(argv[1],"--io-regressions-only")){cogParsingRegressionTests();sectorRadiusRegressionTests();wireTextTests();currentWireTextTests();edFree(m);edFree(backup);return 0;}
+    if(argc>1&&!strcmp(argv[1],"--io-regressions-only")){savedTemplateTests();cogParsingRegressionTests();sectorRadiusRegressionTests();wireTextTests();currentWireTextTests();edFree(m);edFree(backup);return 0;}
     edDefault(m);if(!(argc>3&&(!strcmp(argv[3],"--fixture-only")||!strcmp(argv[3],"--large-fixture")))){
-    cogParsingRegressionTests();sectorRadiusRegressionTests();wireTextTests();currentWireTextTests();
+    savedTemplateTests();cogParsingRegressionTests();sectorRadiusRegressionTests();wireTextTests();currentWireTextTests();
     stockMetadataTests();
     savedCleanupTests();
     savedPlacementTests();

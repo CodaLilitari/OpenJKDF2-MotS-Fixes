@@ -57,20 +57,28 @@ static void writeCustomTemplates(FILE *f,const EdModel *m){
         fprintf(f,"%s %s",t->name,t->parent);for(int order=0;order<4;order++)for(int j=0;j<t->count;j++){const char *key=t->params[j].key;int priority=!strcmp(key,"type")?0:!strcmp(key,"move")?1:!strcmp(key,"numframes")?2:3;if(priority==order)fprintf(f," %s=%s",key,t->params[j].value);}fputc('\n',f);done[i]=1;
     }
 }
-static void writeResources(FILE *f,const EdModel *m,const char *resources){int skip=0,wrote=0,templates=0;
+// Altered: use the same template selection and parent ordering for JKL and the TPL sidecar.
+static void writeResources(FILE *f,const EdModel *m,const char *resources,bool bTemplatesOnly=false){int skip=0,wrote=bTemplatesOnly,templates=0;
     for(const char *p=resources;*p;){const char *end=strchr(p,'\n');size_t n=end?(size_t)(end-p)+1:strlen(p);char section[64],line[256];size_t length=n<255?n:255;for(size_t i=0;i<length;i++)line[i]=(char)tolower((unsigned char)p[i]);line[length]=0;
         // Editor metadata is regenerated from the document below, not a resource.
         // Copying it here accumulated stale face/light indices on every save.
         const char *comment=line;while(isspace((unsigned char)*comment))comment++;
         if(!strncmp(comment,"# geosith ",10)){p+=n;continue;}
-        if(sscanf(line," section: %63s",section)==1){templates=!strcmp(section,"templates");skip=!strcmp(section,"header")||!strcmp(section,"cogs");if(!strcmp(section,"cogs")&&!wrote){writePlacedCogs(f,m);wrote=1;}if(!strcmp(section,"templates")&&!wrote){writePlacedCogs(f,m);wrote=1;}}
-        if(templates&&!strncmp(line,"end",3)){writeCustomTemplates(f,m);templates=0;}
-        char templateName[64];if(templates&&sscanf(line,"%63s",templateName)==1&&edTemplateIndex(m,templateName)>=0){p+=n;continue;}
+        const bool bSection=sscanf(line," section: %63s",section)==1;
+        if(bSection){templates=!strcmp(section,"templates");skip=!strcmp(section,"header")||!strcmp(section,"cogs");if(!strcmp(section,"cogs")&&!wrote){writePlacedCogs(f,m);wrote=1;}if(!strcmp(section,"templates")&&!wrote){writePlacedCogs(f,m);wrote=1;}}
+        char templateName[65];
+        int capacity;
+        const bool bHeader=templates&&sscanf(line," world templates %d",&capacity)==1;
+        if(templates&&!bSection&&!bHeader&&sscanf(line,"%64s",templateName)==1){
+            if(!strcmp(templateName,"end")){writeCustomTemplates(f,m);templates=0;}
+            else if(strlen(templateName)<64&&edTemplateIndex(m,templateName)>=0){p+=n;continue;}
+        }
+        if(bTemplatesOnly&&(!templates||bSection||bHeader)){p+=n;continue;}
         // Models (including terrain atlases) load additional materials after the
         // JKL list. This is allocation capacity, not the number of textures to load.
         int materialCapacity;
         if(!skip&&sscanf(line,"world materials %d",&materialCapacity)==1)fprintf(f,"World materials %d\n",materialCapacity<4096?4096:materialCapacity);
-        else if(templates&&!strncmp(line,"world templates",15))fputs("World templates 2048\n",f);else if(!skip)fwrite(p,1,n,f);p+=n;
+        else if(bHeader)fputs("World templates 2048\n",f);else if(!skip)fwrite(p,1,n,f);p+=n;
     }if(!wrote)writePlacedCogs(f,m);
 }
 static int equalText(const char *a,const char *b){while(*a&&*b){if(tolower((unsigned char)*a++)!=tolower((unsigned char)*b++))return 0;}return *a==*b;}
@@ -283,7 +291,7 @@ int edWriteGob(const EdModel *m,const char *path,const char *title,int multiplay
         for(int j=0;j<20;j++)fprintf(f,"\"%s_TEXT_%02d\" 0 \"%s\"\n",key,j,i==episode.current?m->header.intro[j]:r->intro[j]);
     }
     fputs("END\n",f);sizes[2]=(uint32_t)ftell(f)-offsets[2];offsets[3]=(uint32_t)ftell(f);
-    const char *templates=strstr(resources,"World templates");if(templates){templates=strchr(templates,'\n');const char *end=templates?strstr(templates,"\nend"):NULL;if(end&&end>templates+1)fwrite(templates+1,1,end-templates-1,f);}
+    writeResources(f,m,resources,true);
     fputc('\n',f);sizes[3]=(uint32_t)ftell(f)-offsets[3];offsets[4]=(uint32_t)ftell(f);fprintf(f,"%s\n",episode.rows[episode.current].file);sizes[4]=(uint32_t)ftell(f)-offsets[4];uint32_t directory=(uint32_t)ftell(f);
     char levelPath[64];snprintf(levelPath,sizeof(levelPath),"jkl\\%s",episode.rows[episode.current].file);
     u32(f,5); const char *names[5]={"episode.jk",levelPath,"misc\\cogstrings.uni","misc\\sithed_templates.tpl","misc\\sithed_editor.txt"};

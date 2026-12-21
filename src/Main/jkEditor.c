@@ -1410,7 +1410,7 @@ static int bindEditorWorld(void) {
     stdFile_t lightFile=openEditorJkl("rb");
     stdFile_t meshFile=jkRes_FileOpen("misc\\geosith_models.bin","rb");
     if(meshFile){int size=jkRes_FileSize(meshFile);unsigned char *data=size>0&&size<=ED_NET_LIMIT/2?(unsigned char*)edAlloc(size):NULL;
-        lightsValid=lightsValid&&data&&jkRes_FileRead(meshFile,data,size)==size&&edReadMeshData(model,data,size);edFree(data);jkRes_FileClose(meshFile);}
+        lightsValid=lightsValid&&data&&jkRes_FileRead(meshFile,data,size)==size&&edReadMeshData(model,data,size,resources);edFree(data);jkRes_FileClose(meshFile);}
     if(lightFile){int size=jkRes_FileSize(lightFile);char *text=size>0&&size<64*1024*1024?(char*)edAlloc((size_t)size+1):NULL;
         lightsValid=lightsValid&&text&&jkRes_FileRead(lightFile,text,size)==size;if(lightsValid){text[size]=0;int readLights=edReadLights(model,text),readCogs=readPlacedCogs(model,text),readUV=edReadTextureRotations(model,text);lightsValid=readLights&&readCogs&&readUV;stdPlatform_Printf("GeoSith metadata checks: lights=%d cogs=%d UV=%d\n",readLights,readCogs,readUV);
             if(model->lightCount)for(int s=0;s<model->count;s++)for(int f=0;f<model->c[s].count;f++)if(!model->c[s].f[f].bakedLight)for(int v=0;v<model->c[s].f[f].count;v++)model->c[s].f[f].v[v].light=0;
