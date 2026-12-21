@@ -1365,7 +1365,7 @@ static int jkCoop_IsGroundedSafeThing(const SithThing* pThing)
     return 1;
 }
 
-static int jkCoop_FindOffsetAroundSpot(SithThing* pMover, SithSector* pBaseSector, const rdVector3* pBasePos, rdVector3* pOutPos, SithSector** ppOutSector)
+static int jkCoop_FindOffsetAroundSpot(SithThing* pMover, SithSector* pBaseSector, const rdVector3* pBasePos, rdVector3* pOutPos, SithSector** ppOutSector, uint32_t sharedRank)
 {
     static const flex_t kRingOffsets[8][2] = {
         {  0.22f,  0.00f },
@@ -1383,6 +1383,7 @@ static int jkCoop_FindOffsetAroundSpot(SithThing* pMover, SithSector* pBaseSecto
 
     flex_t radius = (pMover && pMover->moveSize > (flex_t)0.01) ? pMover->moveSize : (flex_t)0.05;
     rdVector3 basePosCopy = *pBasePos;
+    uint32_t safeOffsets = 0;
 
     for (int i = 0; i < 8; ++i)
     {
@@ -1405,13 +1406,14 @@ static int jkCoop_FindOffsetAroundSpot(SithThing* pMover, SithSector* pBaseSecto
             continue;
 
         // Sweep the world, including walls. RAYCAST_10 would only test
-        // floors. Ignore things here because the ray starts inside a teammate.
+        // floors. For shared starts, also sweep solid doors and crates.
+        int sweepFlags = sharedRank ? RAYCAST_2000 | RAYCAST_800 | RAYCAST_2 : RAYCAST_1 | RAYCAST_2;
         sithCollision_SearchForCollisions(pBaseSector, NULL, &basePosCopy,
-            &normDir, dist, radius, RAYCAST_1 | RAYCAST_2);
+            &normDir, dist, radius, sweepFlags);
         int blocked = 0;
         for (SithCollision* pHit = sithCollision_PopStack(); pHit; pHit = sithCollision_PopStack())
         {
-            if ((pHit->type & SITHCOLLISION_WORLD) != 0)
+            if ((pHit->type & (SITHCOLLISION_WORLD | SITHCOLLISION_THING)) != 0)
             {
                 blocked = 1;
                 break;
@@ -1440,12 +1442,35 @@ static int jkCoop_FindOffsetAroundSpot(SithThing* pMover, SithSector* pBaseSecto
         }
         sithCollision_DecreaseStackLevel();
 
-        if (!blocked)
+        if (blocked)
+            continue;
+
+        // A checkpoint may be on a narrow ledge. Require support beneath
+        // new land spawns using the same floor query as sithPhysics_FindFloor.
+        if (sharedRank && !(pCandSec->flags & SITH_SECTOR_UNDERWATER))
         {
-            *pOutPos = cand;
-            *ppOutSector = pCandSec;
-            return 1;
+            rdVector3 down = {0, 0, -1};
+            sithCollision_SearchForCollisions(pCandSec, NULL, &cand, &down,
+                (flex_t)0.20, 0, RAYCAST_2000 | RAYCAST_800 | RAYCAST_10 | RAYCAST_2);
+            int supported = 0;
+            for (SithCollision* pHit = sithCollision_PopStack(); pHit; pHit = sithCollision_PopStack())
+            {
+                if (pHit->type & (SITHCOLLISION_WORLD | SITHCOLLISION_THING))
+                {
+                    supported = 1;
+                    break;
+                }
+            }
+            sithCollision_DecreaseStackLevel();
+            if (!supported)
+                continue;
         }
+
+        if (++safeOffsets < sharedRank)
+            continue;
+        *pOutPos = cand;
+        *ppOutSector = pCandSec;
+        return 1;
     }
     return 0;
 }
@@ -1502,6 +1527,10 @@ int jkCoop_FindSafeRespawnSpot(SithThing* pDeadPlayer, SithSector** ppOutSector,
         return 0;
 
     // 1. Prefer a validated safe spot near a living, grounded teammate.
+    // Simultaneous respawns happen locally before the other position arrives.
+    // Reserve a shared start's center for the lowest dead slot and count only
+    // safe neighboring positions for subsequent slots.
+    uint32_t priorDead = 0, sharedRank = 0;
     uint32_t limit = jkPlayer_maxPlayers;
     if (limit > 32)
         limit = 32;
@@ -1512,11 +1541,18 @@ int jkCoop_FindSafeRespawnSpot(SithThing* pDeadPlayer, SithSector** ppOutSector,
         if ((jkPlayer_playerInfos[i].flags & 1) == 0)
             continue;
         SithThing* pMate = jkPlayer_playerInfos[i].pLocalPlayer;
-        if (!pMate || pMate == pDeadPlayer)
+        if (!pMate)
             continue;
-        if (jkCoop_IsGroundedSafeThing(pMate))
+        if (pMate == pDeadPlayer)
         {
-            if (jkCoop_FindOffsetAroundSpot(pDeadPlayer, pMate->sector, &pMate->position, pOutPos, ppOutSector))
+            sharedRank = priorDead;
+            continue;
+        }
+        if (!jkCoop_IsThingAlivePlayer(pMate))
+            ++priorDead;
+        else if (jkCoop_IsGroundedSafeThing(pMate))
+        {
+            if (jkCoop_FindOffsetAroundSpot(pDeadPlayer, pMate->sector, &pMate->position, pOutPos, ppOutSector, 0))
             {
                 rdMatrix_ExtractAngles34(&pMate->orient, pOutPyr);
                 return 1;
@@ -1524,29 +1560,28 @@ int jkCoop_FindSafeRespawnSpot(SithThing* pDeadPlayer, SithSector** ppOutSector,
         }
     }
 
-    // 2. Latest validated Co-op checkpoint.
-    if (s_checkpoint.valid && sithWorld_g_pCurrentWorld)
+    // 2. Latest validated checkpoint, or start 0 (the real level entrance).
+    SithSector* pBase = s_checkpoint.valid && sithWorld_g_pCurrentWorld
+        ? sithSector_GetPtrFromIdx(s_checkpoint.sectorIdx) : NULL;
+    if (pBase && !(pBase->flags & SITH_SECTOR_FALLDEATH))
     {
-        SithSector* pCkSec = sithSector_GetPtrFromIdx(s_checkpoint.sectorIdx);
-        if (pCkSec && (pCkSec->flags & SITH_SECTOR_FALLDEATH) == 0)
-        {
-            *ppOutSector = pCkSec;
-            *pOutPos = s_checkpoint.pos;
-            *pOutPyr = s_checkpoint.pyr;
-            return 1;
-        }
+        *pOutPos = s_checkpoint.pos;
+        *pOutPyr = s_checkpoint.pyr;
     }
-
-    // 3. Start 0 (the real level entrance).
-    if (jkPlayer_playerInfos[0].pInSector)
+    else
     {
-        *ppOutSector = jkPlayer_playerInfos[0].pInSector;
+        pBase = jkPlayer_playerInfos[0].pInSector;
+        if (!pBase)
+            return 0;
         *pOutPos = jkPlayer_playerInfos[0].orient.scale;
         rdMatrix_ExtractAngles34(&jkPlayer_playerInfos[0].orient, pOutPyr);
-        return 1;
     }
 
-    return 0;
+    // In tight spaces retain the original anchor if no safe offset exists.
+    *ppOutSector = pBase;
+    if (sharedRank)
+        jkCoop_FindOffsetAroundSpot(pDeadPlayer, pBase, pOutPos, pOutPos, ppOutSector, sharedRank);
+    return 1;
 }
 
 static void jkCoop_TeleportLocalPlayerTo(SithSector* pSector, const rdVector3* pPos, const rdVector3* pPyr)
@@ -1784,7 +1819,8 @@ void jkCoop_PumpNetwork(void)
     sithMessage_g_inputstream |= 1u;
     sithMessage_g_outputstream |= 1u;
 
-    stdComm_DoReceive();
+    // ProcessMessages owns the receive loop. stdComm_DoReceive drains the
+    // queue without dispatch, losing ready, skip and vote packets.
     sithMessage_ProcessMessages();
 
     // Refresh peer communication timestamps while in intermission so peers
@@ -2327,7 +2363,7 @@ static int jkCoop_ProcessCutscene(SithMessage* pMsg)
             {
                 rdVector3 safePos = pos;
                 SithSector* pSafeSec = pSec;
-                jkCoop_FindOffsetAroundSpot(sithPlayer_g_pLocalPlayerThing, pSec, &pos, &safePos, &pSafeSec);
+                jkCoop_FindOffsetAroundSpot(sithPlayer_g_pLocalPlayerThing, pSec, &pos, &safePos, &pSafeSec, 0);
                 jkCoop_TeleportLocalPlayerTo(pSafeSec, &safePos, &pyr);
             }
             return 1;

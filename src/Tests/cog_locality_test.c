@@ -667,6 +667,17 @@ static void test_coop_semantics(void)
                 SITH_MESSAGE_KILLED, SENDERTYPE_THING, 99,
                 &local_player, extended_api, EXECUTE);
 
+            /* Level scripts bind local templates before the new roster exists. */
+            run_coop_dispatch_case(
+                "coop-client-loading", mots, 0, 1, 0, 0,
+                SITH_MESSAGE_LOADING, 0, 0, &local_player, extended_api, EXECUTE);
+            run_coop_dispatch_case(
+                "coop-server-loading", mots, 1, 1, 0, 0,
+                SITH_MESSAGE_LOADING, 0, 0, &local_player, extended_api, EXECUTE);
+            run_coop_dispatch_case(
+                "dm-client-loading", mots, 0, 0, 0, 0,
+                SITH_MESSAGE_LOADING, 0, 0, &local_player, extended_api, FORWARD);
+
             /* Deathmatch client KILLED keeps original locality routing. */
             run_coop_dispatch_case(
                 "dm-client-killed-local-other", mots, 0, 0,

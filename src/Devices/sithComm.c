@@ -7,6 +7,7 @@
 #include "Dss/sithDSS.h"
 #include "Dss/sithDSSCog.h"
 #include "Gameplay/jkCoop.h"
+#include "World/sithWorld.h"
 #include "Win95/stdComm.h"
 #include "jk.h"
 #ifdef PLATFORM_JKZONE
@@ -306,6 +307,12 @@ LABEL_14:
                 else
                 {
 LABEL_22:
+                    // The party stays connected while its world is unloaded.
+                    // Ack late gameplay packets above but never dispatch them
+                    // against the old map's freed things, surfaces or COGs.
+                    if ( !sithWorld_g_pCurrentWorld && sithMulti_IsCoop()
+                         && v2 != DSS_RESET && v2 != DSS_COOP_READY && v2 != DSS_COOP_VOTE )
+                        goto LABEL_25;
 #ifdef PLATFORM_JKZONE
                     // Added: JK Zone's Hit what you see: another player's
                     // swing, animation and sound messages wait until this

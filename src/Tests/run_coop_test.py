@@ -2,7 +2,7 @@
 """Test real Online SP Co-op core functions without game assets.
 
 Extracts the production implementations from src/Gameplay/jkCoop.c,
-src/Dss/sithMulti.c, src/Dss/sithDSSThing.c, and src/Dss/sithDSS.c into a
+src/Main/jkEpisode.c and the DSS multiplayer and packet handlers into a
 temporary directory and runs them under ASan+LSan+UBSan via coop_core_test.c.
 """
 
@@ -25,6 +25,9 @@ from run_cog_locality_test import extract_block, find_compiler, unique_match
 REPO_ROOT = Path(__file__).resolve().parents[2]
 SOURCE_PATHS = (
     "src/types_enums.h",
+    "src/types.h",
+    "src/Main/jkEpisode.c",
+    "src/Dss/jkDSS.c",
     "src/Gameplay/jkCoop.h",
     "src/Gameplay/jkCoop.c",
     "src/Dss/sithMulti.c",
@@ -89,6 +92,8 @@ JKCOOP_FUNCTIONS = (
     ("jkCoop_GetLatestCheckpoint", r"^int jkCoop_GetLatestCheckpoint\("),
     ("jkCoop_FindSafeRespawnSpot", r"^int jkCoop_FindSafeRespawnSpot\("),
     ("jkCoop_OnActorKilled", r"^void jkCoop_OnActorKilled\("),
+    ("jkCoop_GetPendingEndLevelPath", r"^int jkCoop_GetPendingEndLevelPath\("),
+    ("jkCoop_SetPendingEndLevelPath", r"^void jkCoop_SetPendingEndLevelPath\("),
     ("jkCoop_ShouldAcceptEndLevel", r"^int jkCoop_ShouldAcceptEndLevel\("),
     ("jkCoop_StoryVoteResolve", r"^int jkCoop_StoryVoteResolve\("),
     ("jkCoop_RecountVotes", r"^static void jkCoop_RecountVotes\("),
@@ -97,6 +102,7 @@ JKCOOP_FUNCTIONS = (
     ("jkCoop_StoryVoteCast", r"^void jkCoop_StoryVoteCast\("),
     ("jkCoop_ComputeConnectedMask", r"^static uint32_t jkCoop_ComputeConnectedMask\("),
     ("jkCoop_SendReadyPacket", r"^static void jkCoop_SendReadyPacket\("),
+    ("jkCoop_PumpNetwork", r"^void jkCoop_PumpNetwork\("),
     ("jkCoop_IntermissionBegin", r"^void jkCoop_IntermissionBegin\("),
     ("jkCoop_IntermissionEnd", r"^void jkCoop_IntermissionEnd\("),
     ("jkCoop_AreAllPlayersReady", r"^int jkCoop_AreAllPlayersReady\("),
@@ -127,7 +133,7 @@ def extract_production(directory: Path) -> dict[str, bytes]:
     # 1. Production enums from src/types_enums.h
     enums_src = src["src/types_enums.h"]
     enum_parts = []
-    for name in ("MULTIMODEFLAG_4", "MULTIMODEFLAG_COOP"):
+    for name in ("MULTIMODEFLAG_4", "MULTIMODEFLAG_COOP", "DSS_ENDLEVEL"):
         m = unique_match(
             rf"^[ \t]*{name}[ \t]*=[ \t]*(0x[0-9a-fA-F]+|[0-9]+)",
             enums_src,
@@ -190,6 +196,26 @@ def extract_production(directory: Path) -> dict[str, bytes]:
     dss_src = src["src/Dss/sithDSS.c"]
     aistatus = extract_block(dss_src, r"^int sithDSS_ProcessAIStatus\(", "sithDSS_ProcessAIStatus")
     (directory / "actual_aistatus.inc").write_text(aistatus + "\n", encoding="utf-8")
+
+    # 7. Campaign cursor lookup and the actual end-level send/receive paths.
+    types_src = src["src/types.h"]
+    episode_src = src["src/Main/jkEpisode.c"]
+    jkdss_src = src["src/Dss/jkDSS.c"]
+    campaign = [
+        extract_typedef_block(types_src, r"^typedef struct jkEpisodeEntry\s*(?=\{)", "jkEpisodeEntry"),
+        extract_typedef_block(types_src, r"^typedef struct jkEpisodeLoad\s*(?=\{)", "jkEpisodeLoad"),
+        "static jkEpisodeLoad jkEpisode_mLoad;",
+        extract_block(episode_src, r"^jkEpisodeEntry\* jkEpisode_GetCurrentEpisodeEntry\(", "jkEpisode_GetCurrentEpisodeEntry"),
+        extract_block(episode_src, r"^jkEpisodeEntry\* jkEpisode_GetNextEntryInDecisionPath\(", "jkEpisode_GetNextEntryInDecisionPath"),
+        extract_block(episode_src, r"^int jkEpisode_EndLevel\(", "jkEpisode_EndLevel"),
+        extract_block(multi_src, r"^void sithMulti_QuitGame\(", "sithMulti_QuitGame"),
+        extract_block(jkdss_src, r"^static const jkEpisodeEntry\* jkDSS_CoopCurrentEntry\(", "jkDSS_CoopCurrentEntry"),
+        extract_block(jkdss_src, r"^void jkDSS_SendEndLevelEx\(", "jkDSS_SendEndLevelEx"),
+        extract_block(jkdss_src, r"^static int jkDSS_ApplyCoopEndLevel\(", "jkDSS_ApplyCoopEndLevel"),
+        extract_block(jkdss_src, r"^int jkDSS_ProcessEndLevel\(", "jkDSS_ProcessEndLevel"),
+        extract_block(jkdss_src, r"^int jkDSS_idk4\(", "jkDSS_idk4"),
+    ]
+    (directory / "actual_campaign.inc").write_text("\n\n".join(campaign) + "\n", encoding="utf-8")
 
     shutil.copyfile(Path(__file__).with_name("coop_core_test.c"), directory / "coop_core_test.c")
     return source_bytes

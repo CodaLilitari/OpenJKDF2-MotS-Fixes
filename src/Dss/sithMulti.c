@@ -1107,12 +1107,16 @@ LABEL_10:
                 sithMulti_msecQuitGameTime = sithTime_g_msecGameTime + MULTI_LEAVEJOIN_DELAY_MS;
             }
         }
-        sithSoundClass_StopSound(jkPlayer_playerInfos[v3].pLocalPlayer, 0);
+        // A disconnect can arrive at the co-op ready screen after sithClose.
+        int hasActor = sithWorld_g_pCurrentWorld && jkPlayer_playerInfos[v3].pLocalPlayer;
+        if ( hasActor )
+            sithSoundClass_StopSound(jkPlayer_playerInfos[v3].pLocalPlayer, 0);
         sithPlayer_Startup(v3);
         if ( sithNet_isServer )
         {
             sithNet_bSyncScores = 1; // Added: let peers clear the vacated slot promptly
-            sithCog_BroadcastMessage(SITH_MESSAGE_LEAVE, 3, jkPlayer_playerInfos[v3].pLocalPlayer->idx, 0, v3);
+            if ( hasActor )
+                sithCog_BroadcastMessage(SITH_MESSAGE_LEAVE, 3, jkPlayer_playerInfos[v3].pLocalPlayer->idx, 0, v3);
             jkCoop_NotifyPlayerCountChanged();
         }
     }

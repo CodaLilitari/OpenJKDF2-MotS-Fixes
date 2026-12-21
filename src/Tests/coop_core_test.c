@@ -1,7 +1,7 @@
 /* Asset-free host regression harness for Online SP Co-op core logic.
  *
  * Production functions from src/Gameplay/jkCoop.c, src/Dss/sithMulti.c,
- * src/Dss/sithDSSThing.c, and src/Dss/sithDSS.c are extracted into temporary
+ * src/Main/jkEpisode.c and the DSS handlers are extracted into temporary
  * .inc files by src/Tests/run_coop_test.py and compiled here under ASan+UBSan
  * (with leak detection enabled).
  */
@@ -12,6 +12,12 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#ifdef _WIN32
+#define __strcmpi _stricmp
+#else
+#include <strings.h>
+#define __strcmpi strcasecmp
+#endif
 
 static int g_checks = 0;
 
@@ -89,6 +95,7 @@ enum {
     SITH_AF_NOIDLECAMERA = 0x800000,
     SITH_AF_FREEZE_MOVEMENT = 0x8000000,
     SITH_SECTOR_FALLDEATH = 0x400,
+    SITH_SECTOR_UNDERWATER = 0x2,
     SITHAI_MODE_MOVING = 0x02,
     SITHAI_MODE_TURNING = 0x04,
     SITHAI_MODE_FLEEING = 0x10,
@@ -98,6 +105,8 @@ enum {
     RAYCAST_2 = 0x2,
     RAYCAST_10 = 0x10,
     RAYCAST_400 = 0x400,
+    RAYCAST_800 = 0x800,
+    RAYCAST_2000 = 0x2000,
     DSS_AISTATUS = 59
 };
 
@@ -204,6 +213,7 @@ struct SithThing {
 struct SithPlayer {
     uint32_t flags;
     uint32_t playerNetId;
+    uint32_t msecLastCommTime;
     SithInventoryItem aItems[SITHBIN_NUMBINS];
     int32_t curItemID;
     int32_t curWeaponID;
@@ -218,6 +228,7 @@ struct SithPlayer {
 };
 
 typedef struct SithWorld {
+    char map_jkl_fname[32];
     SithSector* aSectors;
     int32_t numSectors;
     SithAIClass* aAIClasses;
@@ -332,7 +343,11 @@ static int sithMulti_quitGameState;
 static uint32_t g_clock;
 static uint32_t stdPlatform_GetTimeMsec(void) { return g_clock; }
 static void jkCoop_SleepMs(uint32_t ms) { g_clock += ms; }
-static void jkCoop_PumpNetwork(void) {}
+static uint32_t sithMessage_g_inputstream, sithTime_g_msecGameTime;
+static SithMessage* queuedReady;
+static int sithMessage_ProcessMessages(void);
+/* The legacy drain discards every pending packet without dispatching. */
+#define stdComm_DoReceive() ((void)(queuedReady = NULL))
 static void jkCoop_SyncLevelBaselineTo(int idTo) { (void)idTo; }
 static int (*s_fnUiIntermissionReady)(int);
 static int (*s_fnUiStoryVote)(void);
@@ -340,6 +355,8 @@ static void (*s_fnRescaleActors)(int);
 
 static int g_sentMessages = 0;
 static int g_noSector = 0;
+static int g_floorQuery, g_noFloor, g_stackDepth, g_occupancyQuery;
+static SithSector* g_candidateSector;
 static int g_lastSweepFlags = 0;
 static int g_positionOccupied = 0;
 static SithThing g_blocker;
@@ -384,19 +401,30 @@ static SithSector* sithSector_FindSectorAtPos(SithWorld* w, const rdVector3* pos
     (void)pos;
     if (g_noSector || !w || w->numSectors <= 0)
         return NULL;
-    return &w->aSectors[0];
+    return g_candidateSector ? g_candidateSector : &w->aSectors[0];
 }
 
 static void sithCollision_SearchForCollisions(SithSector* sec, SithThing* mover, rdVector3* pos, rdVector3* dir, flex_t dist, flex_t rad, int flags)
 {
     (void)sec; (void)mover; (void)pos; (void)dir; (void)dist; (void)rad; (void)flags;
     g_collisionPopIndex = 0;
-    if (dist > 0.0)
+    ++g_stackDepth;
+    g_occupancyQuery = dist == 0 && (flags & RAYCAST_400);
+    g_floorQuery = (flags & RAYCAST_10) && dir->z < 0.0;
+    if (dist > 0.0 && !g_floorQuery)
         g_lastSweepFlags = flags;
 }
 
 static SithCollision* sithCollision_PopStack(void)
 {
+    if (g_floorQuery)
+    {
+        if (g_noFloor || g_collisionPopIndex++)
+            return NULL;
+        g_collisionHit.type = SITHCOLLISION_WORLD;
+        g_collisionHit.pThingCollided = NULL;
+        return &g_collisionHit;
+    }
     if (g_collisionBlockCount > 0 && g_collisionPopIndex == 0)
     {
         ++g_collisionPopIndex;
@@ -405,7 +433,7 @@ static SithCollision* sithCollision_PopStack(void)
         g_collisionHit.pThingCollided = NULL;
         return &g_collisionHit;
     }
-    if (g_positionOccupied && g_collisionPopIndex == 0)
+    if (g_occupancyQuery && g_positionOccupied && g_collisionPopIndex == 0)
     {
         ++g_collisionPopIndex;
         g_blocker.type = SITH_THING_ACTOR;
@@ -416,7 +444,7 @@ static SithCollision* sithCollision_PopStack(void)
     return NULL;
 }
 
-static void sithCollision_DecreaseStackLevel(void) {}
+static void sithCollision_DecreaseStackLevel(void) { --g_stackDepth; }
 
 /* Thing lookup table for ProcessAIStatus tests */
 static SithThing* g_lookupThings[8];
@@ -476,6 +504,24 @@ static uint32_t s_lastPumpKeepaliveMs = 0;
 #include "actual_movetopos.inc"
 #include "actual_aistatus.inc"
 
+typedef int32_t jkEpisodeTypeFlags_t;
+static uint32_t sithMulti_msecQuitGameTime;
+#define MULTI_NEXTLEVEL_DELAY_MS 10000
+#define Windows_GameErrorMsgbox(...) abort()
+static void jkDSS_SendSetSaberInfo2(SithThing* thing) { (void)thing; }
+static void jkDSS_SendSetSaberInfo(SithThing* thing) { (void)thing; }
+#include "actual_campaign.inc"
+
+static int sithMessage_ProcessMessages(void)
+{
+    if (!queuedReady || !(sithMessage_g_inputstream & 1))
+        return 0;
+    SithMessage* packet = queuedReady;
+    queuedReady = NULL;
+    CHECK(sithMessage_g_outputstream & 1);
+    return jkCoop_ProcessReady(packet);
+}
+
 static void reset_env(void)
 {
     Main_bMotsCompat = 0;
@@ -500,7 +546,13 @@ static void reset_env(void)
     g_lastSetSector = NULL;
     g_collisionBlockCount = 0;
     g_noSector = g_positionOccupied = g_lastSweepFlags = 0;
+    g_noFloor = g_floorQuery = g_stackDepth = 0;
+    g_candidateSector = NULL;
     g_clock = 0;
+    queuedReady = NULL;
+    sithMessage_g_inputstream = 0;
+    jkEpisode_mLoad = (jkEpisodeLoad){0};
+    sithTime_g_msecGameTime = sithMulti_msecQuitGameTime = 0;
     sithMulti_quitGameState = 0;
     s_fnUiIntermissionReady = NULL;
     s_fnUiStoryVote = NULL;
@@ -508,6 +560,142 @@ static void reset_env(void)
     g_lookupCount = 0;
     s_cfgInitialized = 0;
     jkCoop_ResetSession();
+}
+
+static SithMessage host_end_level(int row, int path)
+{
+    int before = g_sentMessages;
+    sithNet_isServer = 1;
+    jkEpisode_mLoad.currentEpisodeEntryIdx = row;
+    jkDSS_SendEndLevelEx(path);
+    CHECK(g_sentMessages == before + 3);
+    CHECK(sithComm_netMsgTmp.netMsg.cogMsgId == DSS_ENDLEVEL);
+    CHECK(sithMulti_quitGameState == 1);
+    SithMessage msg = sithComm_netMsgTmp;
+    msg.netMsg.idx = sithNet_serverNetId;
+    sithNet_isServer = 0;
+    sithMulti_quitGameState = 0;
+    sithMulti_msecQuitGameTime = 0;
+    jkCoop_SetPendingEndLevelPath(!path);
+    return msg;
+}
+
+static void reject_end_level(SithMessage msg)
+{
+    int row = jkEpisode_mLoad.currentEpisodeEntryIdx;
+    int path = jkCoop_GetPendingEndLevelPath();
+    CHECK(!jkDSS_ProcessEndLevel(&msg));
+    CHECK(jkEpisode_mLoad.currentEpisodeEntryIdx == row);
+    CHECK(jkCoop_GetPendingEndLevelPath() == path);
+    CHECK(sithMulti_quitGameState == 0 && sithMulti_msecQuitGameTime == 0);
+}
+
+static void test_campaign_end_level(void)
+{
+    // Reduced episode graphs. A repeated number need not mean the same JKL,
+    // and two branches may use the very same JKL with different successors.
+    jkEpisodeEntry rows[] = {
+        {.lineNum=10,  .level=1,  .type=1, .fileName="intro.smk", .gotoA=11},
+        {.lineNum=11,  .level=1,  .fileName="01NarShadda.jkl", .gotoA=12, .gotoB=11},
+        {.lineNum=12,  .level=1,  .type=1, .fileName="outro.smk", .gotoA=20},
+        {.lineNum=20,  .level=2,  .fileName="02NarShadda.jkl"},
+        {.lineNum=120, .level=6,  .fileName="s2l2a_katraasii.jkl", .gotoA=130},
+        {.lineNum=130, .level=6,  .fileName="s2l2b_katraasii.jkl", .gotoA=140},
+        {.lineNum=140, .level=7,  .fileName="next.jkl"},
+        {.lineNum=190, .level=19, .fileName="19B.jkl", .gotoA=200},
+        {.lineNum=200, .level=20, .fileName="20ABoc.jkl"},
+        {.lineNum=640, .level=19, .fileName="19b.jkl", .gotoA=650, .gotoB=640},
+        {.lineNum=650, .level=20, .fileName="20BBoc.jkl"},
+    };
+    reset_env();
+    sithNet_isMulti = 1;
+    sithMulti_SetCoopMode(1);
+    jkEpisode_mLoad.paEntries = rows;
+    jkEpisode_mLoad.numSeq = (int)(sizeof(rows) / sizeof(rows[0]));
+    SithWorld world = {.map_jkl_fname="01narshadda.jkl"};
+    sithWorld_g_pCurrentWorld = &world;
+    SithMessage first = host_end_level(1, 1);
+    CHECK(first.netMsg.msg_size == 14);
+    CHECK(memcmp(first.pktData + 4, "CPEL\x01\x01\x0b\x00\x00\x00", 10) == 0);
+    CHECK(jkDSS_ProcessEndLevel(&first));
+    CHECK(jkDSS_ProcessEndLevel(&first));
+    CHECK(jkEpisode_mLoad.currentEpisodeEntryIdx == 1);
+    CHECK(sithMulti_msecQuitGameTime == 1500 && jkCoop_GetPendingEndLevelPath() == 1);
+    CHECK(jkEpisode_GetNextEntryInDecisionPath(&jkEpisode_mLoad, 1) == &rows[2]);
+    CHECK(jkEpisode_GetNextEntryInDecisionPath(&jkEpisode_mLoad, 1) == &rows[3]);
+
+    strcpy(world.map_jkl_fname, rows[5].fileName);
+    SithMessage mots = host_end_level(5, 1);
+    SithMessage bad = mots;
+    bad.pktData[10] = 120; // same number, different map
+    reject_end_level(bad);
+    CHECK(jkDSS_ProcessEndLevel(&mots));
+    CHECK(jkEpisode_GetNextEntryInDecisionPath(&jkEpisode_mLoad, 1) == &rows[6]);
+
+    strcpy(world.map_jkl_fname, rows[9].fileName);
+    SithMessage dark = host_end_level(9, 1);
+    CHECK(dark.pktData[10] == 0x80 && dark.pktData[11] == 2);
+    jkEpisode_mLoad.currentEpisodeEntryIdx = 7; // joined by the first matching JKL
+    for (int len = 0; len <= 15; ++len) {
+        if (len == 4 || len == 14) continue;
+        bad = dark;
+        bad.netMsg.msg_size = len;
+        reject_end_level(bad);
+    }
+    bad = dark; bad.netMsg.idx++; reject_end_level(bad);
+    bad = dark; bad.pktData[0]++; reject_end_level(bad);
+    bad = dark; bad.pktData[4] = 'X'; reject_end_level(bad);
+    bad = dark; bad.pktData[8] = 2; reject_end_level(bad);
+    bad = dark; bad.pktData[9] = 2; reject_end_level(bad);
+    bad = dark; bad.pktData[10]++; reject_end_level(bad);
+    bad = dark; bad.pktData[13] = 0x80; reject_end_level(bad);
+    rows[9].level++; reject_end_level(dark); rows[9].level--;
+    rows[9].type = 1; reject_end_level(dark); rows[9].type = 0;
+    rows[8].lineNum = 640; reject_end_level(dark); rows[8].lineNum = 200;
+    jkEpisode_mLoad.currentEpisodeEntryIdx = -1; reject_end_level(dark);
+    jkEpisode_mLoad.currentEpisodeEntryIdx = jkEpisode_mLoad.numSeq; reject_end_level(dark);
+    jkEpisode_mLoad.currentEpisodeEntryIdx = 7;
+    sithWorld_g_pCurrentWorld = NULL; reject_end_level(dark);
+    sithWorld_g_pCurrentWorld = &world;
+    strcpy(world.map_jkl_fname, "other.jkl"); reject_end_level(dark);
+    strcpy(world.map_jkl_fname, rows[9].fileName);
+    CHECK(jkDSS_ProcessEndLevel(&dark));
+    CHECK(jkEpisode_mLoad.currentEpisodeEntryIdx == 9);
+    CHECK(jkEpisode_GetNextEntryInDecisionPath(&jkEpisode_mLoad, 1) == &rows[10]);
+
+    SithMessage retry = host_end_level(9, 0);
+    CHECK(jkDSS_ProcessEndLevel(&retry));
+    CHECK(jkCoop_GetPendingEndLevelPath() == 0);
+    CHECK(jkEpisode_GetNextEntryInDecisionPath(&jkEpisode_mLoad, 0) == &rows[9]);
+    SithThing player = {0};
+    sithPlayer_g_pLocalPlayerThing = &player;
+    sithNet_isServer = 1;
+    memset(&sithComm_netMsgTmp, 0, sizeof(sithComm_netMsgTmp));
+    CHECK(jkDSS_idk4());
+    CHECK(sithComm_netMsgTmp.netMsg.msg_size == 14);
+    CHECK(memcmp(sithComm_netMsgTmp.pktData, retry.pktData, 14) == 0);
+    sithNet_isServer = 0;
+
+    // A v0 host supplies only the path. Bare numbers must not overwrite it.
+    retry.netMsg.msg_size = 10;
+    retry.pktData[9] = 0;
+    jkCoop_SetPendingEndLevelPath(1);
+    CHECK(jkDSS_ProcessEndLevel(&retry));
+    CHECK(jkEpisode_mLoad.currentEpisodeEntryIdx == 9 && jkCoop_GetPendingEndLevelPath() == 0);
+    retry.netMsg.msg_size = 4;
+    CHECK(jkDSS_ProcessEndLevel(&retry));
+    CHECK(jkEpisode_mLoad.currentEpisodeEntryIdx == 9 && jkCoop_GetPendingEndLevelPath() == 0);
+
+    // Ordinary multiplayer keeps its original number lookup and packet.
+    sithMulti_SetCoopMode(0);
+    SithMessage mp = host_end_level(9, 1);
+    CHECK(mp.netMsg.msg_size == 4);
+    CHECK(jkDSS_ProcessEndLevel(&mp));
+    CHECK(jkEpisode_mLoad.currentEpisodeEntryIdx == 7 && sithMulti_msecQuitGameTime == 10000);
+    CHECK(jkDSS_ProcessEndLevel(&dark));
+    CHECK(jkCoop_GetPendingEndLevelPath() == 0);
+    reset_env();
+    puts("PASS co-op episode lines, old hosts, retry, late join, dark route, MotS and ordinary MP");
 }
 
 static void test_jkcp_wire_metadata(void)
@@ -797,13 +985,66 @@ static void test_checkpoint_respawn_and_living_fallback(void)
     CHECK(jkCoop_FindSafeRespawnSpot(&peer, &outSec, &outPos, &outPyr) == 1);
     CHECK(outSec == &sectors[1]);
 
-    /* 2. If host is also dead, falls back to latest validated checkpoint (sector 1, x=10) */
-    host.flags = SITH_TF_DEAD;
-    host.actorParams.health = 0.0;
-    CHECK(jkCoop_FindSafeRespawnSpot(&peer, &outSec, &outPos, &outPyr) == 1);
+    /* 2. At a simultaneous respawn the host keeps the checkpoint center. */
+    host.attach_flags = 1;
+    host.physicsParams.vel.z = 0.0;
+    CHECK(jkCoop_FindSafeRespawnSpot(&host, &outSec, &outPos, &outPyr) == 1);
     CHECK(outSec == &sectors[1]);
     CHECK_NEAR(outPos.x, 10.0, 1e-6);
     CHECK_NEAR(outPos.y, 20.0, 1e-6);
+
+    /* Each process sees its own player revived and the other still dead.
+     * Neither has received a new position when it selects a spawn. */
+    host.flags = SITH_TF_DEAD;
+    host.actorParams.health = 0.0;
+    g_candidateSector = &sectors[1];
+    sithNet_isServer = 0;
+    playerThingIdx = 1;
+    sithPlayer_g_pLocalPlayerThing = &peer;
+    peer.flags = 0;
+    peer.actorParams.health = 100.0;
+    CHECK(jkCoop_FindSafeRespawnSpot(&peer, &outSec, &outPos, &outPyr) == 1);
+    CHECK(outSec == &sectors[1]);
+    CHECK_NEAR(outPos.x, cpPos.x + 0.22, 1e-6);
+    CHECK_NEAR(outPos.y, cpPos.y, 1e-6);
+    CHECK_NEAR(outPyr.y, cpPyr.y, 1e-6);
+    g_collisionBlockCount = 1;
+    CHECK(jkCoop_FindSafeRespawnSpot(&peer, &outSec, &outPos, &outPyr) == 1);
+    CHECK_NEAR(outPos.x, cpPos.x - 0.22, 1e-6);
+
+    /* The second guest skips the first safe spot, even with a blocked wall. */
+    SithThing other = peer;
+    peer.flags = SITH_TF_DEAD;
+    peer.actorParams.health = 0.0;
+    jkPlayer_playerInfos[2].flags = 1;
+    jkPlayer_playerInfos[2].pLocalPlayer = &other;
+    g_collisionBlockCount = 1;
+    CHECK(jkCoop_FindSafeRespawnSpot(&other, &outSec, &outPos, &outPyr) == 1);
+    CHECK_NEAR(outPos.x, cpPos.x, 1e-6);
+    CHECK_NEAR(outPos.y, cpPos.y + 0.22, 1e-6);
+    jkPlayer_playerInfos[2].flags = 0;
+    peer.flags = 0;
+    peer.actorParams.health = 100.0;
+
+    /* If every offset is unsafe, retain the checkpoint. */
+    for (int reason = 0; reason < 4; ++reason)
+    {
+        g_noFloor = reason == 0;
+        g_positionOccupied = reason == 1;
+        g_collisionBlockCount = reason == 2 ? 8 : 0;
+        g_candidateSector = reason == 3 ? &sectors[2] : &sectors[1];
+        CHECK(jkCoop_FindSafeRespawnSpot(&peer, &outSec, &outPos, &outPyr) == 1);
+        CHECK(outSec == &sectors[1] && outPos.x == cpPos.x && outPos.y == cpPos.y);
+    }
+    g_candidateSector = NULL;
+    jkCoop_ResetLevelState();
+    CHECK(jkCoop_FindSafeRespawnSpot(&peer, &outSec, &outPos, &outPyr) == 1);
+    CHECK(outSec == &sectors[0]);
+    CHECK_NEAR(outPos.x, 0.22, 1e-6);
+    CHECK(g_stackDepth == 0);
+    sithNet_isServer = 1;
+    playerThingIdx = 0;
+    sithPlayer_g_pLocalPlayerThing = &host;
 
     /* 3. Boss-kill softlock fix: if Host is dead and Peer is alive, GetPartyAliveHealthFallback returns Peer's HP */
     peer.flags = 0;
@@ -1002,8 +1243,15 @@ static void test_intermission_roster(void)
     jkCoop_ProcessReady(&msg);
     CHECK(s_ready.readyMask == 1);
     msg.netMsg.idx = 2;
-    CHECK(jkCoop_ProcessReady(&msg));
-    CHECK(s_ready.readyMask == 3);
+    /* The real intermission pump must dispatch, even with streams closed. */
+    queuedReady = &msg;
+    sithTime_g_msecGameTime = 7351;
+    sithMessage_g_inputstream = 2;
+    sithMessage_g_outputstream = 4;
+    jkCoop_PumpNetwork();
+    CHECK(!queuedReady && s_ready.readyMask == 3);
+    CHECK(jkPlayer_playerInfos[1].msecLastCommTime == 7351);
+    CHECK(sithMessage_g_inputstream == 2 && sithMessage_g_outputstream == 4);
     jkPlayer_playerInfos[2].flags = 0;
     jkCoop_NotifyPlayerCountChanged();
     CHECK(s_ready.connectedMask == 3 && jkCoop_IsBarrierReleased());
@@ -1214,6 +1462,7 @@ static void test_aistatus_leak_and_bounds_fix(void)
 
 int main(void)
 {
+    test_campaign_end_level();
     test_jkcp_wire_metadata();
     test_sithmulti_iscoop_and_rules();
     test_scaling_and_scoring();

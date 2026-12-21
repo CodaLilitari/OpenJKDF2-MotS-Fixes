@@ -141,7 +141,13 @@ int jkDSS_idk4()
     {
         if ( sithNet_isServer )
         {
-            if ( sithMulti_quitGameState )
+            if ( sithMulti_IsCoop() )
+            {
+                // A join during the countdown must get the same branch and retry path.
+                if ( sithMulti_quitGameState == 1 )
+                    jkDSS_SendEndLevelEx(jkCoop_GetPendingEndLevelPath());
+            }
+            else if ( sithMulti_quitGameState )
             {
                 sithComm_netMsgTmp.pktData[0] = jkEpisode_GetCurrentEpisodeEntry(&jkEpisode_mLoad)->level;
                 sithComm_netMsgTmp.netMsg.flag_maybe = 0;
@@ -1228,27 +1234,49 @@ void jkDSS_SendEndLevel()
     jkDSS_SendEndLevelEx(1);
 }
 
+// The episode number can refer to multiple maps or to a cutscene. Only
+// accept a cursor describing the loaded map, including playable CUT rows.
+static const jkEpisodeEntry* jkDSS_CoopCurrentEntry(void)
+{
+    int idx = jkEpisode_mLoad.currentEpisodeEntryIdx;
+    if ( !jkEpisode_mLoad.paEntries || idx < 0 || idx >= jkEpisode_mLoad.numSeq || !sithWorld_g_pCurrentWorld )
+        return NULL;
+
+    const jkEpisodeEntry* entry = &jkEpisode_mLoad.paEntries[idx];
+    if ( (entry->type != 0 && entry->type != 1) || !entry->fileName[0]
+         || __strcmpi(entry->fileName, sithWorld_g_pCurrentWorld->map_jkl_fname) )
+        return NULL;
+    return entry;
+}
+
 void jkDSS_SendEndLevelEx(int bIsAPath)
 {
-    int pathVal = bIsAPath ? 1 : 0;
-    if ( sithMulti_IsCoop() )
-    {
-        jkCoop_SetPendingEndLevelPath(pathVal);
-    }
+    int coop = sithMulti_IsCoop();
+    const jkEpisodeEntry* entry = coop ? jkDSS_CoopCurrentEntry() : jkEpisode_GetCurrentEpisodeEntry(&jkEpisode_mLoad);
+    if ( !entry )
+        return;
 
     NETMSG_START;
 
-    NETMSG_PUSHS32(jkEpisode_GetCurrentEpisodeEntry(&jkEpisode_mLoad)->level);
-    if ( sithMulti_IsCoop() )
+    NETMSG_PUSHS32(entry->level);
+    if ( coop )
     {
-        // Co-op end-level tail carrying bIsAPath (0=mission fail/retry, 1=success).
-        // Uses magic 'C','P','E','L' so it never collides with JKZone playlist version byte 1.
+        int pathVal = bIsAPath ? 1 : 0;
+        jkCoop_SetPendingEndLevelPath(pathVal);
+
+        // Keep the v0 CPEL path at byte 8. Version 1 adds the episode line
+        // number, little-endian and unaligned, to distinguish shared maps.
+        uint32_t line = (uint32_t)entry->lineNum;
         NETMSG_PUSHU8('C');
         NETMSG_PUSHU8('P');
         NETMSG_PUSHU8('E');
         NETMSG_PUSHU8('L');
         NETMSG_PUSHU8((uint8_t)pathVal);
-        NETMSG_PUSHU8(0);
+        NETMSG_PUSHU8(1);
+        for ( int i = 0; i < 4; ++i )
+        {
+            NETMSG_PUSHU8((uint8_t)(line >> (8 * i)));
+        }
     }
 #ifdef PLATFORM_JKZONE
     // Added: in a JK Zone game, a host hosting a playlist names the next
@@ -1276,31 +1304,66 @@ void jkDSS_SendEndLevelEx(int bIsAPath)
     sithMulti_QuitGame(sithTime_g_msecGameTime + (sithMulti_IsCoop() ? 1500 : 10000), 1);
 }
 
+static int jkDSS_ApplyCoopEndLevel(int level, const uint8_t* tail, intptr_t size)
+{
+    const jkEpisodeEntry* current = jkDSS_CoopCurrentEntry();
+    if ( !current || current->level != level )
+        return 0;
+
+    // Older hosts send just the number or CPEL v0. Retain the active
+    // row instead of rewinding to the first cutscene with this number.
+    if ( size == 0 )
+        return 1;
+    if ( size < 6 || tail[0] != 'C' || tail[1] != 'P' || tail[2] != 'E' || tail[3] != 'L'
+         || tail[4] > 1 || tail[5] > 1 || size != (tail[5] ? 10 : 6) )
+        return 0;
+
+    if ( tail[5] == 1 )
+    {
+        uint32_t line = 0;
+        for ( int i = 0; i < 4; ++i )
+            line |= (uint32_t)tail[6 + i] << (8 * i);
+
+        // A client joining the dark route may have selected the light
+        // route's identical JKL. Only the host can resolve this ambiguity.
+        int match = -1;
+        for ( int i = 0; i < jkEpisode_mLoad.numSeq; ++i )
+        {
+            const jkEpisodeEntry* entry = &jkEpisode_mLoad.paEntries[i];
+            if ( (uint32_t)entry->lineNum != line )
+                continue;
+            if ( match != -1 || entry->level != level || entry->type != current->type
+                 || __strcmpi(entry->fileName, current->fileName) )
+                return 0;
+            match = i;
+        }
+        if ( match == -1 )
+            return 0;
+        jkEpisode_mLoad.currentEpisodeEntryIdx = match;
+    }
+    jkCoop_SetPendingEndLevelPath(tail[4]);
+    return 1;
+}
+
 int jkDSS_ProcessEndLevel(SithMessage *msg)
 {
-    if ( msg->netMsg.idx != sithNet_serverNetId )
+    if ( msg->netMsg.idx != sithNet_serverNetId || msg->netMsg.msg_size < 4 )
         return 0;
 
     NETMSG_IN_START(msg);
     int arg0 = NETMSG_POPS32();
 
-    if ( NETMSG_IN_LEFT(msg) >= 6 )
+    if ( sithMulti_IsCoop() )
     {
-        const uint8_t* pPeek = (const uint8_t*)_readingPacket;
-        if ( pPeek[0] == 'C' && pPeek[1] == 'P' && pPeek[2] == 'E' && pPeek[3] == 'L' )
-        {
-            NETMSG_POPU8();
-            NETMSG_POPU8();
-            NETMSG_POPU8();
-            NETMSG_POPU8();
-            uint8_t pathVal = NETMSG_POPU8();
-            NETMSG_POPU8();
-            jkCoop_SetPendingEndLevelPath(pathVal != 0 ? 1 : 0);
-        }
+        if ( !jkDSS_ApplyCoopEndLevel(arg0, (const uint8_t*)_readingPacket, NETMSG_IN_LEFT(msg)) )
+            return 0;
+    }
+    else
+    {
 #ifdef PLATFORM_JKZONE
         // Added: the next level the host named, if it did (jkDSS_SendEndLevel).
         // The message comes three times; the first names it.
-        else if ( stdComm_JKZone_bActive && !jkZoneLevel_next.bNamed
+        if ( stdComm_JKZone_bActive && !jkZoneLevel_next.bNamed
              && NETMSG_IN_LEFT(msg) >= 6 + JKZONE_LEVEL_GOB_LEN + JKZONE_LEVEL_JKL_LEN
              && NETMSG_POPU8() == 1 )
         {
@@ -1326,9 +1389,8 @@ int jkDSS_ProcessEndLevel(SithMessage *msg)
             }
         }
 #endif
+        jkEpisode_EndLevel(&jkEpisode_mLoad, arg0);
     }
-
-    jkEpisode_EndLevel(&jkEpisode_mLoad, arg0);
     sithMulti_QuitGame(sithTime_g_msecGameTime + (sithMulti_IsCoop() ? 1500 : 10000), 1);
     return 1;
 }
