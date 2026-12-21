@@ -40,6 +40,8 @@ def production():
         extract_block(types, r"^typedef struct jkMultiEntry$", "entry") + " jkMultiEntry;",
         unique_match(r"^enum \{ ROOM_ALL,.*;", gui, "filters").group(),
         unique_match(r"^#define JKZONE_MAX_TAIL_HEX.*", (ZONE / "jkzone_content.h").read_text(), "tail limit").group(),
+        # This fixture never draws a POV or dereferences a keyframe.
+        'struct stdPalEffect { int unused; }; struct rdKeyframe;',
         net[net.index("#define JKZONE_MAX_LISTED"):net.index("// The clocks of the players")],
         unique_match(r"^#define JKZONE_HITS_ENTRY_MAGIC.*", net, "hit rules").group(),
         '#define PLATFORM_JKZONE 1\n#include "Platform/Networking/JKZone/stdComm_JKZone.h"',
@@ -100,7 +102,8 @@ namespace content {
     enum { CONTENT_READY, CONTENT_RESTART };
     std::string HostModTail() { return ""; }
     void BeginHosting(const char*) {}
-    bool IsDemoEpisode(const char*) { return false; }
+    bool IsDemoEpisode(const char* gob) { return !strcmp(gob, "jk1mpdem"); }
+    bool EnsureDemoEpisode(std::string&) { assert(false && "unexpected demo fetch"); return false; }
     int JoinReady(const jkMultiEntry&, std::string, int, std::string&) { ++loads; return CONTENT_READY; }
 }
 namespace rtc { void Begin(bool, int) {} void OfferHost() {} }
@@ -117,6 +120,7 @@ void jkCoop_GetSessionConfig(jkCoopSessionConfig* cfg) {
     cfg->difficulty = 2;
     cfg->rules = 28;
 }
+int stdComm_JKZone_IsDemoMode() { return 0; }
 void stdComm_JKZone_Close() {}
 int stdComm_JKZone_GetHitRules(int*) { return STDCOMM_JKZONE_HITS_HWYS; }
 void stdComm_JKZone_ResetClients() {}
@@ -202,6 +206,14 @@ int main() {
     const std::string meta = "4a4b4350010200001c00000000000000";
     earlyPeer(false);
     earlyPeer(true);
+
+    // A campaign must reject the JK demo episode before attempting a fetch.
+    jkMultiEntry demoCampaign = {};
+    demoCampaign.multiModeFlags = MULTIMODEFLAG_COOP;
+    strcpy(demoCampaign.episodeGobName, "jk1mpdem");
+    assert(stdComm_JKZone_OpenHost(&demoCampaign) != 0);
+    assert(!J.hosting && !stdComm_bIsServer);
+
     const auto mp = entry(false), coop = entry(true) + meta;
     Net& net = Net::Get();
     net.isolated = true;
