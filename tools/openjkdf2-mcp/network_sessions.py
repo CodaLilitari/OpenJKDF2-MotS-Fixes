@@ -242,9 +242,12 @@ class NetworkSessions:
             mode = host.run_record["network"].split("-", 1)[0]
         for result in results.values():
             _verify_transport(result["state"], transport, room.get("roomId"))
-        ready = _ready(results["host"]["state"], results["client"]["state"], mode == "coop")
+        host_state, client_state = results["host"]["state"], results["client"]["state"]
+        ready = _ready(host_state, client_state, mode == "coop")
+        world = host_state.get("world")
+        current_map = world if world and world == client_state.get("world") else None
         return dict(ok=True, pair_id=host.pair_id, game=host.game, mode=mode, episode=host.episode,
-                    transport=transport, map=host.map_name, ready=ready, **room, **results)
+                    transport=transport, map=current_map, startMap=host.map_name, ready=ready, **room, **results)
 
     def input(self, args):
         _only(args, {"pair_id", *ROLES})

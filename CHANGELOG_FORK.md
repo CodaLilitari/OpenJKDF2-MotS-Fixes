@@ -4,6 +4,27 @@ This file records behavior, compatibility, build, and validation changes made
 for this fork.  Upstream history remains available in Git; this log describes
 the fork-specific delta and the evidence used to justify it.
 
+## 2026-12-20 · Co-op campaign transitions and MCP 1.3.0
+
+- Carry the host’s episode line on co-op mission completion. Several
+  movies and levels share a mission number. Clients validate the level,
+  filename and type before following the host’s branch. An old host
+  without a line number keeps the client on its current step.
+- Process Ready, movie skip and story votes during intermissions while
+  ignoring late gameplay updates after the world unloads. Use readable
+  Light Side and Dark Side labels with stock JK data.
+- Run co-op loading scripts locally before the new roster exists. This
+  prevents a slower client from forwarding the cargo ship power core’s
+  loading message as an unassigned player.
+- Reserve separate supported positions after a simultaneous wipe when
+  terrain permits. The original start remains the fallback in tight areas.
+- Arm enemies woken by damage outside the AI tick. The MotS two-player
+  regression checks for a firing animation after the guest’s attack.
+- MCP 1.3.0 adds paired graphics runs. The map now follows the current
+  shared world, with the original launch map preserved as `startMap`.
+- Campaign co-op remains experimental. Transition tests that signal
+  mission success do not establish full campaign playability.
+
 ## 2026-12-19 · Shared multiplayer lobby (`mots-fixes-2026.12.19.3`)
 
 - Host campaigns from Multiplayer or the main-menu Co-op shortcut. The

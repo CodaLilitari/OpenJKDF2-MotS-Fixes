@@ -2,7 +2,7 @@
 
 `tools/openjkdf2-mcp/server.py` is a **Python 3.11+ standard-library-only** (zero external `pip` dependencies) local stdio [Model Context Protocol (MCP)](https://modelcontextprotocol.io/) server for `OpenJKDF2-MotS-Fixes`.
 
-Version 1.3.0-dev exposes 16 tools. For a local two-player test, start with [Local co-op and multiplayer pairs](#local-co-op-and-multiplayer-pairs).
+Version 1.3.0 exposes 16 tools. For a local two-player test, start with [Local co-op and multiplayer pairs](#local-co-op-and-multiplayer-pairs).
 
 - **`-capture` (`sed-engine-capture-v1` + `sdl-offscreen` EGL)**: posed multi-shot camera inspection in JK1 and MotS (single-player and `-mp` character model checks).
 - **`-renderprobe`**: post-composite backbuffer PNG captures with bloom/SSAO toggles, `.png.txt` metadata sidecars, and `RENDERPROBE_JKGM_UPLOAD` JSON receipts.
@@ -212,7 +212,7 @@ The host waits for password support and uses a disposable password. The client s
 
 ### 12. `network_state`
 
-Pass `{"pair_id": "<pair_id>"}` with the ID from startup. Compare `host.state.network` and `client.state.network` to see what each process currently knows. A `ready` pair has two active players in the same world with both menus closed and synchronization complete. Both sides must agree on the mapping from player indices to thing IDs and on the co-op settings. Each side must identify its own player correctly, with distinct local indices. Positions and scores can take time to reach the other process.
+Pass `{"pair_id": "<pair_id>"}` with the ID from startup. The pair’s `startMap` stays fixed. Its `map` follows the world both seats report and becomes `null` while either world is absent or they disagree. Compare `host.state.network` and `client.state.network` to see what each process currently knows. A `ready` pair has two active players in the same world with both menus closed and synchronization complete. Both sides must agree on the mapping from player indices to thing IDs and on the co-op settings. Each side must identify its own player correctly, with distinct local indices. Positions and scores can take time to reach the other process.
 
 | Field in `state.network` | Meaning |
 | --- | --- |

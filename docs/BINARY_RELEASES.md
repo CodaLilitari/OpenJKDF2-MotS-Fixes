@@ -112,6 +112,11 @@ intact. Two desktop processes on one machine tested the public relay with
 both opening missions using the development MCP build. Browser clients
 without campaign support cannot play these missions.
 
+Upgrade both seats together. An older client can replay a previous mission
+even if the host has the new campaign fixes. At the story vote, click a
+path on each client. The host breaks ties. One player can skip a movie for
+the party. Wait for the next menu before pressing another key.
+
 Keep a separate copy of saves you care about. Campaign scripts, cutscenes,
 level changes and restoring a co-op save still need testing across both
 games.
@@ -143,9 +148,9 @@ options on the **Vulkan** page.
 
 ## Linux developer tools
 
-Player builds keep agent hooks off. The [MCP 1.2.0 kit](https://github.com/CodaLilitari/OpenJKDF2-MotS-Fixes/blob/mots-fixes-2026.12.19.4/docs/OPENJKDF2_MCP.md)
-comes in a separate ZIP with scripts, examples and tests. Its 15 tools
-include local two-player tests with shared mods and an opt-in live JK Zone
+Player builds keep agent hooks off. The [MCP 1.3.0 kit](OPENJKDF2_MCP.md)
+comes in a separate ZIP with scripts, examples and tests. Its 16 tools
+include paired graphics captures, local two-player tests with shared mods and an opt-in live JK Zone
 test for each stock campaign opener. For paired tests, build the same tag
 on Linux with GameNetworkingSockets and `OPENJKDF2_AGENT_HOOKS=ON`.
 Live relay tests also require `PLATFORM_JKZONE`. Playing co-op needs only

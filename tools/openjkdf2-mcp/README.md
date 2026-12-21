@@ -1,6 +1,6 @@
 # openjkdf2-mcp
 
-Version 1.3.0-dev provides 16 local stdio tools for `OpenJKDF2-MotS-Fixes` using the Python 3.11+ standard library.
+Version 1.3.0 provides 16 local stdio tools for `OpenJKDF2-MotS-Fixes` using the Python 3.11+ standard library.
 
 ## Files
 

@@ -712,6 +712,29 @@ class TestToolsEndToEnd(unittest.TestCase):
         self.assertNotEqual(pair["host"]["session_id"], pair["client"]["session_id"])
         return pair
 
+    def test_pair_follows_campaign_map(self):
+        pair = self._pair("jk", "coop")
+        ref = {"pair_id": pair["pair_id"]}
+        original = self.manager.session_state
+        worlds = {"host": "02narshadda.jkl", "client": pair["map"]}
+
+        def moving(args):
+            result = original(args)
+            state = result["state"]
+            state["world"] = worlds[state["network"]["role"]]
+            return result
+
+        with mock.patch.object(self.manager, "session_state", moving):
+            for world in (pair["map"], None, "02narshadda.jkl"):
+                worlds["client"] = world
+                reply, _, error = self._call("network_state", ref)
+                self.assertFalse(error, reply)
+                self.assertEqual(reply["startMap"], pair["map"])
+                agreed = world == worlds["host"]
+                self.assertEqual(reply["ready"], agreed)
+                self.assertEqual(reply["map"], world if agreed else None)
+        self._call("network_stop", ref)
+
     def test_paired_input_and_capture(self):
         pair = self._pair("mots", "coop")
         ref = {"pair_id": pair["pair_id"]}

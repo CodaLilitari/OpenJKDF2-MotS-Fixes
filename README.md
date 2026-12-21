@@ -7,7 +7,18 @@ Dark Forces II support.
 
 **[Download the latest release](https://github.com/CodaLilitari/OpenJKDF2-MotS-Fixes/releases/latest)** for Windows x64 or Linux x86-64. Each release has ready-to-run games built from its tag, plus the tagged source. You need your own Jedi Knight or Mysteries of the Sith game data. To build it yourself, including for macOS on Intel and Apple Silicon, the build guide has the pinned dependencies and launch commands for each platform. [Playing a release build](docs/BINARY_RELEASES.md) · [All releases](https://github.com/CodaLilitari/OpenJKDF2-MotS-Fixes/releases) · [Desktop build guide](docs/DESKTOP_SOURCE_RELEASE.md)
 
-## What's new in `mots-fixes-2026.12.19.4`
+## Campaign fixes and [MCP 1.3.0](docs/OPENJKDF2_MCP.md)
+
+Use matching builds on both seats. Co-op now keeps the exact campaign
+step across movies, processes the party’s Ready messages, and fixes a
+client ejection when boarding the cargo ship. Enemies woken by a player
+hit can return fire. Players respawning together look for separate safe
+positions. Campaign co-op remains experimental.
+
+The developer kit follows the current map on both seats and can compare
+renderer settings and frames during a paired session.
+
+### Also included from 2026.12.19.4
 
 A player joining immediately as JK Zone confirms a room can now receive
 the correct campaign settings even while the host finishes starting up.

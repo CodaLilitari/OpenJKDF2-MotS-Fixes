@@ -35,7 +35,7 @@ from paths import (
 from session_manager import SessionManager
 from network_sessions import network_specs
 
-VERSION = "1.3.0-dev"
+VERSION = "1.3.0"
 SERVER_NAME = "openjkdf2-mcp"
 SERVER_INSTRUCTIONS = (
     "OpenJKDF2-MotS-Fixes single-player and paired multiplayer MCP server. GNS is local. Live JK Zone campaign tests require explicit opt-in. "
