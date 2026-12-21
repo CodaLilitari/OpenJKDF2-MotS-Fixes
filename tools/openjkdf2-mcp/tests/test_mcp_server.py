@@ -16,6 +16,7 @@ import subprocess
 import sys
 import tempfile
 import textwrap
+import threading
 import time
 import unittest
 from unittest import mock
@@ -58,6 +59,7 @@ from png_util import (
     ImageError,
     encode_png,
     inspect_png_bytes,
+    frame_levels,
     parse_ppm,
     ppm_to_png_bytes,
 )
@@ -74,7 +76,7 @@ EXPECTED_TOOLS = {
     "session_logs",
     "session_stop",
     "run_scenario",
-    "network_start", "network_state", "network_input", "network_capture", "network_stop",
+    "network_start", "network_state", "network_input", "network_capture", "network_graphics_run", "network_stop",
 }
 
 
@@ -463,7 +465,7 @@ def make_fake_engine(path: Path, *, agent_hooks: bool = True) -> Path:
                     respond(req_id, "release", {{"released": True}})
                 elif verb == "capture":
                     fname = f"frame-{{req_id}}.ppm"
-                    write_ppm(agent_dir / fname, 64, 48, 10, 180, 90)
+                    write_ppm(agent_dir / fname, 64, 48, 20 if net and role == "client" else 10, 180, rendered_frame % 256)
                     respond(req_id, "capture", {{"file": fname, "width": 64, "height": 48, "renderedFrame": rendered_frame, "monotonicMs": 1234}})
                 elif verb == "quit":
                     held_keys.clear()
@@ -734,6 +736,116 @@ class TestToolsEndToEnd(unittest.TestCase):
         self.assertFalse(list(self.sessions_dir.iterdir()))
         self._verify_source_unmodified()
 
+    def test_frame_levels(self):
+        self.assertEqual(frame_levels(bytes(3)), {"meanLuma8": 0.0, "allBlack": True})
+        self.assertEqual(frame_levels(bytes([255, 255, 255])), {"meanLuma8": 255.0, "allBlack": False})
+        self.assertEqual(frame_levels(bytes([0, 255, 0]))["meanLuma8"], 182.376)
+        self.assertEqual(frame_levels(bytes(3002) + bytes([1])), {"meanLuma8": 0.0, "allBlack": False})
+
+    def test_network_graphics_run(self):
+        pair = self._pair("mots", "coop")
+        ref = {"pair_id": pair["pair_id"]}
+        result, content, error = self._call("network_graphics_run", ref)
+        self.assertFalse(error, result)
+        self.assertEqual(len(content), 1)
+        self.assertEqual((result["count"], result["interval_ms"]), (3, 250))
+        self.assertEqual(len(result["samples"]), 3)
+        self.assertEqual(result["world"], pair["map"])
+        self.assertEqual(result["transport"], "gns")
+        for sample in result["samples"]:
+            for index, role in enumerate(("host", "client")):
+                seat = sample[role]
+                self.assertEqual(seat["session_id"], pair[role]["session_id"])
+                self.assertEqual((seat["thingId"], seat["localPlayerIndex"]), (index, index))
+                self.assertEqual((seat["width"], seat["height"], seat["health"]), (64, 48, 100))
+                self.assertEqual(seat["backend"], "sdl-offscreen")
+                self.assertEqual(seat["glRenderer"], "llvmpipe (mock)")
+                self.assertFalse(seat["levels"]["allBlack"])
+                self.assertGreater(seat["levels"]["meanLuma8"], 0)
+                self.assertGreaterEqual(sample["startOffsetMs"], 0)
+                self.assertEqual(seat["sdlVideoDriver"], "offscreen")
+                self.assertGreaterEqual(seat["stateFrame"], seat["renderedFrame"])
+                self.assertNotIn("state", seat)
+                self.assertNotIn("pngPath", seat)
+        # Both calls must be in flight together, even when the seats finish in a different order.
+        barrier = threading.Barrier(2, timeout=3)
+        capture = self.manager.session_capture
+
+        def concurrent(args):
+            barrier.wait()
+            return capture(args)
+
+        with mock.patch.object(self.manager, "session_capture", side_effect=concurrent):
+            result, content, error = self._call("network_graphics_run", dict(
+                ref, count=2, interval_ms=50, include_image=True))
+        self.assertFalse(error, result)
+        self.assertEqual(len(content), 5)
+        hashes = [hashlib.sha256(base64.b64decode(image["data"])).hexdigest() for image in content[1:]]
+        self.assertEqual(len(set(hashes)), 4)
+        self.assertEqual(hashes, [sample[role]["pngSha256"] for sample in result["samples"]
+                                  for role in ("host", "client")])
+        self.assertFalse(self._call("network_stop", ref)[2])
+        self.assertTrue(self._call("network_graphics_run", ref)[2])
+
+    def test_network_graphics_run_validates_and_bounds_images(self):
+        pair = self._pair()
+        ref = {"pair_id": pair["pair_id"]}
+        with mock.patch.object(self.manager, "session_capture") as capture:
+            for bad in ({"count": 1}, {"count": 9}, {"count": 2.0}, {"count": True},
+                        {"interval_ms": 49}, {"interval_ms": 1501}, {"interval_ms": 50.0},
+                        {"include_image": 1}, {"pair_id": None}, {"pair_id": "other"}, {"key": "W"},
+                        {"allow_live_relay": True}, {"output_dir": "/tmp"}):
+                self.assertTrue(self._call("network_graphics_run", {**ref, **bad})[2], bad)
+            capture.assert_not_called()
+        with mock.patch("network_sessions.MAX_RUN_IMAGE_BYTES", 1):
+            result, content, error = self._call("network_graphics_run", dict(ref, include_image=True))
+            self.assertTrue(error)
+            self.assertIn("image limit", result["error"])
+            self.assertEqual(len(content), 1)
+        self.assertTrue(self._call("network_state", ref)[0]["ready"])
+
+    def test_network_graphics_run_rechecks_seats_and_frames(self):
+        pair = self._pair()
+        capture = self.manager.session_capture
+        args = dict(pair_id=pair["pair_id"], count=2, interval_ms=50, include_image=True)
+
+        def changed(args):
+            shot, images = capture(args)
+            state = shot["state"]
+            net = state["network"]
+            role = net["role"]
+            seen[role] += 1
+            if seen[role] == 2:
+                if change == "world":
+                    state["world"] = "different.jkl"
+                elif change == "thing":
+                    # Both seats still agree on the roster, but it is no longer the original pair.
+                    net["roster"][1]["thingId"] = 10
+                    if role == "client":
+                        state["player"]["thingId"] = 10
+                elif role == "client":
+                    if change == "synchronizing":
+                        net["synchronizing"] = True
+                    elif change == "session":
+                        shot["session_id"] = pair["host"]["session_id"]
+                    elif change == "stale":
+                        shot["renderedFrame"] = 1
+                    elif change == "renderer":
+                        state["graphics"]["glRenderer"] = None
+            return shot, images
+
+        with mock.patch.object(self.manager, "session_capture", side_effect=changed):
+            for change, message in (("synchronizing", "synchronized"), ("world", "identity"),
+                                    ("thing", "identity"), ("session", "identity"),
+                                    ("stale", "fresh frame"), ("renderer", "renderer")):
+                seen = {"host": 0, "client": 0}
+                result, content, error = self._call("network_graphics_run", args)
+                self.assertTrue(error, change)
+                self.assertIn(message, result["error"])
+                self.assertEqual(len(content), 1)
+                self.assertEqual(seen, {"host": 2, "client": 2})
+        self.assertTrue(self._call("network_state", {"pair_id": pair["pair_id"]})[0]["ready"])
+
     def test_pair_rejects_matching_but_unrequested_world(self):
         state = self.manager.session_state
 
@@ -910,6 +1022,10 @@ class TestToolsEndToEnd(unittest.TestCase):
             state = self._call("network_state", ref)[0]
             for key in ("transport", "roomName", "roomId", "mode"):
                 self.assertEqual(pair[key], state[key])
+            run, _, error = self._call("network_graphics_run", dict(ref, count=2, interval_ms=50))
+            self.assertFalse(error, run)
+            self.assertEqual(run["transport"], "jkzone")
+            self.assertNotIn(password, json.dumps(run))
             motion = [{"op": "mouse", "dx": 15, "dy": 0}]
             self.assertTrue(self._call("session_input", dict(session_id=pair["host"]["session_id"],
                                                              sequence=motion))[2])
@@ -947,6 +1063,9 @@ class TestToolsEndToEnd(unittest.TestCase):
             pair, _, error = self._call("network_start", args)
             self.assertFalse(error, pair)
             change = {"roomId": 2753}
+            with mock.patch.object(self.manager, "session_capture") as capture:
+                self.assertTrue(self._call("network_graphics_run", {"pair_id": pair["pair_id"]})[2])
+                capture.assert_not_called()
             with mock.patch.object(self.manager, "session_input") as send:
                 self.assertTrue(self._call("network_input", dict(pair_id=pair["pair_id"],
                                                                  host=[{"op": "release"}]))[2])

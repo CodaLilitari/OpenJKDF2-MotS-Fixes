@@ -131,10 +131,19 @@ def _write_atomic_bytes(path: Path, data: bytes) -> None:
         tmp.unlink(missing_ok=True)
 
 
-def convert_ppm_file_to_png(ppm_path: Path, png_path: Path) -> dict[str, Any]:
+def frame_levels(rgb: bytes) -> dict[str, Any]:
+    """Measure a validated composed RGB8 frame, including HUD and effects."""
+    # A single nonzero pixel can round to a zero mean on a large frame.
+    weighted = sum(weight * sum(rgb[i::3]) for i, weight in enumerate((2126, 7152, 722)))
+    return {"meanLuma8": round(weighted / (10000 * (len(rgb) // 3)), 3),
+            "allBlack": weighted == 0}
+
+
+def convert_ppm_file_to_png(ppm_path: Path, png_path: Path, *, levels: bool = False) -> dict[str, Any]:
     """Read a P6 PPM safely, convert to PNG atomically, and return metadata + raw PNG bytes."""
     ppm_bytes = _read_regular_image(ppm_path, MAX_PPM_BYTES)
-    width, height, png_bytes = ppm_to_png_bytes(ppm_bytes)
+    width, height, rgb = parse_ppm(ppm_bytes)
+    png_bytes = encode_png(width, height, rgb)
     _write_atomic_bytes(png_path, png_bytes)
     return {
         "width": width,
@@ -145,6 +154,7 @@ def convert_ppm_file_to_png(ppm_path: Path, png_path: Path) -> dict[str, Any]:
         "pngSha256": hashlib.sha256(png_bytes).hexdigest(),
         "pngBytes": len(png_bytes),
         "_raw_png": png_bytes,
+        **({"levels": frame_levels(rgb)} if levels else {}),
     }
 
 

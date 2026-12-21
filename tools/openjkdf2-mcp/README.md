@@ -1,6 +1,6 @@
 # openjkdf2-mcp
 
-Version 1.2.0 provides 15 local stdio tools for `OpenJKDF2-MotS-Fixes` using the Python 3.11+ standard library.
+Version 1.3.0-dev provides 16 local stdio tools for `OpenJKDF2-MotS-Fixes` using the Python 3.11+ standard library.
 
 ## Files
 
@@ -44,7 +44,7 @@ For modded play, `network_start` accepts one shared `startup` directory, `episod
 
 1. Call `network_start` with `{"game":"mots","mode":"coop"}`. You can also use `"game":"jk"` or `"mode":"multiplayer"`.
 2. Use the returned `pair_id` with `network_state`. Wait for `ready`, then send a host or client sequence with `network_input`.
-3. Check the effect in both rosters with `network_state`. Use `network_capture` for host and client images.
+3. Check the effect in both rosters with `network_state`. Use `network_capture` for a single pair of images or `network_graphics_run` for a short sequence. The latter returns renderer, brightness and frame timing for each player. Set `include_image` to true to receive the PNGs in host then client order for each sample.
 4. Save any evidence before `network_stop` removes both session directories. Stopping either session individually ends the pair too.
 
 ### Public JK Zone test
