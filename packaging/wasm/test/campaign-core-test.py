@@ -26,6 +26,7 @@ import tempfile
 REPO_ROOT = Path(__file__).resolve().parents[3]
 SOURCE_PATHS = (
     "src/types_enums.h",
+    "src/AI/sithAICmd.c",
     "src/Gameplay/jkCoop.h",
     "src/Gameplay/jkCoop.c",
     "src/Dss/sithMulti.c",
@@ -177,6 +178,7 @@ def extract_production(directory: Path) -> dict[str, bytes]:
         )
         enum_parts.append("enum { " + m.group().strip() + " };")
     enum_parts += [
+        extract_typedef_block(enums_src, r"^typedef enum eSithAIMode\b", "SithAIMode"),
         extract_typedef_block(enums_src, r"^enum DSS_COOP_ID\b", "DSS_COOP_ID"),
         extract_typedef_block(enums_src, r"^(?:typedef )?enum jkCoopRuleFlags\b", "jkCoopRuleFlags"),
     ]
@@ -232,6 +234,10 @@ def extract_production(directory: Path) -> dict[str, bytes]:
     dss_src = src["src/Dss/sithDSS.c"]
     aistatus = extract_block(dss_src, r"^int sithDSS_ProcessAIStatus\(", "sithDSS_ProcessAIStatus")
     (directory / "actual_aistatus.inc").write_text(aistatus + "\n", encoding="utf-8")
+
+    # 7. Player damage outside the ordinary AI tick.
+    wake = extract_block(src["src/AI/sithAICmd.c"], r"^void sithAICmd_OnDamagedByPlayer\(", "sithAICmd_OnDamagedByPlayer")
+    (directory / "actual_damage_wake.inc").write_text(wake + "\n", encoding="utf-8")
 
     shutil.copyfile(Path(__file__).with_name("campaign-core-test.c"), directory / "campaign-core-test.c")
     return source_bytes

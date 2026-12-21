@@ -87,9 +87,6 @@ enum {
     SITH_AF_NOIDLECAMERA = 0x800000,
     SITH_AF_FREEZE_MOVEMENT = 0x8000000,
     SITH_SECTOR_FALLDEATH = 0x400,
-    SITHAI_MODE_MOVING = 0x02,
-    SITHAI_MODE_TURNING = 0x04,
-    SITHAI_MODE_FLEEING = 0x10,
     SITHCOLLISION_THING = 0x1,
     SITHCOLLISION_WORLD = 0x2,
     RAYCAST_1 = 0x1,
@@ -115,6 +112,7 @@ typedef struct SithAIClass {
     int32_t index;
     flex_t alignment;
     int32_t numEntries;
+    flex_t sightDistance;
 } SithAIClass;
 
 typedef struct SithAIInstinctState {
@@ -137,6 +135,9 @@ typedef struct SithAIControlBlock {
     flex_t moveSpeed;
     SithThing* pFleeFromThing;
     SithThing* pDistractor;
+    SithThing* pInterest;
+    int32_t field_1F4;
+    flex_t attackDistance;
     rdVector3 field_1D4;
     int32_t field_1E0;
     rdVector3 field_1F8;
@@ -160,6 +161,8 @@ typedef struct SithActorInfo {
     flex_t health;
     flex_t maxHealth;
     SithPlayer* pPlayer;
+    SithThing* pWeaponTemplate;
+    rdVector3 fireOffset;
 } SithActorInfo;
 
 typedef struct SithPhysicsInfo {
@@ -516,6 +519,92 @@ static void reset_env(void)
     jkCoop_ResetSession();
 }
 
+/* A visible player hit on a hostile actor. Observe mode changes at dispatch,
+ * before a later instinct tick could mask a missed wake notification. */
+static int wakeEvents;
+static intptr_t wakePrevious;
+static flex_t sithAI_FLOAT_005a79d8 = 1;
+static uint32_t sithTime_g_msecGameTime = 42;
+static int sithAICmd_IsAnyPlayerThing(const SithThing* t) { return t && t->type == SITH_THING_PLAYER; }
+static int sithAICmd_IsTargetValidLiving(const SithAIControlBlock* ai, const SithThing* t)
+{
+    (void)ai;
+    return t && t->actorParams.health > 0;
+}
+static int sithAICmd_HasOffensiveTargetInstinct(const SithAIControlBlock* ai) { return ai->numInstincts > 0; }
+static void rdMatrix_TransformVector34(rdVector3* dst, const rdVector3* src, const rdMatrix34* m)
+{
+    (void)m;
+    *dst = *src;
+}
+static int sithAI_CheckSightThing(SithThing* t, rdVector3* p, SithThing* target, flex_t fov,
+                                  flex_t range, flex_t size, rdVector3* dir, flex_t* dist)
+{
+    (void)t; (void)p; (void)target; (void)fov; (void)range; (void)size; (void)dir;
+    *dist = 0.5;
+    return 0;
+}
+static void sithAI_SetLookFrame(SithAIControlBlock* ai, rdVector3* p) { (void)ai; (void)p; }
+static void sithAI_sub_4EAD60(SithAIControlBlock* ai) { (void)ai; }
+static void sithAI_EmitEvent(SithAIControlBlock* ai, int event, intptr_t previous)
+{
+    CHECK(event == SITHAI_MODE_UNK100);
+    CHECK(ai->flags & SITHAI_MODE_ACTIVE);
+    CHECK(!(ai->flags & (SITHAI_MODE_SEARCHING | SITHAI_MODE_SLEEPING)));
+    CHECK(ai->pDistractor && ai->pDistractor == ai->pMoveThing);
+    wakePrevious = previous;
+    ++wakeEvents;
+}
+
+#define FLEX(x) ((flex_t)(x))
+#include "actual_damage_wake.inc"
+#undef FLEX
+
+static void test_damage_wake(void)
+{
+    reset_env();
+    Main_bMotsCompat = sithNet_isMulti = 1;
+    SithThing enemy = {.type = SITH_THING_ACTOR};
+    SithThing peer = {.type = SITH_THING_PLAYER, .actorParams.health = 100};
+    SithAIClass cls = {.alignment = -1, .sightDistance = 5};
+    SithAIControlBlock ai = {.thing = &enemy, .pClass = &cls, .numInstincts = 1};
+    const int sleeping = SITHAI_MODE_SLEEPING | SITHAI_MODE_SEARCHING;
+    ai.flags = sleeping;
+    wakeEvents = 0;
+    sithNet_isServer = 1;
+    sithAICmd_OnDamagedByPlayer(&ai, &peer); /* competitive */
+    CHECK(!wakeEvents && ai.flags == sleeping);
+    sithMulti_multiModeFlags = MULTIMODEFLAG_COOP;
+    sithNet_isServer = 0;
+    sithAICmd_OnDamagedByPlayer(&ai, &peer); /* guest */
+    CHECK(!wakeEvents && ai.flags == sleeping);
+    sithNet_isServer = 1;
+    for (int alignment = 0; alignment <= 1; ++alignment) {
+        cls.alignment = alignment;
+        sithAICmd_OnDamagedByPlayer(&ai, &peer);
+        CHECK(!wakeEvents && ai.flags == sleeping);
+    }
+    cls.alignment = -1;
+    ai.pInterest = &peer;
+    sithAICmd_OnDamagedByPlayer(&ai, &peer);
+    CHECK(!wakeEvents && ai.flags == sleeping);
+    ai.pInterest = NULL;
+    sithAICmd_OnDamagedByPlayer(&ai, &peer);
+    CHECK(ai.pDistractor == &peer && (ai.flags & SITHAI_MODE_ATTACKING));
+    CHECK(wakeEvents == 1 && wakePrevious == sleeping);
+    sithAICmd_OnDamagedByPlayer(&ai, &peer);
+    CHECK(wakeEvents == 1);
+    SithThing other = {.type = SITH_THING_PLAYER, .actorParams.health = 100};
+    ai.attackDistance = 2;
+    sithAICmd_OnDamagedByPlayer(&ai, &other);
+    CHECK(ai.pDistractor == &other && wakeEvents == 1);
+    Main_bMotsCompat = 0;
+    ai.flags = SITHAI_MODE_SEARCHING;
+    sithAICmd_OnDamagedByPlayer(&ai, &peer);
+    CHECK(wakeEvents == 2 && wakePrevious == SITHAI_MODE_SEARCHING);
+    puts("PASS co-op host emits a single mode change when player damage wakes an enemy");
+}
+
 static void test_jkcp_wire_metadata(void)
 {
     reset_env();
@@ -665,9 +754,9 @@ static void test_scaling_and_scoring(void)
     CHECK_NEAR(jkCoop_ComputeEnemyHealthScale(64, 1), jkCoop_ComputeEnemyHealthScale(32, 1), 1e-6);
 
     /* Boss classification & kill score deltas */
-    SithAIClass hostileClass = {0, -1.0, 0};
-    SithAIClass friendlyClass = {1, 1.0, 0};
-    SithAIClass neutralClass = {2, 0.0, 0};
+    SithAIClass hostileClass = {.alignment = -1.0};
+    SithAIClass friendlyClass = {.index = 1, .alignment = 1.0};
+    SithAIClass neutralClass = {.index = 2};
 
     SithThing stormie = {0};
     stormie.type = SITH_THING_ACTOR;
@@ -1171,7 +1260,7 @@ static void build_aistatus_msg(SithMessage* out, int16_t thingRef, int32_t guidV
 static void test_aistatus_leak_and_bounds_fix(void)
 {
     reset_env();
-    SithAIClass classes[2] = {{0, -1.0, 0}, {1, 1.0, 0}};
+    SithAIClass classes[2] = {{.alignment = -1.0}, {.index = 1, .alignment = 1.0}};
     SithWorld world = {0};
     world.aAIClasses = classes;
     world.numAIClasses = 2;
@@ -1228,6 +1317,7 @@ int main(void)
 {
     test_jkcp_wire_metadata();
     test_sithmulti_iscoop_and_rules();
+    test_damage_wake();
     test_scaling_and_scoring();
     test_checkpoint_respawn_and_living_fallback();
     test_join_before_welcome();
