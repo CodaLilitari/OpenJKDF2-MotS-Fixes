@@ -77,6 +77,7 @@ E2E_DRIVER_C = r'''
 #include "World/jkPlayer.h"
 #include "World/sithWorld.h"
 #include "World/sithThing.h"
+#include "World/sithTrackThing.h"
 #include "World/sithActor.h"
 #include "World/sithSector.h"
 #include "AI/sithAI.h"
@@ -409,18 +410,36 @@ static int run_host(const char* scenario, int port, int isMots, const char* epis
         int foundResp = jkCoop_FindSafeRespawnSpot(pPeer, &pRespSec, &respPos, &respPyr);
         float respDistToHost = foundResp ? vec_dist(&respPos, &sithPlayer_g_pLocalPlayerThing->position) : -1.0f;
 
-        // Keep pumping so Client 2 receives score sync & finishes checks.
+        // Reproduce the JK1 cargo shaft softlock on the stock map. Move
+        // lift 21 to its high frame while the client receives the score.
+        SithWorld* cargoWorld = sithWorld_g_pCurrentWorld;
+        SithThing* lift = cargoWorld->numThingsLoaded > 21 ? &cargoWorld->aThings[21] : NULL;
+        int hasLift = lift && lift->moveType == SITH_MT_PATH && lift->trackParams.loadedFrames == 3;
+        if (hasLift)
+            sithTrackThing_SkipToFrame(lift, 2, 2.0f);
         pump_ticks(60, 20);
+        int liftRaised = hasLift && fabs(lift->position.z - 5.150043) < 0.01;
+        int cargoRespawnSector = -1;
+        if (liftRaised && cargoWorld->numSectors > 377)
+        {
+            SithThing* host = sithPlayer_g_pLocalPlayerThing;
+            sithThing_DetachThing(host);
+            host->position = (rdVector3){7.6724f, 9.0200f, 5.4201f};
+            host->physicsParams.vel = (rdVector3){0};
+            sithThing_SetSector(host, &cargoWorld->aSectors[377], 0);
+            if (jkCoop_FindSafeRespawnSpot(pPeer, &pRespSec, &respPos, &respPyr) && pRespSec)
+                cargoRespawnSector = pRespSec->id;
+        }
 
         snprintf(buf, sizeof(buf),
             "\"role\":\"host\",\"scenario\":\"%s\",\"connected\":%d,\"livingActors\":%d,"
             "\"ffBlocked\":%d,\"hpBefore\":%.2f,\"hpAfterFF\":%.2f,"
             "\"enemyFound\":%d,\"scoreBefore\":%d,\"scoreAfter\":%d,\"killsBefore\":%d,\"killsAfter\":%d,"
-            "\"hasCheckpoint\":%d,\"foundRespawn\":%d,\"respDistToHost\":%.3f",
+            "\"hasCheckpoint\":%d,\"foundRespawn\":%d,\"respDistToHost\":%.3f,\"liftRaised\":%d,\"cargoRespawnSector\":%d",
             scenario, count_connected_players(), living,
             (hpAfterFF == hpBefore) ? 1 : 0, (double)hpBefore, (double)hpAfterFF,
             pEnemy ? 1 : 0, scoreBefore, scoreAfter, killsBefore, killsAfter,
-            hasCp, foundResp, (double)respDistToHost);
+            hasCp, foundResp, (double)respDistToHost, liftRaised, cargoRespawnSector);
         emit_json("host_done", buf);
     }
     else if (strcmp(scenario, "jk1_07yun") == 0)
@@ -1105,6 +1124,8 @@ def verify_scenario(name: str, host_ev: dict, client_ev: dict) -> list[str]:
         check(cd.get("hostScoreSeen", 0) >= 1, f"Client did not receive synced Co-op score: {cd}")
         check(hd.get("hasCheckpoint") == 1 and hd.get("foundRespawn") == 1 and hd.get("respDistToHost", 99.0) < 5.0,
               f"Checkpoint/teammate respawn check failed: {hd}")
+        check(hd.get("liftRaised") == 1 and hd.get("cargoRespawnSector") == 377,
+              f"Expected a safe respawn on the ledge beside the raised cargo lift: {hd}")
 
     elif name == "jk1_07yun":
         check(hd.get("yunFound") == 1, f"Yun boss actor not found: {hd}")
