@@ -968,6 +968,13 @@ static void test_checkpoint_respawn_and_living_fallback(void)
     CHECK(outSec == &sectors[0]);
     CHECK(fabs(outPos.x - 50.0) < 0.5 && fabs(outPos.y - 5.0) < 0.5);
 
+    /* A living teammate at the edge of Nar Shaddaa's raised cargo lift
+       must not cause a spawn over the inaccessible shaft below. */
+    g_noFloor = 1;
+    CHECK(jkCoop_FindSafeRespawnSpot(&peer, &outSec, &outPos, &outPyr) == 1);
+    CHECK(outSec == &sectors[1] && outPos.x == cpPos.x && g_stackDepth == 0);
+    g_noFloor = 0;
+
     CHECK((g_lastSweepFlags & RAYCAST_10) == 0); /* floor-only would miss walls */
     g_collisionBlockCount = 8;
     CHECK(jkCoop_FindSafeRespawnSpot(&peer, &outSec, &outPos, &outPyr) == 1);

@@ -1445,9 +1445,9 @@ static int jkCoop_FindOffsetAroundSpot(SithThing* pMover, SithSector* pBaseSecto
         if (blocked)
             continue;
 
-        // A checkpoint may be on a narrow ledge. Require support beneath
-        // new land spawns using the same floor query as sithPhysics_FindFloor.
-        if (sharedRank && !(pCandSec->flags & SITH_SECTOR_UNDERWATER))
+        // A teammate or checkpoint may be beside an open lift shaft.
+        // Check support at the destination, even if the anchor is grounded.
+        if (!(pCandSec->flags & SITH_SECTOR_UNDERWATER))
         {
             rdVector3 down = {0, 0, -1};
             sithCollision_SearchForCollisions(pCandSec, NULL, &cand, &down,
