@@ -4,7 +4,7 @@ Version 1.3.0 provides 16 local stdio tools for `OpenJKDF2-MotS-Fixes` using the
 
 ## Files
 
-- `server.py` — executable MCP stdio entry point, config loader, and 15-tool registry (`python3 -B tools/openjkdf2-mcp/server.py`)
+- `server.py` — executable MCP stdio entry point, config loader, and 16-tool registry (`python3 -B tools/openjkdf2-mcp/server.py`)
 - `mcp_stdio.py` — zero-dependency JSON-RPC 2.0 stdio transport (NDJSON + `Content-Length:` framing, strict stdout isolation)
 - `paths.py` — strict local path/symlink validation, JK/MotS root inspection, and clean `0700` isolated staging
 - `png_util.py` — pure-stdlib P6 PPM parser, lossless PNG encoder, and PNG IHDR/CRC inspector
