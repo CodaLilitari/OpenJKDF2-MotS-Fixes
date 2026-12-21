@@ -543,7 +543,37 @@ static void episodeTests(void){
     strcpy(e->rows[1].file,"../escape.jkl");CHECK(!edEpisodeValidate(e));strcpy(e->rows[1].file,"episode_test.jkl");e->rows[1].cutscene=1;CHECK(!edEpisodeValidate(e));
     edDefault(m);
 }
+static void lightModeTests(void) {
+    edDefault(m);
+    EdFace &face=m->c[0].f[0];face.attributes=edSurfaceAttributes(&face);face.hasAttributes=1;
+    face.attributes.lightingMode=2;
+    m->lightCount=1;m->lights[0]=EdLight{0,edV(.2,.3,.6),1,4};
+    auto save=[](int expectedMode){
+        CHECK(edWriteGob(m,"test-light-mode.gob","Lights",0,"SECTION: HEADER\n"));
+        FILE *f=fopen("test-light-mode.gob","rb");CHECK(f);fseek(f,0,SEEK_END);long n=ftell(f);rewind(f);
+        std::vector<char> bytes(n+1);CHECK(fread(bytes.data(),1,n,f)==(size_t)n);fclose(f);remove("test-light-mode.gob");
+        std::string text(bytes.data()+12);
+        const char *surfaces=strstr(text.c_str(),"World surfaces ");int mode;
+        CHECK(surfaces&&sscanf(surfaces,"World surfaces %*d 0: %*d %*x %*x %*d %d",&mode)==1&&mode==expectedMode);
+        return text;
+    };
+    std::string lit=save(3);
+    // Added: start with the game's Gouraud surface, then import the editor metadata.
+    edDefault(m);CHECK(edSurfaceAttributes(&m->c[0].f[0]).lightingMode==3);
+    CHECK(edReadLights(m,lit.c_str())&&m->lightCount==1&&edReadTextureRotations(m,lit.c_str()));
+    CHECK(edSurfaceAttributes(&m->c[0].f[0]).lightingMode==2);
+    CHECK(edSurfaceAttributes(&m->c[0].f[1]).lightingMode==3);
+    CHECK(lit.find("# GeoSith lighting mode 0 0 2\n")!=std::string::npos);
+    CHECK(lit.find("# GeoSith lighting mode ")==lit.rfind("# GeoSith lighting mode "));
+    CHECK(!edReadTextureRotations(m,"# GeoSith lighting mode 0 0 7\n"));
+    CHECK(!edReadTextureRotations(m,"# GeoSith lighting mode 0 6 2\n"));
+    m->lightCount=0;
+    CHECK(save(2).find("# GeoSith lighting mode ")==std::string::npos);
+    edDefault(m);
+    puts("PASS: removing the last light after reload restores the authored surface mode");
+}
 static void lightTests(void) {
+    lightModeTests();
     edDefault(m);CHECK(!m->lightCount);CHECK(m->c[0].extraLight==.5&&m->c[0].ambientLight==0);CHECK(edVertexLight(m,0,4,0)==0);
     m->lightCount=1;m->lights[0]=EdLight{0,edV(.2,.3,.6),1,4};CHECK(edValidate(m));
     double initial=edVertexLight(m,0,4,0);CHECK(initial>0&&initial<.5);

@@ -112,6 +112,16 @@ int edReadTextureRotations(EdModel *m,const char *text){
         const char *end=strchr(cursor,'\n');std::string row(cursor,end?(size_t)(end-cursor):strlen(cursor));cursor=end?end+1:nullptr;const char *line=row.c_str();
         int sector,faceIndex;
         if(sscanf(line,"# GeoSith baked light %d %d",&sector,&faceIndex)==2){if(bakedStart&&cursor&&cursor<=bakedStart)continue;if(sector<0||sector>=m->count||faceIndex<0||faceIndex>=m->c[sector].count)return 0;m->c[sector].f[faceIndex].bakedLight=1;continue;}
+        // Added: recover the designer's mode after the game has loaded the lit surfaces.
+        constexpr char modePrefix[]="# GeoSith lighting mode ";
+        if(!strncmp(line,modePrefix,sizeof(modePrefix)-1)){
+            int mode;char extra;
+            if(sscanf(line+sizeof(modePrefix)-1,"%d %d %d %c",&sector,&faceIndex,&mode,&extra)!=3||
+               sector<0||sector>=m->count||faceIndex<0||faceIndex>=m->c[sector].count||mode<0||mode>6)return 0;
+            EdFace &face=m->c[sector].f[faceIndex];
+            face.attributes=edSurfaceAttributes(&face);face.hasAttributes=1;face.attributes.lightingMode=mode;
+            continue;
+        }
         int light;EdVec color;if(sscanf(line,"# GeoSith light color %d %lf %lf %lf",&light,&color.x,&color.y,&color.z)==4){if(light<0||light>=m->lightCount||!isfinite(color.x)||!isfinite(color.y)||!isfinite(color.z))return 0;m->lights[light].color=color;continue;}
         if(sscanf(line,"# GeoSith custom uv %d %d",&sector,&faceIndex)==2){if(sector<0||sector>=m->count||faceIndex<0||faceIndex>=m->c[sector].count)return 0;m->c[sector].f[faceIndex].customUV=1;continue;}
         if(strncmp(line,"# GeoSith texture rotation ",27))continue;
@@ -196,7 +206,13 @@ static int jkl(FILE *f,const EdModel *m,const char *resources) {
     for(int i=0;i<m->splineCount;i++)if(m->splines[i].closed)fprintf(f,"# GeoSith splineclosed %d\n",m->splines[i].id);
     for(int i=0;i<m->splineCount;i++)if(m->splines[i].mirrorAxes)fprintf(f,"# GeoSith splinemirror %d %d\n",m->splines[i].id,m->splines[i].mirrorAxes);
     for(int c=0;c<m->count;c++)if(m->c[c].splineId)fprintf(f,"# GeoSith splinecell %d %d\n",c,m->c[c].splineId);
-    if(m->lightCount)for(int s=0;s<m->count;s++)for(int p=0;p<m->c[s].count;p++)for(int v=0;v<m->c[s].f[p].count;v++)if(m->c[s].f[p].v[v].light)fprintf(f,"# GeoSith base light %d %d %d %.9f\n",s,p,v,m->c[s].f[p].v[v].light);
+    if(m->lightCount)for(int s=0;s<m->count;s++)for(int p=0;p<m->c[s].count;p++){
+        const EdFace &face=m->c[s].f[p];
+        // Added: preserve only modes overridden by Gouraud in the game surface rows.
+        if(face.hasAttributes&&face.attributes.lightingMode!=3)
+            fprintf(f,"# GeoSith lighting mode %d %d %d\n",s,p,face.attributes.lightingMode);
+        for(int v=0;v<face.count;v++)if(face.v[v].light)fprintf(f,"# GeoSith base light %d %d %d %.9f\n",s,p,v,face.v[v].light);
+    }
     /* JK stores one normal per surface after the indexed polygon list. */
     for(int s=0;s<m->count;s++) for(int p=0;p<m->c[s].count;p++) { EdVec n=edNormal(&m->c[s].f[p]); fprintf(f,"%d: %.9f %.9f %.9f\n",index[s][p],n.x,n.y,n.z); }
     fputs("end\n\nSECTION: SECTORS\n",f); fprintf(f,"World sectors %d\n",m->count); k=0;
