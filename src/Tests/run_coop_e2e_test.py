@@ -431,15 +431,27 @@ static int run_host(const char* scenario, int port, int isMots, const char* epis
                 cargoRespawnSector = pRespSec->id;
         }
 
+        // JK1 final door. A teammate respawning ahead of a player facing
+        // the closed door could enter the shuttle bay and end the mission.
+        int doorRespawnSector = -1;
+        if (cargoWorld->numSectors > 407)
+        {
+            SithThing* host = sithPlayer_g_pLocalPlayerThing;
+            host->position = (rdVector3){-4.0480f, 13.7779f, 4.3201f};
+            sithThing_SetSector(host, &cargoWorld->aSectors[407], 0);
+            if (jkCoop_FindSafeRespawnSpot(pPeer, &pRespSec, &respPos, &respPyr) && pRespSec)
+                doorRespawnSector = pRespSec->id;
+        }
+
         snprintf(buf, sizeof(buf),
             "\"role\":\"host\",\"scenario\":\"%s\",\"connected\":%d,\"livingActors\":%d,"
             "\"ffBlocked\":%d,\"hpBefore\":%.2f,\"hpAfterFF\":%.2f,"
             "\"enemyFound\":%d,\"scoreBefore\":%d,\"scoreAfter\":%d,\"killsBefore\":%d,\"killsAfter\":%d,"
-            "\"hasCheckpoint\":%d,\"foundRespawn\":%d,\"respDistToHost\":%.3f,\"liftRaised\":%d,\"cargoRespawnSector\":%d",
+            "\"hasCheckpoint\":%d,\"foundRespawn\":%d,\"respDistToHost\":%.3f,\"liftRaised\":%d,\"cargoRespawnSector\":%d,\"doorRespawnSector\":%d",
             scenario, count_connected_players(), living,
             (hpAfterFF == hpBefore) ? 1 : 0, (double)hpBefore, (double)hpAfterFF,
             pEnemy ? 1 : 0, scoreBefore, scoreAfter, killsBefore, killsAfter,
-            hasCp, foundResp, (double)respDistToHost, liftRaised, cargoRespawnSector);
+            hasCp, foundResp, (double)respDistToHost, liftRaised, cargoRespawnSector, doorRespawnSector);
         emit_json("host_done", buf);
     }
     else if (strcmp(scenario, "jk1_07yun") == 0)
@@ -1124,6 +1136,8 @@ def verify_scenario(name: str, host_ev: dict, client_ev: dict) -> list[str]:
         check(cd.get("hostScoreSeen", 0) >= 1, f"Client did not receive synced Co-op score: {cd}")
         check(hd.get("hasCheckpoint") == 1 and hd.get("foundRespawn") == 1 and hd.get("respDistToHost", 99.0) < 5.0,
               f"Checkpoint/teammate respawn check failed: {hd}")
+        check(hd.get("doorRespawnSector") == 407,
+              f"Expected a respawn on the corridor side of the closed shuttle door: {hd}")
         check(hd.get("liftRaised") == 1 and hd.get("cargoRespawnSector") == 377,
               f"Expected a safe respawn on the ledge beside the raised cargo lift: {hd}")
 

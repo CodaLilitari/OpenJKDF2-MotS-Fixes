@@ -1405,9 +1405,9 @@ static int jkCoop_FindOffsetAroundSpot(SithThing* pMover, SithSector* pBaseSecto
         if (!pCandSec || (pCandSec->flags & SITH_SECTOR_FALLDEATH))
             continue;
 
-        // Sweep the world, including walls. RAYCAST_10 would only test
-        // floors. For shared starts, also sweep solid doors and crates.
-        int sweepFlags = sharedRank ? RAYCAST_2000 | RAYCAST_800 | RAYCAST_2 : RAYCAST_1 | RAYCAST_2;
+        // Check walls and solid COGs for every offset. A closed door can
+        // separate two valid floors even when the anchor is a live player.
+        const int sweepFlags = RAYCAST_2000 | RAYCAST_800 | RAYCAST_2;
         sithCollision_SearchForCollisions(pBaseSector, NULL, &basePosCopy,
             &normDir, dist, radius, sweepFlags);
         int blocked = 0;

@@ -4,6 +4,15 @@ This file records behavior, compatibility, build, and validation changes made
 for this fork.  Upstream history remains available in Git; this log describes
 the fork-specific delta and the evidence used to justify it.
 
+## 2026-12-20 · Co-op door respawns (`mots-fixes-2026.12.20.2`)
+
+- When respawning beside a teammate, check for solid doors and crates
+  between the player and each candidate position. On Nar Shaddaa the
+  guest could otherwise spawn past the closed shuttle door and finish
+  the mission. The two-player regression now covers this door and the
+  raised cargo lift on the original map.
+- Includes the opt-in TDiR SE profile and lighting support merged in #25.
+
 ## 2026-12-20 · Co-op campaign transitions and MCP 1.3.0
 
 - Carry the host’s episode line on co-op mission completion. Several
