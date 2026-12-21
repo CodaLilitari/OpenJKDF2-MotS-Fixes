@@ -107,6 +107,18 @@ network log there too.
   `OPENJKDF2_JKZONE=ws://127.0.0.1:8787/relay`.
 - `OPENJKDF2_JKZONE_DIRECT=0` turns direct links off, so everything goes
   through the lobby.
+- When a spectator asks the host for a mod or map, the host uploads the
+  asset to the match feed separately from player transfers. The worker
+  uses one HTTP request at a time, reuses the connection within an asset
+  and compresses each 1 MiB block with raw DEFLATE when that reduces size.
+  Original file fingerprints, block indices and verification hashes stay
+  the same. Live game packets and keyframes use their existing connection.
+- Set `OPENJKDF2_JKZONE_FEED_KIBPS` before hosting to pace these uploads.
+  The default is 1024 KiB/s of encoded data. The accepted range is 128
+  through 4096. Try 2048 on a fast uplink, or 256 if uploading interferes
+  with play. Slow links retain a pause between blocks. The rate controls
+  average pacing and individual blocks can arrive in bursts. The direct
+  links setting only affects player connections.
 - Your chat id is saved as `jkzoneChatId`, as a browser keeps one. With it,
   the lobby can tell you apart from someone else using your name.
 - A JK Zone host's tick rate, on the Advanced screen, is kept apart from the

@@ -11,7 +11,7 @@
 //       src/Platform/Networking/JKZone/test/jkzone_feed_test.cpp
 //       src/Platform/Networking/JKZone/jkzone_feed.cpp
 //       src/Platform/Networking/JKZone/jkzone_json.cpp
-//       src/Platform/Networking/JKZone/jkzone_util.cpp
+//       src/Platform/Networking/JKZone/jkzone_util.cpp -lz
 
 #include "../jkzone_feed.h"
 #include "../jkzone_json.h"
@@ -19,6 +19,7 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
+#include <zlib.h>
 
 #include <string>
 #include <vector>
@@ -419,6 +420,48 @@ static void TestUploadManifestAndBlock()
     CHECK(memcmp(blk.data() + 1, raw, sizeof(raw)) == 0, "encoded block payload mismatch");
 }
 
+static void TestFeedTransfer()
+{
+    CHECK(UploadRateBps(nullptr) == kUploadRateBps, "default rate");
+    CHECK(UploadRateBps("2048") == 2097152, "configured rate");
+    CHECK(UploadRateBps("256") == 262144, "legacy rate");
+    for (const char* invalid : {"", "0", "12", "-1", "4097", "256x", "99999999999999999999999"})
+        CHECK(UploadRateBps(invalid) == kUploadRateBps, "invalid rate %s", invalid);
+    CHECK(UploadPauseMs(1048576, 20, 2097152) == 480, "fast path pacing");
+    CHECK(UploadPauseMs(1048576, 1200, 2097152) == 0, "slow link already paid for its bytes");
+    CHECK(UploadPauseMs(1024, 27000, 2097152) == 0, "never double-charge retries");
+    CHECK(UploadPauseMs(1024, 0, 0) == 1, "fallback rate");
+    CHECK(UploadPauseMs(1048576, 500, 2097152) == 0, "on budget");
+    CHECK(UploadPauseMs(200, 0, 2097152) == 1, "small compressed body");
+    for (size_t n : {size_t(673), size_t(kUploadBlockBytes)})
+    {
+        std::vector<uint8_t> in(n), result(n);
+        for (size_t i = 0; i < n; ++i)
+            in[i] = (uint8_t)(i % 31);
+        std::string block = EncodeUploadBlock(in.data(), n);
+        CHECK(block[0] == 1 && block.size() < n + 1, "compressed block %zu", n);
+        z_stream z{};
+        CHECK(inflateInit2(&z, -MAX_WBITS) == Z_OK, "inflate init");
+        z.next_in = reinterpret_cast<Bytef*>(&block[1]);
+        z.avail_in = (uInt)(block.size() - 1);
+        z.next_out = result.data();
+        z.avail_out = (uInt)n;
+        int rc = inflate(&z, Z_FINISH);
+        CHECK(rc == Z_STREAM_END && z.total_out == n && !z.avail_in && result == in, "deflate-raw round trip");
+        inflateEnd(&z);
+    }
+    std::vector<uint8_t> noise(kUploadBlockBytes);
+    uint32_t state = 123;
+    for (auto& byte : noise)
+    {
+        state = 1664525u * state + 1013904223u;
+        byte = (uint8_t)(state >> 24);
+    }
+    std::string block = EncodeUploadBlock(noise.data(), noise.size());
+    CHECK(block.size() == noise.size() + 1 && block[0] == 0 &&
+          !memcmp(block.data() + 1, noise.data(), noise.size()), "stored noise block");
+}
+
 int main()
 {
     TestJkf1HeaderAndEnd();
@@ -428,6 +471,7 @@ int main()
     TestMotionFeedTail();
     TestControlAndLobbyParsing();
     TestUploadManifestAndBlock();
+    TestFeedTransfer();
 
     printf("jkzone_feed_test: %d/%d checks passed\n", g_checks - g_failures, g_checks);
     return g_failures ? 1 : 0;

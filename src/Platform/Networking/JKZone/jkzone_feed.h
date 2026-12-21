@@ -62,7 +62,8 @@ static const uint64_t kAskMaxMs = 60000;
 static const uint64_t kAskResetMs = 60000;
 
 static const uint32_t kUploadBlockBytes = 1024 * 1024;
-static const uint64_t kUploadRateBps = 256 * 1024;
+// Rate of encoded HTTP body bytes, with an optional host override in KiB/s.
+static const uint64_t kUploadRateBps = 1024 * 1024;
 static const int kUploadTries = 5;
 static const uint64_t kUploadReadyMs = 120000;
 static const uint64_t kUploadAgainMs = 60000;
@@ -157,7 +158,9 @@ LobbyFeedCmd ParseLobbyFeedLine(const std::string& rest);
 
 // Builds the HTTP PUT .../mod/<fp>/info JSON manifest and computes block count.
 std::string MakeUploadInfoJson(const UploadOfferMeta& meta, uint32_t& outParts);
-// Encodes one upload block: [codec u8 (0 = stored raw)][bytes].
+uint64_t UploadRateBps(const char* kibPerSec);
+uint64_t UploadPauseMs(size_t bytes, uint64_t tookMs, uint64_t bytesPerSec);
+// Independent block. Codec 0 is stored, 1 is raw DEFLATE.
 std::string EncodeUploadBlock(const uint8_t* pData, size_t len);
 
 // --- Pure deterministic feed chunking & keyframe state machine.
