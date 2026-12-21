@@ -1539,7 +1539,8 @@ static int moveSelection(EdModel *m,const EdModel *original,const EdSelection *s
     return edValidate(m,reference?nullptr:original)&&edResolve(m,1,original);
 }
 int edMoveSelection(EdModel *m,const EdModel *original,const EdSelection *selection,EdVec delta){return moveSelection(m,original,selection,delta,0);}
-int edScaleSelection(EdModel *out,const EdModel *source,const EdSelection *selection,const EdBuffer<unsigned char>& sectors,double factor,EdVec *pivot){
+int edScaleSelection(EdModel *out,const EdModel *source,const EdSelection *selection,const EdBuffer<unsigned char>& sectors,double factor,EdVec *pivot,const char **reason){
+    if(reason)*reason=nullptr;
     if(!isfinite(factor)||factor<=0||factor>16)return 0;
     int sectorMode=0;for(int s=0;s<source->count;s++)if(sectors[s]){if(source->c[s].splineId)return 0;sectorMode=1;}
     if(!sectorMode){if(!selection||selection->count<1||selection->count>ED_SELECTIONS)return 0;for(int i=0;i<selection->count;i++){EdHit h=selection->hits[i];if(!validHit(source,h)||h.vertex>=0||h.edge>=0||source->c[h.cell].splineId)return 0;}}
@@ -1559,6 +1560,23 @@ int edScaleSelection(EdModel *out,const EdModel *source,const EdSelection *selec
     }
     // Reject nonplanar/concave results rather than triangulating or repairing them.
     if(!edValidate(&draft)||!edResolve(&draft)||!edValidate(&draft))return 0;
+    // Added: the GOB writer requires every authored start and object to lie in a sector.
+    // Check the resolved world so adjacent sectors still count. Allow repairs on existing maps.
+    auto inside=[](const EdModel *world,EdVec point){
+        for(int s=0;s<world->count;s++)if(edContains(&world->c[s],point))return true;
+        return false;
+    };
+    auto stranded=[&](EdVec point){return !inside(&draft,point)&&inside(source,point);};
+    for(int i=0;i<(source->spawnCount?source->spawnCount:1);i++){
+        if(stranded(source->spawnCount?source->spawns[i].position:source->spawn)){
+            if(reason)*reason="Scale rejected: a walkplayer would be outside all sectors. Move it first.";
+            return 0;
+        }
+    }
+    for(int i=0;i<source->objectCount;i++)if(stranded(source->objects[i].position)){
+        if(reason)*reason="Scale rejected: a placed object would be outside all sectors. Move it first.";
+        return 0;
+    }
     edCopyModel(out,&draft);if(pivot)*pivot=center;return 1;
 }
 int edMoveSelectionExact(EdModel *m,const EdModel *original,const EdSelection *selection,EdVec delta){return moveSelection(m,original,selection,delta,2);}

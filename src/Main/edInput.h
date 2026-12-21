@@ -2,6 +2,13 @@
 #define ED_INPUT_H
 #include <stdint.h>
 
+// Added: map and 3D controls share the same undo (1) and redo (2) shortcuts.
+static inline int edHistoryKey(int ctrl,int shift,int z,int y) {
+    if(!ctrl)return 0;
+    if(z)return shift?2:1;
+    return y?2:0;
+}
+
 typedef struct {
     uint32_t lastPressMs;
     int wasDown;

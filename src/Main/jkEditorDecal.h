@@ -15,6 +15,14 @@ static void materialWheel(int wheel,int shift,int ctrl){
     else if(ctrl&&materialDecalMode)materialDecalSize=fmax(ED_GRID/4,fmin(128,materialDecalSize*pow(1.2,wheel>0?1:-1)));
     else if(!ctrl&&!grabbing){terrainSessionFinish();materialDecalMode=(materialDecalMode+(wheel>0?1:2))%3;say(materialDecalMode==2?"Texture Paint: hold Fire 1 to paint; Ctrl+wheel: brush size.":materialDecalMode?"Decal mode. Fire 1 places; Shift+wheel: texture; Ctrl+wheel: size.":"Texture mode. Shift+wheel: texture; Fire 1 applies.");}
 }
+// Added: regular clicks and clipboard pastes both replace the entire baked surface atlas.
+static int replaceSurfaceMaterial(EdHit hit,int material){
+    if(!editorMaterial(material))return 0;
+    remember();edCopyModel(candidate,model);
+    applyFaceMaterial(&candidate->c[hit.cell].f[hit.face],material);
+    edCompactDecals(candidate);
+    return commit();
+}
 static int placeMaterialDecal(EdHit hit,int mesh){
     if(hit.cell<0||netEditPending())return 0;
     if(mesh&&edPainted(model,model->meshes[hit.cell].asset)){say("Use terrain texture painting on painted terrain models.");return 0;}
@@ -112,7 +120,8 @@ static int decalSelfTest(void){
     }
     if(getenv("GEOSITH_PAINT_UV_RESET_TEST")){
         EdModel painted=*model;EdFace expected=model->c[hit.cell].f[hit.face];expected.customUV=0;expected.uOffset=expected.vOffset=expected.uvRotation=0;edMapFace(&expected);
-        remember();edCopyModel(candidate,model);applyFaceMaterial(&candidate->c[hit.cell].f[hit.face],currentMaterial);edCompactDecals(candidate);if(!commit())return 0;
+        // Altered: exercise the same replacement and undo path as clipboard paste.
+        if(!replaceSurfaceMaterial(hit,currentMaterial))return 0;
         const EdFace &reset=model->c[hit.cell].f[hit.face];if(reset.customUV||reset.decalId)return 0;
         for(int i=0;i<reset.count;i++)if(fabs(reset.v[i].u-expected.v[i].u)>1e-6||fabs(reset.v[i].v-expected.v[i].v)>1e-6)return 0;
         if(!historyStep(0)||!edModelsEqual(model,&painted)||!historyStep(1))return 0;

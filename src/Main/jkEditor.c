@@ -909,7 +909,9 @@ static int moveGrabbedSectors(EdVec delta){
 }
 static void selectionScale(int wheel){
     if(netEditPending())return;double factor=wheel>0?1.1:1.0/1.1;EdVec pivot;EdModel before;edCopyModel(&before,model);EdSelection selected=picks;EdBuffer<unsigned char> sectors=sectorPicks;
-    if(!edScaleSelection(candidate,model,&selected,sectors,factor,&pivot)){say("Scale rejected: select surfaces or sectors; geometry must stay planar and convex. Convert editable splines first.");return;}
+    // Altered: explain blocked starts and objects before entering the undo transaction.
+    const char *reason=nullptr;
+    if(!edScaleSelection(candidate,model,&selected,sectors,factor,&pivot,&reason)){say(reason?reason:"Scale rejected: select surfaces or sectors; geometry must stay planar and convex. Convert editable splines first.");return;}
     remember();if(!commit())return;
     if(selectedSectorCount()){sectorPicks.clear();for(int s=0;s<model->count;s++){EdVec center={};int n=0;for(int f=0;f<model->c[s].count;f++)for(int v=0;v<model->c[s].f[f].count;v++){center=edAdd(center,model->c[s].f[f].v[v].p);n++;}center=edAdd(pivot,edScale(edSub(edScale(center,1.0/n),pivot),1/factor));for(int b=0;b<before.count;b++)if(sectors[b]&&edContains(&before.c[b],center)){sectorPicks[s]=1;break;}}}
     else {picks.count=0;for(int i=0;i<selected.count;i++){EdHit h=selected.hits[i];const EdFace &old=before.c[h.cell].f[h.face];EdVec center={};for(int v=0;v<old.count;v++)center=edAdd(center,old.v[v].p);center=edAdd(pivot,edScale(edSub(edScale(center,1.0/old.count),pivot),factor));EdVec normal=edNormal(&old);EdHit hit;
@@ -1697,6 +1699,8 @@ static int deleteSector(SithThing *player,int sector) {
     remember();grabbing=groupGrab=cleaving=0;
     if(!commit())return 0;
     if(!inside&&!active){nextSpawn=0;teleportWalkplayer(player);}
+    // Added: deletion compacts sector indices. Never transfer the old selection to another room.
+    sectorPicks.clear();
     hover.cell=-1;say("Sector deleted. Ctrl+Z to undo.");return 1;
 }
 static int deleteGeometryHandle(EdHit hit){
@@ -1830,7 +1834,9 @@ void jkEditor_SelfTest(void) try {
         if(ok){SithThing *p=sithWorld_g_pCurrentWorld->pLocalPlayer;active=1;clearHistory();
             rdVector3 position=p->position;rdMatrix34 orientation=p->orient;
             edCopyModel(candidate,model);ok=edExtrude(candidate,0,4,edV(0,1,0))&&commit();
-            setEditorFlight(p,0);ok=ok&&deleteSector(p,0)&&objectSector(model,vec(p->position))<0;
+            // Added: the surviving sector moves to slot zero without inheriting the old pick.
+            sectorPicks[0]=1;
+            setEditorFlight(p,0);ok=ok&&deleteSector(p,0)&&!selectedSectorCount()&&objectSector(model,vec(p->position))<0;
             ok=ok&&rdVector_Dist3(&position,&p->position)<ED_EPS&&!edCompare(&orientation,&p->orient,sizeof(orientation));
             ok=ok&&(p->physicsParams.flags&SITH_PF_FLY)&&!(p->physicsParams.flags&SITH_PF_USEGRAVITY)&&(g_debugmodeFlags&DEBUGFLAG_NOCLIP)&&p->sector;
             ok=ok&&historyStep(0)&&objectSector(model,vec(p->position))>=0;
@@ -2911,7 +2917,8 @@ static int editorControl(SithThing *p,flex_t delta) {
     int deleting=stdControl_ReadKey(DIK_DELETE,NULL)!=0,deletePressed=deleting&&!deleteDown;deleteDown=deleting;
     if(deletePressed&&tool!=3&&tool!=4&&tool!=5&&tool!=7&&hover.cell>=0&&model->c[hover.cell].splineId){say("Editable spline: use Convert to Sectors in the spline menu first.");fireDown=fire;grabDown=grab;return 1;}
     if(deletePressed){if(tool==7)terrainDelete(terrainPick(origin,direction,&terrainHover));else if(tool==3)deleteEditorObject(pickEditorObject(origin,direction,hover.cell>=0?hover.distance:1000));else if(tool==4)deleteEditorLight(pickEditorLight(origin,direction,hover.cell>=0?hover.distance:1000));else if(tool==1&&hover.cell>=0&&(hover.vertex>=0||hover.edge>=0))deleteGeometryHandle(hover);else if(tool!=5&&tool!=7&&hover.cell>=0)deleteSector(p,hover.cell);fireDown=fire;grabDown=grab;return 1;}
-    int historyKey=ctrl&&stdControl_ReadKey(DIK_Z,NULL)?(shift?2:1):ctrl&&stdControl_ReadKey(DIK_Y,NULL)?2:0;
+    // Altered: share history shortcuts with the map view.
+    int historyKey=edHistoryKey(ctrl,shift,stdControl_ReadKey(DIK_Z,NULL),stdControl_ReadKey(DIK_Y,NULL));
     int historyPressed=historyKey&&!historyDown;historyDown=historyKey;
     if(historyPressed&&!grabbing&&!cleaving){historyStep(historyKey==2);fireDown=fire;grabDown=grab;return 1;}
     if(tool==5){if(middlePressed){grabbing=groupGrab=cleaving=0;placedCogsMenu(0);return 1;}fireDown=fire;grabDown=grab;return 1;}
@@ -3013,12 +3020,13 @@ static int editorControl(SithThing *p,flex_t delta) {
     if(!grabbing&&!didExtrude&&fire&&!fireDown) {
         if(tool==1&&shift){if(hover.cell>=0){sectorPicks[hover.cell]=!sectorPicks[hover.cell];picks.count=0;say("Sector selection: RMB moves; Shift+click toggles; M merges; Enter edits attributes.");}}
         else if(shift&&tool!=10&&tool!=1&&hover.cell>=0) {clipboard=currentMaterial=model->c[hover.cell].f[hover.face].material;say("Material copied.");}
-        else if(ctrl&&tool!=10&&tool!=1&&clipboard>=0&&hover.cell>=0) {remember();edCopyModel(candidate,model);candidate->c[hover.cell].f[hover.face].material=clipboard;commit();}
+        // Altered: a pasted material must remove any decal and restore world tiling.
+        else if(ctrl&&tool!=10&&tool!=1&&clipboard>=0&&hover.cell>=0)replaceSurfaceMaterial(hover,clipboard);
         else if(tool==1&&!shift) {
             if(doubleSelect){sectorPicks.clear();picks.count=0;say("Selection cleared.");}
             else if(hover.cell>=0){sectorPicks.clear();if(!edSelectionToggle(model,&picks,hover))say("Selection limit reached.");else {char text[120];snprintf(text,sizeof(text),"%d selected. RMB move; RMB + LMB extrude; double-click LMB clear.",picks.count);say(text);}}
         }
-        else if(tool==2&&hover.cell>=0) {if(editorMaterial(currentMaterial)){remember();edCopyModel(candidate,model);applyFaceMaterial(&candidate->c[hover.cell].f[hover.face],currentMaterial);edCompactDecals(candidate);commit();}}
+        else if(tool==2&&hover.cell>=0)replaceSurfaceMaterial(hover,currentMaterial);
         else if(tool==10&&hover.cell>=0&&cleaveShape){remember();edCopyModel(candidate,model);if((shift&&!ctrl?edCleaveSectorShape:edCleaveShapeRotated)(candidate,hover.cell,hover.face,hover.point,shapeRadius,cleaveShape,shapeRotation))commit();else say("Shape cleave cancelled: the shape must cut an area of the surface, with room for its new faces.");}
         else if(tool==10&&hover.cell>=0) {cleaving=1;sectorCleave=shift&&!ctrl;selection=hover;cleaveStart=cleaveEnd=edSnapFacePoint(&model->c[hover.cell].f[hover.face],hover.point);remember();}
     }

@@ -101,7 +101,10 @@ static EdVec mapSelectionDelta(const EdModel *source,const EdSelection *selectio
 static void mapSetView(int view){if(view==mapView)return;mapCancel();grabbing=0;mapView=view;mapFloorZ=round(edDot(mapCenter,mapN())/ED_GRID)*ED_GRID;say(mapViewNames[view]);}
 static EdVec mapPlacementDelta(void){EdVec delta=mapSnapXY(edSub(mapPoint(mapX,mapY),mapPendingCenter));return mapPlanar(delta);}
 static void mapBeginPlacement(void){
-    if(!mapClipboard||!mapClipboard->count||!mapAllocatePending())return;mapCancel();mapPending->count=mapClipboard->count;edCopy(mapPending->c,mapClipboard->c,mapClipboard->count*sizeof(EdCell));mapPendingCenter=mapClipboardCenter;mapUnplaced=1;
+    if(!mapClipboard||!mapClipboard->count||!mapAllocatePending())return;
+    // Altered: carry the private decal table into each placement preview.
+    mapCancel();edCopyModel(mapPending,mapClipboard);
+    mapPendingCenter=mapClipboardCenter;mapUnplaced=1;
     say("Unplaced sectors: move the mouse, LMB to place and merge, Escape to cancel.");
 }
 static void mapInsert(void){
@@ -228,6 +231,8 @@ static void mapCopy(void){
        those attributes before rebuilding links; external links then become
        solid, while internal visible/impassable adjoins keep their settings. */
     for(int s=0;s<model->count;s++)if(mapSelected[s]){EdCell *cell=&mapClipboard->c[mapClipboard->count++];*cell=model->c[s];mapClipboardCenter=edAdd(mapClipboardCenter,edMapCenter(cell));}
+    // Added: keep the immutable stamps used by these cells across undo and repainting.
+    edMapCaptureDecals(mapClipboard,model);
     mapClipboardCenter=edScale(mapClipboardCenter,1.0/count);mapBeginPlacement();
 }
 static int splineMapInput(int left,int right,int space);
@@ -294,8 +299,9 @@ static void mapControl(SithThing *p){
     if(deleting&&!mapDeleteDown&&!splineDeleteSelected())mapDeleteSelected(p);mapDeleteDown=deleting;
     int inserting=stdControl_ReadKey(DIK_INSERT,NULL)!=0;if(inserting&&!mapInsertDown)mapInsert();mapInsertDown=inserting;
     mapBackspace(stdControl_ReadKey(DIK_BACK,NULL)!=0);
+    // Altered: Ctrl+Shift+Z must redo here as it does in the 3D editor.
     mapInput(stdControl_aAxisStates[AXIS_MOUSE_X],stdControl_aAxisStates[AXIS_MOUSE_Y],stdControl_aAxisStates[AXIS_MOUSE_Z],stdControl_ReadKey(KEY_MOUSE_B1,NULL)!=0,stdControl_ReadKey(KEY_MOUSE_B2,NULL)!=0,stdControl_ReadKey(DIK_SPACE,NULL)!=0,shift,
-        ctrl&&stdControl_ReadKey(DIK_C,NULL),ctrl&&stdControl_ReadKey(DIK_V,NULL),ctrl&&stdControl_ReadKey(DIK_Y,NULL)?2:ctrl&&stdControl_ReadKey(DIK_Z,NULL)?1:0);
+        ctrl&&stdControl_ReadKey(DIK_C,NULL),ctrl&&stdControl_ReadKey(DIK_V,NULL),edHistoryKey(ctrl,shift,stdControl_ReadKey(DIK_Z,NULL),stdControl_ReadKey(DIK_Y,NULL)));
 }
 static int mapColor(int r,int g,int b){rdColor24 *colors=(rdColor24*)stdDisplay_masterPalette;int color=1+stdColor_FindClosest(colors+1,255,r,g,b);
     if(highlightCanvas->pVBuffer->format.format.bpp!=8)color=stdColor_Indexed8ToRGB16(color,colors,&highlightCanvas->pVBuffer->format.format);return color;}

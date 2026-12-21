@@ -56,6 +56,12 @@ static int edMapTranslate(EdModel *out,const EdModel *source,const EdBuffer<unsi
     for(int s=copy?source->count:0;s<out->count;s++)if(edMapInsideSelected(source,selected,edSub(edMapCenter(&out->c[s]),delta)))result[s]=1;
     return 1;
 }
+// Added: a copied cell's decalId is local to the document version it came from.
+static void edMapCaptureDecals(EdModel *clip,const EdModel *source){
+    clip->decalCount=source->decalCount;
+    clip->decals=source->decals;
+    edCompactDecals(clip);
+}
 static const char *edMapPlacementFailure="";
 static int edMapPaste(EdModel *out,const EdModel *source,const EdModel *clip,EdVec delta,EdBuffer<unsigned char>& result) {
     delta=edSnapPoint(delta);
@@ -64,10 +70,34 @@ static int edMapPaste(EdModel *out,const EdModel *source,const EdModel *clip,EdV
     edMapPlacementFailure="Placement exceeds the engine sector index range.";if(clip->count>ED_CELLS-source->count)return 0;
     edMapPlacementFailure="Invalid placement coordinates.";if(!isfinite(delta.x)||!isfinite(delta.y)||!isfinite(delta.z))return 0;
     edCopyModel(out,source);
+    // Added: resolve clipboard stamps by material identity, never by a reused slot.
+    edMapPlacementFailure="Invalid decal data in the sector clipboard.";
+    if(!edDecalsValid(clip))return 0;
+    EdBuffer<int> remap;
     for(int s=0;s<clip->count;s++){
         EdCell *cell=&out->c[out->count++];*cell=clip->c[s];cell->arrayId=0;
-        for(int f=0;f<cell->count;f++)for(int v=0;v<cell->f[f].count;v++)cell->f[f].v[v].p=edAdd(cell->f[f].v[v].p,delta);
+        for(int f=0;f<cell->count;f++){
+            EdFace &face=cell->f[f];
+            int id=face.decalId;
+            if(id&&!remap[id]){
+                const EdDecalMaterial &stamp=clip->decals[id-1];
+                int i=0;
+                for(;i<out->decalCount;i++)if(!strcmp(out->decals[i].name,stamp.name)){
+                    if(out->decals[i].data!=stamp.data&&*out->decals[i].data!=*stamp.data){
+                        edMapPlacementFailure="Clipboard decal conflicts with an existing material.";
+                        return 0;
+                    }
+                    break;
+                }
+                if(i==out->decalCount)out->decals[out->decalCount++]=stamp;
+                remap[id]=i+1;
+            }
+            if(id)face.decalId=remap[id];
+            for(int v=0;v<face.count;v++)face.v[v].p=edAdd(face.v[v].p,delta);
+        }
     }
+    edMapPlacementFailure="Placement exceeds the decal storage limit.";
+    if(!edDecalsValid(out))return 0;
     for(int s=0;s<out->count;s++)for(int f=0;f<out->c[s].count;f++){EdFace *face=&out->c[s].f[f];face->attributes=edSurfaceAttributes(face);face->hasAttributes=1;face->neighbor=face->mirror=-1;}
     if(!edResolve(out)){edMapPlacementFailure=edGeometryFailure();return 0;}
     if(out->count==source->count){edMapPlacementFailure="No added space: the preview is entirely inside existing sectors.";return 0;}

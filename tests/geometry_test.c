@@ -909,7 +909,17 @@ static void scaleTests(void){
     edDefault(&source);sectors.clear();faces.hits[0].vertex=0;CHECK(!edScaleSelection(&out,&source,&faces,sectors,1.1,&pivot));
     // Two nonparallel faces produce a nonplanar adjoining wall: reject it.
     faces.hits[0]={0,0,-1,-1};faces.hits[1]={0,2,-1,-1};faces.count=2;CHECK(!edScaleSelection(&out,&source,&faces,sectors,1.1,&pivot)&&edModelsEqual(&out,&back));
-    puts("PASS: face/sector scaling, fixed pivots, inverse scale, invalid geometry and spline protection");
+    // Added: a third shrink raises the default floor above the walkplayer. Reject atomically.
+    edDefault(&source);sectors[0]=1;const char *reason=nullptr;
+    CHECK(edScaleSelection(&out,&source,nullptr,sectors,1/1.1,&pivot,&reason)&&!reason);
+    CHECK(edScaleSelection(&back,&out,nullptr,sectors,1/1.1,&pivot,&reason)&&!reason);
+    CHECK(!edScaleSelection(&out,&back,nullptr,sectors,1/1.1,&pivot,&reason)&&reason&&strstr(reason,"walkplayer"));
+    CHECK(fabs(out.c[0].f[0].v[0].p.z-(.5-.5/1.1))<1e-9);
+    source.objectCount=1;source.objects[0].position=edV(.95,0,.5);
+    CHECK(!edScaleSelection(&out,&source,nullptr,sectors,1/1.1,&pivot,&reason)&&reason&&strstr(reason,"object"));
+    source.objects[0].position=edV(0,0,.5);
+    CHECK(edScaleSelection(&out,&source,nullptr,sectors,1/1.1,&pivot,&reason)&&!reason);
+    puts("PASS: face/sector scaling, fixed pivots, inverse scale, invalid geometry, starts, objects and spline protection");
 }
 static void mirrorTests(void){
     EdModel base,clip,placed,mirrored,moved,changed,result;edDefault(&base);edDefault(&clip);EdBuffer<unsigned char> selected;
@@ -947,6 +957,24 @@ static void surfaceSessionTests(){
     CHECK(edTerrainOverlay(remote.get(),base.get(),key)&&edModelsEqual(remote.get(),concurrent.get()));
     local->c[0].f[0].v[0].p.x+=.01;CHECK(!edTerrainOverlay(remote.get(),local.get(),key)&&edModelsEqual(remote.get(),concurrent.get()));
     puts("PASS: surface paint sessions preserve concurrent textures, normalize material IDs, hide previews and reject changed geometry");
+}
+// Added: clipboard stamps must survive undo, slot reuse, and repeated placement.
+static void mapDecalTests(void){
+    EdModel source,clip={},out;edDefault(&source);
+    EdPaintImage red,green,blue;paintTestImage("red.mat",&red);paintTestImage("green.mat",&green);paintTestImage("blue.mat",&blue);
+    CHECK(edPlaceDecal(&source,&source.c[0].f[0],edV(0,0,0),.5,&red,&green));
+    clip.count=1;clip.c[0]=source.c[0];edMapCaptureDecals(&clip,&source);
+    auto original=clip.decals[0].data;EdBuffer<unsigned char> selected;
+    edDefault(&source);
+    CHECK(edMapPaste(&out,&source,&clip,edV(4,0,0),selected)&&edValidate(&out));
+    CHECK(out.decalCount==1&&out.c[1].f[0].decalId==1&&*out.decals[0].data==*original);
+    CHECK(edPlaceDecal(&source,&source.c[0].f[0],edV(0,0,0),.5,&red,&blue));
+    CHECK(edMapPaste(&out,&source,&clip,edV(4,0,0),selected)&&edValidate(&out));
+    CHECK(out.decalCount==2&&out.c[0].f[0].decalId==1&&out.c[1].f[0].decalId==2);
+    CHECK(*out.decals[1].data==*original&&*out.decals[0].data!=*original);
+    source=out;CHECK(edMapPaste(&out,&source,&clip,edV(8,0,0),selected)&&edValidate(&out));
+    CHECK(out.decalCount==2&&out.c[2].f[0].decalId==2);
+    puts("PASS: map clipboard retains captured stamps after undo and decal slot reuse");
 }
 static void decalTests(void){
     EdModel m;edDefault(&m);EdPaintImage red,green,image;paintTestImage("red.mat",&red);paintTestImage("green.mat",&green);
@@ -1560,12 +1588,16 @@ int main(int argc,char **argv) {
     terrainTests();
     arrayTests();
     surfaceSessionTests();
+    mapDecalTests();
     decalTests();
     surfacePaintTests();
     terrainPaintTests();
     splineTests();
     splineWalkstructTests();
     setvbuf(stdout,NULL,_IONBF,0);
+    // Added: both editors must distinguish Ctrl+Z from Ctrl+Shift+Z.
+    CHECK(edHistoryKey(1,0,1,0)==1&&edHistoryKey(1,1,1,0)==2&&edHistoryKey(1,0,0,1)==2);
+    CHECK(!edHistoryKey(0,1,1,0)&&!edHistoryKey(0,0,0,1)&&!edHistoryKey(1,1,0,0));
     EdDoubleTap tap;edResetDoubleTap(&tap,0);
     CHECK(!edDoubleTap(&tap,1,100,350));CHECK(!edDoubleTap(&tap,1,110,350));
     CHECK(!edDoubleTap(&tap,0,130,350));CHECK(edDoubleTap(&tap,1,200,350));

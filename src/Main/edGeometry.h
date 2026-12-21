@@ -207,7 +207,7 @@ int edVertexSlideAxis(const EdModel *m,EdHit hit,EdVec *axis);
 int edExtrude(EdModel *m,int cell,int face,EdVec delta);
 int edMove(EdModel *m,const EdModel *original,EdHit selection,EdVec delta);
 int edMoveSelection(EdModel *m,const EdModel *original,const EdSelection *selection,EdVec delta);
-int edScaleSelection(EdModel *out,const EdModel *source,const EdSelection *selection,const EdBuffer<unsigned char>& sectors,double factor,EdVec *pivot);
+int edScaleSelection(EdModel *out,const EdModel *source,const EdSelection *selection,const EdBuffer<unsigned char>& sectors,double factor,EdVec *pivot,const char **reason=nullptr);
 int edMoveSelectionExact(EdModel *m,const EdModel *original,const EdSelection *selection,EdVec delta);
 int edMoveSelectionXY(EdModel *m,const EdModel *original,const EdSelection *selection,EdVec delta);
 EdVec edSelectionDeltaXY(const EdModel *original,const EdSelection *selection,EdVec delta);
