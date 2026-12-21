@@ -1,7 +1,12 @@
 #ifndef ED_NET_ZIP_H
 #define ED_NET_ZIP_H
 #include "edNet.h"
+// Added: standalone tests use the header from their linked zlib target.
+#ifdef GEOSITH_TEST_ZLIB
+#include <zlib.h>
+#else
 #include "../../lib/zlib/zlib.h"
+#endif
 // A bounded zlib stream, with exact output length and no trailing payload.
 static unsigned char *edNetZip(const void *data,uint32_t length,uint32_t *size){
     if(!length||length>ED_NET_LIMIT/2)return NULL;

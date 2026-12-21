@@ -1,4 +1,4 @@
-#include "../engine/src/Main/edResizeResource.h"
+#include "../src/Main/edResizeResource.h"
 #undef NDEBUG
 #include <cassert>
 #include <iostream>

@@ -8,6 +8,7 @@
 #include "General/stdNetReader.h"
 #include <stdio.h>
 #include <chrono>
+#include <cerrno>
 #include <stdlib.h>
 #include <math.h>
 #include <string.h>
@@ -1518,7 +1519,10 @@ int main(int argc,char **argv) {
         uint32_t size=0;unsigned char *wire=edWireEncode(grate.get(),&size);CHECK(wire&&edWireDecode(before.get(),wire,size)&&edModelsEqual(grate.get(),before.get()));edFree(wire);
     }
     if(argc==3&&!strcmp(argv[1],"--spline-isolated")){
-        FILE *f=fopen(argv[2],"rb");CHECK(f);fseek(f,0,SEEK_END);long n=ftell(f);rewind(f);std::vector<unsigned char> bytes(n);CHECK(fread(bytes.data(),1,n,f)==n);fclose(f);
+        FILE *f=fopen(argv[2],"rb");
+        // Added: report an absent local fixture separately from unreadable or invalid data.
+        if(!f&&errno==ENOENT){fprintf(stderr,"SKIP: missing spline fixture %s\n",argv[2]);return 77;}
+        CHECK(f);fseek(f,0,SEEK_END);long n=ftell(f);rewind(f);std::vector<unsigned char> bytes(n);CHECK(fread(bytes.data(),1,n,f)==n);fclose(f);
         auto loadedStorage=std::make_unique<EdModel>(),sourceStorage=std::make_unique<EdModel>(),resultStorage=std::make_unique<EdModel>();EdModel &loaded=*loadedStorage,&source=*sourceStorage,&result=*resultStorage;CHECK(edWireDecode(&loaded,bytes.data(),(uint32_t)n));edDefault(&source);source.groups=loaded.groups;source.groupCount=loaded.groupCount;
         for(int i=0;i<loaded.splineCount;i++)if(loaded.splines[i].groupId){EdSpline s=loaded.splines[i];s.cutBefore.clear();s.cutAfter.clear();s.preview.clear();for(int p=0;p<s.count;p++)s.points[p].position.x+=100;fprintf(stderr,"Testing group %s\n",source.groups[s.groupId-1].name);CHECK(edSplineRebuild(&result,&source,&s)&&edValidate(&result));}
         if(const char *path=getenv("GEOSITH_GROUP_REGRESSION_DUMP")){source.splineCount=0;for(int i=0;i<loaded.splineCount;i++)if(loaded.splines[i].groupId){EdSpline s=loaded.splines[i];s.cutBefore.clear();s.cutAfter.clear();s.preview.clear();s.invalid=0;source.splines[source.splineCount++]=s;}unsigned size;unsigned char *wire=edWireEncode(&source,&size);FILE *out=fopen(path,"wb");CHECK(out&&wire&&fwrite(wire,1,size,out)==size);fclose(out);edFree(wire);}

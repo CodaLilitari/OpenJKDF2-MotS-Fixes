@@ -1,4 +1,5 @@
 #include "edPreset.h"
+#include <cmath>
 #include <cstdio>
 #include <fstream>
 #define CHECK(x) do{if(!(x)){fprintf(stderr,"FAIL %d: %s\n",__LINE__,#x);return 1;}}while(0)
@@ -6,7 +7,7 @@ int main(){
     std::string name;CHECK(edPresetFilename(u"Door Frame",name)&&name=="Door Frame");CHECK(edPresetFilename(u"  Door Frame  ",name)&&name=="Door Frame");
     CHECK(!edPresetFilename(u"   ",name)&&!edPresetFilename(u"../door",name)&&!edPresetFilename(u"CON",name)&&!edPresetFilename(u"Door:Frame",name));
     auto source=std::make_unique<EdModel>(),target=std::make_unique<EdModel>(),out=std::make_unique<EdModel>();edDefault(source.get());edDefault(target.get());
-    EdHit exact;EdVec look=edV(.99,1,-.49);look=edScale(look,1/sqrt(edDot(look,look)));
+    EdHit exact;EdVec look=edV(.99,1,-.49);look=edScale(look,1/std::sqrt(edDot(look,look)));
     CHECK(edRaySurface(target.get(),edV(0,0,.5),look,&exact,0));
     CHECK(edDot(edNormal(&target->c[exact.cell].f[exact.face]),edV(0,-1,0))>.999&&exact.vertex<0&&exact.edge<0);
     EdObject lift={};strcpy(lift.templateName,"lift");lift.position=edV(0,0,.2);lift.attributes.frameCount=2;lift.attributes.pathOverride=1;lift.attributes.frames[0].position=lift.position;lift.attributes.frames[1].position=edV(0,0,.8);source->objects[source->objectCount++]=lift;
