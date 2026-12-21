@@ -526,7 +526,47 @@ static void sectorRadiusRegressionTests(void){
     CHECK(sscanf(center,"\nCenter %lf %lf %lf\nRadius %lf",&x,&y,&z,&radius)==4);CHECK(x==5&&y==-7&&z==9&&radius==3);
     edDefault(m);puts("PASS: JKL export writes the known bounding-sphere center and radius");
 }
+static void repeatedEpisodeTests(void){
+    auto parsed=std::make_unique<EdEpisode>();
+    const char *legacy="\"Visits\"\nTYPE 1\nSEQ 2\n10: 1 1 LEVEL visit.jkl 0 0 42 -1\n42: 1 2 LEVEL VISIT.JKL 0 0 -1 -1\nend\n";
+    CHECK(edReadEpisode(parsed.get(),legacy,"visit.jkl")&&parsed->current==0);
+    const char *mixed="\"Visits\"\nTYPE 1\nSEQ 3\n10: 1 1 LEVEL visit.jkl 0 0 42 -1\n42: 1 2 LEVEL VISIT.JKL 0 0 50 -1\n50: 1 3 LEVEL other.jkl 0 0 -1 -1\n# GeoSith current line 42\nend\n";
+    CHECK(edReadEpisode(parsed.get(),mixed,"visit.jkl")&&parsed->current==1);
+    CHECK(edReadEpisode(parsed.get(),mixed,"other.jkl")&&parsed->current==2);
+    for(const char *file:{"sithed.jkl","abcdefghijklmnopqrstuvwxyz1.jkl"}){
+        edDefault(m);EdEpisode &e=m->episode;edEpisodeDefault(&e,"Visits",0);
+        e.count=2;e.current=1;
+        e.rows[0].line=10;e.rows[0].gotoA=42;strcpy(e.rows[0].file,file);
+        e.rows[1]=e.rows[0];e.rows[1].line=42;e.rows[1].gotoA=-1;e.rows[1].file[0]-='a'-'A';
+        strcpy(e.rows[0].title,"First visit");strcpy(e.rows[0].intro[19],"Last line of visit one");
+        strcpy(e.rows[1].title,"Older title");strcpy(m->header.title,"Return visit");strcpy(m->header.intro[0],"Welcome back");
+        CHECK(edWriteGob(m,"test-visits.gob","Visits",0,"SECTION: HEADER\n"));
+        FILE *f=fopen("test-visits.gob","rb");CHECK(f);fseek(f,0,SEEK_END);long n=ftell(f);rewind(f);
+        std::vector<unsigned char> data(n);CHECK(fread(data.data(),1,n,f)==(size_t)n);fclose(f);remove("test-visits.gob");
+        auto entry=[&](int index){
+            size_t pos=edNetLoad32(data.data()+8)+4+136*index;CHECK(pos+136<=data.size());
+            size_t start=edNetLoad32(data.data()+pos),length=edNetLoad32(data.data()+pos+4);
+            CHECK(start+length<=data.size());return std::string((char*)data.data()+start,length);
+        };
+        std::string sequence=entry(0),strings=entry(2);
+        CHECK(edReadEpisode(parsed.get(),sequence.c_str(),file)&&parsed->current==1);
+        CHECK(parsed->rows[1].line==42&&parsed->rows[0].gotoA==42&&entry(4)==std::string(e.rows[1].file)+"\n");
+        std::string key=!strcmp(file,"sithed.jkl")?"SITHED":"ABCDEFGHIJKLMNOPQRSTUVWXYZ1";
+        CHECK(strings.find(key=="SITHED"?"MSGS 42\n":"MSGS 63\n")==0);
+        CHECK(strings.find("\""+key+"\" 0 \"Return visit\"\n")!=std::string::npos);
+        CHECK(strings.find("\""+key+"_TEXT_00\" 0 \"Welcome back\"\n")!=std::string::npos);
+        CHECK(strings.find("\"@GEOSITH_10\" 0 \"First visit\"\n")!=std::string::npos);
+        CHECK(strings.find("\"@GEOSITH_10_TEXT_19\" 0 \"Last line of visit one\"\n")!=std::string::npos);
+        CHECK(strings.find("\""+key+"\" 0 ")==strings.rfind("\""+key+"\" 0 "));
+        size_t marker=sequence.find("# GeoSith current line 42\n");CHECK(marker!=std::string::npos);
+        sequence.replace(marker,strlen("# GeoSith current line 42"),"# GeoSith current line 99");
+        CHECK(!edReadEpisode(parsed.get(),sequence.c_str(),file)&&parsed->current==1);
+    }
+    edDefault(m);
+    puts("PASS: repeated JKL visits retain the selected sequence line and separate loading strings");
+}
 static void episodeTests(void){
+    repeatedEpisodeTests();
     edDefault(m);edEpisodeDefault(&m->episode,"Episode Test",0);EdEpisode *e=&m->episode;
     e->type=3;e->count=3;e->current=1;e->rows[0]=EdEpisodeRow{.line=10,.cd=0,.level=1,.cutscene=1,.gotoA=20,.gotoB=20};strcpy(e->rows[0].file,"intro.smk");
     e->rows[1]=EdEpisodeRow{.line=20,.cd=1,.level=2,.lightPower=2,.darkPower=3,.gotoA=30,.gotoB=-1};strcpy(e->rows[1].file,"episode_test.jkl");

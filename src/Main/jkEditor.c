@@ -1431,8 +1431,13 @@ static int bindEditorWorld(void) {
     if(episodeFile){int size=jkRes_FileSize(episodeFile);char *text=size>0&&size<128*1024?(char*)edAlloc(size+1):NULL;
         episodeValid=text&&jkRes_FileRead(episodeFile,text,size)==size;if(episodeValid){text[size]=0;episodeValid=edReadEpisode(&model->episode,text,w->map_jkl_fname);}edFree(text);jkRes_FileClose(episodeFile);}
     else edEpisodeDefault(&model->episode,model->header.title,sithNet_isMulti);
-    for(int i=0;i<model->episode.count;i++){EdEpisodeRow *r=&model->episode.rows[i];char key[64];snprintf(key,sizeof(key),"%s",r->file);char *dot=strrchr(key,'.');if(dot)*dot=0;for(char *p=key;*p;p++)*p=(char)toupper((unsigned char)*p);
-        char16_t *name=stdStrTable_GetValue(&jkCog_strings,key);if(name)stdString_WcharToChar(r->title,name,sizeof(r->title));
+    for(int i=0;i<model->episode.count;i++){
+        EdEpisodeRow *r=&model->episode.rows[i];char key[32];
+        // Added: earlier archives have only the shared basename strings.
+        edEpisodeStringKey(r,1,key);
+        char16_t *name=stdStrTable_GetValue(&jkCog_strings,key);
+        if(!name){edEpisodeStringKey(r,0,key);name=stdStrTable_GetValue(&jkCog_strings,key);}
+        if(name)stdString_WcharToChar(r->title,name,sizeof(r->title));
         for(int j=0;j<20;j++){char entry[64];snprintf(entry,sizeof(entry),"%s_TEXT_%02d",key,j);char16_t *value=stdStrTable_GetValue(&jkCog_strings,entry);if(value)stdString_WcharToChar(r->intro[j],value,sizeof(r->intro[j]));}
     }
     if(importingStock){

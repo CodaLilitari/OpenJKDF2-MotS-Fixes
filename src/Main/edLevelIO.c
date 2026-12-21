@@ -85,18 +85,47 @@ int edEpisodeValidate(const EdEpisode *e){
         int a=r->gotoA==-1,b=r->gotoB==-1;for(int j=0;j<e->count;j++){a|=r->gotoA==e->rows[j].line;b|=r->gotoB==e->rows[j].line;}if(!a||!b)return 0;
     }return 1;
 }
+// Added: the game looks up one uppercase basename per map. '@' cannot
+// occur in episode filenames, so private sequence keys cannot shadow maps.
+void edEpisodeStringKey(const EdEpisodeRow *row,int byLine,char key[32]){
+    if(byLine){snprintf(key,32,"@GEOSITH_%d",row->line);return;}
+    snprintf(key,32,"%s",row->file);
+    char *dot=strrchr(key,'.');if(dot)*dot=0;
+    for(char *p=key;*p;p++)*p=(char)toupper((unsigned char)*p);
+}
 int edReadEpisode(EdEpisode *out,const char *text,const char *currentFile){
-    EdEpisode e={0};int stage=0,count=0,ended=0;e.current=-1;
+    EdEpisode e={0};int stage=0,count=0,ended=0,currentLine=-1;e.current=-1;
     for(const char *p=text;*p;){const char *end=strchr(p,'\n');size_t length=end?(size_t)(end-p):strlen(p);char line[512];if(length>=sizeof(line))return 0;edCopy(line,p,length);line[length]=0;p=end?end+1:p+length;
-        char *s=line;while(isspace((unsigned char)*s))s++;if(!*s||*s=='#')continue;
+        char *s=line;while(isspace((unsigned char)*s))s++;
+        constexpr char currentPrefix[]="# GeoSith current line ";
+        if(!strncmp(s,currentPrefix,sizeof(currentPrefix)-1)){
+            char extra;
+            if(currentLine>=0||sscanf(s+sizeof(currentPrefix)-1,"%4d %c",&currentLine,&extra)!=1||currentLine<0)return 0;
+            continue;
+        }
+        if(!*s||*s=='#')continue;
         if(stage==0){char *last=*s=='"'?strchr(s+1,'"'):NULL;if(!last||last-s-1>=sizeof(e.title))return 0;edCopy(e.title,s+1,last-s-1);stage++;}
         else if(stage==1){for(char *q=s;*q;q++)*q=(char)toupper((unsigned char)*q);if(sscanf(s,"TYPE %d",&e.type)!=1)return 0;stage++;}
         else if(stage==2){for(char *q=s;*q;q++)*q=(char)toupper((unsigned char)*q);if(sscanf(s,"SEQ %d",&e.count)!=1||e.count<1||e.count>ED_EPISODE_ROWS)return 0;stage++;}
         else{if(equalText(s,"end")||equalText(s,"end\r")){ended=1;break;}if(count>=e.count)return 0;
-            EdEpisodeRow *r=&e.rows[count];char type[32];if(sscanf(s,"%d: %d %d %31s %31s %d %d %d %d",&r->line,&r->cd,&r->level,type,r->file,&r->lightPower,&r->darkPower,&r->gotoA,&r->gotoB)!=9)return 0;
-            if(!equalText(type,"LEVEL")&&!equalText(type,"CUT"))return 0;r->cutscene=equalText(type,"CUT");if(!r->cutscene&&equalText(r->file,currentFile)&&e.current<0)e.current=count;count++;
+            EdEpisodeRow *r=&e.rows[count];char type[32],file[33];
+            if(sscanf(s,"%d: %d %d %31s %32s %d %d %d %d",&r->line,&r->cd,&r->level,type,file,&r->lightPower,&r->darkPower,&r->gotoA,&r->gotoB)!=9||strlen(file)>=sizeof(r->file))return 0;
+            if(!equalText(type,"LEVEL")&&!equalText(type,"CUT"))return 0;
+            strcpy(r->file,file);r->cutscene=equalText(type,"CUT");count++;
         }
-    }if(!ended||count!=e.count||!edEpisodeValidate(&e))return 0;*out=e;return 1;
+    }
+    if(!ended||count!=e.count)return 0;
+    // A marker disambiguates visits to its own JKL. Other maps in the
+    // episode and legacy saves still use their first matching LEVEL row.
+    bool foundMarker=currentLine<0;
+    for(int i=0;i<count;i++){
+        const EdEpisodeRow &r=e.rows[i];
+        if(r.cutscene)continue;
+        if(r.line==currentLine)foundMarker=true;
+        if(equalText(r.file,currentFile)&&(e.current<0||r.line==currentLine))e.current=i;
+    }
+    if(!foundMarker||!edEpisodeValidate(&e))return 0;
+    *out=e;return 1;
 }
 int edReadTextureRotations(EdModel *m,const char *text){
     // Older saves copied prior baked-light blocks into the resource manifest.
@@ -258,6 +287,36 @@ static int jkl(FILE *f,const EdModel *m,const char *resources) {
     return !ferror(f);
 }
 #include "edMeshIO.h"
+// Added: a shared basename gets one set of game strings. The current
+// level owns it when present. Keep other visits editable by sequence line.
+static void writeEpisodeStrings(FILE *f,const EdEpisode &episode,const EdLevelHeader &header,const char *title){
+    char keys[ED_EPISODE_ROWS][32];bool hasSithed=false;
+    for(int i=0;i<episode.count;i++){
+        edEpisodeStringKey(&episode.rows[i],0,keys[i]);
+        if(!strcmp(keys[i],"SITHED"))hasSithed=true;
+    }
+    fprintf(f,"MSGS %d\n",21*(episode.count+!hasSithed));
+    auto write=[&](const char *key,const char *name,const char intro[][160]){
+        fprintf(f,"\"%s\" 0 \"%s\"\n",key,name);
+        for(int j=0;j<20;j++)fprintf(f,"\"%s_TEXT_%02d\" 0 \"%s\"\n",key,j,intro[j]);
+    };
+    if(!hasSithed)write("SITHED",title,header.intro);
+    for(int i=0;i<episode.count;i++){
+        const EdEpisodeRow &r=episode.rows[i];
+        if(i==episode.current){write(keys[i],title,header.intro);continue;}
+        int owner=i;
+        for(int j=0;j<episode.count;j++)if(!strcmp(keys[j],keys[i])){
+            if(j==episode.current){owner=j;break;}
+            if(j<owner)owner=j;
+        }
+        if(i==owner)write(keys[i],r.title[0]?r.title:r.file,r.intro);
+        else{
+            char key[32];edEpisodeStringKey(&r,1,key);
+            write(key,r.title,r.intro);
+        }
+    }
+    fputs("END\n",f);
+}
 int edWriteGob(const EdModel *m,const char *path,const char *title,int multiplayer,const char *resources) {
     if(!m||!resources||!edValidate(m)) return 0;
     if(m->header.title[0])title=m->header.title;
@@ -269,20 +328,15 @@ int edWriteGob(const EdModel *m,const char *path,const char *title,int multiplay
     fwrite("GOB ",1,4,f); u32(f,20);u32(f,0);
     uint32_t offsets[5],sizes[5]; offsets[0]=(uint32_t)ftell(f);
     fprintf(f,"\"%s\"\nTYPE %d\nSEQ %d\n",episode.title,episode.type,episode.count);
-    for(int i=0;i<episode.count;i++){const EdEpisodeRow *r=&episode.rows[i];fprintf(f,"%d: %d %d %s %s %d %d %d %d\n",r->line,r->cd,r->level,r->cutscene?"CUT":"LEVEL",r->file,r->lightPower,r->darkPower,r->gotoA,r->gotoB);}fputs("end\n",f);
+    for(int i=0;i<episode.count;i++){const EdEpisodeRow *r=&episode.rows[i];fprintf(f,"%d: %d %d %s %s %d %d %d %d\n",r->line,r->cd,r->level,r->cutscene?"CUT":"LEVEL",r->file,r->lightPower,r->darkPower,r->gotoA,r->gotoB);}
+    const EdEpisodeRow &current=episode.rows[episode.current];
+    for(int i=0;i<episode.count;i++)if(i!=episode.current&&!episode.rows[i].cutscene&&equalText(episode.rows[i].file,current.file)){
+        fprintf(f,"# GeoSith current line %d\n",current.line);break;
+    }
+    fputs("end\n",f);
     sizes[0]=(uint32_t)ftell(f)-offsets[0]; offsets[1]=(uint32_t)ftell(f);
     int ok=jkl(f,m,resources); sizes[1]=(uint32_t)ftell(f)-offsets[1];offsets[2]=(uint32_t)ftell(f);
-    int extra=0;for(int i=0;i<episode.count;i++){int unique=1;for(int j=0;j<i;j++)if(equalText(episode.rows[i].file,episode.rows[j].file))unique=0;if(unique&&!equalText(episode.rows[i].file,"sithed.jkl"))extra++;}
-    int legacy=-1;for(int i=0;i<episode.count;i++)if(equalText(episode.rows[i].file,"sithed.jkl")){legacy=i;break;}
-    const EdEpisodeRow *legacyRow=legacy>=0&&legacy!=episode.current?&episode.rows[legacy]:NULL;
-    fprintf(f,"MSGS %d\n\"SITHED\" 0 \"%s\"\n",21+extra*21,legacyRow?(legacyRow->title[0]?legacyRow->title:legacyRow->file):title);
-    for(int i=0;i<20;i++)fprintf(f,"\"SITHED_TEXT_%02d\" 0 \"%s\"\n",i,legacyRow?legacyRow->intro[i]:m->header.intro[i]);
-    for(int i=0;i<episode.count;i++){const EdEpisodeRow *r=&episode.rows[i];int unique=1;for(int j=0;j<i;j++)if(equalText(r->file,episode.rows[j].file))unique=0;if(!unique||equalText(r->file,"sithed.jkl"))continue;
-        char key[32];snprintf(key,sizeof(key),"%s",r->file);char *dot=strrchr(key,'.');if(dot)*dot=0;for(char *p=key;*p;p++)*p=(char)toupper((unsigned char)*p);
-        fprintf(f,"\"%s\" 0 \"%s\"\n",key,i==episode.current?title:r->title[0]?r->title:r->file);
-        for(int j=0;j<20;j++)fprintf(f,"\"%s_TEXT_%02d\" 0 \"%s\"\n",key,j,i==episode.current?m->header.intro[j]:r->intro[j]);
-    }
-    fputs("END\n",f);sizes[2]=(uint32_t)ftell(f)-offsets[2];offsets[3]=(uint32_t)ftell(f);
+    writeEpisodeStrings(f,episode,m->header,title);sizes[2]=(uint32_t)ftell(f)-offsets[2];offsets[3]=(uint32_t)ftell(f);
     const char *templates=strstr(resources,"World templates");if(templates){templates=strchr(templates,'\n');const char *end=templates?strstr(templates,"\nend"):NULL;if(end&&end>templates+1)fwrite(templates+1,1,end-templates-1,f);}
     fputc('\n',f);sizes[3]=(uint32_t)ftell(f)-offsets[3];offsets[4]=(uint32_t)ftell(f);fprintf(f,"%s\n",episode.rows[episode.current].file);sizes[4]=(uint32_t)ftell(f)-offsets[4];uint32_t directory=(uint32_t)ftell(f);
     char levelPath[64];snprintf(levelPath,sizeof(levelPath),"jkl\\%s",episode.rows[episode.current].file);
