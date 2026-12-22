@@ -72,6 +72,7 @@ int stdAgentPilot_Looking(void) { return looking; }
 typedef struct SeatLink {
     volatile int32_t step, level, alive, beat, atSync, kills, deaths;
     volatile float x, y, z;
+    volatile int32_t lift, aboard; /* the lift this one is on or about to board, plus one */
 } SeatLink;
 /* Each seat's view of every creature, so the two games can be compared. */
 typedef struct ActorView { volatile int32_t type, dead; volatile float hp, x, y, z; } ActorView;
@@ -885,31 +886,6 @@ static int assumeMover = -1, assumeFrame; /* a lift we intend to wait for */
 static int path[60000], pathLink[60000], pathN;
 static float pathCost;
 
-/* The jumps were measured with the machinery out of the way. Does some moving
-   thing stand in the arc of this one at the moment? */
-static uint32_t* linkShut;
-static int link_blocked(int li)
-{
-    const PilotLink* l = &links[li];
-    if (l->type != PILOT_LINK_DROP && l->type != PILOT_LINK_JUMP && l->type != PILOT_LINK_CLIMB && l->type != PILOT_LINK_PUSH) return 0;
-    const int from = nodes[l->from].mover, to = nodes[l->to].mover;
-    rdVector3 p = {l->way[0].x, l->way[0].y, l->way[0].z};
-    SithSector* s = sithCollision_FindSectorInRadius(&W->aSectors[nodes[l->from].sec], &nodes[l->from].p, &p, 0.0);
-    for (int k = 1; k < PILOT_WAY && s; ++k) {
-        rdVector3 q = {l->way[k].x, l->way[k].y, l->way[k].z}, d;
-        rdVector_Sub3(&d, &q, &p);
-        const float len = rdVector_Normalize3Acc(&d);
-        if (len < 0.001f) continue;
-        if (pilot_sweep(s, &p, &d, len, me->moveSize * 1.04f) < len - 0.001f && pilot_hitThing && can_move(pilot_hitThing)) {
-            const int m = thing_id(pilot_hitThing);
-            if (m != from && m != to) return m + 1;
-        }
-        s = sithCollision_FindSectorInRadius(s, &p, &q, 0.0);
-        p = q;
-    }
-    return 0;
-}
-
 /* Will this closed door open for someone standing at node n? */
 static int door_opens(int d, int n)
 {
@@ -919,6 +895,33 @@ static int door_opens(int d, int n)
     if (coverStamp[n] == coverNow) return 1; /* already past the question */
     if (doorRule[d & 4095].side && !doorRule[d & 4095].opened && nodes[n].sec != doorRule[d & 4095].side - 1) return 0;
     return !doorRule[d & 4095].oneway || nodes[n].sec == doorRule[d & 4095].oneway - 1;
+}
+
+/* The jumps were measured with the machinery out of the way. Does some moving
+   thing stand in the arc of this one at the moment? */
+static uint32_t* linkShut;
+static int link_blocked(int li)
+{
+    const PilotLink* l = &links[li];
+    if (l->type != PILOT_LINK_DROP && l->type != PILOT_LINK_JUMP && l->type != PILOT_LINK_CLIMB && l->type != PILOT_LINK_PUSH && l->type != PILOT_LINK_SQUEEZE) return 0;
+    const int from = nodes[l->from].mover, to = nodes[l->to].mover;
+    rdVector3 p = {l->way[0].x, l->way[0].y, l->way[0].z};
+    SithSector* s = sithCollision_FindSectorInRadius(&W->aSectors[nodes[l->from].sec], &nodes[l->from].p, &p, 0.0);
+    for (int k = 1; k < PILOT_WAY && s; ++k) {
+        rdVector3 q = {l->way[k].x, l->way[k].y, l->way[k].z}, d;
+        rdVector_Sub3(&d, &q, &p);
+        const float len = rdVector_Normalize3Acc(&d);
+        if (len < 0.001f) continue;
+        if (pilot_sweep(s, &p, &d, len, me->moveSize * (l->type == PILOT_LINK_SQUEEZE ? 0.9f : 1.04f)) < len - 0.001f && pilot_hitThing && can_move(pilot_hitThing)) {
+            const int m = thing_id(pilot_hitThing);
+            /* Through a narrow opening with a door in it: only one that opens from here. */
+            if (l->type == PILOT_LINK_SQUEEZE && !spawned(m) && !is_locked(m) && door_opens(m, l->from)) return 0;
+            if (m != from && m != to) return m + 1;
+        }
+        s = sithCollision_FindSectorInRadius(s, &p, &q, 0.0);
+        p = q;
+    }
+    return 0;
 }
 
 /* A* to any node stamped as a goal. Returns 1 and fills path[]. */
@@ -1448,7 +1451,13 @@ static int step_needs_walk(const Step* s)
 static int step_done(const Step* s)
 {
     if (s->until.type && s->verb != V_UNTIL && s->verb != V_STAY && s->verb != V_NEED) return cond_met(&s->until);
-    if (s->verb == V_ITEM) { Cond c = {C_GONE, s->a}; return cond_met(&c); }
+    if (s->verb == V_ITEM) {
+#ifdef SITH_DEBUG_STRUCT_NAMES /* the party has it already; keys come back after a while */
+        static const struct { const char* name; int bin; } KEYS[] = {{"keyred", 46}, {"keyblue", 47}, {"keyyellow", 48}, {"wrchblue", 49}, {"wrchyellow", 50}, {"keygreen", 51}};
+        for (unsigned k = 0; k < sizeof(KEYS) / sizeof(KEYS[0]); ++k) if (!strcasecmp(W->aThings[s->a].aName, KEYS[k].name)) return sithInventory_GetInventory(me, KEYS[k].bin) > 0;
+#endif
+        Cond c = {C_GONE, s->a}; return cond_met(&c);
+    }
     if (s->verb == V_KILL) { Cond c = {C_DEAD, s->a}; return cond_met(&c); }
     return 0;
 }
@@ -1775,12 +1784,49 @@ static int handle_door(int m, const rdVector3* beyond)
     return 1;
 }
 
+static uint32_t liftAt;
+/* A pad for one: whoever is on it, or was there first, goes first. The other
+   keeps clear of it, since a lift that meets somebody turns back. Returns 1
+   while waiting. */
+static int after_you(void)
+{
+    static uint32_t since; static int forLift = -1;
+    if (mine->aboard) { forLift = -1; return 0; }
+    if (!onGround || linkState > 1 || exitLink >= 0 || squeezeLink >= 0) return 0;
+    int lift = -1, at = -1; float along = 0;
+    for (int i = pathAt; i < pathN && i < pathAt + 40 && along < 0.9f; ++i) {
+        if (i > pathAt) along += dist3(&nodes[path[i]].p, &nodes[path[i - 1]].p);
+        if (nodes[path[i]].mover >= 0) { lift = nodes[path[i]].mover; at = i; break; }
+    }
+    if (lift < 0 || !lift_runs(lift)) { forLift = -1; return 0; }
+    rdVector3 lo, hi;
+    if (!model_box(&W->aThings[lift], &lo, &hi) || (hi.x - lo.x > 0.55f && hi.y - lo.y > 0.55f)) return 0;
+    mine->lift = lift + 1; liftAt = now;
+    if (!mate || !other->alive || other->level != mine->level || other->lift != lift + 1) { forLift = -1; return 0; }
+    if (!other->aboard && role == 0) return 0; /* both at the door: the host first */
+    if (forLift != lift) { forLift = lift; since = now; }
+    if (now - since > 25000) { if (now - since > 40000) forLift = -1; return 0; }
+    moveNote = "after you";
+    const SithThing* t = &W->aThings[lift];
+    if (dist2(t->position.x, t->position.y) > 0.5f) { if (speed2d > 0.2f) brake(); return 1; }
+    /* Back along the way he came, or wherever there is room. */
+    for (int i = at; i >= 0; --i) if (nodes[path[i]].mover < 0 && hypotf(nodes[path[i]].p.x - t->position.x, nodes[path[i]].p.y - t->position.y) > 0.55f) { steer(nodes[path[i]].p.x, nodes[path[i]].p.y, 0); return 1; }
+    float best = 0, bx = 0, by = 0;
+    for (int k = 0; k < 16; ++k) {
+        const float a = k * 0.3927f, x = me->position.x + cosf(a) * 0.4f, y = me->position.y + sinf(a) * 0.4f, d = hypotf(x - t->position.x, y - t->position.y);
+        if (d > best && pilot_walk_line(&me->position, me->sector, x, y, 0, NULL)) { best = d; bx = x; by = y; }
+    }
+    if (best > 0) steer(bx, by, 0);
+    return 1;
+}
+
 /* Follow path[]. Returns 1 on arrival, 0 on the way, -1 to plan again. */
 static int follow(void)
 {
     if (!pathN) return -1;
     const int last = pathN - 1;
     moveNote = "walk";
+    if (after_you()) return 0;
     if (rideLink >= 0) {
         if (pathAt < last && pathLink[pathAt + 1] == rideLink) return ride(rideLink);
         rideLink = -1;
@@ -2027,6 +2073,12 @@ static int follow(void)
     pathAt = near;
     offPath = bd;
     if (near == last && bd < 0.07f) return 1;
+    static uint32_t gateLookAt; /* a force field can come back on: a stray shot at its switch does it */
+    if (numGates && now - gateLookAt > 200) {
+        gateLookAt = now;
+        for (int i = near + 1; i <= last && i < near + 14; ++i)
+            if ((gate_shut(nodeGate[path[i]]) && !gate_shut(nodeGate[path[near]])) || (pathLink[i] >= 0 && gate_shut(linkGate[pathLink[i]]))) { logline("the way at %.2f %.2f %.2f has closed", nodes[path[i]].p.x, nodes[path[i]].p.y, nodes[path[i]].p.z); return -1; }
+    }
     if (segEnd < last) {
         /* A lift that is not there yet is waited for a step back from its shaft. */
         const PilotLink* l = &links[pathLink[segEnd + 1]];
@@ -3264,6 +3316,8 @@ static void play(void)
     onGround = me->attach_flags != 0;
     standing = (me->attach_flags & (SITH_ATTACH_THING | SITH_ATTACH_THINGFACE)) ? me->attachedThing : NULL;
     if (standing && carrierOf[thing_id(standing) & 4095] && !spawned(thing_id(standing))) standing = &W->aThings[carrierOf[thing_id(standing) & 4095] - 1];
+    if (standing && can_move(standing) && thing_id(standing) < numThingsAtLoad && lift_runs(thing_id(standing))) { mine->lift = thing_id(standing) + 1; mine->aboard = 1; liftAt = now; }
+    else { mine->aboard = 0; if (now - liftAt > 300) mine->lift = 0; }
     ++mine->beat;
     mine->alive = alive(me); mine->x = me->position.x; mine->y = me->position.y; mine->z = me->position.z;
     if (!alive(me)) {
@@ -3289,12 +3343,12 @@ static void play(void)
         else {
             const char* note = moveNote; (void)note;
             run_plan();
-            if (strcmp(moveNote, "wait") && strcmp(moveNote, "until") && strcmp(moveNote, "sync") && strcmp(moveNote, "ride") && strcmp(moveNote, "follow") && strcmp(moveNote, "wait lift") && strcmp(moveNote, "end") && strcmp(moveNote, "hop") && strcmp(moveNote, "door") && !stepArrived && !linkState) unstick();
+            if (strcmp(moveNote, "wait") && strcmp(moveNote, "until") && strcmp(moveNote, "sync") && strcmp(moveNote, "ride") && strcmp(moveNote, "follow") && strcmp(moveNote, "wait lift") && strcmp(moveNote, "after you") && strcmp(moveNote, "end") && strcmp(moveNote, "hop") && strcmp(moveNote, "door") && !stepArrived && !linkState) unstick();
             else { stuckAt = me->position; stuckSince = now; }
         }
     }
     /* Whatever he was about to do: not over an edge by accident. */
-    if (alive(me) && ready && onGround && speed2d > 0.3f && !linkState && exitLink < 0 && squeezeLink < 0 && !busyMoving && (!strcmp(moveNote, "fight") || !strcmp(moveNote, "until") || !strcmp(moveNote, "wait") || !strcmp(moveNote, "sync") || !strcmp(moveNote, "switch") || !strcmp(moveNote, "wait lift") || (!strcmp(moveNote, "walk") && (rushing || fighting || narrow)))) {
+    if (alive(me) && ready && onGround && speed2d > 0.3f && !linkState && exitLink < 0 && squeezeLink < 0 && !busyMoving && (!strcmp(moveNote, "fight") || !strcmp(moveNote, "until") || !strcmp(moveNote, "wait") || !strcmp(moveNote, "sync") || !strcmp(moveNote, "switch") || !strcmp(moveNote, "wait lift") || !strcmp(moveNote, "after you") || (!strcmp(moveNote, "walk") && (rushing || fighting || narrow)))) {
         const float reach = speed2d * (!strcmp(moveNote, "walk") ? 0.13f : 0.26f) + 0.02f; /* on his way, only at the last moment */
         const rdVector3* v = &me->physicsParams.vel; const rdVector3 d = {v->x / speed2d, v->y / speed2d, 0};
         if (!pilot_walk_line(&me->position, me->sector, me->position.x + d.x * reach, me->position.y + d.y * reach, 0, NULL)

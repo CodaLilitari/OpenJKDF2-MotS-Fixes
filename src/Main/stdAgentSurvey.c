@@ -1364,6 +1364,7 @@ static void ducks(void)
             }
             me->physicsParams.flags &= ~SITH_PF_CROUCHING;
             if (!me->sector || along < far - 0.015f || fabsf(me->position.z - p.z) > 0.1f) continue;
+            if (k >= 0 && !same_place(sec_index(me->sector), &me->position, &nodes[k])) continue; /* another room in the same space */
             if (k < 0) {
                 const rdVector3 at = {me->position.x, me->position.y, me->position.z - (moveR + 0.01f) + standH};
                 SithSector* in = sector_at(me->sector, &me->position, &at);
