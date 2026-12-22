@@ -91,7 +91,9 @@
 // gave it (seat), and the room hears peer-back or host-back. A seat nobody
 // takes back ends as before, with peer-left or host-left. A player only counts
 // as gone once the relay says so and its data channel is down too, or once
-// sithMulti's own timeout finds it silent.
+// sithMulti's own timeout finds it silent. The browser can take minutes to say
+// that a socket is dead, so in a match one that stops answering ping is closed
+// from here (net.checkLobby).
 //
 // For the landing page's live counts, the JS also tells the relay this
 // player's name (base64 UTF-8) and game (jk1 or mots) with hello, from the
@@ -808,6 +810,7 @@ EM_JS(void, wsrelay_js_connect, (int netcode), {
         net.hostLinkDown = function(p, why) {
             if (net.peers[1] !== p) return;
             net.closePeer(1);
+            net.checkLobby();
             var wait = HOST_RETRY_MS[Math.min(net.hostTries, HOST_RETRY_MS.length - 1)];
             net.hostTries++;
             net.event('direct link to the host is down (' + why + '), using the relay; offering a new one in ' + wait / 1000 + ' s');
@@ -1096,6 +1099,35 @@ EM_JS(void, wsrelay_js_connect, (int netcode), {
             if (!lp.got && lp.sent.length >= 8) lp.sent.shift();
             net.ws.send('ping');
             lp.sent.push(performance.now());
+        };
+        /* A socket can be open in name only (a router restarted, a NAT forgot
+           it), and the browser may not say so for minutes. In a match, one
+           that answered pings before and has said nothing for LOBBY_DEAD_MS
+           after a ping is given up on, as if it had closed: rejoinLater
+           opens a new one and takes the seat back. */
+        var LOBBY_DEAD_MS = 8000;
+        net.checkLobby = function() {
+            var ws = net.ws, at = performance.now();
+            if (!net.session || net.state !== 1 || !net.lobbyPing.got) return;
+            var waiting = ws.bufferedAmount;
+            net.pingLobby();
+            var silent = function() { return net.ws === ws && net.state === 1 && net.lobbyHeardAt < at; };
+            setTimeout(function() {
+                /* The page may just have been busy (a level loading), with
+                   the answer waiting its turn: that goes first. */
+                if (silent()) setTimeout(function() {
+                    if (!silent()) return;
+                    /* Still getting through what was sent before the ping (a
+                       map going out on a slow connection): ask again. Not
+                       the odd packet, which the computer takes at once even
+                       when it goes nowhere. */
+                    if (waiting > 65536 && ws.bufferedAmount < waiting) return net.checkLobby();
+                    net.event('no answer from the lobby for ' + LOBBY_DEAD_MS / 1000 + ' s, opening a new connection');
+                    var closed = ws.onclose;
+                    try { ws.close(); } catch (e) {}
+                    if (net.ws === ws && net.state === 1 && closed) closed({ code: 4000, reason: 'no answer' });
+                }, 1000);
+            }, LOBBY_DEAD_MS - 1000);
         };
         net.onPong = function() {
             var lp = net.lobbyPing;
@@ -1797,7 +1829,11 @@ EM_JS(void, wsrelay_js_connect, (int netcode), {
                    upload sent before a match, and make a queue look like
                    none (net.mapCongested). */
                 net.pingBase();
-                keepalive = setInterval(function() { if (ws.readyState === 1 && net.ws === ws) net.pingLobby(); }, 25000);
+                keepalive = setInterval(function() {
+                    if (ws.readyState !== 1 || net.ws !== ws) return;
+                    if (net.session && net.lobbyPing.got) net.checkLobby();
+                    else net.pingLobby();
+                }, 25000);
                 net.rejoinMs = 1000;
                 var seat = net.session && net.seat;
                 if (seat) {
@@ -1827,6 +1863,7 @@ EM_JS(void, wsrelay_js_connect, (int netcode), {
             };
             ws.onmessage = function(ev) {
                 if (net.ws !== ws) return;
+                net.lobbyHeardAt = performance.now();
                 if (typeof ev.data === 'string') {
                     if (net.onText(ev.data)) return;
                 } else if (Module.jkMaps && Module.jkMaps.isFrame(ev.data)) {
