@@ -1177,6 +1177,53 @@ static void squeezes(void)
     if (found) printf("survey: %d narrow openings\n", found);
 }
 
+/* Under a pipe or a beam: the grid stops a little short of the lowest point, a
+   player on his knees does not. */
+static void ducks(void)
+{
+    static int first; /* every place is looked at once */
+    int found = 0; const int upTo = numNodes;
+    for (int i = first; i < upTo; ++i) {
+        if (nodes[i].mover >= 0 || !(nodes[i].flags & PILOT_NODE_CROUCH) || nodes[i].flags & PILOT_NODE_WATER) continue;
+        for (int d = 0; d < 8; d += 2) {
+            if (nodes[i].nbr[d] >= 0) continue;
+            int k = -1, m = 2;
+            for (; m <= 5 && k < 0; ++m) k = find_node(nodes[i].ix + DX[d] * m, nodes[i].iy + DY[d] * m, nodes[i].p.z, -1, 0, 0.08f, -1);
+            const float far = k >= 0 ? G * (m - 1) : G * 4, yaw = -d * 45.0f;
+            if (k >= 0 && walk_near(i, k, 0.8f)) continue;
+            rdVector3 p = nodes[i].p; SithSector* s = &W->aSectors[nodes[i].sec];
+            place(&p, s, yaw, 0);
+            float along = 0, best = 0; int still = 0;
+            for (int q = 0, most = steps_in(3); q < most && along < far - 0.01f && still < steps_in(0.4f); ++q) {
+                me->physicsParams.flags |= SITH_PF_CROUCHING;
+                press_forward(0.5f);
+                sithPhysics_UpdateThing(me, SIM_DT); sithThing_UpdateMove(me, SIM_DT);
+                if (!me->sector) break;
+                along = (me->position.x - p.x) * DX[d] + (me->position.y - p.y) * DY[d];
+                if (along > best + 0.001f) { best = along; still = 0; } else ++still;
+            }
+            me->physicsParams.flags &= ~SITH_PF_CROUCHING;
+            if (!me->sector || along < far - 0.015f || fabsf(me->position.z - p.z) > 0.1f) continue;
+            if (k < 0) {
+                const rdVector3 at = {me->position.x, me->position.y, me->position.z - (moveR + 0.01f) + standH};
+                SithSector* in = sector_at(me->sector, &me->position, &at);
+                if (in) k = node_near(&at, 0.08f, in);
+                if (k < 0) k = add_node(nodes[i].ix + DX[d] * 4, nodes[i].iy + DY[d] * 4, p.z, sec_index(me->sector), -1, 0, PILOT_NODE_CROUCH);
+                if (k < 0 || walk_near(i, k, 0.8f)) continue;
+                push_queue(k);
+            }
+            const rdVector3 to = nodes[k].p;
+            add_link(i, k, PILOT_LINK_SQUEEZE, 0.8f + far / 0.3f, yaw, 1, 1, 0, &to);
+            Way w;
+            for (int q = 0; q < PILOT_WAY; ++q) { const float u = (float)q / (PILOT_WAY - 1); w.p[q].x = p.x + (to.x - p.x) * u; w.p[q].y = p.y + (to.y - p.y) * u; w.p[q].z = p.z; }
+            set_way(&to, &w);
+            ++found;
+        }
+    }
+    first = upTo;
+    if (found) printf("survey: %d ways to duck under something\n", found);
+}
+
 /* ---- crawling along inside walls ---- */
 
 /* Rooms no wider than a player: the cavity in a wall, a slit between crates.
@@ -2013,7 +2060,7 @@ int stdAgentSurvey_Run(const char* path)
         drain();
     }
     join_decks();
-    for (int was = -1; was != numNodes;) { was = numNodes; squeezes(); nooks(); for (int i = was; i < numNodes; ++i) if (nodes[i].mover < 0) trials_for(i); drain(); if (was == numNodes) break; }
+    for (int was = -1; was != numNodes;) { was = numNodes; squeezes(); ducks(); nooks(); for (int i = was; i < numNodes; ++i) if (nodes[i].mover < 0) trials_for(i); drain(); if (was == numNodes) break; }
     /* What a puzzle changes later on: water that drains, openings that clear.
        Dry floor and water of the same place are both kept. While playing only
        the one that is there at the time is used. */
@@ -2067,6 +2114,22 @@ int stdAgentSurvey_Run(const char* path)
             for (int i = 0; i < numNodes; ++i) if (nodes[i].mover < 0) trials_for(i);
             drain();
             if (numNodes == was) break;
+        }
+        for (int was = -1; was != numNodes;) {
+            was = numNodes;
+            ducks();
+            drain();
+            for (int i = was; i < numNodes; ++i) if (nodes[i].mover < 0) trials_for(i);
+            drain();
+        }
+        /* Decks that were shut off until then. */
+        for (int i = 0; i < count; ++i) {
+            SithThing* t = &W->aThings[i];
+            if (wasMover[i] != 1 || !(t->flags & SITH_TF_STANDABLE)) continue;
+            t->collide = SITH_COLLIDE_FACE;
+            survey_platform(t);
+            t->collide = 0;
+            drain();
         }
         printf("survey: %d more places after the changes in %s\n", numNodes - before, seedPath);
     }
