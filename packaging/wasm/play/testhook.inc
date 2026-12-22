@@ -56,7 +56,8 @@ EMSCRIPTEN_KEEPALIVE const char* jkTest_State(void)
     return jkTest_buf;
 }
 // One line a thing: index, type, guid, template, place, health, flags, sector, light, a lift's stops (from, to),
-// which way its front and its top point, how solid it is and how big, how it's drawn, its model and its JK flags.
+// which way its front and its top point (- if it spins), how solid it is and how big, how it's drawn, its model and
+// its JK flags.
 EMSCRIPTEN_KEEPALIVE const char* jkTest_Things(void)
 {
     SithWorld* w = sithWorld_g_pCurrentWorld;
@@ -68,10 +69,14 @@ EMSCRIPTEN_KEEPALIVE const char* jkTest_Things(void)
         SithThing* t = &w->aThings[i];
         if (!t->type) continue;
         int actor = t->type == SITH_THING_ACTOR || t->type == SITH_THING_PLAYER;
-        jkTest_put("%d\t%u\t%u\t%s\t%.3f\t%.3f\t%.3f\t%.1f\t%u\t%d\t%.2f\t%d-%d\t%.2f %.2f %.2f %.2f %.2f %.2f\t%u %.2f\t%d\t%s\t%x\n", i, (unsigned)t->type, (unsigned)t->guid, t->pTemplate ? t->pTemplate->aName : "",
+        char way[80] = "-";
+        if (t->moveType != SITH_MT_PHYSICS || rdVector_IsZero3(&t->physicsParams.angularVelocity))
+            snprintf(way, sizeof(way), "%.2f %.2f %.2f %.2f %.2f %.2f", (double)t->orient.lvec.x, (double)t->orient.lvec.y, (double)t->orient.lvec.z,
+                     (double)t->orient.uvec.x, (double)t->orient.uvec.y, (double)t->orient.uvec.z);
+        jkTest_put("%d\t%u\t%u\t%s\t%.3f\t%.3f\t%.3f\t%.1f\t%u\t%d\t%.2f\t%d-%d\t%s\t%u %.2f\t%d\t%s\t%x\n", i, (unsigned)t->type, (unsigned)t->guid, t->pTemplate ? t->pTemplate->aName : "",
                    (double)t->position.x, (double)t->position.y, (double)t->position.z, actor ? (double)t->actorParams.health : 0.0, (unsigned)t->flags,
                    jkTest_Sector(t), (double)t->light, t->moveType == SITH_MT_PATH ? (int)t->curframe : 0, t->moveType == SITH_MT_PATH ? (int)t->goalframe : 0,
-                   (double)t->orient.lvec.x, (double)t->orient.lvec.y, (double)t->orient.lvec.z, (double)t->orient.uvec.x, (double)t->orient.uvec.y, (double)t->orient.uvec.z,
+                   way,
                    (unsigned)t->collide, (double)t->collideSize, (int)t->renderData.curGeoMode, t->renderData.type == RD_THING_MODEL3 && t->renderData.model3 ? t->renderData.model3->filename : "-", (unsigned)t->jkFlags);
     }
     return jkTest_buf;
