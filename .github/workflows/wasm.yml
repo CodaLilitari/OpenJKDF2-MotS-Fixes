@@ -234,6 +234,11 @@ jobs:
       # the room drew them from a host at 240 Hz.
       - name: Test a spinning pickup's angles
         run: sh packaging/wasm/test/spin-test.sh
+      # A door that swings about a post and a fan that goes round for good, with
+      # the engine's own sithTrackThing.c: in Mysteries of the Sith they turn as
+      # they do in Jedi Knight, and no stop is read that isn't there.
+      - name: Test things that turn without a stop to start from
+        run: sh packaging/wasm/test/mots-turning-test.sh
       # A JK level that stores red, green and blue light for its walls
       # (MotS-style four-channel surface rows), in C with the tree's own
       # sithRender_LevelStoresSurfaceRGB and sithRender_WorldDrawsStoredRGB cut
