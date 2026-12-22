@@ -1,7 +1,7 @@
 // The host has been everywhere in a level (used every switch and door, shot every breakable wall, set off every trigger) when someone joins.
 // Does the joiner see the level as it is by now? node campaign-late-join.mjs <web> <level,level,...>
 //   WITH=1: the joiner is there from the start instead, to compare with.
-import { Player, startLobby, stopLobby, sleep, note } from './game.mjs'; import { hostCampaign, joinLive, compare, brief } from './steps.mjs';
+import { Player, startLobby, stopLobby, sleep, note, T0 } from './game.mjs'; import { hostCampaign, joinLive, compare, brief } from './steps.mjs';
 const web = process.argv[2], levels = (process.argv[3] || '1').split(',').map(Number), host = new Player('host', { fresh: true }); let join;
 const fields = s => Object.fromEntries(s.split(' ').map(x => [x.slice(0, x.indexOf('=')), x.slice(x.indexOf('=') + 1)]));
 // The host alone, on to another level of the campaign.
@@ -14,7 +14,7 @@ const alone = async n => {
     }
     throw new Error('never got to level ' + n + ': ' + brief(await host.state()));
 };
-const come = async () => { const from = host.log.length; join = new Player('join', { fresh: true }); await joinLive(join, 'JoinTest'); await join.shrink(); await host.waitLog(/has joined the game/, 45000, from); };
+let took = ''; const come = async () => { const from = host.log.length; join = new Player('join', { fresh: true }); let t0 = 0, s; const going = joinLive(join, 'JoinTest'); while (!(s = await host.state()).sync[0]) await sleep(20); t0 = Date.now(); await going; await host.waitLog(/has joined the game/, 45000, from); while ((await host.state()).sync[0]) await sleep(20); const at = host.log.slice(from).find(l => /has joined the game/.test(l)); took = `${s.marks[0]} walls and ${s.marks[1]} rooms marked, sent in ${((T0 + parseFloat(at) * 1000 - t0) / 1000).toFixed(1)} s`; await join.shrink(); };
 const everywhere = async () => { await host.hook('NoEnd', 1); await host.hook('Invul', 1); await host.hook('Keys'); for (let i = 0; ; i += 500) { const left = await host.hook('TryAll', i, 500); await sleep(60); if (left <= 0) break; } };
 const parts = async kind => {
     // Pictures and lights that change by themselves are watched for some seconds. If both games' do, and look alike at some time, they are the same.
@@ -32,7 +32,7 @@ try {
         // Things three times, 4 s apart: what moves is somewhere else each time, and only what stays apart counts.
         const looks = []; for (let i = 0; i < 3; i++) { if (i) await sleep(4000); looks.push(compare(...await Promise.all([host.things(), join.things()]))); }
         const what = l => l.split(':')[0].split(' at ')[0], t = { same: looks[2].same, out: looks[2].out.filter(l => looks.every(x => x.out.some(m => what(m) === what(l)))) }, s = await parts(0), c = await parts(1);
-        note(`level ${n} (${level}): ${t.same} things, ${t.out.length} differ; ${s.all} surfaces, ${[...s.groups.values()].reduce((x, y) => x + y.length, 0)} differ (and ${s.moving} that change by themselves in both); ${c.all} sectors, ${[...c.groups.values()].reduce((x, y) => x + y.length, 0)} differ`);
+        note(`level ${n} (${level}), ${took}: ${t.same} things, ${t.out.length} differ; ${s.all} surfaces, ${[...s.groups.values()].reduce((x, y) => x + y.length, 0)} differ (and ${s.moving} that change by themselves in both); ${c.all} sectors, ${[...c.groups.values()].reduce((x, y) => x + y.length, 0)} differ`);
         for (const l of t.out.slice(0, 12)) note('      ' + l); for (const g of [s.groups, c.groups]) for (const [k, l] of g) note(`      ${l.length} by ${k}: ` + l.slice(0, 4).join(' | '));
         { const [x, y] = (await Promise.all([host, join].map(p => p.hook('Anims')))).map(s => { const m = new Map(); for (const l of s.split('\n').filter(Boolean)) { const k = l.replace(/ by .*/, ''); m.set(k, (m.get(k) || 0) + 1); } return m; }), d = [...new Set([...x.keys(), ...y.keys()])].filter(k => (x.get(k) || 0) !== (y.get(k) || 0));
           note(`      moving walls and skies: ${[...x.values()].reduce((a, b) => a + b, 0)} on the host, ${[...y.values()].reduce((a, b) => a + b, 0)} here${d.length ? ': ' + d.slice(0, 6).map(k => `${k} ${x.get(k) || 0} / ${y.get(k) || 0}`).join(' | ') : ''}`); }

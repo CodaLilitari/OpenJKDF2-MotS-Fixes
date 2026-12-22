@@ -48,7 +48,10 @@ EMSCRIPTEN_KEEPALIVE const char* jkTest_State(void)
         jkTest_put("%s{\"slot\":%d,\"name\":\"%s\",\"idx\":%d,\"hp\":%.1f,\"pos\":[%.3f,%.3f,%.3f],\"flags\":%u,\"sector\":%d}", n++ ? "," : "", i, name, t->idx,
                    (double)t->actorParams.health, (double)t->position.x, (double)t->position.y, (double)t->position.z, (unsigned)t->flags, jkTest_Sector(t));
     }
-    jkTest_put("],\"sync\":[%d,%d,%d,%d,%d]}", sithNet_bNeedsFullThingSyncForLeaveJoin, (int)stdComm_currentBigSyncStage, (int)stdComm_dword_832208, (int)sithMulti_newPlayerId,
+    int walls = 0, rooms = 0; // marked, for whoever joins
+    for (int i = 0; sithWorld_g_pCurrentWorld && i < (int)sithWorld_g_pCurrentWorld->numSurfaces; i++) walls += (sithWorld_g_pCurrentWorld->surfaces[i].flags & SITH_SURFACE_CHANGED) != 0;
+    for (int i = 0; sithWorld_g_pCurrentWorld && i < (int)sithWorld_g_pCurrentWorld->numSectors; i++) rooms += (sithWorld_g_pCurrentWorld->aSectors[i].flags & (SITH_SECTOR_SYNC | SITH_SECTOR_ADJOINSOFF)) != 0;
+    jkTest_put("],\"marks\":[%d,%d],\"sync\":[%d,%d,%d,%d,%d]}", walls, rooms, sithNet_bNeedsFullThingSyncForLeaveJoin, (int)stdComm_currentBigSyncStage, (int)stdComm_dword_832208, (int)sithMulti_newPlayerId,
                sithWorld_g_pCurrentWorld ? sithWorld_g_pCurrentWorld->numThings : 0);
     return jkTest_buf;
 }

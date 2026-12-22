@@ -7,7 +7,7 @@ export const CHROME = need('CHROME', 'the program chrome-headless-shell'), GAME 
 export const WORK = process.env.WORK || join(tmpdir(), 'jkweb-play'), OUT = join(WORK, 'out'); mkdirSync(OUT, { recursive: true });
 const episodes = readdirSync(GAME).find(f => f.toLowerCase() === 'episode'); export const MOTS = !!episodes && readdirSync(join(GAME, episodes)).some(f => /^jkm.*\.goo$/i.test(f));
 export const sleep = ms => new Promise(r => setTimeout(r, ms));
-const T0 = Date.now(); export const now = () => ((Date.now() - T0) / 1000).toFixed(1).padStart(6);
+export const T0 = Date.now(); export const now = () => ((Date.now() - T0) / 1000).toFixed(1).padStart(6);
 export const note = (...a) => { const s = `${now()} ${a.join(' ')}`; console.log(s); };
 let port = 8080, lobbyProc, shared;
 export function startLobby(web, ...opts) {

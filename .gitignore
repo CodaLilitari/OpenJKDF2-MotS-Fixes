@@ -98,6 +98,7 @@ DW_res/*
 Jones_res/*
 build_emcc/*
 build_emcc_jspi/*
+play-web/
 JK.h
 out/*
 build_linux64_/*
