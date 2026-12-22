@@ -547,7 +547,12 @@ void sithPlayer_NewPlayer(SithThing *pPlayer)
         if ( sithMulti_IsCoop() && pPlayer->moveType == SITH_MT_PHYSICS )
         {
             // Clear crouch/thrust/stuck physics flags cleanly on Co-op respawn.
-            pPlayer->physicsParams.flags &= ~(SITH_PF_CROUCHING | SITH_PF_NOTHRUST | SITH_PF_800 | SITH_PF_100);
+            // SITH_PF_800 stays as the template has it: it rights the player after
+            // a start or a respawn that leans (every start of the falling ship
+            // does, by 45 degrees) and measures his height on a slope straight
+            // down. Without it he walks through the level aslant, with half his
+            // push going into the floor, and slides off slopes he can climb alone.
+            pPlayer->physicsParams.flags &= ~(SITH_PF_CROUCHING | SITH_PF_NOTHRUST | SITH_PF_100);
             pPlayer->physicsParams.flags |= (SITH_PF_USEGRAVITY | SITH_PF_USETHRUST);
         }
         if ( !sithNet_isMulti || pPlayer == sithPlayer_g_pLocalPlayerThing )

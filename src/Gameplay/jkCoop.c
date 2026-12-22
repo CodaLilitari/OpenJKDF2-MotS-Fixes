@@ -1638,7 +1638,8 @@ static void jkCoop_TeleportLocalPlayerTo(SithSector* pSector, const rdVector3* p
     sithThing_EnterSector(pPlr, pSector, 1, 0);
     if (pPlr->moveType == SITH_MT_PHYSICS)
     {
-        pPlr->physicsParams.flags &= ~(SITH_PF_CROUCHING | SITH_PF_NOTHRUST | SITH_PF_800 | SITH_PF_100);
+        // SITH_PF_800 (stands upright) is his by the template and stays, see sithPlayer_NewPlayer.
+        pPlr->physicsParams.flags &= ~(SITH_PF_CROUCHING | SITH_PF_NOTHRUST | SITH_PF_100);
         pPlr->physicsParams.flags |= (SITH_PF_USEGRAVITY | SITH_PF_USETHRUST);
         sithPhysics_ResetThingMovement(pPlr);
     }
