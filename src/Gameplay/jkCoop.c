@@ -1518,6 +1518,9 @@ static int jkCoop_HasLastingFooting(const SithThing* pThing)
         if (pBase && pBase->moveType == SITH_MT_PATH && pBase->trackParams.loadedFrames > 0)
             return 0;
     }
+    /* A running conveyor belt carries whoever wakes up on it into whatever is at its end. */
+    if ((pThing->attach_flags & SITH_ATTACH_SURFACE) != 0 && pThing->attachedSurface && (pThing->attachedSurface->flags & SITH_SURFACE_SCROLLING) != 0)
+        return 0;
     return 1;
 }
 

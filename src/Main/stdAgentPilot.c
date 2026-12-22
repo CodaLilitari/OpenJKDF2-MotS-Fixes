@@ -184,6 +184,8 @@ static float yaw_to(float x, float y) { return atan2f(-(x - me->position.x), y -
 
 /* ---- sensing ---- */
 
+typedef struct LiftCall { int mover, frame, n, surf[8]; } LiftCall;
+
 static int thing_id(const SithThing* t) { return t ? (int)(t - W->aThings) : -1; }
 static int alive(const SithThing* t)
 {
@@ -197,6 +199,34 @@ static int mover_at(int id, int frame)
     if (id < 0 || id >= W->numThingsLoaded) return 0;
     const SithThing* t = &W->aThings[id];
     return t->moveType == SITH_MT_PATH && t->curframe == frame && !mover_moving(t);
+}
+
+static const LiftCall* lift_call(int mover, int frame);
+/* How long each lift stands at a stop, learned by watching it. */
+static uint32_t stoppedAt[4096], stayedAt[4096][8]; static uint8_t wasMoving[4096], runsAlone[4096];
+#define stayed(id, frame) stayedAt[(id) & 4095][(frame) & 7]
+static void watch_lifts(int n)
+{
+    for (int i = 0; i < n && i < 4096; ++i) {
+        const SithThing* t = &W->aThings[i];
+        if (!t->type || t->moveType != SITH_MT_PATH || !t->trackParams.loadedFrames) continue;
+        const int m = mover_moving(t);
+        if (m == wasMoving[i]) continue;
+        wasMoving[i] = m;
+        if (!m) stoppedAt[i] = now;
+        else {
+            if (stoppedAt[i]) stayed(i, t->curframe) = now - stoppedAt[i];
+            if (standing != t) runsAlone[i] = 1;
+        }
+        if (getenv("OPENJKDF2_PILOT_TRACE") && lift_call(i, t->curframe) && hypotf(t->position.x - me->position.x, t->position.y - me->position.y) < 3) logline("lift %d %s %d (%.2f %.2f %.2f)", i, m ? "leaves" : "stops at", t->curframe, t->position.x, t->position.y, t->position.z);
+    }
+}
+/* At its stop, and not about to leave again within so many seconds. */
+static int mover_ready(int id, int frame, float need)
+{
+    if (!mover_at(id, frame)) return 0;
+    const uint32_t s = stayed(id, frame), gone = now - stoppedAt[id & 4095];
+    return !stoppedAt[id & 4095] || !s || s < (uint32_t)(need * 1300) || s > 20000 || gone + (uint32_t)(need * 1000) < s;
 }
 
 static void find_mate(void)
@@ -268,7 +298,6 @@ static const SwitchDoor* switch_door(int t)
 }
 
 /* Lifts: which switch brings one to a stop, and what sends it off again. */
-typedef struct LiftCall { int mover, frame, n, surf[8]; } LiftCall;
 typedef struct LiftGo { int mover, from, to, n, surf[8]; float secs; } LiftGo;
 static LiftCall liftCalls[160]; static int numLiftCalls;
 static LiftGo liftGos[160]; static int numLiftGos;
@@ -1162,7 +1191,8 @@ static int ride(int li)
     if (t->curframe != g->from) { if (now - rideStillAt > 1500) { rideLink = -1; return -1; } return 0; }
     if (!g->n) {
         settle(x, y, 0.05f);
-        if (now - rideStillAt > 6000) {
+        const uint32_t stay = stayed(g->mover, g->from);
+        if (now - rideStillAt > (stay > 2000 ? stay + 4000 : runsAlone[g->mover & 4095] ? 26000 : 6000)) {
             logline("lift %d does not start, stepping off and on", g->mover);
             ++linkFails[li]; rideLink = -1; forget_path(); leaving = 1;
         }
@@ -1262,13 +1292,23 @@ static int follow(void)
         const float r = l->yaw * 0.0174532925f, dx = -sinf(r), dy = cosf(r);
         moveNote = l->type == PILOT_LINK_PUSH ? "push" : l->type == PILOT_LINK_DROP ? "drop" : l->type == PILOT_LINK_CLIMB ? "climb" : "jump";
         fighting = 0;
+        const int there = nodes[l->to].mover < 0 || mover_ready(nodes[l->to].mover, nodes[l->to].frame, 0.7f);
+        if (linkState < 3 && !there) {
+            /* Line up while the lift is on its way. */
+            static uint32_t from;
+            if (linkState == 2 || now - from > 60000) from = now;
+            linkState = 1; linkSince = now;
+            if (now - from > 40000) { linkFails[pathLink[pathAt + 1]]++; from = now; return -1; }
+            moveNote = "wait lift";
+            if (onGround && !shaft[l->from] && settle(a->p.x - dx * l->runway, a->p.y - dy * l->runway, belt[l->from] ? 0.04f : 0.02f)) look(l->yaw, 0);
+            return 0;
+        }
         if (linkState == 1) {
-            if (nodes[l->to].mover >= 0 && !mover_at(nodes[l->to].mover, nodes[l->to].frame)) { linkSince = now; return 0; }
             float sx = a->p.x - dx * l->runway, sy = a->p.y - dy * l->runway;
             if (now - linkSince > 5000) { linkFails[pathLink[pathAt + 1]]++; return -1; }
             /* As exact as time allows: the map was measured from this very spot. */
             const uint32_t spent = now - linkSince;
-            linkTol = spent < 1500 ? 0.014f : spent < 3000 ? 0.028f : 0.05f;
+            linkTol = belt[l->from] ? 0.05f : spent < 1500 ? 0.014f : spent < 3000 ? 0.028f : 0.05f;
             if (!onGround || !settle(sx, sy, linkTol)) return 0;
             linkState = 2; linkSince = now;
         }
@@ -1348,7 +1388,12 @@ static int follow(void)
                 if (!free) { forget_path(); leaving = 1; return 0; }
             }
             if (a->mover < 0) while (k > 0 && pathLink[k] < 0 && (shaft[path[k]] || dist3(&nodes[path[k]].p, &a->p) < 0.2f)) --k;
-            if (near >= k) { moveNote = "wait lift"; settle(nodes[path[k]].p.x, nodes[path[k]].p.y, 0.07f); return 0; }
+            if (near >= k) {
+                moveNote = "wait lift"; settle(nodes[path[k]].p.x, nodes[path[k]].p.y, 0.07f);
+                /* Another one may be nearer by now. */
+                if (replanAt > now + 1200) replanAt = now + 1200;
+                return 0;
+            }
             segEnd = k;
         }
     }
@@ -2284,7 +2329,7 @@ static int begin_level(void)
     foe = -1; grantAt = 0; stuckSince = now;
     int ok = load_nav(levelName);
     if (ok) { free(linkFails); linkFails = calloc(nav.numLinks + 1, 1); free(belt); belt = calloc(nav.numNodes + 1, 1); beltAt = 0; free(linkShut); linkShut = calloc(nav.numLinks + 1, sizeof(*linkShut)); free(blockUntil); blockUntil = calloc(nav.numNodes + 1, sizeof(*blockUntil)); }
-    memset(locks, 0, sizeof(locks));
+    memset(locks, 0, sizeof(locks)); memset(stoppedAt, 0, sizeof(stoppedAt)); memset(stayedAt, 0, sizeof(stayedAt)); memset(runsAlone, 0, sizeof(runsAlone)); memset(wasMoving, 0, sizeof(wasMoving));
     load_plan(levelName);
     int hash = 0;
     for (char* c = levelName; *c; ++c) hash = hash * 31 + *c;
@@ -2341,6 +2386,7 @@ static void play(void)
         if (test_switches()) { push_inputs(); return; }
         compare_views();
         track_movers();
+        watch_lifts(numThingsAtLoad);
         note_wounds();
         /* Eyes on the landing, not on a target, in the middle of a jump. */
         int hold = 0;
