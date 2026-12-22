@@ -203,6 +203,7 @@ int sithMulti_IsCoop(void) { return g_campaign; }
 #define jkDSS_SendSetSaberInfo2(...) ((void)0)
 #define sithDSSCog_SyncCogState(...) ((void)0)
 #define sithSurface_SyncFull(...) ((void)0)
+#define sithSurface_SyncFullTo(...) ((void)0)
 #endif
 
 #include "join-sync-code.inc"
