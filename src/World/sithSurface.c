@@ -1532,13 +1532,19 @@ rdSurface* sithSurface_GetByIdx(int idx)
 
 void sithSurface_SyncFull(int mpFlags)
 {
+    sithSurface_SyncFullTo(0, mpFlags);
+}
+
+// Added: to one player. Nobody has the number 0, which is for a saved game.
+void sithSurface_SyncFullTo(int idTo, int mpFlags)
+{
     if (!(sithMessage_g_outputstream & mpFlags)) return;
 
     for (int32_t i = 0; i <= sithSurface_numSurfaces; i++) // TODO: off by one?
     {
         int32_t flags = sithSurface_aSurfaces[i].flags;
         if ( flags && ((flags & 0xC0000) == 0 || !sithSurface_aSurfaces[i].parent_thing || sithThing_CanSync(sithSurface_aSurfaces[i].parent_thing)) )
-            sithDSS_AnimStatus(&sithSurface_aSurfaces[i], 0, mpFlags);
+            sithDSS_AnimStatus(&sithSurface_aSurfaces[i], idTo, mpFlags);
     }
 }
 

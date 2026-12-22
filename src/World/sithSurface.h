@@ -134,6 +134,7 @@ void sithSurface_HandleThingImpact(SithSurface *pSurf, SithThing *pThing, flex_t
 rdSurface* sithSurface_GetRdSurface(SithSurface *surface);
 rdSurface* sithSurface_GetByIdx(int idx);
 void sithSurface_SyncFull(int mpFlags);
+void sithSurface_SyncFullTo(int idTo, int mpFlags);
 rdSurface* sithSurface_Alloc();
 SithSurface* sithSurface_sub_4E63B0(int idx);
 void sithSurface_SyncSurface(SithSurface *pSurface);

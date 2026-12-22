@@ -183,6 +183,10 @@ void jkCoop_SyncGoalFlags(int goalIdx, int flags, int bClear, int idTo);
 void jkCoop_SyncGoalBase(int goalBase, int idTo);
 void jkCoop_SyncAllSharedStateTo(int idTo);
 
+// A guest's level as the host sent it, around what its own scripts do as it starts
+void jkCoop_KeepHostLevel(void);
+void jkCoop_PutBackHostLevel(void);
+
 // Cutscene, camera, party teleport, level-verb & AI SkillTarget fan-out
 void jkCoop_BroadcastCameraFocus(int cameraIdx, SithThing* pFocusThing);
 void jkCoop_BroadcastCurrentCamera(int cameraIdx);
