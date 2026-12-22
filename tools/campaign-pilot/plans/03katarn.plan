@@ -1,0 +1,8 @@
+# Return Home to Sullust: three wrenches and keys open the way to the workshop
+item 121 until inv 46 1          # red key, in the garage pit
+item 119 until inv 49 1          # blue wrench
+item 120 until inv 50 1          # yellow wrench
+use 4040 until cel 4040 1        # blue switch
+use 4037 until cel 4037 1        # yellow switch: the pool runs dry and its door opens
+sector 232                       # the workshop
+end

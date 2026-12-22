@@ -1,0 +1,105 @@
+# Fuel Station Launch
+# What one of them carries both have: a single trip for the yellow key will do.
+c+: go 5.35 2.0 0.07              # the other waits at the locked door
+h: go 5.70 3.15 0.07              # under the big pipe: run up against it ...
+h: dash 5.70 3.65 0.3
+h: dash 6.80 4.19 0.3 low         # ... and along it on his knees, into the hole in its side
+h: sector 231                     # through the hollow pipe
+h: item 62                        # the yellow key, in the shack
+h: sector 250                     # and back the same way
+need inv 48 1 back 6
+sync
+h+: use 9490 until mover 7 1      # half the fuel out of the tank: its walkway stands level with the doors
+c+: item 180                      # the wrench
+sync
+need inv 44 1 back 2
+sector 55                         # down to the tank
+sync
+h: use 563 until mover 5 1        # its south door
+h+: go 9.95 4.45 -3.45
+c+: go 9.95 3.55 -3.45
+sync
+c: use 425 until mover 5 0        # shut behind them: only one may be open
+h: use 424 until mover 6 1        # and the north one
+sector 57
+sector 75                         # over the gap and onto the lift
+sector 0
+h: use 9 until turned 0           # tilt the ramps
+sector 301
+h+: go 11.2 16.9 -5.37            # eight guns at the far end: from a distance first
+c+: go 11.2 16.4 -5.37
+wait 8
+sector 342
+sector 343
+h: use 3280 until cel 3472 0 tries 12 # drain the three pipes, the biggest first
+h: use 3279 until cel 3468 0 tries 12
+h: use 3278 until cel 3470 0 tries 12
+need cel 3470 0 back 3
+sector 353
+h+: sector 355
+c+: go 12.9 19.5 -8.38            # out of his way at the switch
+sync
+nofire                            # fumes from here on
+h: use 3412 until turned 33       # the first valve
+sector 381
+sync
+h: go 16.3 17.6 -8.42             # through the puddle to the other side
+h: use 9536 until shut 33         # shut it: only one may be open
+h: use 9548 until turned 34
+sector 383
+sync
+h: use 9554 until shut 34
+h+: go 21.06 2.25 -8.05
+c+: go 21.06 2.45 -8.15
+sync
+h: use 9560 until moved 35 0      # this one swings open and shut again without a stop: 24 seconds each way
+wait 15
+sector 396
+sector 408
+sync
+fire                              # no fuel here; the garrison behind the side door gets its answer
+h: use 9572 until turned 36
+h+: go 29.62 -0.1 -7.75
+c+: go 29.9 0.05 -7.88
+wait 9
+sector 417
+sync
+h: use 9590 until shut 36
+h: use 9584 until turned 37
+sector 403
+nofire
+sector 512
+sector 513
+sector 502
+sector 946
+dash 42.34 -4.0 -12.0             # down the bend and into the drop
+until below -19.0 limit 12
+fire
+sector 531
+dash 38.0 -6.93 -21.1             # and down the next one, into the reservoir
+until below -28.0 limit 15
+wait 3
+sector 281
+break thing 22 saber until gone 22 # the grate at the bottom
+dash 26.64 -10.35 -31.6
+until below -33.0 limit 10
+sector 642
+sector 594
+sector 650
+sector 660
+sector 871
+h+: go 33.60 -9.41 -34.58
+c+: go 33.78 -9.41 -34.58
+sync
+h+: board 45 0 at 33.60 -8.99     # it leaves the moment somebody steps in: both at once
+c+: board 45 0 at 33.78 -8.99
+h+: ride 45 2 at 33.60 -8.96 into 0
+c+: ride 45 2 at 33.78 -8.96 into 0
+sector 698
+sector 693
+sector 855
+sector 834
+sync
+sector 918
+dash 40.8 -25.6 -7.9              # over the pipes to the gangway of the ship
+end

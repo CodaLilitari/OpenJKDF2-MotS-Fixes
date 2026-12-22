@@ -1,0 +1,34 @@
+# The Lost Planet of the Jedi: four conduits feed the force field, then the river, the lift above two grates, and the great door
+c+: break 4309 saber until cel 4309 1
+h+: break 3764 saber until cel 3764 1
+h+: break 2770 saber until cel 2770 1
+c+: rush                           # past the guns either side of the ramp
+c+: sector 195
+c+: calm
+c+: break thing 26 until dead 26 limit 25   # and back at them from above
+c+: break thing 25 until dead 25 limit 25
+c+: break 3169 saber               # the grate over the locked door
+c+: break 3108 saber until cel 3108 1
+sync
+need cel 3764 1 back 10
+need cel 2770 1 back 10
+need cel 4309 1 back 13
+need cel 3108 1 back 5
+sector 219                         # past the field
+sector 138                         # by river and up to the window room
+sync
+go 8.60 -1.30 2.62 r 0.35          # down with the lift, which goes up again by itself, and out of its way
+sync
+until mover 7 0                    # and only then beneath it
+break 3704 saber                   # a grate in the floor of its shaft
+break 3337 saber
+sector 339
+break 3366 saber                   # over the pipe and up into the towers
+sector 131                         # the first one in shuts the great door and drops the shield
+sync
+h: use 2886 until mover 4 1
+sector 130
+sync
+h: use 3919 until mover 236 1      # upstairs: the doors of the last lift
+sector 403
+end

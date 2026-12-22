@@ -1,0 +1,15 @@
+# Double-Cross on Nar Shaddaa
+go 5.98 9.98 5.35                # up from the bar by three lifts
+use 1913 until mover 22 1        # lower the first cargo lift
+go 8.60 9.04 4.82
+use 1919 until mover 21 1        # bring the second one down
+use 1919 on 21 until moved 21 1  # press it from the deck
+ride 21 2
+go 7.31 8.36 6.32
+go -3.69 9.61 6.32
+c: use 4325 until moved 273 0    # the client opens the cargo hatch, then hurries back out
+go -6.54 9.66 4.32
+go -4.04 13.81 4.32
+go -4.05 14.35 4.40              # one-way door
+face -4.476 15.877 3.84 limit 6
+end

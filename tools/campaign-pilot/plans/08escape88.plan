@@ -1,0 +1,23 @@
+# Palace Escape - The Dark Palace
+sector 340                       # down the round lift
+break 3810                       # the grate in its shaft
+break 3942 until mover 90 1      # the wires behind it: the lift goes on up to the roof now
+sync
+sector 338                       # the roof
+sector 92                        # over the roof
+sector 398                       # through the vent: an officer opens the door
+until open 4202 limit 60
+break 4116                       # the grate over the crate lift
+sector 359                       # over the roofs of two lifts
+sector 427                       # past the trap door and down
+go 46.95 69.53 26.5              # the mouth of the wind tunnel
+sync
+until gust 248 2.0 limit 60      # wait for the gust
+jumpto 44.8 69.45 26.1 limit 0.25
+sector 295
+sector 279                       # the fast lift
+sector 404                       # up at the landing bay
+sync
+h: sector 255                    # the landing bay: the way in closes behind the first one, the floor slides open
+h: dash 41.15 70.6 40.54         # across to the other side in time
+end

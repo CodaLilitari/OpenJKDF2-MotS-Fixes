@@ -1,0 +1,69 @@
+# The Valley Tower Ascent
+avoid 431                        # not down the pit under the big lift: it comes back
+sector 399                       # through the door at the foot of the ramp and up to the ledge
+sync
+h: use 221 until cel 221 1       # the force field in front of the big lift
+h+: break 4767 saber                   # grates off the walkway at the lift's third stop
+h+: break 4761 saber
+h+: go -0.25 -7.36 -7.48 r 0.12  # the brink of the crate shaft: things fall slowly in there
+h+: dash -0.25 -7.74 -8.10
+h+: dash -0.33 -7.34 -11.48 limit 60
+h+: use 5191 until cel 5191 1    # crates come up from here on
+h+: mount 18crate -0.31 -7.77 -11.75 r 0.6
+h+: stay until above -7.60 limit 20
+h+: dismount -0.30 -7.36 -7.48
+c+: sector 29                    # the belts at the top
+h+: sector 29
+h+: need cel 5191 1 back 11      # without crates there is no way on
+sync
+h: go 0.44 -5.80 -3.58 r 0.05    # beside the belt, which takes along whoever stands on it
+h: mount 18crate 0.17 -5.9 -3.7 r 0.5
+h: stay until above -2.75 limit 20
+h: dismount 0.60 -4.27 -2.08
+go 0.44 -5.80 -3.58 r 0.05
+mount 18crate 0.17 -5.9 -3.7 r 0.5
+stay until above -2.75 limit 20
+dismount 0.60 -4.27 -2.08
+go 3.42 -3.50 -2.78 r 0.08      # the grating at the bottom of the wind shaft
+until wind 46 8.3 99 limit 20    # a jump at the very start of a gust carries up to the way out
+jumpto 3.90 -3.98 -0.48 limit 0
+sector 103                       # up the canyon wall on the large lift
+sync
+h+: sector 381                   # across the mouth of the wind tunnel between two gusts
+h+: use 4233 until mover 11 1    # brings the platform over the canyon
+h+: sector 103
+sync
+h+: board 11 1 at 6.10 -0.59
+c+: board 11 1 at 6.46 -0.59
+sync
+h+: use 1230 until moved 11 1
+ride 11 0
+sector 151                       # down, through the rooms and up again to the next platform
+sync
+h+: board 13 0 at 2.70 4.60
+c+: board 13 0 at 3.05 4.60
+sync
+h+: use 1354 until moved 13 0
+ride 13 1
+sector 237                       # over the wind shaft
+sector 254                       # and down the small lift
+sync
+h+: go -2.80 0.60 10.02 r 0.1    # the two switches of the vents want pressing within ten seconds of one another
+c+: sector 510
+sync
+h+: use 4363 until cel 4321 1    # again and again until the other is through
+c+: use 4375 until wind 228 0 0.4
+c+: sector 514                   # the vents stand still for ten seconds: in there
+c+: usething 358 until moved 358 0   # the hatch in the floor
+c+: use 4321 until cel 4321 1    # opens the lower half of the last shaft and stops the vents for good
+sync
+avoid 230                        # the fans in the vent stay shut from now on: round by the other side
+sector 300                       # by lift and stairs to the ledge around it
+use 4227 until cel 4227 1        # full power
+sync
+go -1.38 0.00 12.43 r 0.1
+dash 0.00 0.00 12.20 limit 10    # over the edge into the updraught, which carries everybody to the top
+break 4456 saber                 # the grate up there, cut in passing
+dash 0.00 -0.85 18.45 limit 15
+use 4527 until moved 167 0       # the lift to the superstructure ends it
+end

@@ -1,0 +1,51 @@
+# Descent into the Valley
+sector 0                         # out before the door of the first lift shuts for good
+sync
+h+: item 34                      # the key to the control room, carried for both
+c+: go 2.04 -0.70 -1.28 r 0.15
+sync
+c: use 5596 until cel 5596 2     # control room: opens the first hatch for the payload
+h+: go 0.10 -0.65 -3.03 r 0.08
+h: use 7485 until cel 7485 2     # and the second one, once it hangs there
+until moved 20 0
+sector 126                       # down onto it and to the ledge around the pit
+sync
+c+: go 0.47 -1.26 -3.53 r 0.04   # one of them waits right above it
+h: use 6104 until cel 6104 2     # the other lowers it to where it starts to tumble
+c+: wait 3.5
+c+: until upright 35 3 limit 70  # whenever it stands on end: down onto it, and off its side onto the roof next to it
+c+: leap 0.36 -0.50 -4.80
+c+: leap 1.38 -0.50 -6.33
+c+: skip insec 144 past 7
+c+: go 1.80 -1.34 -6.35 r 0.04   # for whoever fell and is down there with the other: up the little ledges into the duct
+c+: leap 1.80 -1.53 -6.13 hop 0.18
+c+: go 0.41 -2.45 -6.06 r 0.03
+c+: until tilt 35 14 24 limit 70 # the near end coming down
+c+: leap 0.47 -1.35 -5.85 r 1.2 hop 0.72
+c+: leap 0.36 -0.55 -5.55 r 1.2
+c+: leap 1.38 -0.50 -6.33 r 1.2
+c+: need insec 144 back 7
+c+: until dead 318 limit 12      # clear the ledge across, or they push him off
+c+: until dead 319 limit 12
+c+: until dead 374 limit 12
+c+: sector 770
+c: use 3112 until mover 17 1     # and lets the other in by the walkway
+c: use 3118 until mover 18 1
+c: use 3120 until mover 258 1    # the way back up for whoever falls off it
+sync
+sector 310
+sync
+sector 425                       # down the lift and over the walkway that rises for five seconds
+sync
+sector 764                       # up the small ledges
+sync
+sector 495
+sync
+use 7879 until cel 7879 0        # the wind shaft: at full strength it carries everybody back up
+use 7879 until cel 7879 1        # from here on it dies down, slowly
+go 2.41 -1.62 -11.38 r 0.15
+until wind 491 2.2 3 limit 4 back 3   # as long as it still blows a little nobody falls hard
+leap 2.42 -1.36 -11.38 r 2 limit 4
+leap 3.00 -1.35 -14.68 r 2 limit 9
+break 7387 saber                 # the grate at the bottom; through it is the end
+end

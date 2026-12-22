@@ -1,0 +1,59 @@
+# Barons Hed - The Dark Forces Palace
+lock 32                           # the control room doors open from inside only
+lock 33
+manual 108                        # the halves of the drawbridge: whoever crosses needs the other at the switches
+manual 300
+break thing 14 until mover 14 3  # the jammed door in the ruin
+sector 631                       # through the wall of the ruin, up the lift to the plaza
+sector 685                       # down into the moat
+h+: go 66.9 33.5 2.25            # to the rear gatehouse, below its half of the drawbridge
+c+: use 4902 until moved 108 0   # the switch in the moat that draws this half out and clears the hole there
+h+: until moved 108 0 limit 60
+h+: sector 474                   # up through the hole
+sync
+h: board 108 0 at 67.1 33.46     # back it comes: onto it
+h: ride 108 0 at 67.1 33.46      # and let it come to rest
+c+: use 4916 until cel 4916 1    # now the far half, which stays out for twelve seconds
+c+: use 4902 until cel 4902 1    # and then the near one with the other on it
+h+: until moved 108 0 limit 30 back 4
+h+: ride 108 1 at 68.8 33.46
+h: go 72.6 33.45 3.25 limit 20 back 6 # over the far half to the street
+c: respawn                       # no way across from the moat: rejoin the other
+rush                             # the street is no place to stand and fight
+h+: sector 749                   # one round the castle by the street to the north ...
+h+: sector 398
+h+: sector 838                   # ... the gallery on that side of the gate
+c+: sector 837                   # the other to the south
+c+: sector 397
+c+: sector 840
+calm
+sync limit 240
+h+: use 7519 until cel 7519 1    # two switches within ten seconds: the outer door, the bolts, the inner door
+c+: use 7538 until cel 7538 1
+until moved 35 0 limit 20
+avoid 428                        # not down into the hall: its turrets
+avoid 429
+h+: board 35 0 at 54.34 33.865 limit 40 # the inner door goes down and comes up again: onto it as it passes
+c+: board 35 0 at 54.34 33.065 limit 40
+h+: ride 35 0 at 54.345 33.865 into -90  # and at the top into the holes of its bolts
+c+: ride 35 0 at 54.345 33.065 into -90
+h+: dash 54.99 33.81 4.55 low    # to the end of it before the bolts come back
+c+: dash 54.99 33.12 4.55 low
+h+: dash 55.02 33.60 4.55 low    # and round the corner
+c+: dash 55.02 33.38 4.55 low
+sector 432
+break 3834                       # the grate behind
+break 3865                       # and the one over the control room
+sector 424
+break 3738                       # the one in its floor, over the third door
+sync
+use 3735 until mover 37 1        # the third door, for seven seconds
+sector 359                       # down through the hole and under it
+sector 362
+use 3236 until mover 24 1        # the lift to the ballroom
+h+: go 62.68 33.36 3.77          # well inside, both of them: its door will not close on anybody
+c+: go 62.68 33.56 3.77
+wait 9
+h: sector 362                    # it opened again? out and in once more
+h: go 62.68 33.36 3.77
+end

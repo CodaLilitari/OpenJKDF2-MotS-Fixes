@@ -1,0 +1,13 @@
+# Grates and hatches in the hold. Thing 84 is the fan that gets stopped, sector 49 the power core.
+pass 1631
+pass 3494
+pass 2919
+pass 3287
+pass 3306
+pass 3335
+pass 3325
+pass 3465
+pass 3485
+pass 3914
+gone 84
+calm 49

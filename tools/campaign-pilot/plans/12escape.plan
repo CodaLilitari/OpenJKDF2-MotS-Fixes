@@ -1,0 +1,35 @@
+# Escape with the Map: under the belts, up through the middle, over two walkways that swing round, and to the roof
+sector 205                         # the big door at the end of the corridor
+sector 358                         # down to the belts
+h: use 3405 until cel 3405 1       # the force field across the belt
+sync
+c: sector 268                      # one takes the nearer lift
+h: sector 277
+h: item 148                        # the blue key, over the hanging crates
+h: sector 268
+sync
+sector 141                         # the lift in the middle
+sector 210
+h: kill 62                         # the officer with the yellow key
+h: item 207
+c: sector 182
+h: item 137                        # red
+h: item 160                        # green
+h: sector 182
+sync
+h: use 1664 until mover 42 0       # the lower walkway round to this side (yellow)
+sector 143
+sync
+h: use 1362 until mover 42 4       # and to the other (red)
+sector 184
+sector 195
+sync
+h: use 1840 until mover 167 0      # the upper walkway (blue)
+sector 190
+sync
+h: use 1758 until mover 167 4      # and round to the last side (green)
+sector 192
+sync
+sector 165
+sector 332                         # over the roof to the Crow
+end

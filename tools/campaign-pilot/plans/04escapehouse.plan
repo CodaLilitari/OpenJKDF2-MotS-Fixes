@@ -1,0 +1,8 @@
+# The Jedi's Lightsaber
+break 7602                       # the grate in the wall of the training room
+break 7370                       # the grate at the bottom of the well
+use 7918 until mover 205 9 limit 90   # the switch in the tank fills it with water
+use 5738 until mover 19 1        # garage door
+sector 650
+sector 652
+end

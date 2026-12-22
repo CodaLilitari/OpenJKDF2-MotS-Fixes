@@ -1,0 +1,28 @@
+# The Valley of the Jedi
+sector 410                       # down the lifts, round the drill and through the tunnels to the first stone door
+sync
+h: usething 24 until mover 21 4  # four pushes open it all the way, and raise the counterweight behind the wall into place
+sector 401
+sync
+h: usething 26 until mover 22 4  # the second door likewise: but its own counterweight is a bridge only while it is shut
+c+: sector 488
+sync
+h: usething 26 until moved 22 4  # so a fifth push, and through before it closes
+h: dash -1.85 -5.08 -24.68 limit 6
+h: need insec 488 back 3
+sync
+sector 400                       # over the first counterweight
+sync
+sector 512                       # and over the other
+sync
+sector 310                       # behind the crates
+sync
+h+: sector 436                   # the airlock shuts behind the first one through
+c+: use 3916 until mover 81 0    # and opens again for the other
+c+: sector 436
+sync
+kill 101                         # the walker in the last hall
+kill jake                        # the commando who climbs out of it
+item +dkeyred until inv 46 1     # with the red key
+h: use 3847 until cel 3847 1     # opens the blast door, which ends it
+end

@@ -1,0 +1,39 @@
+# 8t88's Reward: into the hold of the cargo ship, through its fan, its ducts and its reactor to the shuttle
+sector 291                         # the control room over the hold
+h: use 3146 until turned 12        # opens the hatch of the hold
+sync
+sector 311                         # down into the hold
+h: break 2872 until mover 13 1     # the wires of the right-hand doors
+sync
+sector 32
+sector 113
+sector 187
+sync
+sector 117                         # the computer room
+h: use 1125 until cel 1125 1       # the lower force field
+sync
+h: item 166                        # the blue key
+h: use 1283 until cel 1283 1       # the upper force field
+sync
+sector 245
+sector 201
+sector 198
+sector 393                         # the fan
+sync
+h: break 3868 until cel 3868 1
+h: break 3813 until cel 3813 1
+sync
+sector 397
+sector 161                         # around the reactor
+sector 289                         # to the blue door
+sync
+c+: go -2.85 1.98 -2.54
+h: sector 363                      # and up to its control room
+h: use 3438 until cel 3438 1       # the reactor rests for a minute
+c: until cel 3438 1
+sector 170                         # down the funnel
+sector 176
+break 1631 saber until open 1631   # the grate at the bottom
+sector 379                         # the shuttle bay
+h: use 3744
+end

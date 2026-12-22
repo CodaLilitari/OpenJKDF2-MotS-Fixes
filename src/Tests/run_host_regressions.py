@@ -55,6 +55,7 @@ GROUPS = (
     ("release-check", "The fork's release check reading GitHub's answers", ["address", "undefined"]),
     ("coop-menu", "Co-op lobby checks and campaign story choices", []),
     ("coop-core", "Online SP Co-op core metadata, rules, scaling, scoring, respawn, vote and DSS fixes", ["address", "undefined"]),
+    ("campaign-pilot", "Campaign pilot tools, plans and what counts as a playthrough", []),
 )
 SOURCE_RECORDS = (
     "SOURCE_COMMIT.txt", "SOURCE_STATUS_BEFORE_BUILD.txt", "SUBMODULES.txt",
@@ -127,6 +128,7 @@ def command_plan(work, cc, cxx):
                             python + ["src/Tests/test_agent_scenario.py"],
                             python + ["src/Tests/test_agent_report.py"]],
         "openjkdf2-mcp": [python + ["tools/openjkdf2-mcp/tests/test_mcp_server.py"]],
+        "campaign-pilot": [python + ["src/Tests/test_campaign_pilot.py"]],
         "camera-controls": [python + ["src/Tests/check_camera_controls.py", ".", "--cc", cc],
                             python + ["src/Tests/check_mots_turn.py", ".", "--cc", cc],
                             python + ["src/Tests/check_camera_yaw.py", ".", "--cc", cc],
