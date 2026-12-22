@@ -1,3 +1,6 @@
+#include "World/jkTdir.h"
+int jkTdir_active;
+int jkTdir_values[JKT_FIELDS];
 #include "jkPlayer.h"
 
 #ifdef TARGET_DREAMCAST
@@ -1685,7 +1688,15 @@ void jkPlayer_MpcInitBins(SithPlayer* unk)
     flex_t alignment; // [esp+8h] [ebp-E8h]
     jkPlayerMpcInfo info; // [esp+Ch] [ebp-E4h] BYREF
 
-    jkPlayer_MPCParse(&info, unk, jkPlayer_playerShortName, jkPlayer_name, 1);
+    int loaded = jkPlayer_MPCParse(&info, unk, jkPlayer_playerShortName, jkPlayer_name, 1);
+    if (jkTdir_active) {
+        if (!loaded) jkTdir_Reset();
+        /* +1 preserves zero as the empty-bin sentinel. Publish ready last. */
+        for (int i = 0; i < JKT_FIELDS; i++)
+            sithPlayer_SetInvItemAmount(JKT_FIRST_BIN + i, jkTdir_values[i] + 1);
+        sithPlayer_SetInvItemAmount(JKT_READY_BIN, 1);
+        return;
+    }
     jkPlayer_InitForceBins();
     if ( (unsigned int)(__int64)sithPlayer_GetInvItemAmount(SITHBIN_CHOICE) != 1 && (unsigned int)(__int64)sithPlayer_GetInvItemAmount(SITHBIN_CHOICE) != 2 )
     {
@@ -1723,7 +1734,7 @@ int jkPlayer_MPCParse(jkPlayerMpcInfo *info, SithPlayer* unk, char16_t *fname, c
     jkPlayer_name[31] = 0;
     _wcsncpy(info->name, name, 0x1Fu);
     info->name[31] = 0;
-    _sprintf(jkl_fname, "player\\%s\\%s.mpc", a1a, v11);
+    _sprintf(jkl_fname, JKT_PROFILE_PATH, a1a, v11);
 
     if (!stdConffile_OpenReadBypass(jkl_fname))
         return 0;
@@ -1800,7 +1811,14 @@ int jkPlayer_MPCParse(jkPlayerMpcInfo *info, SithPlayer* unk, char16_t *fname, c
     _strncpy(info->tipMat, jkPlayer_tipMat, 0x1Fu);
     info->tipMat[31] = 0;
     info->personality = jkPlayer_personality; // MOTS added
-    if ( hasBins )
+    if (jkTdir_active) {
+        if (!stdConffile_ReadLine() || !jkTdir_Read(stdConffile_g_aLine)) {
+            stdConffile_Close();
+            return 0;
+        }
+        jkPlayer_SetRank(0);
+    }
+    else if ( hasBins )
     {
         // Added: say so when the force powers stop early, the rest are 0
         if ( !(bScrambled ? jkPlayer_MPCBinReadMots() : jkPlayer_MPCBinRead()) )
@@ -1826,7 +1844,7 @@ int jkPlayer_MPCWrite(SithPlayer* unk, char16_t *mpcName, char16_t *playerName)
     playerNameChar[31] = 0;
     stdString_WcharToChar(mpcNameChar, mpcName, 31);
     mpcNameChar[31] = 0;
-    stdString_snprintf(fpath, 128, "player\\%s\\%s.mpc", mpcNameChar, playerNameChar);
+    stdString_snprintf(fpath, 128, JKT_PROFILE_PATH, mpcNameChar, playerNameChar);
 
     if (!stdConffile_OpenWriteBypass(fpath))
         return 0;
@@ -1841,7 +1859,13 @@ int jkPlayer_MPCWrite(SithPlayer* unk, char16_t *mpcName, char16_t *playerName)
             stdConffile_Printf("personality: %d\n", jkPlayer_personality);
         }
 
-        v4 = jkPlayer_MPCBinWrite();
+        if (jkTdir_active) {
+            char digits[JKT_FIELDS+1];
+            jkTdir_Encode(digits);
+            v4 = stdConffile_Printf("tdir1: %s\n", digits);
+        } else {
+            v4 = jkPlayer_MPCBinWrite();
+        }
         stdConffile_CloseWrite();
         return v4;
     }
