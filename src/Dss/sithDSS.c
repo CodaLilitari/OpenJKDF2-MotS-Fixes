@@ -673,6 +673,10 @@ int sithDSS_ProcessAnimStatus(SithMessage *pMsg)
         rdsurface->field_30 = NETMSG_POPU32();
         rdsurface->field_34 = NETMSG_POPU32();
         rdsurface->wallCel = NETMSG_POPU32();
+        // Added: the next step comes at a time on the sender's clock, which can be
+        // minutes ahead of someone's who joined later. It is one step away at most.
+        if ( rdsurface->field_30 > sithTime_g_msecGameTime + rdsurface->field_34 )
+            rdsurface->field_30 = sithTime_g_msecGameTime + rdsurface->field_34;
     }
 
     if (rdsurface->flags & 0x400000)
