@@ -1550,6 +1550,10 @@ static void sithMulti_CompleteJoin(int slot, int id)
     sithMulti_SendWelcome(id, slot, id);
 }
 
+// Added: a campaign's joiner gets this many changed walls or sectors at a time, some
+// 100 bytes each. One by one, as in other games, a level's start alone took seconds.
+#define SITHMULTI_COOP_JOIN_BATCH 8
+
 void sithMulti_Update(int msecDeltaTime)
 {
     uint32_t v2; // esi
@@ -1649,23 +1653,27 @@ void sithMulti_Update(int msecDeltaTime)
                 uint32_t update_steps = (sithMulti_msecWelcomeUpdateInterval + msecDeltaTime) / MULTI_BIG_UPDATE_INTERVAL_MS;
                 sithMulti_msecWelcomeUpdateInterval = (sithMulti_msecWelcomeUpdateInterval + msecDeltaTime) - MULTI_BIG_UPDATE_INTERVAL_MS * update_steps;
                 //printf("steps %x %x %x\n", update_steps, stdComm_currentBigSyncStage, stdComm_dword_832208);
+                int numLeft;
                 for (int i = 0; i < update_steps; i++)
                 {
                     switch ( stdComm_currentBigSyncStage )
                     {
                     case 1:
+                        numLeft = sithMulti_IsCoop() ? SITHMULTI_COOP_JOIN_BATCH : 1;
                         while (stdComm_dword_832208 < sithWorld_g_pCurrentWorld->numSectors)
                         {
                             v11 = &sithWorld_g_pCurrentWorld->aSectors[stdComm_dword_832208++];
                             if (v11->flags & SITH_SECTOR_SYNC )
                             {
                                 sithDSS_SectorStatus(v11, sithMulti_newPlayerId, 1);
-                                break;
+                                if ( !--numLeft )
+                                    break;
                             }
                             else if (v11->flags & SITH_SECTOR_ADJOINSOFF)
                             {
                                 sithDSS_SectorFlags(v11, sithMulti_newPlayerId, 1);
-                                break;
+                                if ( !--numLeft )
+                                    break;
                             }
                         }
 
@@ -1678,13 +1686,15 @@ void sithMulti_Update(int msecDeltaTime)
                         ++stdComm_dword_832210;
                         continue;
                     case 2:
+                        numLeft = sithMulti_IsCoop() ? SITHMULTI_COOP_JOIN_BATCH : 1;
                         while (stdComm_dword_832208 < sithWorld_g_pCurrentWorld->numSurfaces)
                         {
                             v8 = &sithWorld_g_pCurrentWorld->surfaces[stdComm_dword_832208++];
                             if (v8->flags & SITH_SURFACE_CHANGED)
                             {
                                 sithDSS_SurfaceStatus(v8, sithMulti_newPlayerId, 1);
-                                break;
+                                if ( !--numLeft )
+                                    break;
                             }
                         }
                         
@@ -1754,7 +1764,7 @@ void sithMulti_Update(int msecDeltaTime)
                                     if ( (pCog->flags & SITH_COG_LOCAL) == 0 )
                                         sithDSSCog_SyncCogState(pCog, sithMulti_newPlayerId, 1);
                                 }
-                                sithSurface_SyncFull(1);
+                                sithSurface_SyncFullTo(sithMulti_newPlayerId, 1);
                                 jkCoop_SyncAllSharedStateTo(sithMulti_newPlayerId);
                             }
                             if ( (sithNet_MultiModeFlags & MULTIMODEFLAG_TEAMS) != 0 && (sithNet_MultiModeFlags & MULTIMODEFLAG_100) != 0 )
