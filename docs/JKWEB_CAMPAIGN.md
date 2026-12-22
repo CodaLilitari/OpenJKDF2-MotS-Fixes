@@ -12,9 +12,13 @@ This experimental mode brings the stock Jedi Knight and Mysteries of the Sith ca
 
 ## What the lobby checks
 
-A campaign uses the normal JK Zone provider, game list and room. The page checks the mode bit. If status omits the mode, a stock campaign episode is labeled unverified and requires a deliberate join. The engine checks both the advertised entry and the current welcome for the campaign flag and JKCP metadata. Changing the selected room, game, map or session settings can require a fresh join. A mismatched game, unavailable local level or unsupported protocol stays out of play.
+A campaign uses the normal JK Zone provider, game list and room. What marks it is the `JKCP` record its host adds to the game's entry. The co-op mode flag isn't enough, because **Experimental Co-op** (Host, Advanced) sets it too. Those rooms stay ordinary rooms: anyone can join or watch them, their maps and mods are shared, and they play by the rules they had before.
+
+The page goes by the `campaign` field of the lobby's status, which a lobby sets for entries that carry the record. When a lobby doesn't send the field, a stock campaign level that has the co-op flag, or lists no mode at all, is labeled unverified and requires a deliberate join. The engine then checks the record in both the advertised entry and the current welcome. Changing the selected room, game, map or session settings can require a fresh join. A mismatched game, unavailable local level or unsupported protocol stays out of play.
 
 Each browser checks the campaign archive directory locally. The host does not offer campaign data through custom map or mod transfer. Directory checks confirm the expected files are present. The engine separately checks the loaded world when a guest joins.
+
+The campaign belongs to the host. Settings, objectives, checkpoints, cutscenes and level changes count only when they come from the host, while quest items and warp requests also go from a guest to the host. The host's difficulty lasts for the session and isn't saved to a guest's player profile.
 
 Campaigns stay out of Quick Join, Watch and ranked match reporting. The demo, Imperial Network Protocol, playlists, mod campaigns and disk save or restore are outside this flow. A host-only restore could leave guests on different world state. In-session checkpoints and intermissions use the co-op protocol.
 
@@ -24,8 +28,9 @@ From the repository root, run the following checks without any retail data.
 
 ```sh
 node packaging/wasm/test/campaign-lobby-test.mjs
-node packaging/wasm/test/ladder-test.mjs
 sh packaging/wasm/test/passwords-test.sh
+sh packaging/wasm/test/sithcomm-test.sh
+sh packaging/wasm/test/scripted-test.sh
 python3 packaging/wasm/test/campaign-core-test.py --cc gcc --sanitize
 ```
 
@@ -33,4 +38,5 @@ The WebAssembly workflow builds Asyncify and JSPI. Serve its web artifact with a
 
 - Repeat the host and join steps for both games. Look for matching world checksums, a join notice, movement from both players and the same enemies and objectives.
 - Check wrong passwords, a missing campaign, a full game and switching back to competitive multiplayer. Check that a locked campaign still prompts for the password.
+- Host an ordinary game with **Experimental Co-op** ticked, and check that a second browser can join it and watch it.
 - For longer playtests, verify checkpoint respawn, synchronized doors and goals, level transitions, the ready screen and story votes. Test direct WebRTC and relay fallback separately. A successful first mission join alone does not verify a full campaign.

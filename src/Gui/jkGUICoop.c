@@ -58,8 +58,8 @@ void jkGuiCoop_ApplyCharacterToEngine(void)
     // Once in-game, jkDSS resolves the actual hero from the level template.
     stdString_SafeStrCopy(jkGuiMultiplayer_mpcInfo.model, "ky.3do", 32);
     stdString_SafeStrCopy(jkGuiMultiplayer_mpcInfo.soundClass, "ky.snd", 32);
-    stdString_SafeStrCopy(jkGuiMultiplayer_mpcInfo.sideMat, "sabergreen0.mat", 32);
-    stdString_SafeStrCopy(jkGuiMultiplayer_mpcInfo.tipMat, "sabergreen1.mat", 32);
+    stdString_SafeStrCopy(jkGuiMultiplayer_mpcInfo.sideMat, "sabergreen1.mat", 32);
+    stdString_SafeStrCopy(jkGuiMultiplayer_mpcInfo.tipMat, "sabergreen0.mat", 32);
     jkGuiMultiplayer_mpcInfo.jediRank = jkPlayer_GetJediRank();
     jkGuiMultiplayer_mpcInfo.personality = 1;
 }

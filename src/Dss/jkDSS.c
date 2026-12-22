@@ -840,7 +840,7 @@ int jkDSS_ProcessSetSaberInfo2(SithMessage *msg)
             }
         }
         else {
-            if ( playerInfoIdx >= 0 && playerInfoIdx < NUM_JKPLAYER_THINGS )
+            if ( playerInfoIdx >= 0 && playerInfoIdx < JKPLAYER_NUM_INFOS )
                 playerInfo = &playerThings[playerInfoIdx];
         }
         if ( !playerInfo )
