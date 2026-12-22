@@ -223,8 +223,24 @@ static struct { int16_t side, oneway; uint8_t key, shut, opened; } doorRule[4096
 /* How long each lift stands at a stop, learned by watching it. */
 static uint32_t stoppedAt[4096], stayedAt[4096][8]; static uint8_t wasMoving[4096], runsAlone[4096];
 #define stayed(id, frame) stayedAt[(id) & 4095][(frame) & 7]
+/* OPENJKDF2_PILOT_WATCH="16 17 18": report every start, stop and turn of these movers. */
+static void watch_movers(void)
+{
+    static int ids[12], num = -1; static int was[12][4];
+    if (num < 0) { num = 0; const char* e = getenv("OPENJKDF2_PILOT_WATCH"); for (int k, used; e && num < 12 && sscanf(e, "%d%n", &k, &used) == 1; e += used) ids[num++] = k; }
+    for (int i = 0; i < num; ++i) {
+        const SithThing* t = &W->aThings[ids[i] & 4095];
+        if (!t->type || t->moveType != SITH_MT_PATH) continue;
+        const int is[4] = {t->trackParams.flags, t->curframe, t->goalframe, t->sector ? (int)(t->sector - W->aSectors) : -1};
+        if (!memcmp(is, was[i], sizeof(is))) continue;
+        memcpy(was[i], is, sizeof(is));
+        logline("mover %d flags %x frame %d goal %d at %.2f %.2f %.2f sector %d", ids[i], is[0], is[1], is[2], t->position.x, t->position.y, t->position.z, is[3]);
+    }
+}
+
 static void watch_lifts(int n)
 {
+    watch_movers();
     for (int i = 0; i < n && i < 4096; ++i) {
         const SithThing* t = &W->aThings[i];
         if (!t->type || t->moveType != SITH_MT_PATH || !t->trackParams.loadedFrames) continue;
