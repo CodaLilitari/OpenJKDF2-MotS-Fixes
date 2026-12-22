@@ -28,6 +28,7 @@
 #include "Platform/Networking/Imperial/stdComm_Imperial.h"
 #include "Gameplay/sithDuel.h"
 #include "Gameplay/jkRoleplay.h"
+#include "Gameplay/jkCoop.h"
 #endif
 
 enum jkGuiNetHostButton_t
@@ -644,6 +645,7 @@ void jkGuiNetHost_Shutdown()
 {
     stdPlatform_Printf("OpenJKDF2: %s\n", __func__); // Added
 
+    jkCoop_Shutdown(); // gives back the settings a campaign set aside, before they're saved
     jkGuiNetHost_SaveSettings();
     jkGuiNetHost_bInitted = 0;
 

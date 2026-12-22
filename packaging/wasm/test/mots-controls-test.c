@@ -35,6 +35,7 @@
 #include "Gameplay/sithInventory.h"
 #include "Main/sithCvar.h"
 #include "Dss/sithMulti.h"
+#include "Gameplay/jkCoop.h"
 #include "Gui/jkGUIMultiplayer.h"
 #include "Gui/jkGUINetHost.h"
 #include "Main/jkStrings.h"
@@ -401,6 +402,8 @@ int jkHudInv_InitItems(void)
 void jkHudInv_InputInit(void) {}
 
 // Include extracted verbatim production functions
+// What the campaign said it plays on (jkCoop.c).
+static jkCoopSessionConfig s_cfg;
 #include "extracted.inc"
 
 typedef int32_t (*MenuDriverFn)(jkGuiMenu *menu);
@@ -630,6 +633,38 @@ static void test_keyboard_delete_and_joystick_tables(void)
     CHECK(jkPlayer_enableSaberGlow == 1, "saber glow remains independently enabled");
     CHECK(findBoundKey(INPUT_FUNC_JUMP, DIK_X) == 1 && findBoundKey(INPUT_FUNC_JUMP, DIK_DELETE) == 1,
           "Kyle.plr persisted both DIK_X and DIK_DELETE on Jump");
+}
+
+// A campaign plays on its host's difficulty. The player's profile keeps its
+// own, saved or read during the campaign, and the game gets it back after.
+static int profileDifficulty(const char *path)
+{
+    int diff = -1;
+    char line[128];
+    FILE *f = fopen(path, "r");
+    while (f && fgets(line, sizeof(line), f))
+        if (sscanf(line, "diff %d", &diff) == 1) break;
+    if (f) fclose(f);
+    return diff;
+}
+
+static void test_campaign_difficulty_stays_out_of_the_profile(void)
+{
+    const char *plr = "player/Kyle/Kyle.plr";
+    jkPlayer_setDiff = 0;
+    jkPlayer_WriteConf(u"Kyle");
+    CHECK(profileDifficulty(plr) == 0, "Kyle plays on easy");
+
+    s_cfg.difficulty = 2;
+    jkCoop_UseSessionDifficulty();
+    CHECK(jkPlayer_setDiff == 2, "a campaign on hard");
+    jkPlayer_WriteConf(u"Kyle");
+    CHECK(profileDifficulty(plr) == 0, "saved during the campaign: still easy, not %d", profileDifficulty(plr));
+    CHECK(jkPlayer_ReadConf(u"Kyle") == 1 && jkPlayer_setDiff == 2, "read during the campaign: still played on hard");
+    jkCoop_RestoreOwnSettings();
+    CHECK(jkPlayer_setDiff == 0, "easy again after it");
+    jkPlayer_WriteConf(u"Kyle");
+    CHECK(profileDifficulty(plr) == 0, "and in the profile");
 }
 
 // --- Test 2: Bug 1A (OPENJKDF2_RESTART_PATH preserves MotS profile & -motsCompat) ---
@@ -1082,6 +1117,7 @@ int main(void)
     test_lock_return();
     test_flush_fractional_mouse_motion();
     test_keyboard_delete_and_joystick_tables();
+    test_campaign_difficulty_stays_out_of_the_profile();
     test_restart_path_and_confirm_quit_guard();
     test_player_picker_registry_and_destruction();
     test_startup_viewer_force_hotkeys_and_readonly();

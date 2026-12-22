@@ -39,6 +39,10 @@ SOURCE_PATHS = (
 
 JKCOOP_FUNCTIONS = (
     ("jkCoop_EnsureInit", r"^static void jkCoop_EnsureInit\("),
+    ("jkCoop_UseSessionDifficulty", r"^void jkCoop_UseSessionDifficulty\("),
+    ("jkCoop_RestoreOwnSettings", r"^static void jkCoop_RestoreOwnSettings\("),
+    ("jkCoop_GetProfileDifficulty", r"^int jkCoop_GetProfileDifficulty\("),
+    ("jkCoop_SetProfileDifficulty", r"^void jkCoop_SetProfileDifficulty\("),
     ("jkCoop_ReadLe16", r"^static uint16_t jkCoop_ReadLe16\("),
     ("jkCoop_ReadLe32", r"^static uint32_t jkCoop_ReadLe32\("),
     ("jkCoop_WriteLe16", r"^static void jkCoop_WriteLe16\("),
@@ -229,6 +233,7 @@ def extract_production(directory: Path) -> dict[str, bytes]:
         "int jkCoop_StoryVoteResolve(int lightVotes, int darkVotes, int hostVote);",
     ]
     coop_parts = re.findall(r"^#define JK_COOP_INV_FLAG_.*$", coop_src, re.M) + coop_decls
+    coop_parts += re.findall(r"^static int s_own[A-Za-z]+ = \d;$", coop_src, re.M)
     for desc, pattern in JKCOOP_FUNCTIONS:
         coop_parts.append(extract_block(coop_src, pattern, desc))
     (directory / "actual_jkcoop_core.inc").write_text("\n\n".join(coop_parts) + "\n", encoding="utf-8")

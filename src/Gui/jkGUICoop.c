@@ -146,7 +146,6 @@ int jkGuiCoop_ShowHostScreen(void)
     HRESULT hr = stdComm_OpenConnection(NULL);
     if (!hr)
     {
-        jkGuiNetHost_bIsDedicated = 0;
         sithNet_scorelimit = 0;
         sithNet_multiplayer_timelimit = 0;
         jkCoop_ApplySessionConfig(&cfg);
@@ -162,6 +161,7 @@ int jkGuiCoop_ShowHostScreen(void)
         }
     }
     sithMulti_ClearCoopFlags();
+    jkCoop_ResetSession();
     stdComm_CloseConnection();
     jkGuiDialog_ErrorDialog(jkStrings_GetUniStringWithFallback("GUINET_HOSTERROR"),
                             jkStrings_GetUniStringWithFallback("GUINET_NOCONNECT"));

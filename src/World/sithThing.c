@@ -1852,7 +1852,7 @@ int sithThing_ReadStaticThingsListText(SithWorld *pWorld, int bSkip)
     sithNet_thingsIdx = 0;
 #ifdef QOL_IMPROVEMENTS
     if ( sithMulti_IsCoop() )
-        jkPlayer_setDiff = jkCoop_GetDifficulty();
+        jkCoop_UseSessionDifficulty();
     v20 = 0x1000 << jkPlayer_setDiff;
     if ( (g_submodeFlags & 1) != 0 && !sithMulti_IsCoop() )
         v20 |= 0x8000u;

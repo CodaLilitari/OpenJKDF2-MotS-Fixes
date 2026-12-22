@@ -114,6 +114,14 @@ cut_range() {
     echo '#define JKGUIJOYSTICK_NUM_ENTRIES (JK_JOYSTICK_AXIS_STRIDE + JK_JOYSTICK_AXIS_STRIDE + JK_JOYSTICK_BUTTON_STRIDE + JK_JOYSTICK_EXT_BUTTON_STRIDE + JK_JOYSTICK_BUTTON_STRIDE + JK_JOYSTICK_EXT_BUTTON_STRIDE)'
     cut_range 'static jkGuiJoystickEntry jkGuiJoystick_aEntries[' '};' "$top/src/Gui/jkGUIJoystick.c"
 
+    # A campaign's difficulty, which the profile below neither saves nor loses.
+    echo '// --- Extracted from src/Gameplay/jkCoop.c ---'
+    grep -E '^static int s_own(SettingsHeld|Difficulty|Dedicated) = ' "$top/src/Gameplay/jkCoop.c"
+    cut_function 'void jkCoop_UseSessionDifficulty(' "$top/src/Gameplay/jkCoop.c"
+    cut_function 'static void jkCoop_RestoreOwnSettings(' "$top/src/Gameplay/jkCoop.c"
+    cut_function 'int jkCoop_GetProfileDifficulty(' "$top/src/Gameplay/jkCoop.c"
+    cut_function 'void jkCoop_SetProfileDifficulty(' "$top/src/Gameplay/jkCoop.c"
+
     echo '// --- Extracted from src/World/jkPlayer.c ---'
     cut_function 'void jkPlayer_ResetVars(' "$top/src/World/jkPlayer.c"
     cut_function 'int jkPlayer_VerifyWcharName(' "$top/src/World/jkPlayer.c"
