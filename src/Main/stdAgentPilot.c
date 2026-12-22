@@ -997,10 +997,10 @@ static int search_path(int start, const rdVector3* target, float slack, float ma
                 rdVector3 d; rdVector_Sub3(&d, &b->p, &a->p);
                 const float with = rdVector_Dot3(&d, t) / (push * rdVector_Len3(&d) + 1e-6f);
                 if (push > 1.1f && with < -0.3f && !(relax & RELAX_FAILS)) continue;
-                if (with < 0) c *= 1 + push * 3;
+                if (with < 0) c *= 1 + push * (push > 0.8f ? 8 : 3);
             }
             if ((gate_shut(nodeGate[m]) || (li >= 0 && gate_shut(linkGate[li]))) && !(relax & RELAX_LOCKS)) continue;
-            if (li >= 0 && links[li].harm > me->actorParams.health - 3 && links[li].harm > 0 && !(relax & RELAX_FAILS)) continue; /* a fall he would not survive */
+            if (li >= 0 && links[li].harm > me->actorParams.health - 3 && links[li].harm > 0) c += 30; /* a fall he would not survive: any other way, or some health on the way there */
             if (avoidSec[b->sec] && avoidSec[nodes[start].sec]) c += 1; /* in there already: out again, the short way */
             if ((((avoidSec[b->sec] && !avoidSec[nodes[start].sec]) || deadly[m]) && !(relax & RELAX_AVOID)) || (blockUntil[m] > now && !(relax & RELAX_FAILS))) continue;
             if (hurtSec[b->sec]) c += 0.25f;
@@ -1194,7 +1194,8 @@ static void add_use_spots(int surf, int thing, int on)
     }
 }
 
-static void find_use_spots(int surf, int thing, int on) { numAims = 0; add_use_spots(surf, thing, on); }
+static int shotFor = -1; /* what the list of spots was last made for, if it was to break something */
+static void find_use_spots(int surf, int thing, int on) { numAims = 0; shotFor = -1; add_use_spots(surf, thing, on); }
 
 /* How hard the water or air of a room pushes. A swimmer makes about 1.2. */
 static float current(int sec)
@@ -1211,13 +1212,27 @@ static float hitFar[200];
 static int bladeOnly;
 static void find_shot_spots(int surf, int thing)
 {
-    static int lastSurf = -1; static uint32_t lastAt;
+    static uint32_t lastAt;
     const int key = (thing >= 0 ? -2 - thing : surf) + (bladeOnly ? 1000000 : 0);
-    if (key == lastSurf && now - lastAt < 4000 && numAims) return;
-    lastSurf = key; lastAt = now; numAims = 0;
+    if (key == shotFor && now - lastAt < 4000 && numAims) return;
+    shotFor = key; lastAt = now; numAims = 0;
     if (thing >= 0) { /* a stuck door: any clear line to its middle does */
         const rdVector3 c = W->aThings[thing].position;
         hits[0] = hits[1] = c; numHits = 0;
+        if (W->aThings[thing].type == SITH_THING_ACTOR) { /* a gun in the wall: from wherever there is a line to it, with room to spare if possible */
+            for (float wide = 0.035f; numAims < 6 && wide > 0.004f; wide *= 0.4f) for (int i = role; i < nav.numNodes && numAims < 90; i += 1 + (i & 1)) {
+                const PilotNode* q = &nodes[i];
+                const float d = dist3(&q->p, &c);
+                if (d > 4.4f || d < 0.35f || q->mover >= 0 || !in_season(i) || nodeGate[i] || q->ledge || ((q->ix + q->iy) & 1) || deadly[i] || avoidSec[q->sec] || q->flags & PILOT_NODE_WATER) continue;
+                rdVector3 eye = q->p, a; rdVector_Add3Acc(&eye, &me->actorParams.eyeOffset);
+                SithSector* s = sithCollision_FindSectorInRadius(&W->aSectors[q->sec], &q->p, &eye, 0.0);
+                rdVector_Sub3(&a, &c, &eye);
+                const float len = rdVector_Normalize3Acc(&a);
+                if (!s || fabsf(a.z) > 0.9f || pilot_sweep(s, &eye, &a, len + 0.1f, wide) < len - W->aThings[thing].moveSize - 0.02f) continue; /* the sweep looks through the living */
+                aims[numAims].node = i; aims[numAims++].at = c;
+            }
+            return;
+        }
         for (int pass = 0; pass < (bladeOnly ? 1 : 2); ++pass) /* the places right at it first */
         for (int i = 0; i < nav.numNodes && numAims < (pass ? 80 : 40); ++i) {
             const PilotNode* q = &nodes[i];
@@ -1267,7 +1282,7 @@ static void find_shot_spots(int surf, int thing)
         const float lo = band == 4 ? 0.05f : band == 3 ? 1.1f : band == 2 ? 0.7f : BLAST_AWAY, hi = band == 4 ? 0.45f : band == 2 ? BLAST_AWAY : band ? 3.0f : 1.7f;
         const int open[2] = {band == 4 || !spots[0], band == 4 || !spots[1]};
         if (band == 4) spots[0] = spots[1] = 0;
-        if (!open[0] && !open[1]) continue;
+        if ((!open[0] && !open[1]) || (bladeOnly && band < 4)) continue;
         int n = 0;
         for (int i = 0; i < nav.numNodes && n < 30000; ++i) {
             const PilotNode* q = &nodes[i];
@@ -1604,11 +1619,11 @@ static int mover_between(const rdVector3* q)
 static void press_use(void) { key(K_SPACE); }
 
 /* A door or a lift with a switch: go and press that, then carry on. */
-static int detour = -1; static uint32_t detourSince, detourUsedAt; static int detourUses;
+static int detour = -1; static uint32_t detourSince, detourBy, detourUsedAt; static int detourUses;
 static void start_detour(int mover, int frame)
 {
     if (detour == mover && detourFrame == frame) return;
-    detour = mover; detourFrame = frame; detourSince = now; detourUsedAt = 0; detourUses = 0;
+    detour = mover; detourFrame = frame; detourSince = now; detourBy = now + 25000; detourUsedAt = 0; detourUses = 0;
     forget_path();
 }
 static int follow(void);
@@ -1652,6 +1667,38 @@ static int leave_shaft(void)
     return 1;
 }
 
+/* Turned so that the Use key meets just this surface or thing. From where he came
+   to stand something else may be nearer, or his hand a hair too short. */
+static int take_aim(const Aim* a, int wantS, int wantT, int what)
+{
+    static float offY, offP; static uint32_t offAt; static int offFor;
+    const float toward = yaw_to(a->at.x, a->at.y), h = dist2(a->at.x, a->at.y), p = atan2f(a->at.z - me->position.z - me->actorParams.eyeOffset.z, h) * 57.29578f;
+    if (offFor != what || now - offAt > 4000) { offFor = what; offY = offP = 0; }
+    offAt = now;
+    if (look(toward + offY, p + offP) > 3 || fabsf(p + offP - pitch) > 4) return 0;
+    if (use_meets(yaw, pitch, wantS, wantT)) return 1;
+    const int sS = useSurf, sT = useThing; const float sD = useDist;
+    float best = 1e9f, bY = 0, bP = 0;
+    for (int i = -9; i <= 9; ++i) for (int j = -8; j <= 8; ++j) {
+        const float cost = (float)(i * i + j * j), y = i * 6.0f, q = p + j * 6.0f;
+        if (cost < best && fabsf(q) < 60 && use_meets(toward + y, q, wantS, wantT)) { best = cost; bY = y; bP = j * 6.0f; }
+    }
+    static uint32_t told, leanAt, leanSince;
+    if (now - told > 1500) { told = now; logline("Use would meet surface %d thing %d at %.3f, not %d; %s", sS, sT, sD, wantS >= 0 ? wantS : wantT, best < 1e9f ? "looking elsewhere" : "leaning in"); }
+    if (best < 1e9f && (fabsf(bY - offY) > 1 || fabsf(bP - offP) > 1)) { offY = bY; offP = bP; return 0; }
+    if (now - leanAt > 500) leanSince = now;
+    if (best >= 1e9f && onGround && h > 0.05f && h < 0.35f && now - leanSince < 1800) { /* a hand too short: lean in */
+        leanAt = now; steer(a->at.x, a->at.y, on_slope()); return 0;
+    }
+    return 1;
+}
+static int surface_at(const int* surf, int n, const rdVector3* p)
+{
+    int best = -1; float bd = 1e9f;
+    for (int i = 0; i < n; ++i) { rdVector3 c; surface_middle(surf[i], &c); const float d = dist3(&c, p); if (d < bd) { bd = d; best = surf[i]; } }
+    return best;
+}
+
 /* 1 while the switch is being seen to. */
 static int run_detour(void)
 {
@@ -1660,12 +1707,12 @@ static int run_detour(void)
     const LiftCall* lc = detourFrame >= 0 ? lift_call(detour, detourFrame) : NULL;
     const int n = sd ? sd->n : lc ? lc->n : 0; const int* surf = sd ? sd->surf : lc ? lc->surf : NULL;
     if (!n || !detour_needed()) { end_detour(0); return 0; }
-    if (now - detourSince > 25000) { logline("switch for mover %d did not work", detour); end_detour(1); return 0; }
+    if (now > detourBy) { logline("switch for mover %d did not work", detour); end_detour(1); return 0; }
     moveNote = "switch";
     if (!pathN) {
         if (!onGround) return 1;
         ready_search();
-        numAims = 0;
+        numAims = 0; shotFor = -1;
         for (int i = 0; i < n; ++i) add_use_spots(surf[i], -1, -1);
         for (int i = 0; i < numAims; ++i) stamp_goal(aims[i].node);
         uint8_t was = locked[detour]; locked[detour] = 1;
@@ -1673,6 +1720,7 @@ static int run_detour(void)
         int ok = numAims && find_path(here(), NULL, 0, 40);
         locked[detour] = was; callDead[detour & 4095] = dead;
         if (!ok) { logline("no way to a switch for mover %d", detour); end_detour(1); return 0; }
+        if (detourBy == detourSince + 25000) detourBy += pathN * 120; /* it may be a long way off */
         pathAt = 0; linkState = 0;
     }
     int r = follow();
@@ -1683,8 +1731,7 @@ static int run_detour(void)
     if (!a) { forget_path(); return 1; }
     moveNote = "switch";
     if (detourUsedAt && now - detourUsedAt < 1300) return 1;
-    float h = dist2(a->at.x, a->at.y), p = atan2f(a->at.z - me->position.z - me->actorParams.eyeOffset.z, h) * 57.29578f;
-    if (look(yaw_to(a->at.x, a->at.y), p) > 3 || fabsf(p - pitch) > 4) return 1;
+    if (!take_aim(a, surface_at(surf, n, &a->at), -1, 100000 + detour)) return 1;
     press_use();
     if (held[K_SPACE]) {
         want[K_SPACE] = 0; detourUsedAt = now;
@@ -1724,14 +1771,13 @@ static int ride(int li)
     }
     /* Press the button that is within reach of the deck. */
     if (rideUsedAt && now - rideUsedAt < 1600) return 0;
-    numAims = 0;
+    numAims = 0; shotFor = -1;
     for (int i = 0; i < g->n; ++i) add_use_spots(g->surf[i], -1, g->mover);
     const Aim* best = NULL; float bd = 1e9f;
     for (int i = 0; i < numAims; ++i) { float d = dist2(nodes[aims[i].node].p.x, nodes[aims[i].node].p.y); if (d < bd) { bd = d; best = &aims[i]; } }
     if (!best || rideUses >= 5) { logline("no button within reach on lift %d", g->mover); linkFails[li] = 9; rideLink = -1; return -1; }
     if (!settle(nodes[best->node].p.x, nodes[best->node].p.y, 0.035f) && now - rideStillAt < 6000) return 0;
-    float h = dist2(best->at.x, best->at.y), p = atan2f(best->at.z - me->position.z - me->actorParams.eyeOffset.z, h) * 57.29578f;
-    if (look(yaw_to(best->at.x, best->at.y), p) > 3 || fabsf(p - pitch) > 4) return 0;
+    if (!take_aim(best, surface_at(g->surf, g->n, &best->at), -1, 200000 + g->mover)) return 0;
     press_use();
     if (held[K_SPACE]) { want[K_SPACE] = 0; rideUsedAt = now; ++rideUses; logline("pressed the button on lift %d", g->mover); }
     return 0;
@@ -1818,6 +1864,22 @@ static int after_you(void)
     }
     if (best > 0) steer(bx, by, 0);
     return 1;
+}
+
+/* The height of the surface above a place under water, if that can be reached straight up; 0 if not. */
+static float air_over(const rdVector3* p, int sec)
+{
+    const rdVector3 up = {0, 0, 1};
+    const float room = pilot_sweep(&W->aSectors[sec], p, &up, 1.6f, 0.06f);
+    SithSector* s = &W->aSectors[sec]; rdVector3 a = *p;
+    for (float h = 0.08f; h < room; h += 0.08f) {
+        rdVector3 b = *p; b.z += h;
+        s = sithCollision_FindSectorInRadius(s, &a, &b, 0.0);
+        if (!s) return 0;
+        if (!(s->flags & SITH_SECTOR_UNDERWATER)) return b.z;
+        a = b;
+    }
+    return 0;
 }
 
 /* Follow path[]. Returns 1 on arrival, 0 on the way, -1 to plan again. */
@@ -1924,13 +1986,100 @@ static int follow(void)
         pathAt = near;
         if (near == last && bd < 0.14f) return 1;
         if (bd > 0.8f) return -1;
+        /* Air for twenty seconds. If that does not last to the end of the water, up for
+           more at the last place along the way that has some overhead. */
+        static uint32_t gaspUntil, gaspLook; static float gaspTop;
+        if (me->actorParams.endurance > 3000 && now > gaspLook && now >= gaspUntil) {
+            gaspLook = now + 300;
+            float spent = me->actorParams.endurance / 1000.0f, top; int lastAir = -1, dry = 0;
+            for (int i = near; i < last && spent < 17; ++i) {
+                if (!(nodes[path[i]].flags & PILOT_NODE_WATER)) { dry = 1; break; }
+                if ((i == near || i % 3 == 0) && air_over(&nodes[path[i]].p, nodes[path[i]].sec) > 0) lastAir = i;
+                spent += dist3(&nodes[path[i]].p, &nodes[path[i + 1]].p) * 1.5f;
+            }
+            if (!dry && (lastAir < 0 || lastAir < near + 3) && (top = air_over(&me->position, (int)(me->sector - W->aSectors))) > 0) { gaspTop = top; gaspUntil = now + 4000; logline("up for air, %.1f s under", me->actorParams.endurance / 1000.0); }
+        }
+        if (now < gaspUntil) {
+            if (me->actorParams.endurance < 100) gaspUntil = 0;
+            moveNote = "air";
+            look(near < last ? yaw_to(nodes[path[near + 1]].p.x, nodes[path[near + 1]].p.y) : yaw, 0);
+            if (gaspTop - me->position.z > 0.2f || me->physicsParams.vel.z < 0.16f) key(K_X); /* the surface is only noticed by those who come up slowly */
+            return 0;
+        }
         int to = near + 1 <= last ? near + 1 : last;
         for (int i = near + 1; i <= last && i <= near + 3; ++i) { if (pathLink[i] >= 0) { to = i; break; } to = i; }
-        const PilotLink* l = to <= last && pathLink[to] >= 0 ? &links[pathLink[to]] : NULL;
+        /* Swept past a turn, he heads back for a spot with nothing in between. */
+        for (int i = to; i >= 0 && i >= near - 8; --i) {
+            const int out = i > near && pathLink[i] >= 0 && links[pathLink[i]].type == PILOT_LINK_EXITWATER; /* to where the hop begins, that is */
+            rdVector3 d; rdVector_Sub3(&d, &nodes[out ? links[pathLink[i]].from : path[i]].p, &me->position);
+            const float len = rdVector_Normalize3Acc(&d);
+            if (out && len < 0.12f) { to = i; break; }
+            if (i == near && len < 0.025f) { to = near < last ? near + 1 : last; break; }
+            if (pilot_sweep(me->sector, &me->position, &d, len, 0.06f) > len - 0.015f || pilot_hitThing) { to = i; break; }
+        }
+        const PilotLink* l = to > near && to <= last && pathLink[to] >= 0 ? &links[pathLink[to]] : NULL;
         rdVector3 q = nodes[path[to]].p;
         if (l && l->type == PILOT_LINK_EXITWATER && dist3(&nodes[l->from].p, &me->position) < 0.12f) { exitLink = pathLink[to]; exitAt = to; exitSince = exitPhaseAt = now; exitPhase = exitTries = exitDry = 0; return 0; }
         if (l && l->type == PILOT_LINK_EXITWATER) q = nodes[l->from].p;
         float dx = q.x - me->position.x, dy = q.y - me->position.y, dz = q.z - me->position.z, h = hypotf(dx, dy);
+        if (current((int)(me->sector - W->aSectors)) > 0.6f) {
+            /* The stream carries him along, and he hardly gets back up it: reckon with
+               it, and with the way he has on, and slow down before a turn. In numbers:
+               a stroke pushes 1.2, the stream what the map says, the water takes 2 v. */
+            moveNote = "stream";
+            rdVector3 d; rdVector_Sub3(&d, &q, &me->position);
+            float room = rdVector_Normalize3Acc(&d);
+            for (int i = to; i < last && room < 0.6f; ++i) {
+                rdVector3 e; rdVector_Sub3(&e, &nodes[path[i + 1]].p, &nodes[path[i]].p);
+                const float len = rdVector_Normalize3Acc(&e);
+                if (len > 0.01f && rdVector_Dot3(&e, &d) < 0.64f) break;
+                room += len;
+            }
+            const float v = room > 0.55f ? 1.1f : 0.2f + 1.5f * room;
+            rdVector3 a = {4 * d.x * v - me->sector->thrust.x - 2 * me->physicsParams.vel.x, 4 * d.y * v - me->sector->thrust.y - 2 * me->physicsParams.vel.y, 4 * d.z * v - me->sector->thrust.z - 2 * me->physicsParams.vel.z};
+            const float need = rdVector_Normalize3Acc(&a), flat = hypotf(a.x, a.y);
+            if (need < 0.3f) return 0;
+            look(flat > 0.15f ? atan2f(-a.x, a.y) * 57.29578f : yaw, atan2f(a.z, flat > 0.05f ? flat : 0.05f) * 57.29578f);
+            key(K_W); key(K_SHIFT);
+            if (a.z > 0.35f) key(K_X); else if (a.z < -0.35f) key(K_C);
+            return 0;
+        }
+        /* Caught on an edge: a stroke to the side, to where nothing is in the way. */
+        static rdVector3 slipTo; static uint32_t slipUntil, slowSince;
+        if (rdVector_Len3(&me->physicsParams.vel) > 0.14f || dist3(&q, &me->position) < 0.06f) slowSince = now;
+        if (now >= slipUntil && now - slowSince > 350) {
+            slowSince = now;
+            float best = 1e9f;
+            for (int k = 0; k < 42; ++k) for (int f = 1; f <= 3; ++f) {
+                const float a = (k % 14) * 0.4488f, e = (k / 14 - 1) * 0.7854f, far = f * 0.06f;
+                rdVector3 d = {-sinf(a) * cosf(e), cosf(a) * cosf(e), sinf(e)}, at = me->position, on;
+                if (k % 14 == 13 && e != 0) { d.x = d.y = 0; d.z = e > 0 ? 1 : -1; }
+                if (pilot_sweep(me->sector, &me->position, &d, far, 0.063f) < far - 0.002f) continue;
+                rdVector_ScaleAdd3Acc(&at, &d, far);
+                SithSector* in = sithCollision_FindSectorInRadius(me->sector, &me->position, &at, 0.0);
+                rdVector_Sub3(&on, &q, &at);
+                const float left = rdVector_Normalize3Acc(&on);
+                if (!in || !(in->flags & SITH_SECTOR_UNDERWATER) || far + left > best || pilot_sweep(in, &at, &on, left, 0.063f) < left - 0.01f) continue;
+                best = far + left; slipTo = at; slipUntil = now + 150 + (uint32_t)(far * 3000);
+            }
+            if (best > 1e8f) { slipTo = me->position; slipTo.x -= dx; slipTo.y -= dy; slipUntil = now + 250; } /* back off, then */
+        }
+        if (now < slipUntil) {
+            moveNote = "slip";
+            const float sz = slipTo.z - me->position.z;
+            if (dist3(&slipTo, &me->position) < 0.025f) slipUntil = 0;
+            if (dist2(slipTo.x, slipTo.y) > 0.015f) walk_toward(yaw_to(slipTo.x, slipTo.y), 1);
+            if (sz > 0.015f) key(K_X); else if (sz < -0.015f) key(K_C);
+            return 0;
+        }
+        if (to <= near && h < 0.2f) { /* back to the turn, and no farther */
+            moveNote = "turn back";
+            const float off = h > 0.015f ? look(yaw_to(q.x, q.y), 0) : 0;
+            const float in = h > 0.001f ? (me->physicsParams.vel.x * dx + me->physicsParams.vel.y * dy) / h : 0;
+            if (h > 0.015f && off < 30 && in < h * 3 + 0.05f) key(K_W);
+            if (dz > 0.03f) key(K_X); else if (dz < -0.03f) key(K_C);
+            return 0;
+        }
         if (h > 0.05f) look(yaw_to(q.x, q.y), atan2f(dz, h) * 57.29578f); else look(yaw, dz > 0 ? 70 : -70);
         key(K_W); key(K_SHIFT);
         if (dz > 0.07f) key(K_X); else if (dz < -0.07f) key(K_C);
@@ -2317,6 +2466,21 @@ static int may_swing(float toYaw)
     return 1;
 }
 
+/* Off the edge that way, but onto a floor not far below that does no harm. */
+static int soft_landing(const rdVector3* d, float room)
+{
+    for (int k = 1; k <= 3; ++k) {
+        rdVector3 p = me->position; float z; SithThing* on = NULL;
+        rdVector_ScaleAdd3Acc(&p, d, room * k / 3);
+        SithSector* s = sithCollision_FindSectorInRadius(me->sector, &me->position, &p, 0.0);
+        if (!s || !pilot_floor(s, &p, 0.7f, &z, &on)) return 0;
+        rdVector3 q = {p.x, p.y, z + 0.05f};
+        SithSector* below = sithCollision_FindSectorInRadius(s, &p, &q, 0.0);
+        if (!below || below->flags & (SITH_SECTOR_UNDERWATER | SITH_SECTOR_FALLDEATH) || avoidSec[below - W->aSectors] || hurtSec[below - W->aSectors]) return 0;
+    }
+    return 1;
+}
+
 /* Aim and shoot. Returns 1 while a fight should hold us in place. */
 static int combat(void)
 {
@@ -2349,10 +2513,11 @@ static int combat(void)
     const float back = yaw_to(t->position.x, t->position.y) * 0.0174532925f;
     const rdVector3 away = {sinf(back), -cosf(back), 0};
     const float room = pilot_sweep(me->sector, &me->position, &away, 0.3f, me->moveSize) - 0.01f;
-    const int footing = !onGround || room < 0.05f || pilot_walk_line(&me->position, me->sector, me->position.x + away.x * room, me->position.y + away.y * room, 0, NULL);
-    static int bin; static uint32_t binAt;
+    const int footing = !onGround || room < 0.05f || pilot_walk_line(&me->position, me->sector, me->position.x + away.x * room, me->position.y + away.y * room, 0, NULL) || soft_landing(&away, room);
+    static int bin; static uint32_t binAt, footAt;
+    if (footing) footAt = now; /* a bad step or two is no reason to put the rifle away */
     if (now - binAt > 1500 || now < binAt || have(bin) <= 0) { /* a choice is kept for a moment: every change costs half a second */
-        const int heavy = footing && have(SITHBIN_CONCUSSION_RIFLE) > 0 && have(SITHBIN_POWER) >= 8;
+        const int heavy = now - footAt < 1200 && have(SITHBIN_CONCUSSION_RIFLE) > 0 && have(SITHBIN_POWER) >= 8;
         const int now_ = heavy ? SITHBIN_CONCUSSION_RIFLE : have(SITHBIN_STORMTROOPER_RIFLE) > 0 && have(SITHBIN_ENERGY) >= 1 ? SITHBIN_STORMTROOPER_RIFLE : have(SITHBIN_ENERGY) >= 1 ? SITHBIN_BRYARPISTOL : SITHBIN_FISTS;
         if (now_ != bin) binAt = now;
         bin = now_;
@@ -2370,10 +2535,19 @@ static int combat(void)
     float off = look(wantYaw, wantPitch);
     static uint32_t toldAt;
     if (getenv("OPENJKDF2_PILOT_TRACE") && now - toldAt > 1500 && now - lastShot > 1200) { toldAt = now; logline("no shot at %d: weapon %d want %d armed %d footing %d off %.0f pitch %.0f/%.0f range %.1f", foe, weapon_now(), bin, armed, footing, off, pitch, wantPitch, r); }
-    if (armed && off < 5 + 6 / (r + 0.4f) && fabsf(wantPitch - pitch) < 8) {
+    if (armed && (footing || bin != SITHBIN_CONCUSSION_RIFLE) && off < 5 + 6 / (r + 0.4f) && fabsf(wantPitch - pitch) < 8) {
         /* The concussion rifle's second mode hits at once, reaches 5 units and
            spares its owner the blast of the first. */
-        wantFire = bin == SITHBIN_CONCUSSION_RIFLE && r < 4.8f ? 2 : 1;
+        int mode = bin == SITHBIN_CONCUSSION_RIFLE && r < 4.8f ? 2 : 1;
+        if (bin == SITHBIN_CONCUSSION_RIFLE && mode == 1) { /* that one bursts at the surface of the water, or on whatever is right in front of him */
+            const float a = yaw * 0.0174532925f, e = pitch * 0.0174532925f;
+            rdVector3 eye = me->position; const rdVector3 to = {-sinf(a) * cosf(e), cosf(a) * cosf(e), sinf(e)};
+            rdVector_Add3Acc(&eye, &me->actorParams.eyeOffset);
+            if (me->sector->flags & SITH_SECTOR_UNDERWATER || pilot_sweep(me->sector, &eye, &to, 1.3f, 0.02f) < 1.29f) mode = 0;
+        }
+        wantFire = mode;
+        static uint32_t firedAt;
+        if (mode && getenv("OPENJKDF2_PILOT_TRACE") && now - firedAt > 700) { firedAt = now; logline("fires %d of weapon %d at %d (%s), %.1f away", mode, weapon_now(), foe, foe_name(foe), r); }
         lastShot = now;
     }
     if (r > 5.5f || rushing) return 0; /* keep moving while trading long shots */
@@ -2952,8 +3126,9 @@ static void run_plan(void)
         if (!s->b && surface_open(s->a)) { advance(); break; }
         rdVector3 mid; if (s->b) mid = W->aThings[s->a].position; else surface_middle(s->a, &mid);
         const float away = dist3(&mid, &me->position);
+        const int gun = s->b && W->aThings[s->a].type == SITH_THING_ACTOR;
         /* Have the launcher out in time, and take any shot that offers itself on the way. */
-        if (!s->blade && away < 3.5f && away > BLAST_AWAY && foe < 0 && use_weapon(SITHBIN_CONCUSSION_RIFLE) && now - stepUsedAt > 1500) {
+        if (!s->blade && !gun && away < 3.5f && away > BLAST_AWAY && foe < 0 && use_weapon(SITHBIN_CONCUSSION_RIFLE) && now - stepUsedAt > 1500) {
             const float a = yaw * 0.0174532925f, e = pitch * 0.0174532925f;
             rdVector3 eye = me->position, d = {-sinf(a) * cosf(e), cosf(a) * cosf(e), sinf(e)};
             rdVector_Add3Acc(&eye, &me->actorParams.eyeOffset);
@@ -2968,7 +3143,7 @@ static void run_plan(void)
             }
         }
         const Aim* a = NULL; static Aim here_; int n = -1;
-        if (away < 0.5f && onGround && !linkState && exitLink < 0 && squeezeLink < 0) { /* already face to face with it, however cramped */
+        if (!gun && away < 0.5f && onGround && !linkState && exitLink < 0 && squeezeLink < 0) { /* already face to face with it, however cramped */
             rdVector3 eye = me->position, d; rdVector_Add3Acc(&eye, &me->actorParams.eyeOffset); rdVector_Sub3(&d, &mid, &eye);
             const float len = rdVector_Normalize3Acc(&d); const SithSurface* f = &W->surfaces[s->b ? 0 : s->a];
             pilot_sweep(me->sector, &eye, &d, len + 0.03f, 0.006f);
@@ -2983,6 +3158,14 @@ static void run_plan(void)
         if (!a) { forget_path(); break; }
         const float h = dist2(a->at.x, a->at.y), dz = a->at.z - me->position.z, p = atan2f(dz - me->actorParams.eyeOffset.z, h) * 57.29578f;
         fighting = 1;
+        if (gun) { /* the rifle's other mode: it hits at once and spares its owner */
+            moveNote = "gun";
+            if (!use_weapon(SITHBIN_CONCUSSION_RIFLE) || look(yaw_to(a->at.x, a->at.y), p) > 2 || fabsf(p - pitch) > 2 || (stepUsedAt && now - stepUsedAt < 1200)) break;
+            wantFire = 2; stepUsedAt = now;
+            logline("shot %d at %d from %.2f %.2f %.2f", ++stepUses, s->a, me->position.x, me->position.y, me->position.z);
+            if (stepUses % 4 == 0 && n >= 0) { block_floor(&nodes[n].p, 0.2f, 60000); forget_path(); }
+            break;
+        }
         if (dist3(&a->at, &me->position) < 0.55f) { /* no room for a blast: up against it with the saber */
             moveNote = "cut";
             const int wet = me->sector->flags & SITH_SECTOR_UNDERWATER;
@@ -3014,28 +3197,8 @@ static void run_plan(void)
         if (dist2(nodes[n].p.x, nodes[n].p.y) > 0.045f && now - stepUsedAt > 1200) { settle(nodes[n].p.x, nodes[n].p.y, 0.035f); if (++stepArrived < 150) break; }
         float ez = me->position.z + me->actorParams.eyeOffset.z, h = dist2(a->at.x, a->at.y);
         float p = atan2f(a->at.z - ez, h) * 57.29578f;
-        /* From where he came to stand something else may be nearer: look around it. */
-        static float offY, offP; static uint32_t offAt; static int offStep;
-        if (offStep != stepIdx || now - offAt > 4000) { offStep = stepIdx; offY = offP = 0; }
-        offAt = now;
-        if (look(yaw_to(a->at.x, a->at.y) + offY, p + offP) > 3 || fabsf(p + offP - pitch) > 4) break;
-        if (stepUsedAt && now - stepUsedAt < 1500) break;
-        const int wantS = s->verb == V_USE ? s->a : -1, wantT = s->verb == V_USE ? -1 : s->a;
-        if (!use_meets(yaw, pitch, wantS, wantT)) {
-            const int sS = useSurf, sT = useThing; const float sD = useDist;
-            float best = 1e9f, bY = 0, bP = 0;
-            for (int i = -9; i <= 9; ++i) for (int j = -8; j <= 8; ++j) {
-                const float cost = (float)(i * i + j * j), y = i * 6.0f, q = p + j * 6.0f;
-                if (cost < best && fabsf(q) < 60 && use_meets(yaw_to(a->at.x, a->at.y) + y, q, wantS, wantT)) { best = cost; bY = y; bP = j * 6.0f; }
-            }
-            static uint32_t told, leanAt, leanSince;
-            if (now - told > 1500) { told = now; logline("Use would meet surface %d thing %d at %.3f, not %d; %s", sS, sT, sD, s->a, best < 1e9f ? "looking elsewhere" : "leaning in"); }
-            if (best < 1e9f && (fabsf(bY - offY) > 1 || fabsf(bP - offP) > 1)) { offY = bY; offP = bP; break; }
-            if (now - leanAt > 500) leanSince = now;
-            if (best >= 1e9f && onGround && h > 0.05f && h < 0.35f && now - leanSince < 1800) { /* a hand too short: lean in */
-                leanAt = now; steer(a->at.x, a->at.y, on_slope()); break;
-            }
-        }
+        if (stepUsedAt && now - stepUsedAt < 1500) { look(yaw_to(a->at.x, a->at.y), p); break; }
+        if (!take_aim(a, s->verb == V_USE ? s->a : -1, s->verb == V_USE ? -1 : s->a, stepIdx)) break;
         if (s->on >= 0 && (!standing || thing_id(standing) != s->on)) { settle(nodes[n].p.x, nodes[n].p.y, 0.02f); if (now - stepSince > 6000) { stepSince = now; forget_path(); } break; }
         if ((s->until.type == C_MOVER || s->until.type == C_TURNED || s->until.type == C_SHUT) && mover_moving(&W->aThings[s->until.a])) break; /* let it finish */
         press_use();
@@ -3362,7 +3525,7 @@ static void play(void)
         if (want[K_W]) ks[kn++] = 'W'; if (want[K_A]) ks[kn++] = 'A'; if (want[K_S]) ks[kn++] = 'S'; if (want[K_D]) ks[kn++] = 'D'; if (want[K_X]) ks[kn++] = 'X'; if (want[K_C]) ks[kn++] = 'C'; if (want[K_SHIFT]) ks[kn++] = 'r'; if (want[K_CAPS]) ks[kn++] = 's';
         ks[kn] = 0;
         const PilotNode* q = pathN ? &nodes[path[pathAt < pathN ? pathAt : pathN - 1]] : &nodes[0];
-        logline("~ %.3f %.3f %.3f v %.2f %.2f %.2f yaw %.0f %s keys %s path %d node %.2f %.2f link %d fight %d%s", me->position.x, me->position.y, me->position.z, me->physicsParams.vel.x, me->physicsParams.vel.y, me->physicsParams.vel.z, yaw, moveNote, ks, pathAt, q->p.x, q->p.y, linkState, fighting, me->physicsParams.flags & SITH_PF_ONWATERSURFACE ? " surface" : "");
+        logline("~ %.3f %.3f %.3f v %.2f %.2f %.2f yaw %.0f/%.0f %s keys %s path %d node %.2f %.2f %.2f link %d fight %d%s", me->position.x, me->position.y, me->position.z, me->physicsParams.vel.x, me->physicsParams.vel.y, me->physicsParams.vel.z, yaw, pitch, moveNote, ks, pathAt, q->p.x, q->p.y, q->p.z, linkState, fighting, me->physicsParams.flags & SITH_PF_ONWATERSURFACE ? " surface" : "");
     }
     push_inputs();
     if (now - lastBeat > 2000) {
