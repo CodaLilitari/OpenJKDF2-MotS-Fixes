@@ -191,6 +191,10 @@ static void sithDuel_Process(SithMessage *msg) { (void)msg; }
 static void sithDuel_Forget(int slot, uint32_t id) { (void)slot; (void)id; }
 // Browser join tests run the real slot activation and WELCOME functions.
 static int stdComm_Imperial_bActive, stdComm_WSRelay_bViewer;
+#ifdef PLATFORM_WSRELAY
+static int npackets, runningKeysTo, runningKeysAfter; // to whom, and after how many packets
+static void jkCoop_SendRunningKeysTo(int id) { runningKeysTo = id; runningKeysAfter = npackets; }
+#endif
 static int sithNet_bSyncScores;
 #ifdef TEST_CAMPAIGN_DSS
 static int rosterNotifications;
@@ -1025,7 +1029,9 @@ static void testBrowserJoin(void)
     rosterNotifications = 0;
 #endif
     use(0);
+    const int sentBefore = npackets;
     sithMulti_CompleteJoin(2, 3);
+    CHECK(runningKeysTo == 3 && runningKeysAfter == sentBefore && npackets > sentBefore, "running keys go to the joiner ahead of the welcome");
     runFor(100);
     CHECK((games[0].players[2].flags & 1) && games[0].players[2].playerNetId == 3,
           "host did not activate its reserved slot");

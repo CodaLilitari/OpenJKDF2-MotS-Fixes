@@ -19,6 +19,11 @@ cut_out() {
 {
     cut_out Dss/sithDSSThing.c 'void sithDSSThing_PlayKey('
     cut_out Dss/sithDSSThing.c 'int sithDSSThing_ProcessPlayKey('
+    cut_out Dss/sithDSSThing.c 'void sithDSSThing_StopKey('
+    cut_out Dss/sithDSSThing.c 'int sithDSSThing_ProcessStopKey('
+    cut_out Dss/sithDSS.c 'void sithDSS_PuppetStatus('
+    cut_out Dss/sithDSS.c 'int sithDSS_ProcessPuppetStatus('
+    cut_out Gameplay/jkCoop.c 'void jkCoop_SendRunningKeysTo('
     cut_out Cog/sithCogFunctionThing.c 'void sithCogFunctionThing_PlayKey('
     cut_out Engine/sithPuppet.c 'void sithPuppet_UpdatePuppet('
 } > "$out/keys.inc"

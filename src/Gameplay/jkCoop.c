@@ -4,6 +4,7 @@
 #include "Devices/sithConsole.h"
 #include "Dss/jkDSS.h"
 #include "Dss/sithMulti.h"
+#include "Dss/sithDSS.h"
 #include "Dss/sithDSSThing.h"
 #include "Engine/sithCamera.h"
 #include "Engine/sithCollision.h"
@@ -914,6 +915,25 @@ void jkCoop_SendSessionConfig(int idTo)
         NETMSG_PUSHU8(meta[i]);
     NETMSG_END(DSS_COOP_CONFIG);
     sithComm_SendMsgToPlayer(&sithComm_netMsgTmp, idTo, 5, 1);
+}
+
+// What a key is moving as somebody joins, such as the Moldy Crow taking off, and where in the key it is.
+void jkCoop_SendRunningKeysTo(int idTo)
+{
+    SithWorld* world = sithWorld_g_pCurrentWorld;
+    if (!jkCoop_IsActive() || !sithNet_isServer || !world)
+        return;
+
+    for (int i = 0; i <= world->numThings; ++i)
+    {
+        SithThing* thing = &world->aThings[i];
+        const rdPuppet* puppet = thing->type && thing->moveType == SITH_MT_PATH ? thing->renderData.puppet : NULL;
+        int running = 0;
+        for (int k = 0; puppet && k < RDPUPPET_MAX_TRACKS; ++k)
+            running |= puppet->aTracks[k].status && puppet->aTracks[k].keyframe;
+        if (running)
+            sithDSS_PuppetStatus(thing, idTo, 1);
+    }
 }
 
 void jkCoop_SyncAllSharedStateTo(int idTo)
