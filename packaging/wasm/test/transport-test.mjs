@@ -1021,6 +1021,36 @@ test('a hello that comes while this game opens its lobby socket again isn\'t los
     }
 });
 
+test('a link that drops loses nothing: each end sends again what the other didn\'t get, before anything newer', async () => {
+    // The path dies some seconds before each browser says so.
+    for (const [a, b] of [[1, 2], [2, 3]]) for (const notice of [[4000, 4000], [2000, 5000], [5000, 2000]]) {
+        const world = makeWorld();
+        const games = await room(world, [2, 3]);
+        const A = games.find(g => g.id === a), B = games.find(g => g.id === b);
+        let n = 0, dead = false;
+        const timer = world.every(() => {
+            n++;
+            send(A, b, message(n));
+            send(B, a, message(n));
+        }, 100);
+        await world.run(4000);
+        world.oneWay = (x, y) => (dead && x + y === a + b && (x === a || x === b) ? 1e9 : 20);
+        dead = true;
+        world.later(() => A.net.peers[b] && A.net.peers[b].pc.setState('disconnected'), notice[0]);
+        world.later(() => B.net.peers[a] && B.net.peers[a].pc.setState('disconnected'), notice[1]);
+        await world.run(Math.max(...notice));
+        dead = false;
+        await world.run(20000);
+        world.cancel(timer);
+        await world.run(2000);
+        for (const [to, from] of [[B, a], [A, b]]) {
+            const got = received(to).filter(p => p.msg === 30 && p.from === from).map(p => p.n);
+            assert.deepEqual(got, Array.from({ length: n }, (_, i) => i + 1), `${from} to ${to.id}, noticed after ${notice}`);
+        }
+        assert.ok(linked(A, B), 'and they link again');
+    }
+});
+
 test('packets over a joiners\' link wait for the switch, which comes after what went through the host', async () => {
     const world = makeWorld();
     world.oneWay = (a, b) => (a === 1 || b === 1 ? 300 : 5);
