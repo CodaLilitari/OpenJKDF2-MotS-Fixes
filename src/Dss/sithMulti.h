@@ -145,6 +145,7 @@ int sithMulti_CheckPlayers(int32_t msecTime, SithEventParams* pParam);
 void sithMulti_SyncPlayers(int idTo, int dpFlags);
 #ifdef PLATFORM_WSRELAY
 void sithMulti_FeedKeyframe(int idTo);
+int sithMulti_JoinerHas(int idTo, const void* pData, uint32_t len);
 #endif
 
 // Added: this game's player has no body and only watches, with a free camera

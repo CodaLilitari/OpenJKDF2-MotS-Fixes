@@ -1305,6 +1305,102 @@ void sithMulti_InitTick(uint32_t tickrate)
     sithNet_dword_8C4BA8 = 0;
 }
 
+#ifdef PLATFORM_WSRELAY
+// Added: what changes in the level while a joiner is being sent it. It goes a
+// thing at a time (sithMulti_Update), for seconds, and they get nothing else
+// before their welcome. So whatever changed after its turn stayed as it was in
+// their game: an enemy killed by then stood there alive for good, an item
+// that had been taken was still there, and one that was dropped was missing.
+// Now what they're sent is noted (a hash of each message), and right before the
+// welcome the level is gone over again, all at once: only what reads
+// differently by then goes to them again.
+#define JOINER_NOTES (0x2000) // a power of two; a level takes two for each thing
+static uint64_t sithMulti_aJoinerNotes[JOINER_NOTES];
+static int sithMulti_numJoinerNotes = 0;
+// What the level as it is by then doesn't tell: the things made since it
+// started, which may be gone, and the sectors closed off, which may be open.
+static int32_t sithMulti_aJoinerThings[0x400];
+static int sithMulti_numJoinerThings = 0;
+static int16_t sithMulti_aJoinerSectors[0x400];
+static int sithMulti_numJoinerSectors = 0;
+static int sithMulti_bJoinerAgain = 0; // the second look: leave out what they have
+
+static void sithMulti_JoinerStart(void)
+{
+    _memset(sithMulti_aJoinerNotes, 0, sizeof(sithMulti_aJoinerNotes));
+    sithMulti_numJoinerNotes = 0;
+    sithMulti_numJoinerThings = 0;
+    sithMulti_numJoinerSectors = 0;
+    sithMulti_bJoinerAgain = 0;
+}
+
+// Whether a message (its ids, then its data) to the joiner being sent the level
+// can be left out, for DirectPlay_Send. Notes it if they don't have it.
+int sithMulti_JoinerHas(int idTo, const void* pData, uint32_t len)
+{
+    if ( !sithNet_bNeedsFullThingSyncForLeaveJoin || !sithMulti_newPlayerId || idTo != sithMulti_newPlayerId || len < 4 )
+        return 0;
+
+    // FNV-1a, but for the number that a message is resent under (msgId).
+    const uint8_t* p = (const uint8_t*)pData;
+    uint64_t hash = 0xCBF29CE484222325ull;
+    for ( uint32_t i = 0; i < len; i++ )
+    {
+        if ( i != 2 && i != 3 )
+            hash = (hash ^ p[i]) * 0x100000001B3ull;
+    }
+    if ( !hash )
+        hash = 1;
+
+    uint32_t at = (uint32_t)hash & (JOINER_NOTES - 1);
+    for ( ; sithMulti_aJoinerNotes[at]; at = (at + 1) & (JOINER_NOTES - 1) )
+    {
+        if ( sithMulti_aJoinerNotes[at] == hash )
+            return sithMulti_bJoinerAgain;
+    }
+    // One that doesn't fit is sent twice, no more.
+    if ( sithMulti_numJoinerNotes < JOINER_NOTES * 3 / 4 )
+    {
+        sithMulti_aJoinerNotes[at] = hash;
+        sithMulti_numJoinerNotes++;
+    }
+
+    uint16_t id = 0;
+    memcpy(&id, p, sizeof(id));
+    // Its idx, type and template (2 bytes each) and signature (4), then its guid.
+    if ( id == DSS_THINGFULLDESC && len >= 4 + 14 && sithMulti_numJoinerThings < 0x400 )
+        memcpy(&sithMulti_aJoinerThings[sithMulti_numJoinerThings++], p + 4 + 10, 4);
+    if ( id == DSS_SECTORFLAGS && len >= 4 + 2 && sithMulti_numJoinerSectors < 0x400 )
+        memcpy(&sithMulti_aJoinerSectors[sithMulti_numJoinerSectors++], p + 4, 2);
+    return 0;
+}
+
+// The second look. The welcome follows in the same frame, so nothing changes
+// between the two.
+static void sithMulti_JoinerCatchUp(void)
+{
+    int idTo = sithMulti_newPlayerId;
+    int numNotes = sithMulti_numJoinerNotes, numThings = sithMulti_numJoinerThings, numSectors = sithMulti_numJoinerSectors;
+
+    for ( int i = 0; i < numThings; i++ )
+    {
+        if ( !sithThing_GetGuidThing(sithMulti_aJoinerThings[i]) )
+            sithDSSThing_DestroyThing(sithMulti_aJoinerThings[i], idTo);
+    }
+    for ( int i = 0; i < numSectors; i++ )
+    {
+        SithSector* pSector = sithSector_GetPtrFromIdx(sithMulti_aJoinerSectors[i]);
+        if ( pSector && !(pSector->flags & (SITH_SECTOR_SYNC | SITH_SECTOR_ADJOINSOFF)) )
+            sithDSS_SectorFlags(pSector, idTo, 1);
+    }
+
+    sithMulti_bJoinerAgain = 1;
+    sithMulti_FeedKeyframe(idTo);
+    sithMulti_bJoinerAgain = 0;
+    sithMulti_verbosePrintf("Joiner %x: %d messages, then %d for what changed meanwhile\n", idTo, numNotes, sithMulti_numJoinerNotes - numNotes);
+}
+#endif
+
 int sithMulti_ProcessJoinRequest(SithMessage *pMsg)
 {
     int v1; // esi
@@ -1465,6 +1561,9 @@ int sithMulti_ProcessJoinRequest(SithMessage *pMsg)
             sithMulti_SyncPlayers(v1, 0);
             sithNet_bNeedsFullThingSyncForLeaveJoin = 1;
             sithMulti_newPlayerId = v1;
+#ifdef PLATFORM_WSRELAY
+            sithMulti_JoinerStart(); // Added
+#endif
             stdComm_currentBigSyncStage = 2;
             stdComm_dword_832208 = 0;
             stdComm_dword_832200 = 0;
@@ -1650,8 +1749,13 @@ void sithMulti_Update(int msecDeltaTime)
             }
             else
             {
-                uint32_t update_steps = (sithMulti_msecWelcomeUpdateInterval + msecDeltaTime) / MULTI_BIG_UPDATE_INTERVAL_MS;
-                sithMulti_msecWelcomeUpdateInterval = (sithMulti_msecWelcomeUpdateInterval + msecDeltaTime) - MULTI_BIG_UPDATE_INTERVAL_MS * update_steps;
+#ifdef PLATFORM_WSRELAY
+                uint32_t interval = stdComm_WSRelay_JoinerIntervalMs(sithMulti_newPlayerId); // Added
+#else
+                uint32_t interval = MULTI_BIG_UPDATE_INTERVAL_MS;
+#endif
+                uint32_t update_steps = (sithMulti_msecWelcomeUpdateInterval + msecDeltaTime) / interval;
+                sithMulti_msecWelcomeUpdateInterval = (sithMulti_msecWelcomeUpdateInterval + msecDeltaTime) - interval * update_steps;
                 //printf("steps %x %x %x\n", update_steps, stdComm_currentBigSyncStage, stdComm_dword_832208);
                 for (int i = 0; i < update_steps; i++)
                 {
@@ -1764,6 +1868,9 @@ void sithMulti_Update(int msecDeltaTime)
                             if ( (sithNet_MultiModeFlags & MULTIMODEFLAG_TEAMS) != 0 && (sithNet_MultiModeFlags & MULTIMODEFLAG_100) != 0 )
                                 jkPlayer_playerInfos[sithMulti_curWelcomePlayerNum].teamNum = (sithMulti_curWelcomePlayerNum & 1) + 1;
                             sithMulti_verbosePrintf("Last sync %x %x\n", sithMulti_newPlayerId, sithMulti_curWelcomePlayerNum);
+#ifdef PLATFORM_WSRELAY
+                            sithMulti_JoinerCatchUp(); // Added
+#endif
                             sithMulti_CompleteJoin(sithMulti_curWelcomePlayerNum, sithMulti_newPlayerId);
 
                             sithNet_bNeedsFullThingSyncForLeaveJoin = 0;
@@ -1854,6 +1961,10 @@ void sithMulti_FeedKeyframe(int idTo)
 
     for (uint32_t i = 0; i < sithMulti_numRemovedStaticThings; i++)
         sithDSSThing_DestroyThing(sithMulti_aRemovedStaticThingsExt[i], idTo);
+
+    // Added: that's all a joiner needs a second look at (sithMulti_JoinerCatchUp).
+    if (sithMulti_bJoinerAgain)
+        return;
 
     sithMulti_SyncPlayers(idTo, 1);
 
