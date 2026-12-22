@@ -332,6 +332,11 @@ void sithSector_SyncSector(SithSector *pSector, int flags)
         pSector->flags |= SITH_SECTOR_SYNC;
     }
 
+    // Added: in one frame a script can change more than this list holds, such as the
+    // wind in a ship's shafts. A campaign's guests never got the rest.
+    if (sithMessage_g_outputstream && sithSector_numModifiedSectors >= 0x10 && sithMulti_IsCoop())
+        sithSector_SyncSectors();
+
     if (!sithMessage_g_outputstream || sithSector_numModifiedSectors >= 0x10)
         return;
 
