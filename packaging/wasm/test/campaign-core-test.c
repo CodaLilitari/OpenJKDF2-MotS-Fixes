@@ -505,6 +505,18 @@ static jkCoopReadyState s_ready;
 static jkCoopVoteState s_vote;
 static uint32_t s_lastPumpKeepaliveMs = 0;
 
+/* The handlers that move cameras and level geometry only count here. */
+static int g_handled;
+static int jkCoop_ProcessCutscene(SithMessage* msg) { (void)msg; ++g_handled; return 1; }
+static int jkCoop_ProcessLevelVerb(SithMessage* msg) { (void)msg; ++g_handled; return 1; }
+static int jkCoop_ProcessSkillTarget(SithMessage* msg) { (void)msg; ++g_handled; return 1; }
+static int g_teleports;
+static void jkCoop_TeleportLocalPlayerTo(SithSector* s, const rdVector3* pos, const rdVector3* pyr)
+{
+    (void)s; (void)pos; (void)pyr;
+    ++g_teleports;
+}
+
 /* Include extracted real production functions */
 #include "actual_sithmulti_coop.inc"
 #include "actual_jkcoop_core.inc"
@@ -965,6 +977,94 @@ static void test_own_settings(void)
     jkCoop_SetProfileDifficulty(0);
     CHECK(jkPlayer_setDiff == 0 && jkCoop_GetProfileDifficulty() == 0);
     puts("PASS a campaign's difficulty stays out of the profile and ends with the session");
+}
+
+static SithMessage coop_message(int id, int from)
+{
+    SithMessage msg = {0};
+    msg.netMsg.cogMsgId = id;
+    msg.netMsg.idx = from;
+    return msg;
+}
+
+/* Only the host says what the campaign's state is. */
+static void test_senders(void)
+{
+    reset_env();
+    sithNet_isMulti = 1;
+    sithNet_serverNetId = 1;
+    sithMulti_SetCoopMode(1);
+    SithPlayer* host = &jkPlayer_playerInfos[0];
+    SithThing hostThing = {.type = SITH_THING_PLAYER, .actorParams.health = 100}, peerThing = hostThing;
+    SithSector sector = {0};
+    SithWorld world = {.aSectors = &sector, .numSectors = 1};
+    sithWorld_g_pCurrentWorld = &world;
+    hostThing.sector = &sector;
+    host->flags = jkPlayer_playerInfos[1].flags = 1;
+    host->playerNetId = 1;
+    host->pLocalPlayer = &hostThing;
+    jkPlayer_playerInfos[1].playerNetId = 2;
+    jkPlayer_playerInfos[1].pLocalPlayer = &peerThing;
+
+    jkCoopSessionConfig cfg;
+    jkCoop_InitDefaultConfig(&cfg);
+    cfg.difficulty = 2;
+    cfg.rules = JK_COOP_RULE_FRIENDLY_FIRE;
+
+    for (int server = 0; server <= 1; ++server)
+    {
+        sithNet_isServer = server;
+        playerThingIdx = server ? 0 : 1;
+        sithPlayer_g_pLocalPlayer = &jkPlayer_playerInfos[playerThingIdx];
+        for (int from = 1; from <= 3; ++from)
+        {
+            int isFromHost = !server && from == 1;
+            jkCoop_SetRules(JK_COOP_RULE_ENEMY_SCALING);
+            jkCoop_SetDifficulty(0);
+            SithMessage msg = coop_message(DSS_COOP_CONFIG, from);
+            msg.netMsg.msg_size = (int)jkCoop_EncodeMeta(&cfg, msg.pktData, sizeof(msg.pktData));
+            CHECK(jkCoop_ProcessMessage(&msg) == isFromHost);
+            CHECK(jkCoop_GetDifficulty() == (isFromHost ? 2 : 0));
+            CHECK(jkCoop_IsFriendlyFireAllowed() == isFromHost);
+
+            msg = coop_message(DSS_COOP_GOAL, from); /* goal 3, flags 1, set, value 7 */
+            msg.netMsg.msg_size = 11;
+            msg.pktData[0] = 3; msg.pktData[2] = 1; msg.pktData[7] = 7;
+            sithPlayer_g_pLocalPlayer->aItems[SITHBIN_GOAL00 + 3].amount = 0;
+            CHECK(jkCoop_ProcessMessage(&msg) == isFromHost);
+            CHECK_NEAR(sithPlayer_g_pLocalPlayer->aItems[SITHBIN_GOAL00 + 3].amount, isFromHost ? 7 : 0, 1e-6);
+
+            msg = coop_message(DSS_COOP_CHECKPOINT, from); /* a checkpoint */
+            msg.netMsg.msg_size = 1 + 4 + 2*(int)sizeof(rdVector3) + 4;
+            s_checkpoint.valid = 0;
+            CHECK(jkCoop_ProcessMessage(&msg) == isFromHost);
+            CHECK(s_checkpoint.valid == isFromHost);
+            msg.pktData[0] = 2; /* where to warp to */
+            g_teleports = 0;
+            CHECK(jkCoop_ProcessMessage(&msg) == isFromHost && g_teleports == isFromHost);
+
+            msg = coop_message(DSS_COOP_SHARED_INV, from); /* a key: from a joiner to the host, too */
+            msg.netMsg.msg_size = 9;
+            msg.pktData[0] = SITHBIN_KEYIMPERIAL; msg.pktData[2] = JK_COOP_INV_FLAG_SET_AMT;
+            CHECK(jkCoop_ProcessMessage(&msg) == (server || isFromHost));
+
+            for (int i = 0; i < 2; ++i)
+            {
+                msg = coop_message(i ? DSS_COOP_LEVEL_VERB : DSS_COOP_CUTSCENE, from);
+                g_handled = 0;
+                CHECK(jkCoop_ProcessMessage(&msg) == isFromHost && g_handled == isFromHost);
+            }
+        }
+    }
+
+    /* A joiner's request to warp gets the host's place. */
+    SithMessage warp = coop_message(DSS_COOP_CHECKPOINT, 2);
+    warp.netMsg.msg_size = 5;
+    warp.pktData[0] = 1;
+    int before = g_sentMessages;
+    CHECK(jkCoop_ProcessMessage(&warp) && g_sentMessages == before + 1 && g_recipient == 2);
+    reset_env();
+    puts("PASS campaign state only from the host, quest items and warps also from joiners");
 }
 
 static void test_scaling_and_scoring(void)
@@ -1621,6 +1721,7 @@ int main(void)
     test_sithmulti_iscoop_and_rules();
     test_damage_wake();
     test_own_settings();
+    test_senders();
     test_scaling_and_scoring();
     test_checkpoint_respawn_and_living_fallback();
     test_join_before_welcome();

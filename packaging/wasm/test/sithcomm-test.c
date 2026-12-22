@@ -892,6 +892,23 @@ static void testCampaignMessages(void)
         }
     }
 
+    // A player without a slot yet can be ready and vote, but not change the
+    // campaign's state.
+    setup(2);
+    sithMulti_bCampaign = 1;
+    sithWorld_g_pCurrentWorld = games;
+    games[1].players[0].playerNetId = 0;
+    for (int i = 0; i < 5; ++i)
+    {
+        SithMessage m = {0};
+        m.netMsg.cogMsgId = late[i];
+        m.netMsg.msg_size = 4;
+        m.pktData[0] = i;
+        use(0);
+        sithComm_SendMsgToPlayer(&m, 2, 1, 0);
+        runFor(200);
+        CHECK(runs[1][0][i] == (i == 1 || i == 2), "ID %d from a player without a slot ran %d times", late[i], runs[1][0][i]);
+    }
     sithMulti_multiModeFlags = sithNet_MultiModeFlags = sithMulti_bCampaign = 0;
     sithWorld_g_pCurrentWorld = NULL;
 }
