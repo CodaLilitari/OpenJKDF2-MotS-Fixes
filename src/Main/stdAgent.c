@@ -270,6 +270,45 @@ static void release_input(void)
     Window_bMouseRight = !!(buttons & SDL_BUTTON_RMASK);
 }
 
+/* The campaign pilot's hands: the same key, button and mouse events, held-key
+   state and lease that a queued command would use. */
+int stdAgent_PilotKey(int scancode, int down)
+{
+    if (!active || scancode < 1 || scancode > 255) return 0;
+    stdAgentCommand c = {.verb = STDAGENT_KEY, .a = scancode, .b = !!down};
+    if (input.keys[scancode] != c.b && !key_event(scancode, c.b)) return 0;
+    stdAgent_ApplyInput(&input, &c, SDL_GetTicks());
+    return 1;
+}
+int stdAgent_PilotButton(int button, int down)
+{
+    if (!active || button < 1 || button > 5) return 0;
+    stdAgentCommand c = {.verb = STDAGENT_BUTTON, .a = button, .b = !!down};
+    if (input.buttons[button] != c.b && !button_event(button, c.b)) return 0;
+    stdAgent_ApplyInput(&input, &c, SDL_GetTicks());
+    return 1;
+}
+int stdAgent_PilotMouse(int dx, int dy)
+{
+    if (!active) return 0;
+    stdAgentCommand c = {.verb = STDAGENT_MOUSE, .a = dx, .b = dy};
+    int width = 1, height = 1;
+    if (displayWindow) SDL_GetWindowSize(displayWindow, &width, &height);
+    pointerX = fmaxf(0, fminf((float)(width-1), pointerX + dx));
+    pointerY = fmaxf(0, fminf((float)(height-1), pointerY + dy));
+    SDL_Event event = {0}; event.type = SDL_EVENT_MOUSE_MOTION;
+    event.motion.timestamp = SDL_GetTicksNS();
+    event.motion.windowID = displayWindow ? SDL_GetWindowID(displayWindow) : 0;
+    event.motion.state = stdAgent_MouseButtons(0);
+    event.motion.x = pointerX; event.motion.y = pointerY;
+    event.motion.xrel = (float)dx; event.motion.yrel = (float)dy;
+    if (!SDL_PushEvent(&event)) return 0;
+    stdAgent_ApplyInput(&input, &c, SDL_GetTicks());
+    return 1;
+}
+void stdAgent_PilotPointer(float* x, float* y) { *x = pointerX; *y = pointerY; }
+int stdAgent_WantsFrame(void) { return active && pendingCapture.id != 0; }
+
 void stdAgent_Shutdown(void)
 {
     active = 0;

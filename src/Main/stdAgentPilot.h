@@ -24,7 +24,10 @@ typedef struct PilotNode {
 
 typedef struct PilotLink {
     int32_t from, to, type;
-    float cost, yaw, speed, harm;
+    float cost, yaw;
+    float runway;  /* start this far behind the take-off point */
+    float forward; /* 1 walk key, 2 walk and run keys */
+    float harm;
     PilotVec land;
 } PilotLink;
 
@@ -41,6 +44,19 @@ int stdAgentPilot_IsActive(void);
 /* The pilot plays without drawing unless a capture is wanted. */
 int stdAgentPilot_SkipDraw(void);
 int stdAgentSurvey_Run(const char* path);
+
+int stdAgent_PilotKey(int scancode, int down);
+int stdAgent_PilotButton(int button, int down);
+int stdAgent_PilotMouse(int dx, int dy);
+void stdAgent_PilotPointer(float* x, float* y);
+int stdAgent_WantsFrame(void);
+
+extern SithThing* pilot_hitThing;
+extern SithSurface* pilot_hitSurface;
+void pilot_bind(void);
+float pilot_sweep(SithSector* s, const rdVector3* p, const rdVector3* dir, float dist, float radius);
+int pilot_floor(SithSector* s, const rdVector3* p, float range, float* z, SithThing** thing);
+int pilot_walk_line(const rdVector3* p, SithSector* s, float x, float y, int crouch, float* z);
 #else
 static inline void stdAgentPilot_Frame(void) {}
 static inline int stdAgentPilot_IsActive(void) { return 0; }

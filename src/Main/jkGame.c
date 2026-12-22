@@ -1,3 +1,4 @@
+#include "Main/stdAgentPilot.h"
 #include "jkGame.h"
 #include "Main/stdCapture.h"
 
@@ -158,7 +159,7 @@ int jkGame_Update()
     // Headless mode destroys the SDL window and GL context; skip 3D scene and
     // 2D HUD rendering while keeping palette fades, POV animation track timing,
     // frame counter, and the headless surface flip callback intact.
-    if (Main_bHeadless && !stdCapture_IsActive()) {
+    if ((Main_bHeadless || stdAgentPilot_SkipDraw()) && !stdCapture_IsActive()) {
         stdPalEffects_UpdatePalette(stdDisplay_GetPalette());
         if (playerThings[playerThingIdx].povModel.model3 && playerThings[playerThingIdx].povModel.puppet) {
             rdPuppet_UpdateTracks(playerThings[playerThingIdx].povModel.puppet, sithTime_g_frameTimeFlex);
