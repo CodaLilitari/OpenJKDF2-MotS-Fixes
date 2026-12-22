@@ -78,14 +78,14 @@ typedef struct ActorView { volatile int32_t type, dead; volatile float hp, x, y,
 #define NVIEW 2048
 typedef struct PairLink { volatile uint32_t magic; SeatLink seat[2]; volatile int32_t spare[64]; ActorView view[2][NVIEW]; } PairLink;
 
-enum { V_GO, V_SECTOR, V_ITEM, V_USE, V_USETHING, V_BOARD, V_RIDE, V_KILL, V_WAIT, V_LOCK, V_UNLOCK, V_SYNC, V_UNTIL, V_END, V_AVOID, V_HOLD, V_FACE, V_SHOOT, V_JUMPTO, V_CLEAR, V_PRESS, V_MOUNT, V_STAY, V_DISMOUNT, V_CROSS, V_BREAK, V_RESPAWN, V_DASH, V_RUSH, V_CALM, V_MANUAL };
-static const char* const VERBS[] = {"go", "sector", "item", "use", "usething", "board", "ride", "kill", "wait", "lock", "unlock", "sync", "until", "end", "avoid", "hold", "face", "shoot", "jumpto", "clear", "press", "mount", "stay", "dismount", "cross", "break", "respawn", "dash", "rush", "calm", "manual", NULL};
-enum { C_NONE, C_MOVER, C_GOAL, C_DEAD, C_GONE, C_INV, C_CEL, C_INSEC, C_MOVED, C_ABOVE, C_BELOW, C_NEAR, C_OPEN, C_WIND, C_MATEIN, C_MATENEAR, C_GUST };
+enum { V_GO, V_SECTOR, V_ITEM, V_USE, V_USETHING, V_BOARD, V_RIDE, V_KILL, V_WAIT, V_LOCK, V_UNLOCK, V_SYNC, V_UNTIL, V_END, V_AVOID, V_HOLD, V_FACE, V_SHOOT, V_JUMPTO, V_CLEAR, V_PRESS, V_MOUNT, V_STAY, V_DISMOUNT, V_CROSS, V_BREAK, V_RESPAWN, V_DASH, V_RUSH, V_CALM, V_MANUAL, V_NOFIRE, V_FIRE, V_NEED };
+static const char* const VERBS[] = {"go", "sector", "item", "use", "usething", "board", "ride", "kill", "wait", "lock", "unlock", "sync", "until", "end", "avoid", "hold", "face", "shoot", "jumpto", "clear", "press", "mount", "stay", "dismount", "cross", "break", "respawn", "dash", "rush", "calm", "manual", "nofire", "fire", "need", NULL};
+enum { C_NONE, C_MOVER, C_GOAL, C_DEAD, C_GONE, C_INV, C_CEL, C_INSEC, C_MOVED, C_ABOVE, C_BELOW, C_NEAR, C_OPEN, C_WIND, C_MATEIN, C_MATENEAR, C_GUST, C_TURNED, C_SHUT };
 
 typedef struct Cond { int type, a, b; float f, g, h; } Cond;
 typedef struct Step {
     int who; /* 0 both, 1 host, 2 client */
-    int aside, verb, a, b, once, on, spot, low, push, back; float into;
+    int aside, verb, a, b, once, on, spot, low, push, back, blade; float into;
     float x, y, z, r, limit;
     Cond until;
     int tries;
@@ -304,6 +304,13 @@ static int cond_met(const Cond* c)
     case C_BELOW: return me->position.z < c->f;
     case C_NEAR: return hypotf(me->position.x - c->f, me->position.y - c->g) < c->h;
     case C_OPEN: return surface_open(c->a);
+    case C_TURNED: case C_SHUT: { /* something that swings round: at rest away from how it hung at first, or back */
+        t = &W->aThings[c->a];
+        if (mover_moving(t) || !t->trackParams.loadedFrames) return 0;
+        rdMatrix34 m; rdVector3 rot = t->trackParams.aFrames[0].rot; rdMatrix_BuildRotate34(&m, &rot);
+        const int back = rdVector_Dot3(&m.lvec, &t->orient.lvec) > 0.998f && rdVector_Dot3(&m.uvec, &t->orient.uvec) > 0.998f;
+        return c->type == C_SHUT ? back : !back;
+    }
     case C_MATENEAR: return !mate || (alive(mate) && hypotf(mate->position.x - c->f, mate->position.y - c->g) < c->h);
     case C_MATEIN: return !mate || (alive(mate) && mate->sector == &W->aSectors[c->a]);
     case C_GUST: { /* the wind has come up this far and is still rising */
@@ -1138,16 +1145,17 @@ static float current(int sec)
 static rdVector3 hits[200]; static int numHits; /* where a blast reaches the surface */
 #define BLAST_AWAY 0.95f /* the concussion rifle's blast reaches 0.8 */
 static float hitFar[200];
+static int bladeOnly;
 static void find_shot_spots(int surf, int thing)
 {
     static int lastSurf = -1; static uint32_t lastAt;
-    const int key = thing >= 0 ? -2 - thing : surf;
+    const int key = (thing >= 0 ? -2 - thing : surf) + (bladeOnly ? 1000000 : 0);
     if (key == lastSurf && now - lastAt < 4000 && numAims) return;
     lastSurf = key; lastAt = now; numAims = 0;
     if (thing >= 0) { /* a stuck door: any clear line to its middle does */
         const rdVector3 c = W->aThings[thing].position;
         hits[0] = hits[1] = c; numHits = 0;
-        for (int pass = 0; pass < 2; ++pass) /* the places right at it first */
+        for (int pass = 0; pass < (bladeOnly ? 1 : 2); ++pass) /* the places right at it first */
         for (int i = 0; i < nav.numNodes && numAims < (pass ? 80 : 40); ++i) {
             const PilotNode* q = &nodes[i];
             const float d = dist3(&q->p, &c);
@@ -1333,9 +1341,9 @@ static int stamp_step(const Step* s)
     }
     case V_ITEM: {
         goalPoint = W->aThings[s->a].position;
-        goalPoint.z += nav.standHeight - 0.03f;
         goalSlack = 0.5f;
-        int c = 0;
+        int c = stamp_near(&goalPoint, 0.16f, 0.1f); /* touching it; not on the shelf above it */
+        goalPoint.z += nav.standHeight - 0.03f;
         for (float r = 0.08f; !c && r < 0.4f; r += 0.06f) c = stamp_near(&goalPoint, r, 0.22f);
         return c;
     }
@@ -1346,6 +1354,7 @@ static int stamp_step(const Step* s)
         goalSlack = 1.6f;
         return numAims;
     case V_BREAK:
+        bladeOnly = s->blade;
         find_shot_spots(s->a, s->b ? s->a : -1);
         for (int i = 0; i < numAims; ++i) stamp_goal(aims[i].node);
         if (s->b) goalPoint = W->aThings[s->a].position; else surface_middle(s->a, &goalPoint);
@@ -1378,7 +1387,7 @@ static int step_needs_walk(const Step* s)
 
 static int step_done(const Step* s)
 {
-    if (s->until.type && s->verb != V_UNTIL && s->verb != V_STAY) return cond_met(&s->until);
+    if (s->until.type && s->verb != V_UNTIL && s->verb != V_STAY && s->verb != V_NEED) return cond_met(&s->until);
     if (s->verb == V_ITEM) { Cond c = {C_GONE, s->a}; return cond_met(&c); }
     if (s->verb == V_KILL) { Cond c = {C_DEAD, s->a}; return cond_met(&c); }
     return 0;
@@ -2056,6 +2065,7 @@ static int unstick(void)
 /* ---- combat ---- */
 
 static int rushing; /* under heavy fire: shoot on the run, stop for nothing */
+static int quiet;   /* fumes about: a shot would set them off, so only the saber, and only for what is in the way */
 
 static int foe = -1; static uint32_t foeSince, foeHpAt, lastShot, ignoreUntil[4096]; static float foeHp;
 static uint32_t scanAt; static int foeSeen; static uint32_t foeSeenAt;
@@ -2177,6 +2187,14 @@ static int combat(void)
         const PilotNode* q = &nodes[path[pathAt + 14 < pathN ? pathAt + 14 : pathN - 1]];
         if (dist2(q->p.x, q->p.y) > 0.3f && fabsf(wrap(yaw_to(t->position.x, t->position.y) - yaw_to(q->p.x, q->p.y))) > 65) return 0;
     }
+    if (quiet) {
+        if (r > 0.7f || fabsf(d.z) > 0.25f) return 0;
+        fighting = 1;
+        look(yaw_to(t->position.x, t->position.y), atan2f(d.z - me->actorParams.eyeOffset.z, hypotf(d.x, d.y)) * 57.29578f);
+        if (r > 0.3f) key(K_W);
+        if (use_weapon(SITHBIN_LIGHTSABER) && r < 0.5f) { wantFire = 1; lastShot = now; }
+        return 1;
+    }
     fighting = 1;
     /* The big rifle kicks. Fire it only with floor or a wall behind us. */
     const float back = yaw_to(t->position.x, t->position.y) * 0.0174532925f;
@@ -2277,7 +2295,7 @@ static void allowance(void)
 
 static int parse_cond(char** tok, int n, int i, Cond* c)
 {
-    static const struct { const char* name; int type, args; } K[] = {{"mover", C_MOVER, 2}, {"goal", C_GOAL, 1}, {"dead", C_DEAD, 1}, {"gone", C_GONE, 1}, {"inv", C_INV, 2}, {"cel", C_CEL, 2}, {"insec", C_INSEC, 1}, {"moved", C_MOVED, 2}, {"above", C_ABOVE, 1}, {"below", C_BELOW, 1}, {"near", C_NEAR, 3}, {"open", C_OPEN, 1}, {"wind", C_WIND, 3}, {"gust", C_GUST, 2}, {"matein", C_MATEIN, 1}, {"matenear", C_MATENEAR, 3}};
+    static const struct { const char* name; int type, args; } K[] = {{"mover", C_MOVER, 2}, {"goal", C_GOAL, 1}, {"dead", C_DEAD, 1}, {"gone", C_GONE, 1}, {"inv", C_INV, 2}, {"cel", C_CEL, 2}, {"insec", C_INSEC, 1}, {"moved", C_MOVED, 2}, {"above", C_ABOVE, 1}, {"below", C_BELOW, 1}, {"near", C_NEAR, 3}, {"open", C_OPEN, 1}, {"wind", C_WIND, 3}, {"gust", C_GUST, 2}, {"matein", C_MATEIN, 1}, {"matenear", C_MATENEAR, 3}, {"turned", C_TURNED, 1}, {"shut", C_SHUT, 1}};
     if (i >= n) return i;
     for (unsigned k = 0; k < sizeof(K) / sizeof(K[0]); ++k) if (!strcmp(tok[i], K[k].name)) {
         c->type = K[k].type;
@@ -2322,8 +2340,8 @@ static int load_plan(const char* level)
             if (i + 2 < n && !strcmp(tok[i], "at")) { s->spot = 1; s->x = atof(tok[i + 1]); s->y = atof(tok[i + 2]); i += 3; }
             break;
         case V_WAIT: s->limit = i < n ? atof(tok[i]) : 1; ++i; break;
-        case V_UNTIL: i = parse_cond(tok, n, i, &s->until); break;
-        case V_SYNC: case V_END: case V_CLEAR: case V_STAY: case V_RESPAWN: case V_RUSH: case V_CALM: break;
+        case V_UNTIL: case V_NEED: i = parse_cond(tok, n, i, &s->until); break;
+        case V_SYNC: case V_END: case V_CLEAR: case V_STAY: case V_RESPAWN: case V_RUSH: case V_CALM: case V_NOFIRE: case V_FIRE: break;
         case V_MANUAL: s->a = atoi(tok[i++]); break;
         case V_BREAK: if (i < n && !strcmp(tok[i], "thing")) { s->b = 1; ++i; } /* fall through */
         default: s->a = i < n ? atoi(tok[i]) : 0; ++i; break;
@@ -2336,6 +2354,7 @@ static int load_plan(const char* level)
             else if (!strcmp(tok[i], "on") && i + 1 < n) { s->on = atoi(tok[i + 1]); i += 2; }
             else if (!strcmp(tok[i], "once")) { s->once = 1; ++i; }
             else if (!strcmp(tok[i], "low")) { s->low = 1; ++i; }
+            else if (!strcmp(tok[i], "saber")) { s->blade = 1; ++i; } /* nothing else breaks it */
             else if (!strcmp(tok[i], "back") && i + 1 < n) { s->back = atoi(tok[i + 1]); i += 2; } /* when time is up: this many steps back */
             else if (!strcmp(tok[i], "into") && i + 1 < n) { s->push = 1; s->into = atof(tok[i + 1]); i += 2; } /* off the deck this way the moment there is an opening */
             else ++i;
@@ -2362,6 +2381,7 @@ static int plan_rule(const Step* s)
     case V_CLEAR: for (int i = 0; i < (int)W->numSectors; ++i) if (avoidSec[i] == 1) avoidSec[i] = 0; memset(locked, 0, numThingsAtLoad); return 1;
     case V_RUSH: case V_CALM: rushing = s->verb == V_RUSH; return 1;
     case V_MANUAL: manualLift[s->a & 4095] = 1; return 1;
+    case V_NOFIRE: case V_FIRE: quiet = s->verb == V_NOFIRE; return 1;
     }
     return 0;
 }
@@ -2369,7 +2389,7 @@ static void plan_rules_until(int to)
 {
     for (int i = 0; i < (int)W->numSectors; ++i) if (avoidSec[i] == 1) avoidSec[i] = 0;
     for (int i = 0; i < numThingsAtLoad; ++i) if (locked[i] == 2) locked[i] = 0;
-    memset(manualLift, 0, sizeof(manualLift)); rushing = 0;
+    memset(manualLift, 0, sizeof(manualLift)); rushing = quiet = 0;
     for (int k = 0; k < to && k < numSteps; ++k) if (!steps[k].who || steps[k].who == role + 1) plan_rule(&steps[k]);
 }
 
@@ -2402,7 +2422,9 @@ static void rebase(const char* why)
     for (int i = 0; i < n; ++i) {
         const Step* s = &steps[tries[i]];
         if (!step_needs_walk(s) || step_done(s) || (s->who && s->who != role + 1)) continue;
-        if (!reachable(s, from)) continue;
+        int short_ = 0; /* not past something that is still to be done */
+        for (int k = stepIdx; k < tries[i] && !short_; ++k) short_ = steps[k].verb == V_NEED && !cond_met(&steps[k].until);
+        if (short_ || !reachable(s, from)) continue;
         int to = tries[i];
         /* Going back: a switch just before may have been undone since. */
         for (int j = to - 1; j >= 0 && j >= to - 4 && to < stepIdx + 1; --j) {
@@ -2772,7 +2794,7 @@ static void run_plan(void)
         rdVector3 mid; if (s->b) mid = W->aThings[s->a].position; else surface_middle(s->a, &mid);
         const float away = dist3(&mid, &me->position);
         /* Have the launcher out in time, and take any shot that offers itself on the way. */
-        if (away < 3.5f && away > BLAST_AWAY && foe < 0 && use_weapon(SITHBIN_CONCUSSION_RIFLE) && now - stepUsedAt > 1500) {
+        if (!s->blade && away < 3.5f && away > BLAST_AWAY && foe < 0 && use_weapon(SITHBIN_CONCUSSION_RIFLE) && now - stepUsedAt > 1500) {
             const float a = yaw * 0.0174532925f, e = pitch * 0.0174532925f;
             rdVector3 eye = me->position, d = {-sinf(a) * cosf(e), cosf(a) * cosf(e), sinf(e)};
             rdVector_Add3Acc(&eye, &me->actorParams.eyeOffset);
@@ -2836,7 +2858,7 @@ static void run_plan(void)
         if (look(yaw_to(a->at.x, a->at.y), p) > 3 || fabsf(p - pitch) > 4) break;
         if (stepUsedAt && now - stepUsedAt < 1500) break;
         if (s->on >= 0 && (!standing || thing_id(standing) != s->on)) { settle(nodes[n].p.x, nodes[n].p.y, 0.02f); if (now - stepSince > 6000) { stepSince = now; forget_path(); } break; }
-        if (s->until.type == C_MOVER && mover_moving(&W->aThings[s->until.a])) break; /* let the lift finish */
+        if ((s->until.type == C_MOVER || s->until.type == C_TURNED || s->until.type == C_SHUT) && mover_moving(&W->aThings[s->until.a])) break; /* let it finish */
         press_use();
         if (held[K_SPACE]) {
             want[K_SPACE] = 0; stepUsedAt = now; stepArrived = 0; ++stepUses;
@@ -2883,19 +2905,26 @@ static void run_plan(void)
         moveNote = "wait";
         if (age > s->limit * 1000) advance();
         break;
+    case V_NEED: /* nobody gets past this without it */
+        if (cond_met(&s->until)) advance(); else { logline("not done yet: %s", s->text); set_step(stepIdx > s->back ? stepIdx - (s->back ? s->back : 1) : 0); }
+        break;
     case V_UNTIL:
         moveNote = "until";
         if (cond_met(&s->until)) advance();
         else if (s->limit > 0 && age > s->limit * 1000) { logline("gave up waiting: %s", s->text); if (s->back) set_step(stepIdx - s->back); else advance(); }
         break;
-    case V_LOCK: case V_UNLOCK: case V_AVOID: case V_CLEAR: case V_RUSH: case V_CALM: case V_MANUAL: plan_rule(s); advance(); break;
+    case V_LOCK: case V_UNLOCK: case V_AVOID: case V_CLEAR: case V_RUSH: case V_CALM: case V_MANUAL: case V_NOFIRE: case V_FIRE: plan_rule(s); advance(); break;
     case V_SYNC:
         moveNote = "sync";
         mine->atSync = stepIdx + 1;
         static int paired = -1;
         if (paired < 0) paired = getenv("OPENJKDF2_PILOT_PAIR") != NULL; /* a second player is on his way even if nothing was heard of him yet */
         if ((!other->beat && !paired) || (other->beat && other->level == mine->level && (other->step > stepIdx || other->atSync == stepIdx + 1))) advance();
-        else if (age > (s->limit > 0 ? s->limit * 1000 : 45000)) { logline("went on without the other seat"); advance(); }
+        else { /* patience, as long as he gets on with it */
+            static int hisStep; static uint32_t movedAt;
+            if (other->step != hisStep || movedAt < stepSince) { hisStep = other->step; movedAt = now; }
+            if (s->limit > 0 ? age > s->limit * 1000 : now - movedAt > 90000) { logline("went on without the other seat"); advance(); }
+        }
         break;
     case V_HOLD:
         if (walk_to_step(s) == 1 || stepArrived) { if (!stepArrived) { stepArrived = 1; stepUsedAt = now; } if (now - stepUsedAt > (s->limit > 0 ? s->limit : 1) * 1000) advance(); }
@@ -3059,7 +3088,7 @@ static int begin_level(void)
     free(lockedAt); lockedAt = calloc(W->numThingsLoaded + 1, sizeof(*lockedAt));
     memset(ignoreUntil, 0, sizeof(ignoreUntil)); memset(errandSkip, 0, sizeof(errandSkip)); errand = -1; errandAt = 0;
     memset(oddSince, 0, sizeof(oddSince)); memset(oddTold, 0, sizeof(oddTold));
-    memset(callDead, 0, sizeof(callDead)); rideLink = -1; memset(manualLift, 0, sizeof(manualLift)); rushing = 0;
+    memset(callDead, 0, sizeof(callDead)); rideLink = -1; memset(manualLift, 0, sizeof(manualLift)); rushing = quiet = 0;
     detour = -1; leaving = 0; escapes = escapesAtMove = 0; quitting = 0; escapeUntil = 0;
     foe = -1; grantAt = 0; stuckSince = now;
     int ok = load_nav(levelName);

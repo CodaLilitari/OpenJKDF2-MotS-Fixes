@@ -1348,7 +1348,7 @@ static int nooks(void)
         if (!f->pAdjoin || !(f->pAdjoin->flags & SITHSURF_ADJOIN_ALLOW_MOVEMENT) || f->pAdjoin->flags & SITHSURF_ADJOIN_ALLOW_AI_ONLY || !f->pSector || !f->pAdjoin->sector) continue;
         if (cramped[sec_index(f->pSector)] || !cramped[sec_index(f->pAdjoin->sector)] || f->pSector->flags & SITH_SECTOR_UNDERWATER) continue;
         rdVector3 d = f->surfaceInfo.face.normal, mid = {0, 0, 0};
-        if (fabsf(d.z) > 0.3f) continue;
+        if (fabsf(d.z) > 0.85f) continue; /* the way in may slope */
         d.z = 0; rdVector_Normalize3Acc(&d);
         const rdVector3 across = {-d.y, d.x, 0};
         float lo = 1e9f, hi = -1e9f;
@@ -1363,17 +1363,18 @@ static int nooks(void)
         rdVector_ScaleAdd3Acc(&mid, &d, 0.004f);
         /* The way in may be narrow at the top: from the middle outwards. */
         int in = 0;
-        for (int try = 0; try < 14 && !in; ++try) {
-            const int low = try & 1; const float shift = (try / 2 + 1) / 2 * 0.03f * (try / 2 & 1 ? 1 : -1);
-            if (fabsf(shift) > (hi - lo) / 2 - moveR * 0.5f && try > 1) break;
+        static const float FROM[] = {0.17f, 0.11f, 0.055f}; /* and there may be little room in front of it */
+        for (int turn = 0; turn < 42 && !in; ++turn) {
+            const int try = turn % 14, low = try & 1; const float shift = (try / 2 + 1) / 2 * 0.03f * (try / 2 & 1 ? 1 : -1);
+            if (fabsf(shift) > (hi - lo) / 2 - moveR * 0.5f && try > 1) continue;
             rdVector3 c = mid; rdVector_ScaleAdd3Acc(&c, &across, shift);
             rdVector3 p = c, was; float z, t; int hops;
-            rdVector_ScaleAdd3Acc(&p, &d, 0.17f);
+            rdVector_ScaleAdd3Acc(&p, &d, FROM[turn / 14]);
             SithSector* s = sector_at((SithSector*)f->pSector, &c, &p);
-            if (!s || !probe_floor(s, &p, 0.5f, &z, NULL, NULL)) break;
+            if (!s || !probe_floor(s, &p, 0.5f, &z, NULL, NULL)) continue;
             rdVector3 up = {p.x, p.y, z + standH};
             const int a = node_near(&up, 0.06f, s);
-            if (a < 0) break; /* nobody gets there */
+            if (a < 0) continue; /* nobody gets there */
             was = p; p.z = z + (low ? moveR + 0.01f : standH);
             s = sector_at(s, &was, &p);
             const float yaw = atan2f(d.x, -d.y) * 57.29578f;
