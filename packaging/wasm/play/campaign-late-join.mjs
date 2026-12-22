@@ -1,6 +1,6 @@
 // The host has been everywhere in a level (used every switch and door, shot every breakable wall, set off every trigger) when someone joins.
 // Does the joiner see the level as it is by now? node campaign-late-join.mjs <web> <level,level,...>
-//   WITH=1: the joiner is there from the start instead, to compare with.
+//   WITH=1: the joiner is there from the start instead, to compare with. BY=guest: and it's they who go everywhere.
 import { Player, startLobby, stopLobby, sleep, note, T0 } from './game.mjs'; import { hostCampaign, joinLive, compare, brief } from './steps.mjs';
 const web = process.argv[2], levels = (process.argv[3] || '1').split(',').map(Number), host = new Player('host', { fresh: true }); let join;
 const fields = s => Object.fromEntries(s.split(' ').map(x => [x.slice(0, x.indexOf('=')), x.slice(x.indexOf('=') + 1)]));
@@ -15,7 +15,7 @@ const alone = async n => {
     throw new Error('never got to level ' + n + ': ' + brief(await host.state()));
 };
 let took = ''; const come = async () => { const from = host.log.length; join = new Player('join', { fresh: true }); let t0 = 0, s; const going = joinLive(join, 'JoinTest'); while (!(s = await host.state()).sync[0]) await sleep(20); t0 = Date.now(); await going; await host.waitLog(/has joined the game/, 45000, from); while ((await host.state()).sync[0]) await sleep(20); const at = host.log.slice(from).find(l => /has joined the game/.test(l)); took = `${s.marks ? s.marks[0] + ' walls and ' + s.marks[1] + ' rooms marked, ' : ''}sent in ${((T0 + parseFloat(at) * 1000 - t0) / 1000).toFixed(1)} s`; await join.shrink(); };
-const everywhere = async () => { await host.hook('NoEnd', 1); await host.hook('Invul', 1); await host.hook('Keys'); for (let i = 0; ; i += 500) { const left = await host.hook('TryAll', i, 500); await sleep(60); if (left <= 0) break; } };
+const everywhere = async () => { const who = process.env.BY === 'guest' ? join : host; await host.hook('NoEnd', 1); await host.hook('Invul', 1); if (process.env.WITH) await join.hook('Invul', 1); await host.hook('Keys'); for (let i = 0; ; i += 500) { const left = await who.hook('TryAll', i, 500); await sleep(60); if (left <= 0) break; } };
 const parts = async kind => {
     // Pictures and lights that change by themselves are watched for some seconds. If both games' do, and look alike at some time, they are the same.
     const look = async () => (await Promise.all([host, join].map(p => p.hook('World', kind)))).map(s => s.match(/.{8}/g) || []);
