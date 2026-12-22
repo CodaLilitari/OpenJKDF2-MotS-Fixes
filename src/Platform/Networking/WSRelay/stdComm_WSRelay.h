@@ -77,6 +77,10 @@ void stdComm_WSRelay_ViewerInLevel();
 void stdComm_WSRelay_ViewerSay(const char* pStr);
 int stdComm_WSRelay_ViewerOwnEcho(const char* pLine);
 
+// How long the host waits after each thing of the level that it sends a joiner
+// (their net id), in ms: less over a direct link.
+int stdComm_WSRelay_JoinerIntervalMs(int id);
+
 // What a player holds in first person, for a viewer following them (see
 // "What a player holds" in stdComm_WSRelay.c). Each player's own game tells
 // the room's feed, and nobody else: its first-person model (each frame,

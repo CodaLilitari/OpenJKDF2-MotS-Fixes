@@ -1657,8 +1657,13 @@ void sithMulti_Update(int msecDeltaTime)
             }
             else
             {
-                uint32_t update_steps = (sithMulti_msecWelcomeUpdateInterval + msecDeltaTime) / MULTI_BIG_UPDATE_INTERVAL_MS;
-                sithMulti_msecWelcomeUpdateInterval = (sithMulti_msecWelcomeUpdateInterval + msecDeltaTime) - MULTI_BIG_UPDATE_INTERVAL_MS * update_steps;
+#ifdef PLATFORM_WSRELAY
+                uint32_t interval = stdComm_WSRelay_JoinerIntervalMs(sithMulti_newPlayerId); // Added
+#else
+                uint32_t interval = MULTI_BIG_UPDATE_INTERVAL_MS;
+#endif
+                uint32_t update_steps = (sithMulti_msecWelcomeUpdateInterval + msecDeltaTime) / interval;
+                sithMulti_msecWelcomeUpdateInterval = (sithMulti_msecWelcomeUpdateInterval + msecDeltaTime) - interval * update_steps;
                 //printf("steps %x %x %x\n", update_steps, stdComm_currentBigSyncStage, stdComm_dword_832208);
                 for (int i = 0; i < update_steps; i++)
                 {

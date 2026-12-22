@@ -2849,6 +2849,15 @@ EM_JS(int, wsrelay_js_direct_open, (int id), {
     return p && p.open ? 1 : 0;
 });
 
+// The same, and whether there's room on it for more: 0 if it's down, 1 if it's
+// up, 2 if it's up with more than 16 KB waiting to go.
+EM_JS(int, wsrelay_js_direct_room, (int id), {
+    var net = Module.jkNet;
+    var p = net && net.peers[id];
+    if (!p || !p.open) return 0;
+    return p.dc.bufferedAmount > 16384 ? 2 : 1;
+});
+
 // Where the engine keeps the player's name and whether it runs MotS, for the
 // live counts.
 EM_JS(void, wsrelay_js_presence, (const char16_t* pName, const int32_t* pMots), {
@@ -5667,6 +5676,20 @@ BOOL DirectPlay_Send(DPID idFrom, DPID idTo, void *lpData, DWORD dwDataSize)
     if (stdComm_bIsServer)
         return 1;
     return ret;
+}
+
+// How long the host waits after each thing of the level that it sends a
+// joiner, in ms (sithMulti_Update). The 30 ms from before the browser had
+// direct links takes 11 s for a campaign level's 340 things, at every change of
+// level, and joiners are let in one after the other. Over a direct link they
+// come at up to 125 a second, some 40 KB/s, unless they start to pile up: a
+// host's slow upload isn't filled with them while others play. Through the
+// lobby they come as before.
+int stdComm_WSRelay_JoinerIntervalMs(int id)
+{
+    if (!stdComm_Imperial_bActive && wsrelay_js_direct_room(id) == 1)
+        return 8;
+    return MULTI_BIG_UPDATE_INTERVAL_MS;
 }
 
 int stdComm_OpenConnection(void* a)
