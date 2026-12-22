@@ -1,8 +1,9 @@
-// Between two levels of either game's campaign, and after its last one: node campaign-leave.mjs <web> quit | tab | host | end | again [last level]
+// Between two levels of either game's campaign, and after its last one: node campaign-leave.mjs <web> quit | tab | host | before | end | again [last level]
 //   end: from the last level to the main menu; again: and from there the host starts the campaign once more, and the joiner joins it from the game's own list
+//   before: the joiner closes the tab, and the level ends 0 to 10 s later (six levels, one each)
 //   quit: the joiner quits on the ready screen; tab: the joiner closes the tab on the score screen; host: the host quits on the ready screen
-import { Player, startLobby, stopLobby, sleep, note, MOTS } from './game.mjs'; import { campaign, toLevel, brief, check } from './steps.mjs';
-const web = process.argv[2], how = process.argv[3] || 'quit', last = Number(process.argv[4] || 13), host = new Player('host', { fresh: true }), join = new Player('join', { fresh: true });
+import { Player, startLobby, stopLobby, sleep, note, MOTS } from './game.mjs'; import { campaign, toLevel, brief, check, joinLive } from './steps.mjs';
+const web = process.argv[2], how = process.argv[3] || 'quit', last = Number(process.argv[4] || 13), host = new Player('host', { fresh: true }); let join = new Player('join', { fresh: true });
 const both = async l => { await host.shot(l); if (!join.gone) await join.shot(l); }, READY = 5;
 // Presses one player through the screens after a level, as far as the stage asked for.
 const walk = async (p, k, to) => { const t = Date.now(); while (Date.now() - t < 30000) { const s = await p.state(), st = s.gui === 9 ? s.stage[k] : 0; if (st >= to) return note(`[${p.name}] at stage ${st}`); if (st === 1) await p.click(565, 440); else if (st === 2) await p.click(555, 445); else if (st === 3) await p.click(470, 297); await sleep(st ? 600 : 150); } throw new Error(`[${p.name}] never got to stage ${to}: ` + brief(await p.state())); };
@@ -24,6 +25,14 @@ try {
             const from = host.log.length; await multi(join); await join.click(180, 100); await sleep(900); await join.click(520, 450); await sleep(3000); await join.shot('list'); await join.click(272, 171); await sleep(500); await join.shot('picked'); await join.click(520, 450);
             await host.waitLog(/has joined the game/, 40000, from).catch(e => note(e.message)); await sleep(2500); await join.shot('again'); note('joiner: ' + brief(await join.state())); note('once more, the joiner carries: ' + await inv(join)); await check('once more', host, join);
         }
+    } else if (how === 'before') {
+        for (const [i, wait] of [0, 1000, 3000, 5000, 7000, 10000].entries()) {
+            const was = (await host.state()).level; await join.browser.close(); await sleep(wait); await host.hook('EndLevel', 1); const t = Date.now(); let s, press = 0, seen = 0;
+            while (Date.now() - t < 30000) { s = await host.state(); if (s.gui === 5 && s.level && s.level !== was) break; if (s.gui === 9) { seen = Math.max(seen, s.conn); if (Date.now() - press > 700) { press = Date.now(); const st = s.stage[0]; if (st === 1) await host.click(565, 440); else if (st === 2) await host.click(555, 445); else if (st === 3) await host.click(470, 297); else if (st === 5 && !(s.ready & 1)) await host.click(320, 450); } } await sleep(60); }
+            note(`the joiner's tab closes, ${was} ends ${wait / 1000} s later: the host is ${s.gui === 5 ? `in ${s.level} after ${((Date.now() - t) / 1000).toFixed(1)} s` : 'STUCK: ' + brief(s)}${seen & 2 ? ' (waited for the joiner at first)' : ''}`);
+            if (s.gui !== 5) break; if (i === 5) break; join = new Player('join', { fresh: true }); const from = host.log.length; await sleep(2500); await joinLive(join, 'JoinTest'); await join.shrink(); await host.waitLog(/has joined the game/, 45000, from); await sleep(1500);
+        }
+        join.gone = true;
     } else {
         await host.hook('EndLevel', 1);
         if (how === 'tab') { await walk(host, 0, 2); await sleep(500); note('--- the joiner closes the tab on the score screen'); join.gone = true; await join.browser.close(); }

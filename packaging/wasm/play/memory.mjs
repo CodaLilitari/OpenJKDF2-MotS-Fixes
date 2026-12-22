@@ -14,7 +14,7 @@ const count = p => p.page.evaluateOnNewDocument(() => {
 });
 const launch = Player.prototype.launch; Player.prototype.launch = async function() { const r = await launch.call(this); await count(this); return r; };
 try {
-    await startLobby(web); if (solo) { await hostCampaign(host, 'HostTest'); await host.shrink(); await host.quiet(); } else await campaign(host, join);
+    await startLobby(web); if (solo) { await hostCampaign(host, 'HostTest'); await host.shrink(); } else await campaign(host, join);
     const show = async l => { note(`${l}\n      host: ${await mem(host)}` + (solo ? '' : `\n      guest: ${await mem(join)}`)); };
     await sleep(1500); await show('level 1');
     for (const n of levels) {

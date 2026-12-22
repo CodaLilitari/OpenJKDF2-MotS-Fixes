@@ -2,7 +2,7 @@
 import { Player, startLobby, stopLobby, sleep, note, GAME } from './game.mjs'; import { hostExperimental, setUp, talk } from './steps.mjs';
 const web = process.argv[2], host = new Player('host', { fresh: true }), eye = new Player('watch', { fresh: true });
 try {
-    await startLobby(web); await hostExperimental(host, 'HostTest'); await host.shrink(); await host.quiet();
+    await startLobby(web); await hostExperimental(host, 'HostTest'); await host.shrink();
     await eye.launch(); await eye.open(); await eye.page.waitForFunction(() => [...document.querySelectorAll('button')].some(b => b.offsetParent && b.textContent.trim() === 'Watch'), { timeout: 15000 });
     const b = await eye.page.evaluateHandle(() => [...document.querySelectorAll('.a2-btn')].find(b => b.offsetParent && b.textContent.trim() === 'Watch')); await b.click(); await sleep(1500);
     await sleep(1500); const box = () => eye.page.frames().find(f => /-embed/.test(f.url())); if (!box()) throw new Error('no match box');

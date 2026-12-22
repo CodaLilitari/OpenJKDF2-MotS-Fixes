@@ -3,7 +3,7 @@ import { Player, startLobby, stopLobby, sleep, note } from './game.mjs'; import 
 const web = process.argv[2], host = new Player('host', { fresh: true }), join = new Player('join', { fresh: true });
 const alive = m => [...m.values()].filter(t => t.type === 2 && t.hp > 0 && !(t.flags & 0x80200));
 try {
-    await startLobby(web); await hostCampaign(host, 'HostTest'); await host.shrink(); await host.quiet(); await joinLive(join, 'JoinTest'); await join.shrink(); await join.quiet();
+    await startLobby(web); await hostCampaign(host, 'HostTest'); await host.shrink(); await joinLive(join, 'JoinTest'); await join.shrink();
     await host.waitLog(/has joined the game/, 40000); await sleep(2500);
     await check('just joined', host, join); for (const p of [host, join]) { await p.hook('Invul', 1); }
     const foes = alive(await host.things()); note(`${foes.length} enemies: ` + Object.entries(foes.reduce((o, t) => (o[t.tmpl] = (o[t.tmpl] || 0) + 1, o), {})).map(([k, v]) => `${v} ${k}`).join(', '));

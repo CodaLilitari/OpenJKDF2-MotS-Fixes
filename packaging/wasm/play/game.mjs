@@ -27,9 +27,6 @@ export class Player {
         else this.browser = await puppeteer.launch({ executablePath: CHROME, headless: 'shell', dumpio: false, userDataDir: this.dir, protocolTimeout: 120000, defaultViewport: { width: this.w, height: this.h }, args: ['--no-sandbox', '--disable-breakpad', '--disable-crash-reporter', '--enable-logging=stderr', '--v=0', ...(process.env.FLAGS ? process.env.FLAGS.split(' ') : []), '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist', '--disable-features=WebRtcHideLocalIpsWithMdns', '--allow-loopback-in-peer-connection', '--autoplay-policy=no-user-gesture-required', '--mute-audio', '--disable-dev-shm-usage', '--no-proxy-server', '--disable-background-timer-throttling', '--disable-renderer-backgrounding', '--disable-backgrounding-occluded-windows'] });
         if (!this.page) { const f = join(OUT, this.name + '.chrome'); writeFileSync(f, ''); for (const io of [this.browser.process().stderr, this.browser.process().stdout]) if (io) io.on('data', d => appendFileSync(f, d)); }
         if (!this.page) { this.page = (await this.browser.pages())[0]; if (process.env.SHARED) shared = this.browser; }
-        // No graphics card here: the picture is only drawn while a screenshot
-        // is taken, so the game itself runs at full speed the rest of the time.
-        await this.page.evaluateOnNewDocument(() => { window.__draw = true; const P = WebGL2RenderingContext.prototype; for (const f of ['drawElements', 'drawArrays', 'drawElementsInstanced', 'drawArraysInstanced', 'clear', 'blitFramebuffer']) { const o = P[f]; P[f] = function() { if (window.__draw) return o.apply(this, arguments); }; } });
         // NORTC=1: no direct links, everything through the lobby.
         if (process.env.NORTC) await this.page.evaluateOnNewDocument(() => { window.RTCPeerConnection = window.webkitRTCPeerConnection = undefined; });
         this.page.on('console', m => this.say(m.type() === 'log' ? '' : m.type() + ': ', m.text())); this.page.on('pageerror', e => this.say('PAGE ERROR ', String(e))); this.page.on('error', e => { this.crashed = true; this.say('CRASH ', String(e)); });
@@ -38,7 +35,7 @@ export class Player {
     }
     say(kind, text) { const s = `${now()} ${kind}${text}`; this.log.push(s); appendFileSync(this.file, s + '\n'); if (this.noisy) console.log(`[${this.name}] ${s}`); }
     async open(q = process.env.QUERY || '') { await this.page.goto(`http://127.0.0.1:${port}/${q}`, { waitUntil: 'load' }); }
-    async shot(label) { const f = join(OUT, `${this.name}-${String(++this.n).padStart(2, '0')}-${label}.jpg`); try { await this.page.evaluate(() => new Promise(r => { window.__draw = true; let n = 0; const t = performance.now(); const f = () => ++n < 8 && performance.now() - t < 1500 ? requestAnimationFrame(f) : r(); requestAnimationFrame(f); })); await sleep(250); await this.page.screenshot({ path: f, type: 'jpeg', quality: 70 }); await this.page.evaluate(d => { window.__draw = d; }, !this.dark); note(`[${this.name}] shot ${label}`); } catch (e) { note(`[${this.name}] shot ${label} failed: ${e.message}`); } }
+    async shot(label) { const f = join(OUT, `${this.name}-${String(++this.n).padStart(2, '0')}-${label}.jpg`); try { await sleep(250); await this.page.screenshot({ path: f, type: 'jpeg', quality: 70 }); note(`[${this.name}] shot ${label}`); } catch (e) { note(`[${this.name}] shot ${label} failed: ${e.message}`); } }
     // Coordinates of the game's 640x480 menus.
     async at(x, y) { const r = await this.page.evaluate(() => { const c = document.getElementById('canvas').getBoundingClientRect(); return [c.left, c.top, c.width, c.height]; }); const s = Math.min(r[2] / 640, r[3] / 480); return [r[0] + (r[2] - 640 * s) / 2 + x * s, r[1] + (r[3] - 480 * s) / 2 + y * s]; }
     // A new screen only knows where the mouse is once it moves.
@@ -47,14 +44,13 @@ export class Player {
     async type(s) { for (const c of s) { await this.page.keyboard.press(c === ' ' ? 'Space' : c, { delay: 40 }); await sleep(30); } }
     async waitLog(re, ms = 60000, from = 0) { const t = Date.now(); while (Date.now() - t < ms) { const l = this.log.slice(from).find(s => re.test(s)); if (l) return l; await sleep(100); } throw new Error(`[${this.name}] no ${re} in ${ms / 1000} s`); }
     async close() { try { await this.browser.close(); } catch (e) { this.browser.process()?.kill('SIGKILL'); } }
-    // A smaller picture once the game runs: the processor draws it here.
-    async quiet(on = true) { this.dark = on; await this.page.evaluate(d => { window.__draw = d; }, !on); }
+    // A smaller picture once the game runs: the processor draws it here. (Skipping the drawing instead made Chrome crawl.)
     async shrink(w = 640, h = 480) { Object.assign(this, { w, h }); await this.page.setViewport({ width: w, height: h }); await sleep(400); }
     // The console, which a multiplayer game opens with Shift and the key under Esc.
     async console(cmd) { const k = this.page.keyboard, tilde = async () => { await k.down('Shift'); await sleep(60); await this.key('Backquote'); await k.up('Shift'); await sleep(350); }; await tilde(); await this.type(cmd); await sleep(150); await this.key('Enter'); await sleep(250); await tilde(); }
     // The test build's hooks (testhook.inc).
     async hook(name, ...args) { return this.page.evaluate((n, a) => { const r = Module['_jkTest_' + n](...a); return n === 'State' ? JSON.parse(Module.UTF8ToString(r)) : ['Things', 'Inv', 'World', 'Part', 'Anims'].includes(n) ? Module.UTF8ToString(r) : r; }, name, args); }
     async state() { return this.hook('State'); }
-    async things() { const m = new Map(); for (const l of (await this.hook('Things')).split('\n')) { if (!l) continue; const [i, type, guid, tmpl, x, y, z, hp, flags, sector] = l.split('\t'); m.set(Number(i), { i: Number(i), type: Number(type), guid: Number(guid), tmpl, pos: [x, y, z].map(Number), hp: Number(hp), flags: Number(flags), sector: Number(sector) }); } return m; }
+    async things() { const m = new Map(); for (const l of (await this.hook('Things')).split('\n')) { if (!l) continue; const [i, type, guid, tmpl, x, y, z, hp, flags, sector, light, stop] = l.split('\t'); m.set(Number(i), { i: Number(i), type: Number(type), guid: Number(guid), tmpl, pos: [x, y, z].map(Number), hp: Number(hp), flags: Number(flags), sector: Number(sector), light: Number(light), stop }); } return m; }
     async pickFolder() { const i = await this.page.$('#gamedir'); await i.uploadFile(GAME); }
 }

@@ -56,7 +56,7 @@ export function compare(a, b, { far = 0.15, skip = [3, 4, 6, 11, 12] } = {}) {
     const name = t => `${TYPES[t.type] || t.type} ${t.tmpl}#${t.guid}`;
     // A body the host already counts as one can still be a dead enemy for someone who just joined, for some 20 s.
     const kind = t => t.type === 2 && t.flags & 0x200 ? 9 : t.type, health = t => kind(t) === 9 ? 0 : t.hp;
-    for (const [g, t] of A) { const u = B.get(g); if (!u) { out.push(`only the first has ${name(t)} at ${t.pos}`); continue; } const d = Math.hypot(...t.pos.map((v, i) => v - u.pos[i])); const w = []; if (kind(t) !== kind(u)) w.push(`type ${TYPES[t.type]} / ${TYPES[u.type]}`); if (t.tmpl !== u.tmpl) w.push(`template ${t.tmpl} / ${u.tmpl}`); if (d > far) w.push(`${d.toFixed(2)} apart`); if ((health(t) > 0) !== (health(u) > 0) || (t.type === 10 && Math.abs(t.hp - u.hp) > 0.5)) w.push(`health ${t.hp} / ${u.hp}`); const f = (t.flags ^ u.flags) & 0x80202; if (f) w.push(`flags differ 0x${f.toString(16)}`); if (w.length) out.push(`${name(t)}: ${w.join(', ')}`); }
+    for (const [g, t] of A) { const u = B.get(g); if (!u) { out.push(`only the first has ${name(t)} at ${t.pos}`); continue; } const d = Math.hypot(...t.pos.map((v, i) => v - u.pos[i])); const w = []; if (kind(t) !== kind(u)) w.push(`type ${TYPES[t.type]} / ${TYPES[u.type]}`); if (t.tmpl !== u.tmpl) w.push(`template ${t.tmpl} / ${u.tmpl}`); if (d > far) w.push(`${d.toFixed(2)} apart`); if (t.stop !== u.stop) w.push(`from stop to stop ${t.stop} / ${u.stop}`); if (Math.abs(t.light - u.light) > 0.05) w.push(`light ${t.light} / ${u.light}`); if ((health(t) > 0) !== (health(u) > 0) || (t.type === 10 && Math.abs(t.hp - u.hp) > 0.5)) w.push(`health ${t.hp} / ${u.hp}`); const f = (t.flags ^ u.flags) & 0x80202; if (f) w.push(`flags differ 0x${f.toString(16)}`); if (w.length) out.push(`${name(t)}: ${w.join(', ')}`); }
     for (const [g, t] of B) if (!A.has(g)) out.push(`only the second has ${name(t)} at ${t.pos}`);
     return { same: [...A.keys()].filter(g => B.has(g)).length, out };
 }
@@ -71,7 +71,7 @@ export async function shoot(p, foe, { dist = 0.6, ms = 6000 } = {}) {
 export const brief = s => `${s.level} gui ${s.gui}${s.multi ? '' : ' (not in a game)'} players ${s.players.map(p => p.name).join('+') || '-'} ready ${s.ready.toString(2)}/${s.conn.toString(2)}${s.released ? ' released' : ''} stages ${s.stage}`;
 export async function until(p, what, ok, ms = 30000) { const t = Date.now(); let s; while (Date.now() - t < ms) { s = await p.state(); if (ok(s)) { note(`[${p.name}] ${what} after ${((Date.now() - t) / 1000).toFixed(1)} s: ${brief(s)}`); return s; } await sleep(200); } note(`[${p.name}] NOT ${what} in ${ms / 1000} s: ${brief(s)}`); return null; }
 export async function campaign(host, join) {
-    await hostCampaign(host, 'HostTest'); await host.shrink(); await host.quiet(); await joinLive(join, 'JoinTest'); await join.shrink(); await join.quiet();
+    await hostCampaign(host, 'HostTest'); await host.shrink(); await joinLive(join, 'JoinTest'); await join.shrink();
     await host.waitLog(/has joined the game/, 40000); await sleep(1200); note('both are in');
 }
 // From the end of one level into the next: both press through whatever the game shows them.

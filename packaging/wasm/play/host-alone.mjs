@@ -3,7 +3,7 @@
 import { Player, startLobby, stopLobby, sleep, note } from './game.mjs'; import { hostCampaign, brief } from './steps.mjs';
 const [web, range = '2-21', poll = '150'] = process.argv.slice(2), [a, b] = range.split('-').map(Number), p = new Player('host', { fresh: true }); let n = 0;
 try {
-    await startLobby(web); await hostCampaign(p, 'Solo'); await p.shrink(); await p.quiet(); await sleep(800); note('engine ' + await p.page.evaluate(() => Module.jkEngine));
+    await startLobby(web); await hostCampaign(p, 'Solo'); await p.shrink(); await sleep(800); note('engine ' + await p.page.evaluate(() => Module.jkEngine));
     for (let level = a; level <= (b || a); level++) {
         const from = p.log.length; await p.hook('EndLevel', 1); let t9 = Date.now(), up = false;
         while (Date.now() - t9 < 9000 && !p.crashed) { if ((await p.state()).gui === 9) { up = true; break; } await sleep(200); }

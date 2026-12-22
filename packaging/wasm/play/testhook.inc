@@ -52,7 +52,7 @@ EMSCRIPTEN_KEEPALIVE const char* jkTest_State(void)
                sithWorld_g_pCurrentWorld ? sithWorld_g_pCurrentWorld->numThings : 0);
     return jkTest_buf;
 }
-// One line a thing: index, type, guid, template, place, health, flags, sector.
+// One line a thing: index, type, guid, template, place, health, flags, sector, light, a lift's stops (from, to).
 EMSCRIPTEN_KEEPALIVE const char* jkTest_Things(void)
 {
     SithWorld* w = sithWorld_g_pCurrentWorld;
@@ -64,9 +64,9 @@ EMSCRIPTEN_KEEPALIVE const char* jkTest_Things(void)
         SithThing* t = &w->aThings[i];
         if (!t->type) continue;
         int actor = t->type == SITH_THING_ACTOR || t->type == SITH_THING_PLAYER;
-        jkTest_put("%d\t%u\t%u\t%s\t%.3f\t%.3f\t%.3f\t%.1f\t%u\t%d\n", i, (unsigned)t->type, (unsigned)t->guid, t->pTemplate ? t->pTemplate->aName : "",
+        jkTest_put("%d\t%u\t%u\t%s\t%.3f\t%.3f\t%.3f\t%.1f\t%u\t%d\t%.2f\t%d-%d\n", i, (unsigned)t->type, (unsigned)t->guid, t->pTemplate ? t->pTemplate->aName : "",
                    (double)t->position.x, (double)t->position.y, (double)t->position.z, actor ? (double)t->actorParams.health : 0.0, (unsigned)t->flags,
-                   jkTest_Sector(t));
+                   jkTest_Sector(t), (double)t->light, t->moveType == SITH_MT_PATH ? (int)t->curframe : 0, t->moveType == SITH_MT_PATH ? (int)t->goalframe : 0);
     }
     return jkTest_buf;
 }
@@ -264,7 +264,7 @@ EMSCRIPTEN_KEEPALIVE const char* jkTest_Anims(void)
         const rdSurface* a = &sithSurface_aSurfaces[i];
         if (!a->flags) continue;
         jkTest_put("%s %d by %d flags=%x\n", (a->flags & 0xC0000) ? "thing" : (a->flags & 0x20000) ? "surface" : (a->flags & 0x10000) ? jkTest_MatName(a->material) : (a->flags & 0x2000000) ? "sector" : "sky",
-                   (a->flags & 0xC0000) ? (a->parent_thing ? a->parent_thing->idx : -1) : (a->flags & 0x20000) ? (a->sithSurfaceParent ? (int)a->sithSurfaceParent->index : -1) : 0, (int)(a->index >> 16), (unsigned)a->flags);
+                   (a->flags & 0xC0000) ? (a->parent_thing ? (int)a->parent_thing->guid : -1) : (a->flags & 0x20000) ? (a->sithSurfaceParent ? (int)a->sithSurfaceParent->index : -1) : 0, (int)(a->index >> 16), (unsigned)a->flags);
     }
     return jkTest_buf;
 }

@@ -3,8 +3,8 @@ import { Player, startLobby, stopLobby, sleep, note } from './game.mjs'; import 
 const web = process.argv[2], host = new Player('host', { fresh: true }), join = new Player('join', { fresh: true });
 const alive = m => [...m.values()].filter(t => t.type === 2 && t.hp > 0 && !(t.flags & 0x80200));
 try {
-    await startLobby(web); await hostCampaign(host, 'HostTest'); await host.shrink(); await host.quiet(); await host.hook('Invul', 1); await sleep(300);
-    const joining = joinLive(join, 'JoinTest').then(() => join.shrink()).then(() => join.quiet());
+    await startLobby(web); await hostCampaign(host, 'HostTest'); await host.shrink(); await host.hook('Invul', 1); await sleep(300);
+    const joining = joinLive(join, 'JoinTest').then(() => join.shrink());
     let s, t0 = 0; const t = Date.now();
     while (true) { s = await host.state(); if (s.sync[0] && !t0) { t0 = Date.now(); note('the host starts sending the level'); } if (s.sync[0] && s.sync[1] === 3 && s.sync[2] > 0.45 * s.sync[4]) break; if (Date.now() - t > 60000 || (t0 && !s.sync[0])) throw new Error('missed it: ' + JSON.stringify(s.sync)); await sleep(20); }
     const at = s.sync[2], before = await host.things();
