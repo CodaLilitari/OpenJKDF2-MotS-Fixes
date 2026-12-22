@@ -2124,10 +2124,10 @@ void sithCogFunctionThing_ClearPhysicsFlags(sithCog *pCog)
     if (pThing && flags && pThing->moveType == SITH_MT_PHYSICS)
     {
         pThing->physicsParams.flags &= ~flags;
-        if (COG_SHOULD_SYNC(pCog))
+        if (COG_SHOULD_SYNC(pCog) && sithMulti_IsCoop())
         {
             sithThing_SyncThing(pThing, SITHTHING_SYNC_STATE);
-            if (sithMulti_IsCoop() && sithNet_isServer)
+            if (sithNet_isServer)
             {
                 jkCoop_SendLevelVerbThing(JK_COOP_VERB_CLEAR_PHYS_FLAGS, pThing, flags, 0, 0.0f, 0.0f, NULL);
             }

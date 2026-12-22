@@ -846,10 +846,13 @@ static void testWire(void)
 static void testCampaignMessages(void)
 {
     const int ids[] = { DSS_COOP_MIN - 1, DSS_COOP_CONFIG, DSS_COOP_MAX, DSS_COOP_MAX + 1 };
-    for (int coop = 0; coop <= 1; coop++)
+    // An ordinary game, Experimental Co-op (the mode flag alone), a campaign
+    for (int mode = 0; mode <= 2; mode++)
     {
         setup(2);
-        sithMulti_multiModeFlags = sithNet_MultiModeFlags = coop ? MULTIMODEFLAG_COOP : 0;
+        sithMulti_multiModeFlags = sithNet_MultiModeFlags = mode ? MULTIMODEFLAG_COOP : 0;
+        sithMulti_bCampaign = mode == 2;
+        sithWorld_g_pCurrentWorld = games;
         for (int i = 0; i < 4; ++i)
         {
             SithMessage m = {0};
@@ -859,12 +862,14 @@ static void testCampaignMessages(void)
             use(0);
             sithComm_SendMsgToPlayer(&m, 2, 1, 1);
             runFor(200);
-            CHECK(runs[1][0][i] == (coop && (i == 1 || i == 2)),
-                  "unexpected campaign dispatch for ID %d in mode %d", ids[i], coop);
+            CHECK(runs[1][0][i] == (mode == 2 && (i == 1 || i == 2)),
+                  "unexpected campaign dispatch for ID %d in mode %d", ids[i], mode);
             CHECK(slotsInUse(0) == 0, "campaign ID %d was not acknowledged", ids[i]);
         }
     }
-    sithMulti_multiModeFlags = sithNet_MultiModeFlags = 0;
+
+    sithMulti_multiModeFlags = sithNet_MultiModeFlags = sithMulti_bCampaign = 0;
+    sithWorld_g_pCurrentWorld = NULL;
 }
 #endif
 

@@ -163,6 +163,10 @@ int sithMulti_ProcessJoinRequest(SithMessage *pMsg);
 void sithMulti_Update(int msecDeltaTime);
 uint32_t sithMulti_GetPlayerIndexByID(int playerID);
 int sithMulti_Ping(int idTo);
+// Whether the session is a campaign (Host Co-op, or a room with a JKCP
+// record), and whether it's being played. The campaign rules (jkCoop.c) go by
+// IsCoop. MULTIMODEFLAG_COOP without either is Experimental Co-op.
+int sithMulti_IsCampaign(void);
 int sithMulti_IsCoop(void);
 void sithMulti_SetCoopMode(int bEnable);
 void sithMulti_ClearCoopFlags(void);

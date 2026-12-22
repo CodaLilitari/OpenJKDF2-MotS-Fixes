@@ -2396,9 +2396,22 @@ void sithThing_SyncThings()
                 sithDSSThing_Pos(pThing, -1, 0);
         }
 
-        if (bIsCoop && (syncFlags & THING_SYNC_PUPPET)) {
-            if (pThing->renderData.puppet)
+        if (bIsCoop) {
+            if ((syncFlags & THING_SYNC_PUPPET) && pThing->renderData.puppet)
                 sithDSS_PuppetStatus(pThing, -1, 1);
+            continue;
+        }
+
+        // Added: Co-op (Experimental Co-op)
+        if (sithMulti_multiModeFlags & MULTIMODEFLAG_COOP && (syncFlags & THING_SYNC_AI)) {
+            if (pThing->actor && pThing->actor->pClass)
+                sithDSS_AIStatus(pThing->actor, -1, 1);
+        }
+
+        // Added: Co-op (Experimental Co-op)
+        if (sithMulti_multiModeFlags & MULTIMODEFLAG_COOP && (syncFlags & THING_SYNC_PUPPET)) {
+            if (pThing->renderData.puppet)
+                sithDSS_PuppetStatus(pThing, -1, 255);
         }
     }
 

@@ -908,20 +908,34 @@ static void test_campaign(void)
     snprintf(line, sizeof(line), "welcome 2 %s%s", normal, mod);
     CHECK(join(1, u"", line) == 0 && joinRoom == 6 && !strcmp(wsrelay_storedTailEnum, mod), "the ordinary mod joins");
 
-    // A missing flag still can't turn JKCP into a mod. Conversely a flag
-    // alone is enough to block even if no metadata was sent.
-    snprintf(line, sizeof(line), "list 5 1 %s%s 6 1 %s 7 1 %s", normal, coop, normal, flagged);
+    // A missing flag still can't turn JKCP into a mod.
+    snprintf(line, sizeof(line), "list 5 1 %s%s 6 1 %s 7 1 %s%s", normal, coop, normal, flagged, mod);
     lobbySays(line);
     stdComm_EnumSessions(1, NULL);
-    CHECK(wsrelay_numShown == 3 && stdComm_WSRelay_IsCampaign(0) && stdComm_WSRelay_IsCampaign(2)
-          && !stdComm_WSRelay_IsCampaign(1), "either marker blocks the room in the list");
+    CHECK(wsrelay_numShown == 3 && stdComm_WSRelay_IsCampaign(0) && !stdComm_WSRelay_IsCampaign(1),
+          "the record blocks the room in the list without the flag");
     sent = joins;
-    CHECK(join(0, u"", NULL) == STDCOMM_WSRELAY_CAMPAIGN && join(2, u"", NULL) == STDCOMM_WSRELAY_CAMPAIGN
-          && joins == sent, "both incompatible rooms blocked before sending join");
+    CHECK(join(0, u"", NULL) == STDCOMM_WSRELAY_CAMPAIGN && joins == sent, "blocked before sending join");
+
+    // Experimental Co-op, hosted in another browser (Host, Advanced), has the
+    // flag and no record. It's an ordinary room: it joins, with its mod and
+    // its mode, whether the list or only the welcome has the flag.
+    CHECK(!stdComm_WSRelay_IsCampaign(2) && !strcmp(wsrelay_aShownTails[2], mod)
+          && (jkGuiMultiplayer_aEntries[2].multiModeFlags & MULTIMODEFLAG_COOP), "Experimental Co-op is listed as it is");
+    for (int i = 1; i <= 2; ++i)
+    {
+        const char* desc = i == 2 ? mod : "";
+        sithMulti_multiModeFlags = sithNet_MultiModeFlags = 0;
+        snprintf(line, sizeof(line), "welcome 2 %s%s", flagged, desc);
+        CHECK(join(i, u"", line) == 0 && joinRoom == 5 + i && !strcmp(wsrelay_storedTailEnum, desc),
+              "Experimental Co-op joins (case %d)", i);
+        CHECK(sithMulti_multiModeFlags == MULTIMODEFLAG_COOP && sithNet_MultiModeFlags == MULTIMODEFLAG_COOP,
+              "in its own mode (case %d)", i);
+    }
 
     int before = contentChecks, started = rtcStarts;
     sithMulti_multiModeFlags = sithNet_MultiModeFlags = 8;
-    const char* tails[] = { "", coop, "4a4b4350", coop };
+    const char* tails[] = { coop, coop, "4a4b4350", coop };
     for (int i = 0; i < 4; ++i)
     {
         const char* entry = i == 0 ? flagged : normal;
@@ -949,7 +963,9 @@ static void test_campaign_host(void)
     strcpy(entry.episodeGobName, "JK1");
     strcpy(entry.mapJklFname, "01narshadda.jkl");
     Main_bMotsCompat = 0;
-    sithMulti_multiModeFlags = 0;
+    // From Host Co-op, before the engine commits the mode flags.
+    sithMulti_SetCoopMode(1);
+    sithMulti_multiModeFlags = sithNet_MultiModeFlags = 0;
     socketState = 1;
     jkPlayer_playerInfos[0].playerNetId = 1;
     for (int i = 0; i < 4; i++) jkPlayer_playerInfos[i].flags = 2;
@@ -971,7 +987,7 @@ static void test_campaign_host(void)
         wsrelayCoop meta;
         char tail[WSRELAY_MAX_TAIL_HEX + 1];
         CHECK(strlen(packet[i]) == 480 + 32 && !strcmp(packet[i] + 480, "4a4b4350010200007856341200000000")
-              && wsrelay_EntryFromHex(packet[i], &decoded, tail, &meta) && meta.valid && !tail[0]
+              && wsrelay_EntryFromHex(packet[i], &decoded, tail, &meta) && meta.campaign && meta.valid && !tail[0]
               && decoded.multiModeFlags == entry.multiModeFlags && decoded.checksumSeed == 123
               && wsrelay_EntryHits(&decoded, NULL) == STDCOMM_WSRELAY_HITS_CLASSIC,
               "early peer gets campaign flags, Classic hits and the desktop JKCP bytes (%d)", i);
@@ -980,6 +996,7 @@ static void test_campaign_host(void)
     CHECK(!hostedContent && strlen(updateLine + 7) == 512, "campaign archives never hosted on episode updates");
     char list[1024];
     snprintf(list, sizeof(list), "5 1 %.512s", packet[0]);
+    sithMulti_SetCoopMode(0); // the other player's page
     lobbyPw = 1;
     directRoom = coopRoom = 5;
     stdComm_WSRelay_Startup();
@@ -1039,13 +1056,13 @@ static void test_campaign_host(void)
     changed[10 + 2*offsetof(jkMultiEntry, numPlayers)] = '0';
     changed[11 + 2*offsetof(jkMultiEntry, numPlayers)] = '4';
     CHECK(join(0, u"", changed) == 0x8877014A && !stdComm_WSRelay_GetJoinedCoopMeta(&cfg), "last seat was taken");
-    CHECK(!applies && !sithMulti_multiModeFlags && rtcStarts == rtc && contentChecks == content,
+    CHECK(!applies && !sithMulti_multiModeFlags && !sithMulti_IsCampaign() && rtcStarts == rtc && contentChecks == content,
           "no state, RTC, or file activity on incompatible welcome");
     CHECK(!join(0, u"example", welcomeLine) && wsrelay_bJoined && joinHasPassword && joinRoom == 5
           && stdComm_WSRelay_GetJoinedCoopMeta(&cfg) && applies == 1 && applied.rules == cfg.rules
           && applied.difficulty == cfg.difficulty && jkGuiMultiplayer_checksumSeed == 123
           && sithMulti_multiModeFlags == entry.multiModeFlags && sithNet_MultiModeFlags == entry.multiModeFlags
-          && hitRules == STDCOMM_WSRELAY_HITS_CLASSIC && contentChecks == content,
+          && sithMulti_IsCampaign() && hitRules == STDCOMM_WSRELAY_HITS_CLASSIC && contentChecks == content,
           "validated campaign commits host settings once without file transfer");
     wsrelay_ResetSession();
     CHECK(!stdComm_WSRelay_GetJoinedCoopMeta(&cfg), "leaving clears campaign metadata");
@@ -1057,11 +1074,29 @@ static void test_campaign_host(void)
     wsrelay_ShowList();
     CHECK(!wsrelay_straightStep && !jkGui_guid_556040.b && !stdComm_WSRelay_GetEntryCoopMeta(0, &cfg),
           "campaign link cannot auto-join ordinary MP");
+    // A page whose lobby doesn't mark campaigns takes a stock campaign level
+    // for one. When it's Experimental Co-op, it joins as that.
+    char experimental[481];
+    strcpy(experimental, ordinary);
+    memcpy(experimental + offsetof(jkMultiEntry, multiModeFlags)*2, "00000100", 8);
+    directRoom = coopRoom = 5;
+    stdComm_WSRelay_Startup();
+    socketState = 1;
+    snprintf(list, sizeof(list), "5 1 %s", experimental);
+    wsrelay_HandleList(list);
+    wsrelay_ShowList();
+    CHECK(wsrelay_straightStep && jkGui_guid_556040.b == 5 && !stdComm_WSRelay_IsCampaign(0),
+          "an unverified link joins Experimental Co-op");
+    snprintf(changed, sizeof(changed), "welcome 2 %s", experimental);
+    CHECK(!join(0, u"", changed) && !sithMulti_IsCampaign() && sithMulti_multiModeFlags == MULTIMODEFLAG_COOP
+          && applies == 1 && contentChecks > content, "as an ordinary room, with the host's files");
+    wsrelay_ResetSession();
 
     Main_bMotsCompat = 1;
     hostConfig.metaFlags = JK_COOP_METAFLAG_MOTS;
     strcpy(entry.episodeGobName, "JKM.GOO");
     strcpy(entry.mapJklFname, "s1l1_rebelbase.jkl");
+    sithMulti_SetCoopMode(1);
     CHECK(!DirectPlay_OpenHost(&entry) && wsrelay_bHosting, "MotS stock campaign host");
     snprintf(list, sizeof(list), "5 1 %.512s", packet[0]);
     wsrelay_ResetSession();
@@ -1072,16 +1107,25 @@ static void test_campaign_host(void)
     Main_bMotsCompat = 0;
     ready = 0;
 #endif
+    // The ordinary Host screen: first after a campaign, then with Experimental
+    // Co-op ticked, whose flag goes out without a campaign record.
     hostReply = 1;
-    sithMulti_multiModeFlags = MULTIMODEFLAG_COOP;
-    entry.multiModeFlags = MULTIMODEFLAG_4;
     strcpy(entry.episodeGobName, "JK1MP");
-    CHECK(!DirectPlay_OpenHost(&entry) && wsrelay_bHosting && strlen(hostedLine + 5) == 480
-          && strlen(welcomeLine + 10) == 480 && strlen(updateLine + 7) == 480
-          && !(wsrelay_storedEntry.multiModeFlags & MULTIMODEFLAG_COOP)
-          && hitRules == STDCOMM_WSRELAY_HITS_HWYS && hostedContent == 2,
-          "ordinary hosts retain MP hit rules and file sharing, no stale campaign flag");
-    wsrelay_ResetSession();
+    for (int experimentalCoop = 0; experimentalCoop <= 1; ++experimentalCoop)
+    {
+        sithMulti_SetCoopMode(1);
+        sithMulti_SetCoopMode(0);
+        int flags = experimentalCoop ? MULTIMODEFLAG_COOP : MULTIMODEFLAG_4;
+        entry.multiModeFlags = flags;
+        sithMulti_multiModeFlags = flags;
+        hostedContent = 0;
+        CHECK(!DirectPlay_OpenHost(&entry) && wsrelay_bHosting && strlen(hostedLine + 5) == 480
+              && strlen(welcomeLine + 10) == 480 && strlen(updateLine + 7) == 480
+              && wsrelay_storedEntry.multiModeFlags == flags
+              && hitRules == STDCOMM_WSRELAY_HITS_HWYS && hostedContent == 2,
+              "ordinary hosts retain MP hit rules, file sharing and their own mode (%d)", experimentalCoop);
+        wsrelay_ResetSession();
+    }
 }
 
 int main(void)

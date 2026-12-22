@@ -232,6 +232,22 @@ int main(void)
     stdComm_WSRelay_MatchStart();
     CHECK("the next match starts with nothing set", starts == 1 && lastScripted == 0);
 
+#ifdef TEST_CAMPAIGN
+    // Nobody is ranked in a campaign (Host Co-op), so the lobby isn't told of
+    // its levels. Experimental Co-op is a match like any other, as it was.
+    newGame(1, 1);
+    sithMulti_bCampaign = 1;
+    stdComm_WSRelay_MatchStart();
+    set(sithCogFunctionPlayer_SetPlayerKills, 0, 9);
+    stdComm_WSRelay_MatchScores();
+    stdComm_WSRelay_MatchEnd(0);
+    CHECK("a campaign has no match", starts == 0 && scores == 0 && ends == 0);
+    newGame(1, 1);
+    sithMulti_bCampaign = 0;
+    stdComm_WSRelay_MatchStart();
+    CHECK("Experimental Co-op has one", starts == 1 && scores == 1);
+#endif
+
     if (failed)
         printf("%d failed\n", failed);
     else

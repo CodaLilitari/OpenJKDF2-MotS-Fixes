@@ -265,12 +265,6 @@
     L.start = function(map, title, mode, scoreLimit, timeLimitMin, host, idle, build) {
         L.stop();
         L.ended = null;
-        // The campaign mode bit is independent of custom maps that use
-        // cooperative scoring. A campaign never opens a ranked match.
-        if (mode & 0x10000) {
-            L.drop();
-            return;
-        }
         // Its next level: the host has opened the next match by now, so a
         // last report kept from another game than the host's has no match
         // to go to. A host's still closes its own (L.send).
@@ -330,10 +324,6 @@
     L.scores = function(rows, teams, mode, scripted) {
         if (!L.on)
             return;
-        if (mode & 0x10000) {
-            L.stop();
-            return;
-        }
         L.sb = rows;
         L.teams = teams;
         if (typeof mode === 'number' && L.rules) {

@@ -66,6 +66,8 @@ cut_out() {
     cut_out Devices/sithComm.c '#ifdef SITHCOMM_HEAP_MSGBUF' '#endif'
     cut_out Devices/sithComm.c 'int sithComm_SendMsgToPlayer('
     if grep -q '^enum DSS_COOP_ID' "$src/types_enums.h"; then
+        # Set by Host Co-op and by a campaign's welcome, not by the mode flag.
+        grep '^static int sithMulti_bCampaign' "$src/Dss/sithMulti.c" || true
         cut_out Dss/sithMulti.c 'int sithMulti_IsCoop('
     fi
     cut_out Devices/sithComm.c 'int sithMessage_ProcessMessages('

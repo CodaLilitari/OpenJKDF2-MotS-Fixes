@@ -176,6 +176,7 @@ void jkCoop_InitDefaultConfig(jkCoopSessionConfig* pOut)
 void jkCoop_Startup(void)
 {
     jkCoop_EnsureInit();
+    sithMulti_ClearCoopFlags(); // the engine can restart in the same page
     jkCoop_ResetSession();
 }
 

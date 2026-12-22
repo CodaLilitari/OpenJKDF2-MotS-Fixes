@@ -40,7 +40,7 @@ int sithAIAwareness_CreateTransmittingEvent(SithSector *pSector, rdVector3 *pos,
         return 0;
     }
     // Added: Co-op AI awareness runs on server only
-    if (sithNet_isMulti && !sithNet_isServer) {
+    if (sithMulti_IsCoop() && !sithNet_isServer) {
         return 0;
     }
     if (sithAIAwareness_numEntries == 32) {

@@ -345,8 +345,7 @@ LABEL_1:
                     do
                     {
 #ifdef JKWEB_COOP
-                        sithMulti_ClearCoopFlags();
-                        v34.multiModeFlags &= ~MULTIMODEFLAG_COOP;
+                        sithMulti_ClearCoopFlags(); // not a campaign, which Host Co-op starts
 #endif
                         sithNet_scorelimit = v34.scoreLimit;
                         sithNet_multiplayer_timelimit = v34.timeLimit;
@@ -543,8 +542,6 @@ LABEL_29:
 #ifdef JKWEB_COOP
         if (joiningCoop)
             jkGuiCoop_ApplyCharacterToEngine();
-        else
-            sithMulti_ClearCoopFlags();
 #endif
         sithMulti_InitTick(v35.tickRateMs);
         if ( !jkMain_loadFile2(v35.episodeGobName, v35.mapJklFname) )

@@ -582,14 +582,8 @@ void jkGuiNetHost_LoadSettings()
         jkGuiNetHost_sessionFlags &= ~SESSIONFLAG_ISDEDICATED;
     }
 
-#ifdef JKWEB_COOP
-    // Campaign games use Host Co-op. Never carry legacy SP settings into PvP.
-    jkGuiNetHost_bIsCoop = jkGuiNetHost_bIsEpisodeCoop = 0;
-    jkGuiNetHost_aSettingsElements[NETHOST_COOP_CHECKBOX].bIsVisible = 0;
-#else
     jkGuiNetHost_bIsCoop = wuRegistry_GetBool("bIsCoop", jkGuiNetHost_bIsCoop);
     jkGuiNetHost_bIsEpisodeCoop = wuRegistry_GetBool("bIsEpisodeCoop", jkGuiNetHost_bIsCoop);
-#endif
     if (jkGuiNetHost_bIsEpisodeCoop) {
         jkGuiNetHost_gameFlags |= MULTIMODEFLAG_COOP;
     }

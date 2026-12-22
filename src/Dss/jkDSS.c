@@ -631,7 +631,7 @@ int jkDSS_ProcessJKEnableSaber(SithMessage *msg)
         return 0;
     if ( !pThing->playerInfo )
     {
-        if ( Main_bMotsCompat )
+        if ( Main_bMotsCompat && sithMulti_IsCoop() )
             jkPlayer_FUN_00404fe0(pThing);
         if ( !pThing->playerInfo )
             return 0;
@@ -828,7 +828,7 @@ int jkDSS_ProcessSetSaberInfo2(SithMessage *msg)
     else {
         if ( isNotPlayer ) {
             if ( playerInfoIdx >= 0 && playerInfoIdx < NUM_JKPLAYER_THINGS ) {
-                if ( (playerInfoIdx + 1) > jkPlayer_numOtherThings )
+                if ( sithMulti_IsCoop() && (playerInfoIdx + 1) > jkPlayer_numOtherThings )
                     jkPlayer_numOtherThings = playerInfoIdx + 1;
                 playerInfo = &jkPlayer_otherThings[playerInfoIdx];
             }

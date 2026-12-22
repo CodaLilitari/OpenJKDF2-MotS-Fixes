@@ -495,6 +495,7 @@ static void reset_env(void)
     sithNet_isServer = 0;
     sithNet_serverNetId = 1;
     sithNet_bSyncScores = 0;
+    sithMulti_SetCoopMode(0);
     sithMulti_multiModeFlags = 0;
     sithNet_MultiModeFlags = 0;
     sithMessage_g_outputstream = 0;
@@ -574,7 +575,10 @@ static void test_damage_wake(void)
     sithNet_isServer = 1;
     sithAICmd_OnDamagedByPlayer(&ai, &peer); /* competitive */
     CHECK(!wakeEvents && ai.flags == sleeping);
-    sithMulti_multiModeFlags = MULTIMODEFLAG_COOP;
+    sithMulti_multiModeFlags = sithNet_MultiModeFlags = MULTIMODEFLAG_COOP;
+    sithAICmd_OnDamagedByPlayer(&ai, &peer); /* Experimental Co-op */
+    CHECK(!wakeEvents && ai.flags == sleeping);
+    sithMulti_SetCoopMode(1);
     sithNet_isServer = 0;
     sithAICmd_OnDamagedByPlayer(&ai, &peer); /* guest */
     CHECK(!wakeEvents && ai.flags == sleeping);
@@ -697,18 +701,26 @@ static void test_sithmulti_iscoop_and_rules(void)
     /* Outside Co-op: SP Force alignment lock active, FF normal */
     CHECK(jkCoop_IsForceAlignmentLocked() == 1);
 
-    /* Only sithMulti_multiModeFlags set without sithNet_isMulti -> still false */
-    sithMulti_multiModeFlags = MULTIMODEFLAG_COOP;
-    CHECK(sithMulti_IsCoop() == 0);
+    /* The mode flag alone is Experimental Co-op (Host, Advanced), which
+     * plays by none of a campaign's rules. */
+    sithNet_isMulti = 1;
+    sithMulti_multiModeFlags = sithNet_MultiModeFlags = MULTIMODEFLAG_COOP;
+    CHECK(sithMulti_IsCampaign() == 0 && sithMulti_IsCoop() == 0 && jkCoop_IsActive() == 0);
+    CHECK(jkCoop_IsForceAlignmentLocked() == 1);
+    CHECK(jkCoop_IsFriendlyFireAllowed() == 1);
 
-    /* Unified detection works regardless of which global carries MULTIMODEFLAG_COOP */
+    /* Host Co-op and a campaign's welcome start the session before the game */
+    sithNet_isMulti = 0;
+    sithMulti_multiModeFlags = sithNet_MultiModeFlags = 0;
+    sithMulti_SetCoopMode(1);
+    CHECK(sithMulti_IsCampaign() == 1 && sithMulti_IsCoop() == 0);
     sithNet_isMulti = 1;
     CHECK(sithMulti_IsCoop() == 1);
     CHECK(jkCoop_IsActive() == 1);
     CHECK(jkCoop_IsForceAlignmentLocked() == 0);
 
-    sithMulti_multiModeFlags = 0;
-    sithNet_MultiModeFlags = MULTIMODEFLAG_COOP;
+    /* and a level's script or a late message can't end it by the flags */
+    sithMulti_multiModeFlags = sithNet_MultiModeFlags = 0;
     CHECK(sithMulti_IsCoop() == 1);
 
     /* Default rules: FF off, Classic Wipe off, Scaling/Skins/Cutscenes/Cheats on */
@@ -733,7 +745,8 @@ static void test_sithmulti_iscoop_and_rules(void)
     CHECK((sithMulti_multiModeFlags & MULTIMODEFLAG_COOP) == 0);
     CHECK((sithNet_MultiModeFlags & MULTIMODEFLAG_COOP) == 0);
     CHECK(sithMulti_IsCoop() == 0);
-    puts("PASS sithMulti_IsCoop dual-global unification and JK_COOP_RULE_* queries");
+    CHECK(sithMulti_IsCampaign() == 0);
+    puts("PASS campaign sessions apart from Experimental Co-op, and JK_COOP_RULE_* queries");
 }
 
 static void test_scaling_and_scoring(void)

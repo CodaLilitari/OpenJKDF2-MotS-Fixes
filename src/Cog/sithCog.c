@@ -1276,6 +1276,36 @@ void sithCog_SendMessage(sithCog *pCog, int32_t messageType, int32_t senderType,
         return;
     }
 
+    // Added: Co-op (Experimental Co-op. A campaign sends its objectives from
+    // jkCoop.c, and has its own rule for deaths below.)
+    int bExperimentalCoop = sithNet_isMulti && !sithMulti_IsCoop() && (sithMulti_multiModeFlags & MULTIMODEFLAG_COOP);
+    if (bExperimentalCoop && messageType == SITH_MESSAGE_USER0 && sithCog_g_pMasterCog && pCog->idx == sithCog_g_pMasterCog->idx)
+    {
+        // Send objectives to everyone
+        //printf("Send objective to everyone\n");
+        //if (param3 != 1234.0)
+        sithDSSCog_SendMessage(
+            pCog,
+            messageType,
+            senderType,
+            senderIdx,
+            srcType,
+            srcIdx,
+            linkId,
+            0.0,
+            0.0,
+            0.0,
+            1234.0, // prevent infinite looping
+            -1);
+
+        goto execute;
+    }
+
+    // Added: Co-op, don't double-spawn drops
+    if (bExperimentalCoop && messageType == SITH_MESSAGE_KILLED && !sithNet_isServer) {
+        return;
+    }
+
     // Added: Co-op, don't double-spawn drops on client, but NEVER suppress
     // SITH_COG_LOCAL player/inventory death handlers for the local player.
     if (sithMulti_IsCoop() && messageType == SITH_MESSAGE_KILLED && sithNet_isMulti && !sithNet_isServer)
@@ -1294,6 +1324,7 @@ void sithCog_SendMessage(sithCog *pCog, int32_t messageType, int32_t senderType,
     if (messageType == SITH_MESSAGE_STARTUP || messageType == SITH_MESSAGE_SHUTDOWN || !sithNet_isMulti
         || sithNet_isServer || (pCog->flags & SITH_COG_LOCAL) || sithCog_IsCoopPrisonReset(pCog, messageType))
     {
+execute:
         pCog->params[0] = 0.0;
         pCog->senderId = linkId;
         pCog->senderRef = senderIdx;
@@ -1402,6 +1433,36 @@ cog_flex_t sithCog_SendMessageEx(sithCog *pCog, int32_t messageType, int32_t sen
         return -9999.9873046875;
     }
 
+    // Added: Co-op (Experimental Co-op, as in sithCog_SendMessage)
+    int bExperimentalCoop = sithNet_isMulti && !sithMulti_IsCoop() && (sithMulti_multiModeFlags & MULTIMODEFLAG_COOP);
+    if (bExperimentalCoop && messageType == SITH_MESSAGE_USER0 && sithCog_g_pMasterCog && pCog->idx == sithCog_g_pMasterCog->idx)
+    {
+        // Send objectives to everyone
+        //printf("Send objective to everyone\n");
+        if (param3 != 1234.0) {
+            sithDSSCog_SendMessage(
+                pCog,
+                messageType,
+                senderType,
+                senderIdx,
+                srcType,
+                srcIdx,
+                linkId,
+                param0,
+                param1,
+                param2,
+                1234.0, // prevent infinite looping
+                -1);
+        }
+
+        goto execute;
+    }
+
+    // Added: Co-op, don't double-spawn drops
+    if (bExperimentalCoop && messageType == SITH_MESSAGE_KILLED && !sithNet_isServer) {
+        return 0.0;
+    }
+
     // Added: Co-op, don't double-spawn drops on client, but NEVER suppress
     // SITH_COG_LOCAL player/inventory death handlers for the local player.
     if (sithMulti_IsCoop() && messageType == SITH_MESSAGE_KILLED && sithNet_isMulti && !sithNet_isServer)
@@ -1421,6 +1482,7 @@ cog_flex_t sithCog_SendMessageEx(sithCog *pCog, int32_t messageType, int32_t sen
 
     if ( messageType == SITH_MESSAGE_STARTUP || messageType == SITH_MESSAGE_SHUTDOWN || !sithNet_isMulti || sithNet_isServer || (v13 & 0x40) != 0 )
     {
+execute:
         pCog->senderId = linkId;
         pCog->senderRef = senderIdx;
         pCog->senderType = senderType;

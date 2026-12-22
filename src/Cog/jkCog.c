@@ -599,7 +599,7 @@ void jkCog_SetSaberInfo(sithCog *ctx)
 #endif
         if ( COG_SHOULD_SYNC(ctx))
         {
-            if (v4->type == SITH_THING_PLAYER)
+            if (!sithMulti_IsCoop() || v4->type == SITH_THING_PLAYER)
             {
                 if (Main_bMotsCompat) {
                     jkDSS_SendSetSaberInfoMots(v4, 1000);
@@ -610,7 +610,7 @@ void jkCog_SetSaberInfo(sithCog *ctx)
                     jkDSS_SendSetSaberInfo2(v4);
                 }
             }
-            else if (sithMulti_IsCoop() && sithNet_isServer)
+            else if (sithNet_isServer)
             {
                 jkDSS_SendSetSaberInfo2(v4);
             }

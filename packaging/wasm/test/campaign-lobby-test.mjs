@@ -31,7 +31,7 @@ const env = {
     history: { replaceState() {} }, roomAction(...args) { actions.push(args); }, location: { hash: '#join-15' }, openRoom: key => opened.push(key),
     roomImperial: () => [], gameNumber: i => 'Game ' + (i + 1), showRoomNote: text => notes.push(text),
     phoneNote: () => false, watchSoundAsVideo() {}, a2Title(g) { return g.name; },
-    gameLive: () => null, seatDots() {}, playerList() {}, plural: n => String(n),
+    gameLive: () => null, seatDots() {}, playerList() {}, plural: n => String(n), watchTag() {},
     el(tag, cls, textContent) {
         const e = { tag, cls, textContent, dataset: {}, append() {}, setAttribute() {}, addEventListener() {}, classList: { add() {} } };
         elements.push(e);
@@ -42,23 +42,33 @@ const p = new Function(...Object.keys(env), code +
     '\nreturn { cleanStatus, NETCODE, quickJoinGame, a2QuickPick, gameTable, gameList, canWatch, roomWant, joinFromLink, a2Acts, joinStop };'
 )(...Object.values(env));
 const normal = { game: 'mots', net: p.NETCODE, max: 8, players: 1, name: 'Campaign co-op', id: 3 };
-const rebel = { ...normal, id: 15, players: 6, name: 'Base', mode: 0x10004, spect: 1, feed: 1,
+const rebel = { ...normal, id: 15, players: 6, name: 'Base', campaign: 1, spect: 1, feed: 1,
                 episode: 'JKM.goo', map: 's1l1_rebelbase.jkl' };
-const nar = { ...normal, id: 21, game: 'jk1', episode: 'JK1', map: '01NARSHADDA.JKL', multiModeFlags: 0x10004 };
+const nar = { ...normal, id: 21, game: 'jk1', episode: 'JK1', map: '01NARSHADDA.JKL', campaign: 1 };
+// A lobby that doesn't mark campaigns leaves the field out.
+const unmarked = { ...rebel, campaign: undefined };
+// Experimental Co-op, hosted in a browser from Host, Advanced: the co-op mode
+// flag, but no campaign record. An ordinary game, whatever it's played on.
+const experimental = { mode: 0x10000, at: 1, nocount: 'coop' };
 lobbyLive.status = p.cleanStatus({ games: [
     rebel,
-    { ...normal, id: 16, players: 5, live: { mode: 0x10000, at: 1 } },
-    { ...normal, id: 17, players: 4, multiModeFlags: 0x10000 },
+    { ...normal, id: 16, players: 2, live: { mode: 0x10000, at: 1 } },
+    { ...normal, id: 17, players: 2, multiModeFlags: 0x10000 },
     { ...normal, id: 18, players: 7, locked: true },
     { ...normal, id: 19, players: 7, net: p.NETCODE + 1 },
     { ...normal, id: 20, players: 8 },
-    { ...normal, live: { at: 1, nocount: 'coop' } },
+    { ...normal, players: 5, live: { at: 1, nocount: 'coop' } },
     nar,
-    { ...rebel, id: 22, mode: undefined },
-    { ...rebel, id: 23, mode: 4, locked: true }
+    { ...unmarked, id: 22 },
+    { ...unmarked, id: 23, mode: 4, locked: true },
+    { ...unmarked, id: 24, players: 3, live: experimental },
+    { ...unmarked, id: 25, mode: 0x10004 },
+    { ...rebel, id: 26, players: 3, campaign: 0, mode: 0x10004 },
+    { ...rebel, id: 27, episode: 'Custom.goo', map: 'custom.jkl' }
 ] });
 const games = lobbyLive.status.games;
-assert.deepEqual(games.map(g => g.campaign), [true, true, true, false, false, false, false, true, true, false]);
+assert.deepEqual(games.filter(g => g.campaign).map(g => g.id), [15, 21, 22, 25, 27]);
+assert.deepEqual(games.filter(g => g.unverified).map(g => g.id), [22, 25]);
 assert.equal(p.quickJoinGame().id, 3);
 assert.equal(p.a2QuickPick('sith-asteroid').g.id, 3);
 assert.equal(p.canWatch(games[0]), false);
@@ -71,10 +81,14 @@ for (const draw of [() => p.gameTable(games[0], 0), () => p.gameList([games[0]])
     assert.ok(elements.some(e => e.dataset.join === 15));
     assert.ok(!elements.some(e => e.dataset.watch));
 }
-assert.equal(games[8].unverified, true);
 assert.equal(p.canWatch(games[8]), false);
 assert.equal(p.joinStop(games[8]), null);
-assert.ok(p.joinStop(games[1]));
+assert.equal(p.joinStop(games[13]), 'Unsupported campaign');
+// Experimental Co-op on a stock campaign level: Join and Watch, as before.
+assert.equal(p.canWatch(games[10]), true);
+assert.deepEqual(p.a2Acts({ g: games[10] }, false).map(b => b.textContent), ['Join', 'Watch']);
+assert.equal(p.roomWant('join', 24).coop, undefined);
+assert.equal(env.Module.jkJoinStraight, 24);
 for (const game of [undefined, 'other']) {
     const g = p.cleanStatus({ games: [{ ...nar, game }] }).games[0];
     assert.equal(g.campaign, true);

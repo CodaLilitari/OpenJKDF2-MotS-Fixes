@@ -60,6 +60,12 @@ statics() {
     cut_out "$cog" 'void sithCogFunctionPlayer_SetPlayerKills('
     cut_out "$cog" 'void sithCogFunctionPlayer_SetPlayerKilled('
     cut_out "$cog" 'void sithCogFunctionPlayer_SetPlayerSuicides('
+    # Whether the session is a campaign (Host Co-op), which has no match.
+    if grep -q '^int sithMulti_IsCoop(' "$src/Dss/sithMulti.c"; then
+        echo '#define TEST_CAMPAIGN 1'
+        grep '^static int sithMulti_bCampaign' "$src/Dss/sithMulti.c"
+        cut_out Dss/sithMulti.c 'int sithMulti_IsCoop('
+    fi
     # The match record's.
     statics wsrelay_matchKind wsrelay_bMatchOn wsrelay_matchScripted
     cut_out "$relay" 'void stdComm_WSRelay_MatchScores('

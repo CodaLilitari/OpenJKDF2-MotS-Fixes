@@ -1474,8 +1474,8 @@ static void hits_TakeHello(int fromNetId, int slot, WSRelayHitsIn* in)
     rules = (rules == STDCOMM_WSRELAY_HITS_HWYS) ? STDCOMM_WSRELAY_HITS_HWYS : STDCOMM_WSRELAY_HITS_CLASSIC;
 
 #ifdef JKWEB_COOP
-    // A PvE peer never negotiates competitive hit claims.
-    if (sithMulti_multiModeFlags & MULTIMODEFLAG_COOP)
+    // A campaign peer never negotiates competitive hit claims.
+    if (sithMulti_IsCampaign())
         rules = STDCOMM_WSRELAY_HITS_CLASSIC;
 #endif
 

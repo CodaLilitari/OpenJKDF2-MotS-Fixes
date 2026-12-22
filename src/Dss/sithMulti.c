@@ -46,13 +46,25 @@ static char16_t sithMulti_chatWStrTmp[256]; // Added
 #define SITHMULTI_MAX_REMOVED_STATIC (2048)
 static int sithMulti_aRemovedStaticThingsExt[SITHMULTI_MAX_REMOVED_STATIC];
 
+// Whether this session is a campaign: hosted from Host Co-op, or joined on
+// its JKCP record (stdComm_Open). The mode flag alone doesn't say so. A host
+// who ticks Experimental Co-op under Advanced sets it too, and those rooms
+// play as they did before campaigns.
+static int sithMulti_bCampaign = 0;
+
+int sithMulti_IsCampaign(void)
+{
+    return sithMulti_bCampaign;
+}
+
 int sithMulti_IsCoop(void)
 {
-    return sithNet_isMulti && (((sithMulti_multiModeFlags | sithNet_MultiModeFlags) & MULTIMODEFLAG_COOP) != 0);
+    return sithNet_isMulti && sithMulti_bCampaign;
 }
 
 void sithMulti_SetCoopMode(int bEnable)
 {
+    sithMulti_bCampaign = !!bEnable;
     if (bEnable)
     {
         sithMulti_multiModeFlags |= (MULTIMODEFLAG_COOP | MULTIMODEFLAG_4);
@@ -67,8 +79,7 @@ void sithMulti_SetCoopMode(int bEnable)
 
 void sithMulti_ClearCoopFlags(void)
 {
-    sithMulti_multiModeFlags &= ~MULTIMODEFLAG_COOP;
-    sithNet_MultiModeFlags &= ~MULTIMODEFLAG_COOP;
+    sithMulti_SetCoopMode(0);
 }
 
 void sithMulti_SetHandleridk(sithMultiHandler_t a1)
@@ -188,8 +199,8 @@ HRESULT sithMulti_CreatePlayer(const char16_t *a1, const char16_t *a2, const cha
     multiEntry.maxPlayers = maxPlayers;
     idx_13b4_related = maxPlayers;
     multiEntry.maxRank = maxRank;
-    if ( (multiModeFlags & MULTIMODEFLAG_COOP) != 0 )
-        multiModeFlags |= MULTIMODEFLAG_4;
+    if ( sithMulti_bCampaign )
+        multiModeFlags |= MULTIMODEFLAG_COOP | MULTIMODEFLAG_4;
     multiEntry.multiModeFlags = multiModeFlags;
     multiEntry.tickRateMs = rate;
     multiEntry.sessionFlags = sessionFlags;
@@ -277,6 +288,11 @@ void sithMulti_RemoveAllActorsFromWorld(SithWorld *pWorld)
     sithMulti_numRemovedStaticThings = 0;
 
     int bIsCoop = sithMulti_IsCoop();
+
+    // Added: Co-op (Experimental Co-op keeps everything as it is)
+    if (!bIsCoop && (sithMulti_multiModeFlags & MULTIMODEFLAG_COOP)) {
+        return;
+    }
 
     for (int i = 0; i <= pWorld->numThings; i++)
     {
@@ -410,7 +426,7 @@ int sithMulti_GetSpawnIdx(SithThing *pPlayerThing)
     int realMaxSpawns = jkPlayer_maxPlayers;
 
     // Added: Spawn at start in co-op.
-    if (sithMulti_IsCoop()) {
+    if (sithMulti_IsCoop() || (sithNet_MultiModeFlags & MULTIMODEFLAG_COOP)) {
         return 0;
     }
 
@@ -1097,7 +1113,8 @@ int sithMulti_ProcessSyncPlayers(SithMessage *pMsg)
     v4 = NETMSG_POPS16();
 
     sithNet_MultiModeFlags = v2;
-    sithMulti_multiModeFlags = v2;
+    if (sithMulti_IsCoop())
+        sithMulti_multiModeFlags = v2;
     jkPlayer_maxPlayers = v4; // TODO cap this to JKPLAYER_NUM_INFOS?
     for (v3 = 0; v3 < jkPlayer_maxPlayers; v3++)
     {
@@ -1275,7 +1292,7 @@ void sithMulti_InitTick(uint32_t tickrate)
     {
         sithNet_tickrate = tickrate;
     }
-    sithNet_MultiModeFlags = sithMulti_multiModeFlags & (MULTIMODEFLAG_COOP | MULTIMODEFLAG_4);
+    sithNet_MultiModeFlags = sithMulti_bCampaign ? (sithMulti_multiModeFlags & (MULTIMODEFLAG_COOP | MULTIMODEFLAG_4)) : 0;
     sithNet_serverNetId = 0;
     sithNet_dword_8C4BA8 = 0;
 }

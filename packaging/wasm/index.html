@@ -12573,22 +12573,24 @@
         var games = (Array.isArray(s.games) ? s.games : []).slice(0, 64).filter(function(g) {
           return g && typeof g === 'object';
         }).map(function(g) {
-          // The regular relay can also carry desktop campaign games. The
-          // status may expose the listing's mode, the match's, or neither.
-          // A co-op level's ladder exclusion alone says nothing about this.
+          // A campaign's listing carries a JKCP record, and a lobby can say so
+          // (campaign: 1). The co-op mode flag doesn't: Experimental Co-op
+          // (Host, Advanced) has it too, and that's an ordinary game here. It
+          // reports its match, which a campaign never does.
           var match = live(g.live);
-          var campaign = !!((num(g.mode) | num(g.multiModeFlags) | num(g.live && g.live.mode)) & 0x10000);
-          // Some status endpoints omit every mode field. A stock campaign
-          // episode is only a hint then. Ask the engine to check the raw list
-          // on an explicit Join, never Quick Join, Watch or an automatic link.
+          var saysMode = g.mode != null || g.multiModeFlags != null;
+          // From a lobby that doesn't say, a stock campaign episode without a
+          // match is only a hint. Ask the engine to check the raw list on an
+          // explicit Join, never Quick Join, Watch or an automatic link.
           // Check the pair before the legacy game fallback to Jedi Knight.
           var stock = campaignEpisode(g.game, g.episode);
-          var unverified = stock && g.mode == null && g.multiModeFlags == null && (!g.live || g.live.mode == null);
+          var unverified = g.campaign == null && stock && !match &&
+                           (!saysMode || !!((num(g.mode) | num(g.multiModeFlags)) & 0x10000));
           return { id: num(g.id), name: str(g.name, 32), game: g.game === 'mots' ? 'mots' : 'jk1',
                    map: str(g.map, 64), title: str(g.title, 48), episode: str(g.episode, 64), mod: str(g.mod, 64),
                    locked: !!g.locked, players: num(g.players), max: num(g.max), names: names(g.names),
                    net: num(g.net), rank: g.rank === undefined ? -1 : Math.min(num(g.rank), 99), live: match,
-                   campaign: campaign || unverified, unverified: unverified, campaignEpisode: stock,
+                   campaign: !!g.campaign || unverified, unverified: unverified, campaignEpisode: stock,
                    // Whether its match can be watched (1 or 0; -1 from a
                    // lobby that doesn't say), and by how many pages; feed: 1
                    // when its host's game sends the feed a game watches it
@@ -12965,8 +12967,8 @@
 
       function a2RoomOf(game) { return game === 'mots' ? 'sith-asteroid' : 'nar-shaddaa'; }
 
-      // The lobby's status is a hint. The engine rechecks the room ID, mode
-      // and JKCP settings on the regular list and in the host's welcome.
+      // The lobby's status is a hint. The engine rechecks the room ID and the
+      // JKCP settings on the regular list and in the host's welcome.
       var CAMPAIGN_HELP = 'Campaign co-op is unranked. Each player needs their own copy of the same game.';
       function campaignRoom(id) {
         return lobbyLive.status && lobbyLive.status.games.find(function(g) { return g.campaign && g.id === Number(id); });

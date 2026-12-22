@@ -204,6 +204,8 @@ def extract_production(directory: Path) -> dict[str, bytes]:
     # 3. Unified sithMulti Co-op helpers from src/Dss/sithMulti.c
     multi_src = src["src/Dss/sithMulti.c"]
     multi_parts = [
+        unique_match(r"^static int sithMulti_bCampaign = 0;$", multi_src, "sithMulti_bCampaign").group(),
+        extract_block(multi_src, r"^int sithMulti_IsCampaign\(", "sithMulti_IsCampaign"),
         extract_block(multi_src, r"^int sithMulti_IsCoop\(", "sithMulti_IsCoop"),
         extract_block(multi_src, r"^void sithMulti_SetCoopMode\(", "sithMulti_SetCoopMode"),
         extract_block(multi_src, r"^void sithMulti_ClearCoopFlags\(", "sithMulti_ClearCoopFlags"),

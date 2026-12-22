@@ -89,11 +89,15 @@ EOF
     cut_out Gameplay/jkCoop.c 'int jkCoop_DecodeMeta('
     cut_out Gameplay/jkCoop.c 'size_t jkCoop_EncodeMetaHex('
     echo '#endif'
+    # Whether the session is a campaign (Host Co-op), set and asked for real.
+    grep '^static int sithMulti_bCampaign' "$src/Dss/sithMulti.c"
+    cut_out Dss/sithMulti.c 'int sithMulti_IsCampaign('
+    cut_out Dss/sithMulti.c 'void sithMulti_SetCoopMode('
     grep -E '^#define WSRELAY_[A-Z_]+ \(' "$src/$relay"
     cut_out "$relay" '#define wsrelay_verbosePrintf' '    ;'
     cut_out "$relay" 'typedef struct wsrelayCoop' '} wsrelayCoop;'
     statics wsrelay_storedEntry wsrelay_hostTail wsrelay_textBuf wsrelay_aWelcomed \
-            wsrelay_aListCoop wsrelay_aShownCoop wsrelay_joinedCoop wsrelay_joiningIdx wsrelay_pendingCampaign
+            wsrelay_aListCoop wsrelay_aShownCoop wsrelay_joinedCoop wsrelay_joiningIdx wsrelay_pendingCampaign wsrelay_bHostCampaign
     statics wsrelay_recvBuf wsrelay_bHosting wsrelay_bHostPending wsrelay_bJoining \
             wsrelay_bJoined wsrelay_bHostLeft wsrelay_bSeatLost wsrelay_msecRelayLost wsrelay_joinError \
             wsrelay_room wsrelay_id wsrelay_numDisconnected wsrelay_bNetLive wsrelay_msecNamesSent wsrelay_aSwing \
@@ -117,6 +121,7 @@ EOF
     cut_out "$relay" 'static int wsrelay_RealConnectedPlayers('
     cut_out "$relay" 'static void wsrelay_Unwelcome('
     cut_out "$relay" 'static int wsrelay_HasFreeSlot('
+    cut_out "$relay" 'static void wsrelay_StoreMode('
     cut_out "$relay" 'static void wsrelay_UpdateLobby('
     cut_out "$relay" 'static void wsrelay_WelcomePeer('
     cut_out "$relay" 'int stdComm_WSRelay_IsDemo('

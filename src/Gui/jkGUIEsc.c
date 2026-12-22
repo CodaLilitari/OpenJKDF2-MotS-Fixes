@@ -96,7 +96,7 @@ void jkGuiEsc_Show()
         // Host-only disk rollback cannot rewind an already connected browser peer.
         jkGuiEsc_aElements[JKGUIESC_ELMT_LOAD].bIsVisible = 0;
         jkGuiEsc_aElements[JKGUIESC_ELMT_SAVE].bIsVisible = 0;
-        jkGuiEsc_aElements[JKGUIESC_ELMT_OBJECTIVES].bIsVisible = bCoop;
+        jkGuiEsc_aElements[JKGUIESC_ELMT_OBJECTIVES].bIsVisible = bCoop || (sithMulti_multiModeFlags & MULTIMODEFLAG_COOP); // Added: co-op
         jkGuiEsc_aElements[JKGUIESC_ELMT_RESTART].bIsVisible = 0;
         jkGuiEsc_aElements[JKGUIESC_ELMT_WARP].bIsVisible = bCoop;
     }

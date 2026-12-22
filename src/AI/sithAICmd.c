@@ -89,16 +89,19 @@ static int sithAICmd_IsTargetValidLiving(const SithAIControlBlock *actor, const 
     return 1;
 }
 
-// Added: Targeting for multiple players for co-op (dedicated-server null-safe)
+// Added: Targeting for multiple players for co-op. A campaign only takes the
+// living players in the game, so it can find none. Every other game falls back
+// to the local player, as before.
 SithThing* sithAICmd_NearestPlayer(SithAIControlBlock *actor)
 {
     if (!sithNet_isMulti)
         return sithPlayer_g_pLocalPlayerThing;
 
-    if (!actor || !actor->thing)
+    const int coop = sithMulti_IsCoop();
+    if (coop && (!actor || !actor->thing))
         return NULL;
 
-    SithThing *closest = NULL;
+    SithThing* closest = coop ? NULL : sithPlayer_g_pLocalPlayerThing;
     flex_t closestDist = FLEX(999999.0);
     int maxPlayers = jkPlayer_maxPlayers;
     if (maxPlayers > JKPLAYER_NUM_INFOS)
@@ -106,19 +109,40 @@ SithThing* sithAICmd_NearestPlayer(SithAIControlBlock *actor)
 
     for (int i = 0; i < maxPlayers; i++)
     {
-        SithPlayer *playerInfo = &jkPlayer_playerInfos[i];
-        if (!sithAICmd_IsPlayerSlotAlive(playerInfo))
+        SithPlayer* playerInfo = &jkPlayer_playerInfos[i];
+        SithThing* pLocalPlayer = playerInfo->pLocalPlayer;
+        if (!pLocalPlayer) continue;
+
+        if ((pLocalPlayer->flags & (SITH_TF_DISABLED|SITH_TF_DEAD|SITH_TF_DESTROYED)) || pLocalPlayer->type != SITH_THING_PLAYER)
+            continue;
+        if (coop && !sithAICmd_IsPlayerSlotAlive(playerInfo))
             continue;
 
-        SithThing *pLocalPlayer = playerInfo->pLocalPlayer;
         flex_t dist = rdVector_Dist3(&pLocalPlayer->position, &actor->thing->position);
-        if (dist < closestDist)
-        {
+        if (dist < closestDist) {
             closestDist = dist;
             closest = pLocalPlayer;
         }
     }
     return closest;
+}
+
+// Added: In a campaign an enemy can change targets within a tick, and the
+// sight check it did that tick was for the old one (sithAI_sub_4EAD60 does
+// one a tick). Solo play and other games keep the original's one.
+static void sithAICmd_CheckNewTarget(SithAIControlBlock *actor)
+{
+    if (sithMulti_IsCoop())
+        actor->field_1E0 = 0;
+}
+
+// Added: The player an idle enemy looks for: in a campaign the nearest one it
+// can see, or none.
+static SithThing* sithAICmd_PlayerToLookFor(SithAIControlBlock *actor)
+{
+    if (sithMulti_IsCoop())
+        return sithAICmd_BestVisiblePlayer(actor, actor->pClass->fov, actor->pClass->sightDistance, NULL);
+    return sithAICmd_NearestPlayer(actor);
 }
 
 // Added: Scan all active connected players checking LOS/FOV + Force Persuasion invisibility
@@ -195,7 +219,7 @@ SithThing* sithAICmd_BestVisiblePlayer(SithAIControlBlock *actor, flex_t fov, fl
 
 static int sithAICmd_CanReevaluatePlayers(const SithAIControlBlock *actor)
 {
-    if (!sithNet_isMulti || !actor || !actor->thing || !actor->pClass)
+    if (!sithMulti_IsCoop() || !actor || !actor->thing || !actor->pClass)
         return 0;
 
     if (Main_bMotsCompat)
@@ -743,9 +767,13 @@ int sithAICmd_LobFire(SithAIControlBlock *pLocal, SithAIInstinct *pInstinct, Sit
             int newArmed = ((pLocal->flags & SITHAI_MODE_ACTIVE) != 0) ? 1 : 0;
             sithPuppet_SetArmedMode(v6, newArmed);
 
-            // Added: co-op sync puppet/state only on actual armed mode changes
-            if (sithMulti_IsCoop() && sithNet_isServer && oldArmed != newArmed) {
-                sithThing_SyncThing(pLocal->thing, SITHTHING_SYNC_STATE | THING_SYNC_PUPPET);
+            // Added: co-op. A campaign syncs puppet/state only on actual armed mode changes
+            if (sithMulti_IsCoop()) {
+                if (sithNet_isServer && oldArmed != newArmed)
+                    sithThing_SyncThing(pLocal->thing, SITHTHING_SYNC_STATE | THING_SYNC_PUPPET);
+            }
+            else if (sithNet_isMulti && sithNet_MultiModeFlags & MULTIMODEFLAG_COOP) {
+                sithThing_SyncThing(pLocal->thing, THING_SYNC_PUPPET);
             }
 
             pState->nextUpdate = sithTime_g_msecGameTime + 1000;
@@ -778,7 +806,7 @@ int sithAICmd_LobFire(SithAIControlBlock *pLocal, SithAIInstinct *pInstinct, Sit
         sithPuppet_PlayMode(pLocal->thing, SITH_ANIM_VICTORY, 0);
 
         // Added: co-op
-        if (sithMulti_IsCoop() && sithNet_isServer) {
+        if (sithNet_isMulti && sithNet_MultiModeFlags & MULTIMODEFLAG_COOP) {
             sithThing_SyncThing(pLocal->thing, THING_SYNC_PUPPET);
         }
     }
@@ -830,9 +858,13 @@ int sithAICmd_PrimaryFire(SithAIControlBlock *pLocal, SithAIInstinct *pInstinct,
             sithPuppet_SetArmedMode(v7, 0);
         }
 
-        // Added: co-op sync puppet/state only when armed mode actually changes
-        if (sithMulti_IsCoop() && sithNet_isServer && oldArmed != newArmed) {
-            sithThing_SyncThing(pLocal->thing, SITHTHING_SYNC_STATE | THING_SYNC_PUPPET);
+        // Added: co-op. A campaign syncs puppet/state only when armed mode actually changes
+        if (sithMulti_IsCoop()) {
+            if (sithNet_isServer && oldArmed != newArmed)
+                sithThing_SyncThing(pLocal->thing, SITHTHING_SYNC_STATE | THING_SYNC_PUPPET);
+        }
+        else if (sithNet_isMulti && sithNet_MultiModeFlags & MULTIMODEFLAG_COOP) {
+            sithThing_SyncThing(pLocal->thing, THING_SYNC_PUPPET);
         }
         return 0;
     }
@@ -887,7 +919,7 @@ int sithAICmd_PrimaryFire(SithAIControlBlock *pLocal, SithAIInstinct *pInstinct,
         sithPuppet_PlayMode(pLocal->thing, SITH_ANIM_VICTORY, 0);
 
         // Added: co-op
-        if (sithMulti_IsCoop() && sithNet_isServer) {
+        if (sithNet_isMulti && sithNet_MultiModeFlags & MULTIMODEFLAG_COOP) {
             sithThing_SyncThing(pLocal->thing, THING_SYNC_PUPPET);
         }
     }
@@ -1147,7 +1179,9 @@ LABEL_26:
             if ( _frand() < 0.1 && event == SITHAI_MODE_MOVING )
             {
                 if ((v17->type == SITH_THING_ACTOR || v17->type == SITH_THING_PLAYER)
-                    && MOTS_ONLY_COND(!(actor_->pClass->alignment > 0.0 && sithAI_FLOAT_005a79d8 > 0.0 && sithAICmd_IsAnyPlayerThing(v17))) )
+                    && (sithMulti_IsCoop()
+                        ? MOTS_ONLY_COND(!(actor_->pClass->alignment > 0.0 && sithAI_FLOAT_005a79d8 > 0.0 && sithAICmd_IsAnyPlayerThing(v17)))
+                        : MOTS_ONLY_COND(actor_->pClass->alignment != 1.0 || (sithAI_FLOAT_005a79d8 != 1.0) || v17 != sithAICmd_NearestPlayer(actor_))) ) // TODO will sithAI
                 {
                     actor_->pDistractor = v17;
                     actor_->pMoveThing = v17;
@@ -1289,7 +1323,7 @@ int sithAICmd_LookForTarget(SithAIControlBlock *actor, SithAIInstinct *aiclass, 
             if (((!actor->pInterest 
                 && sithAI_pDistractor) 
                 && (uVar1 = sithAI_pDistractor->flags, actor->pDistractor = sithAI_pDistractor,
-            (uVar1 & 0x202) == 0)) && (actor->field_1E0 = 0, sithAI_sub_4EAD60(actor), actor->field_1F4 == 0))
+            (uVar1 & 0x202) == 0)) && (sithAICmd_CheckNewTarget(actor), sithAI_sub_4EAD60(actor), actor->field_1F4 == 0)) 
             {
                 actor->flags &= ~(SITHAI_MODE_SEARCHING);
                 actor->flags |= (SITHAI_MODE_ACTIVE|SITHAI_MODE_TOUGHSKIN|SITHAI_MODE_HASDEST|SITHAI_MODE_ATTACKING);
@@ -1301,12 +1335,10 @@ int sithAICmd_LookForTarget(SithAIControlBlock *actor, SithAIInstinct *aiclass, 
             }
             psVar3 = actor->pInterest;
             if (!actor->pInterest) {
-                psVar3 = sithNet_isMulti
-                    ? sithAICmd_BestVisiblePlayer(actor, actor->pClass->fov, actor->pClass->sightDistance, NULL)
-                    : sithPlayer_g_pLocalPlayerThing;
+                psVar3 = sithAICmd_PlayerToLookFor(actor);
             }
             actor->pDistractor = psVar3;
-            actor->field_1E0 = 0;
+            sithAICmd_CheckNewTarget(actor);
             if (psVar3 && (psVar3->flags & (SITH_TF_DEAD|SITH_TF_DESTROYED)) == 0)
             {
                 sithAI_sub_4EAD60(actor);
@@ -1326,10 +1358,8 @@ int sithAICmd_LookForTarget(SithAIControlBlock *actor, SithAIInstinct *aiclass, 
             }
         }
         else {
-            actor->pDistractor = sithNet_isMulti
-                ? sithAICmd_BestVisiblePlayer(actor, actor->pClass->fov, actor->pClass->sightDistance, NULL)
-                : sithPlayer_g_pLocalPlayerThing;
-            actor->field_1E0 = 0;
+            actor->pDistractor = sithAICmd_PlayerToLookFor(actor);
+            sithAICmd_CheckNewTarget(actor);
             instinct->nextUpdate = sithTime_g_msecGameTime +  aiclass->intArg[0];
             if (actor->pDistractor && !(actor->pDistractor->flags & (SITH_TF_DEAD|SITH_TF_DESTROYED)))
             {
@@ -1742,18 +1772,14 @@ int sithAICmd_SenseDanger(SithAIControlBlock *pLocal, SithAIInstinct *pInstinct,
             if (Main_bMotsCompat) {
                 SithThing* psVar4 = pLocal->pInterest;
                 if (!pLocal->pInterest) {
-                    psVar4 = sithNet_isMulti
-                        ? sithAICmd_BestVisiblePlayer(pLocal, pLocal->pClass->fov, pLocal->pClass->sightDistance, NULL)
-                        : sithPlayer_g_pLocalPlayerThing;
+                    psVar4 = sithAICmd_PlayerToLookFor(pLocal);
                 }
                 pLocal->pDistractor = psVar4;
             }
             else {
-                pLocal->pDistractor = sithNet_isMulti
-                    ? sithAICmd_BestVisiblePlayer(pLocal, pLocal->pClass->fov, pLocal->pClass->sightDistance, NULL)
-                    : sithPlayer_g_pLocalPlayerThing;
+                pLocal->pDistractor = sithAICmd_PlayerToLookFor(pLocal);
             }
-            pLocal->field_1E0 = 0;
+            sithAICmd_CheckNewTarget(pLocal);
 
             if ( !pLocal->pDistractor || (pLocal->pDistractor->flags & (SITH_TF_DEAD|SITH_TF_DESTROYED)) != 0 )
                 return 0;
@@ -1988,7 +2014,7 @@ int sithAICmd_LookForOpposingTarget(SithAIControlBlock *pActor, SithAIInstinct *
             psVar3 = sithAI_FUN_00539a60(pActor);
         }
         pActor->pDistractor = psVar3;
-        pActor->field_1E0 = 0;
+        sithAICmd_CheckNewTarget(pActor);
         if ((psVar3 != (SithThing *)0x0) && ((psVar3->flags & (SITH_TF_DEAD|SITH_TF_DESTROYED)) == 0))
         {
             sithAI_sub_4EAD60(pActor);
@@ -2010,7 +2036,7 @@ int sithAICmd_LookForOpposingTarget(SithAIControlBlock *pActor, SithAIInstinct *
     else
     {
         // Added: Co-op active target re-evaluation for MotS opposing target AI
-        if (sithNet_isMulti && !pActor->pInterest && pActor->pClass->alignment != 0.0)
+        if (sithMulti_IsCoop() && !pActor->pInterest && pActor->pClass->alignment != 0.0)
         {
             int bHostileToPlayers = (sithAI_FLOAT_005a79d8 != 0.0)
                 && ((pActor->pClass->alignment < 0.0) != (sithAI_FLOAT_005a79d8 < 0.0));
