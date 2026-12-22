@@ -100,6 +100,7 @@ def extract_production(directory):
     for name, return_type in (
         ("sithCog_IsCoopPlayerInit", "int"),
         ("sithCog_IsCoopPrisonReset", "int"),
+        ("sithCog_IsCoopEcho", "int"),
         ("sithCog_SendMessage", "void"),
         ("sithCog_SendMessageEx", "cog_flex_t"),
     ):

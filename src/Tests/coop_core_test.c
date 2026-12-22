@@ -96,6 +96,10 @@ enum {
     SITH_AF_FREEZE_MOVEMENT = 0x8000000,
     SITH_SECTOR_FALLDEATH = 0x400,
     SITH_SECTOR_UNDERWATER = 0x2,
+    SITH_ATTACH_SURFACE = 0x1,
+    SITH_ATTACH_THINGFACE = 0x2,
+    SITH_ATTACH_THING = 0x4,
+    SITH_SURFACE_SCROLLING = 0x800,
     SITHAI_MODE_MOVING = 0x02,
     SITHAI_MODE_TURNING = 0x04,
     SITHAI_MODE_FLEEING = 0x10,
@@ -182,7 +186,12 @@ typedef struct SithPathMoveInfo {
     uint32_t flags;
     rdVector3 vel;
     uint32_t sentinel;
+    uint32_t loadedFrames;
 } SithPathMoveInfo;
+
+typedef struct SithSurface {
+    uint32_t flags;
+} SithSurface;
 
 struct SithThing {
     uint32_t flags;
@@ -193,6 +202,8 @@ struct SithThing {
     uint32_t controlType;
     flex_t moveSize;
     uint32_t attach_flags;
+    SithThing* attachedThing;
+    SithSurface* attachedSurface;
     SithSector* sector;
     uint32_t signature;
     SithThing* pTemplate;
@@ -1077,6 +1088,104 @@ static void test_checkpoint_respawn_and_living_fallback(void)
     puts("PASS checkpoint/teammate respawn selection, living-party fallback, and end-level debounce");
 }
 
+/* A place counts as the next checkpoint only on lasting ground, and only once
+   the player who found it has stood the next seconds there unhurt. */
+static void test_checkpoint_proof(void)
+{
+    reset_env();
+    sithNet_isMulti = 1;
+    sithNet_isServer = 1;
+    sithMulti_SetCoopMode(1);
+
+    SithSector sectors[3];
+    memset(sectors, 0, sizeof(sectors));
+    for (int i = 0; i < 3; ++i)
+        sectors[i].id = i;
+    SithWorld world = {.aSectors = sectors, .numSectors = 3};
+    sithWorld_g_pCurrentWorld = &world;
+
+    SithSurface floor = {0}, belt = {.flags = SITH_SURFACE_SCROLLING};
+    SithThing crate = {.moveType = SITH_MT_PHYSICS}, lift = {.moveType = SITH_MT_PATH};
+    lift.trackParams.loadedFrames = 2;
+    SithThing host = {0};
+    host.idx = 7;
+    host.type = SITH_THING_PLAYER;
+    host.moveType = SITH_MT_PHYSICS;
+    host.attach_flags = SITH_ATTACH_SURFACE;
+    host.attachedSurface = &floor;
+    host.sector = &sectors[0];
+    host.position = (rdVector3){1.0, 2.0, 3.0};
+    host.actorParams.health = 80.0;
+    jkPlayer_playerInfos[0].flags = 1;
+    jkPlayer_playerInfos[0].pLocalPlayer = &host;
+    sithPlayer_g_pLocalPlayerThing = &host;
+
+    /* What carries him off, or nothing at all, is no ground to come back to. */
+    CHECK(jkCoop_HasLastingFooting(&host));
+    host.attachedSurface = &belt;
+    CHECK(!jkCoop_HasLastingFooting(&host));
+    host.attach_flags = SITH_ATTACH_THINGFACE;
+    host.attachedThing = &lift;
+    CHECK(!jkCoop_HasLastingFooting(&host));
+    jkCoop_RecordCheckpointFromThing(&host);
+    jkCoopCheckpoint cp;
+    CHECK(!jkCoop_GetLatestCheckpoint(&cp));
+    host.attachedThing = &crate;
+    CHECK(jkCoop_HasLastingFooting(&host));
+    host.attach_flags = 0;
+    CHECK(!jkCoop_HasLastingFooting(&host));
+    sectors[0].flags = SITH_SECTOR_UNDERWATER; /* a swimmer touches nothing */
+    CHECK(jkCoop_HasLastingFooting(&host));
+    sectors[0].flags = 0;
+    host.attach_flags = SITH_ATTACH_SURFACE;
+    host.attachedSurface = &floor;
+
+    /* Unhurt all the while: it is where he stood then, not where he is by now. */
+    sithTime_g_msecGameTime = 10000;
+    jkCoop_TickCheckpoint();
+    CHECK(!jkCoop_GetLatestCheckpoint(&cp));
+    host.sector = &sectors[1];
+    host.position.x = 50.0;
+    sithTime_g_msecGameTime += JK_COOP_CHECKPOINT_PROOF_MS - 1;
+    jkCoop_TickCheckpoint();
+    CHECK(!jkCoop_GetLatestCheckpoint(&cp));
+    sithTime_g_msecGameTime += 1;
+    jkCoop_TickCheckpoint();
+    CHECK(jkCoop_GetLatestCheckpoint(&cp));
+    CHECK(cp.sectorIdx == 0 && cp.pos.x == 1.0 && cp.pos.y == 2.0);
+
+    /* Hurt soon after he got there: not a place to wake up in. */
+    host.sector = &sectors[2];
+    sithTime_g_msecGameTime += JK_COOP_CHECKPOINT_MIN_MS;
+    jkCoop_TickCheckpoint();
+    host.actorParams.health = 70.0;
+    sithTime_g_msecGameTime += 1000;
+    jkCoop_TickCheckpoint();
+    host.actorParams.health = 0.0;
+    host.flags = SITH_TF_DEAD;
+    sithTime_g_msecGameTime += JK_COOP_CHECKPOINT_PROOF_MS;
+    jkCoop_TickCheckpoint();
+    CHECK(jkCoop_GetLatestCheckpoint(&cp) && cp.sectorIdx == 0);
+
+    /* A little health picked up meanwhile raises what he must keep. */
+    host.flags = 0;
+    host.actorParams.health = 50.0;
+    jkCoop_TickCheckpoint();
+    sithTime_g_msecGameTime += 500;
+    host.actorParams.health = 60.0;
+    jkCoop_TickCheckpoint();
+    sithTime_g_msecGameTime += 500;
+    host.actorParams.health = 55.0;
+    jkCoop_TickCheckpoint();
+    sithTime_g_msecGameTime += JK_COOP_CHECKPOINT_PROOF_MS;
+    CHECK(jkCoop_GetLatestCheckpoint(&cp) && cp.sectorIdx == 0);
+    jkCoop_TickCheckpoint();
+    sithTime_g_msecGameTime += JK_COOP_CHECKPOINT_PROOF_MS;
+    jkCoop_TickCheckpoint();
+    CHECK(jkCoop_GetLatestCheckpoint(&cp) && cp.sectorIdx == 2);
+    puts("PASS a checkpoint needs lasting ground and a few unhurt seconds");
+}
+
 static void receive_baseline(int bin, float amount)
 {
     NETMSG_START;
@@ -1477,6 +1586,7 @@ int main(void)
     test_sithmulti_iscoop_and_rules();
     test_scaling_and_scoring();
     test_checkpoint_respawn_and_living_fallback();
+    test_checkpoint_proof();
     test_join_before_welcome();
     test_story_vote_and_unlocked_force();
     test_shared_bin_partials();

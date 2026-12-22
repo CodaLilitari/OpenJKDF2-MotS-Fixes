@@ -83,7 +83,9 @@ JKCOOP_FUNCTIONS = (
     ("jkCoop_IsGroundedSafeThing", r"^static int jkCoop_IsGroundedSafeThing\("),
     ("jkCoop_FindOffsetAroundSpot", r"^static int jkCoop_FindOffsetAroundSpot\("),
     ("jkCoop_RecordCheckpoint", r"^void jkCoop_RecordCheckpoint\("),
+    ("jkCoop_HasLastingFooting", r"^static int jkCoop_HasLastingFooting\("),
     ("jkCoop_RecordCheckpointFromThing", r"^void jkCoop_RecordCheckpointFromThing\("),
+    ("jkCoop_TickCheckpoint", r"^static void jkCoop_TickCheckpoint\("),
     ("jkCoop_ApplyBaselineGrant", r"^static void jkCoop_ApplyBaselineGrant\("),
     ("jkCoop_RestoreCarryoverLoadout", r"^void jkCoop_RestoreCarryoverLoadout\("),
     ("jkCoop_IsBaselineRelevantBin", r"^static int jkCoop_IsBaselineRelevantBin\("),
@@ -182,7 +184,9 @@ def extract_production(directory: Path) -> dict[str, bytes]:
         "SithThing* jkCoop_GetAnyLivingPlayerThing(void);",
         "int jkCoop_StoryVoteResolve(int lightVotes, int darkVotes, int hostVote);",
     ]
-    coop_parts = re.findall(r"^#define JK_COOP_INV_FLAG_.*$", coop_src, re.M) + coop_decls
+    coop_parts = re.findall(r"^#define JK_COOP_(?:INV_FLAG|CHECKPOINT)_.*$", coop_src, re.M)
+    trial = unique_match(r"^static struct\n\{[^}]*\} s_checkpointTrial;", coop_src, "s_checkpointTrial")
+    coop_parts += [trial.group()] + coop_decls
     for desc, pattern in JKCOOP_FUNCTIONS:
         coop_parts.append(extract_block(coop_src, pattern, desc))
     (directory / "actual_jkcoop_core.inc").write_text("\n\n".join(coop_parts) + "\n", encoding="utf-8")

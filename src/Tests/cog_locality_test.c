@@ -203,6 +203,7 @@ static void sithCogExec_PushInt(sithCog* cog, int value)
 
 #include "sithCog_IsCoopPlayerInit.inc"
 #include "sithCog_IsCoopPrisonReset.inc"
+#include "sithCog_IsCoopEcho.inc"
 #include "sithCogFunction_IsMulti.inc"
 #include "sithCog_SendMessage.inc"
 #include "sithCog_SendMessageEx.inc"
@@ -677,6 +678,27 @@ static void test_coop_semantics(void)
             run_coop_dispatch_case(
                 "dm-client-loading", mots, 0, 0, 0, 0,
                 SITH_MESSAGE_LOADING, 0, 0, &local_player, extended_api, FORWARD);
+
+            /* A door or lift arrives on every machine, but only the host's own
+               arrival reaches a level script. A client's copy of a local
+               script still hears of its own. */
+            run_coop_dispatch_case(
+                "coop-client-arrived-echo", mots, 0, 1, 0, 0,
+                SITH_MESSAGE_ARRIVED, SENDERTYPE_THING, 99,
+                &local_player, extended_api, DROP);
+            run_coop_dispatch_case(
+                "coop-server-arrived", mots, 1, 1, 0, 0,
+                SITH_MESSAGE_ARRIVED, SENDERTYPE_THING, 99,
+                &local_player, extended_api, EXECUTE);
+            run_coop_dispatch_case(
+                "coop-client-arrived-local", mots, 0, 1,
+                SITH_COG_CLASS | SITH_COG_LOCAL, 0,
+                SITH_MESSAGE_ARRIVED, SENDERTYPE_THING, 99,
+                &local_player, extended_api, EXECUTE);
+            run_coop_dispatch_case(
+                "dm-client-arrived", mots, 0, 0, 0, 0,
+                SITH_MESSAGE_ARRIVED, SENDERTYPE_THING, 99,
+                &local_player, extended_api, FORWARD);
 
             /* Deathmatch client KILLED keeps original locality routing. */
             run_coop_dispatch_case(
