@@ -534,7 +534,7 @@ int Main_Startup(const char *cmdline)
     /* Re-evaluate on every restart, including automatic JKWeb mod switches. */
     jkTdir_active = 0;
     if (!Main_bMotsCompat && stdConffile_Open("misc\\tdirzone.dat")) {
-        jkTdir_active = stdConffile_ReadLine() && !strcmp(stdConffile_g_aLine, "tdir-fighters-v1");
+        jkTdir_active = stdConffile_ReadLine() && jkTdir_IsMarker(stdConffile_g_aLine);
         stdConffile_Close();
     }
     jkTdir_Reset();

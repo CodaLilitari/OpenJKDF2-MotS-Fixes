@@ -10,6 +10,16 @@ extern int jkTdir_active;
 extern int jkTdir_values[JKT_FIELDS];
 static const int jkTdir_count[JKT_FIELDS] = {8,8,8,8,8,8,8,2,8,8};
 
+/* The first line of the mod's misc/tdirzone.dat. stdConffile_ReadLine takes
+ * off one line ending character, so a file saved with Windows line endings
+ * still has its carriage return here. */
+static inline int jkTdir_IsMarker(const char *line)
+{
+    static const char marker[] = "tdir-fighters-v1";
+    const size_t n = sizeof(marker) - 1;
+    return !strncmp(line, marker, n) && (!line[n] || !strcmp(line + n, "\r"));
+}
+
 static inline void jkTdir_Reset(void)
 {
     static const int defaults[JKT_FIELDS] = {0,2,0,6,6,6,6,1,5,0};

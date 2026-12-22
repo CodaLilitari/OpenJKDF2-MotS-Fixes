@@ -25,6 +25,8 @@ int main(void)
         assert(!jkTdir_Read(line));
         line[7+i]=saved;
     }
+    assert(jkTdir_IsMarker("tdir-fighters-v1") && jkTdir_IsMarker("tdir-fighters-v1\r"));
+    assert(!jkTdir_IsMarker("") && !jkTdir_IsMarker("tdir-fighters-v") && !jkTdir_IsMarker("tdir-fighters-v10"));
     assert(!jkTdir_Read("tdir1: 0"));
     assert(!jkTdir_Read("tdir1: 1000000000z"));
     assert(!jkTdir_Read("tdir2: 0100000000"));
