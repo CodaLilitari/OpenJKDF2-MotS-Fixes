@@ -19,7 +19,7 @@
 // - the angles sent (sithDSSThing_ExtractSentAngles) for an orient that went
 //   ten minutes with no fix-up at all are upright;
 // - any turn (bolts, debris, a dead player) comes back from the angles sent
-//   for it, shrunk a little or not;
+//   for it, shrunk a little or not, and so does that of a thing on end;
 // - counted by frames, as before, at 240 Hz, and read as before, the angles
 //   tip over, which shows the test sees the fault.
 
@@ -256,6 +256,28 @@ int main(void)
         }
         CHECK(worst < 0.003f, "a turn came back off by %g from the angles sent for it", worst);
         printf("100000 turns, shrunk up to 0.1%%: back from the angles sent within %.5f\n", worst);
+    }
+
+    // And one that stands on end, where yaw and roll are the same turn.
+    {
+        float worst = 0;
+        for (int i = 0; i < 100000; i++)
+        {
+            float tip = i & 1 ? 0 : (float)(frand() * 0.05);
+            rdVector3 p = {(i & 2 ? -1 : 1) * (90 - tip), (flex_t)(frand() * 360 - 180), (flex_t)(frand() * 360 - 180)};
+            SithThing thing;
+            memset(&thing, 0, sizeof(thing));
+            rdMatrix34 back;
+            rdMatrix_BuildRotate34(&thing.orient, &p);
+            rdVector3 q;
+            sithDSSThing_ExtractSentAngles(&thing, &q);
+            rdMatrix_BuildRotate34(&back, &q);
+            float d = MaxDiff(&back, &thing.orient);
+            if (d > worst)
+                worst = d;
+        }
+        CHECK(worst < 0.003f, "a thing on end came back off by %g from the angles sent for it", worst);
+        printf("100000 things on end: back from the angles sent within %.5f\n", worst);
     }
 
     printf("%s: %d checks, %d failed\n", failures ? "FAIL" : "PASS", checks, failures);
