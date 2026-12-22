@@ -1,0 +1,771 @@
+/* Offline level survey for the campaign pilot (agent builds only).
+ *
+ * Runs once in a private mapping session, writes a navigation file and quits.
+ * It moves this session's own player through the real collision and physics
+ * code to learn where a player can stand, walk, drop, jump, climb and swim.
+ * It is never active while a campaign is being played. See
+ * docs/CAMPAIGN_PILOT.md. */
+#include "Main/stdAgentPilot.h"
+
+#include <float.h>
+#include <math.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "SDL2_helper.h"
+
+#include "Engine/sithCollision.h"
+#include "Engine/sithPhysics.h"
+#include "Gameplay/sithPlayer.h"
+#include "Gameplay/sithPlayerActions.h"
+#include "Primitives/rdMatrix.h"
+#include "Primitives/rdVector.h"
+#include "World/jkPlayer.h"
+#include "World/sithSector.h"
+#include "World/sithThing.h"
+#include "World/sithTrackThing.h"
+#include "World/sithWorld.h"
+#include "jk.h"
+
+#define G PILOT_GRID
+/* Level planes often sit on round numbers. Keep the grid off them. */
+#define OX 0.0137f
+#define OY 0.0091f
+#define OZ 0.0333f
+#define HASH (1 << 19)
+#define SIM_DT (1.0f / 50.0f)
+
+static PilotNode* nodes;
+static int numNodes, capNodes;
+static int* hashHead;
+static int* hashNext;
+static PilotLink* links;
+static int numLinks, capLinks;
+static float standH, moveR, thrust;
+static SithWorld* W;
+static SithThing* me;
+static long numSweeps, numSims;
+
+static const int DX[8] = {0, 1, 1, 1, 0, -1, -1, -1};
+static const int DY[8] = {1, 1, 0, -1, -1, -1, 0, 1};
+
+static int sec_index(const SithSector* s) { return s ? (int)(s - W->aSectors) : -1; }
+
+/* Free distance for a sphere moving from p, stopping at world or mesh hits. */
+static float sweep(SithSector* s, const rdVector3* p, const rdVector3* dir, float dist, float radius)
+{
+    ++numSweeps;
+    if (dist <= 0) return 0;
+    float best = dist;
+    sithCollision_SearchForCollisions(s, me, p, dir, dist, radius, RAYCAST_200 | RAYCAST_800);
+    for (SithCollision* c = sithCollision_PopStack(); c; c = sithCollision_PopStack()) {
+        if (!(c->type & (SITHCOLLISION_WORLD | SITHCOLLISION_THING))) continue;
+        if (c->type & (SITHCOLLISION_ADJOINCROSS | SITHCOLLISION_ADJOINTOUCH)) continue;
+        if (rdVector_Dot3(&c->hitNorm, dir) >= 0) continue;
+        best = c->distance;
+        break;
+    }
+    sithCollision_DecreaseStackLevel();
+    return best;
+}
+
+/* The engine's own floor search (sithPhysics_FindFloor), without attaching. */
+static int probe_floor(SithSector* s, const rdVector3* p, float range, float* z, SithThing** thing, SithSurface** surf)
+{
+    rdVector3 down = {0, 0, -1};
+    int found = 0;
+    ++numSweeps;
+    sithCollision_SearchForCollisions(s, 0, p, &down, range, 0.0, RAYCAST_10 | RAYCAST_2000 | RAYCAST_800 | RAYCAST_2);
+    for (SithCollision* c = sithCollision_PopStack(); c; c = sithCollision_PopStack()) {
+        if (c->type & SITHCOLLISION_WORLD) {
+            *z = p->z - c->distance;
+            if (thing) *thing = NULL;
+            if (surf) *surf = c->surface;
+            found = 1;
+            break;
+        }
+        if (c->type & SITHCOLLISION_THING) {
+            rdVector3 n;
+            if (!c->face || !c->pMeshCollided || c->pThingCollided == me) continue;
+            rdMatrix_TransformVector34(&n, &c->face->normal, &c->pThingCollided->orient);
+            if (n.z < 0.6f) continue;
+            *z = p->z - c->distance;
+            if (thing) *thing = c->pThingCollided;
+            if (surf) *surf = NULL;
+            found = 1;
+            break;
+        }
+    }
+    sithCollision_DecreaseStackLevel();
+    return found;
+}
+
+static SithSector* sector_at(SithSector* s, const rdVector3* from, rdVector3* to)
+{
+    return sithCollision_FindSectorInRadius(s, from, to, 0.0);
+}
+
+/* A sweep can start already touching a wall and miss it. Water nodes are only
+   kept where a swimmer really fits inside the sector. */
+static int fits(const SithSector* s, const rdVector3* p, float wall)
+{
+    for (uint32_t i = 0; i < s->numSurfaces; ++i) {
+        const SithSurface* f = &s->surfaces[i];
+        const float margin = f->pAdjoin && (f->pAdjoin->flags & SITHSURF_ADJOIN_ALLOW_MOVEMENT) ? -0.01f : wall;
+        const rdVector3* v = &W->aVertices[f->surfaceInfo.face.vertexPosIdx[0]];
+        const rdVector3* n = &f->surfaceInfo.face.normal;
+        if ((p->x - v->x) * n->x + (p->y - v->y) * n->y + (p->z - v->z) * n->z < margin) return 0;
+    }
+    return 1;
+}
+
+static unsigned hash_key(int ix, int iy) { return ((unsigned)(ix * 73856093) ^ (unsigned)(iy * 19349663)) & (HASH - 1); }
+
+static int find_node(int ix, int iy, float z, int mover, int frame, float tol)
+{
+    int best = -1; float bd = tol;
+    for (int i = hashHead[hash_key(ix, iy)]; i >= 0; i = hashNext[i]) {
+        const PilotNode* n = &nodes[i];
+        if (n->ix != ix || n->iy != iy || n->mover != mover || n->frame != frame) continue;
+        float d = fabsf(n->p.z - z);
+        if (d < bd) { bd = d; best = i; }
+    }
+    return best;
+}
+
+static int add_node(int ix, int iy, float z, int sec, int mover, int frame, int flags)
+{
+    int k = find_node(ix, iy, z, mover, frame, 0.045f);
+    if (k >= 0) return k;
+    if (numNodes == capNodes) {
+        if (capNodes >= 1500000) return -1;
+        capNodes = capNodes ? capNodes * 2 : 65536;
+        nodes = realloc(nodes, capNodes * sizeof(*nodes));
+        hashNext = realloc(hashNext, capNodes * sizeof(*hashNext));
+    }
+    PilotNode* n = &nodes[numNodes];
+    memset(n, 0, sizeof(*n));
+    n->ix = ix; n->iy = iy; n->p.x = ix * G + OX; n->p.y = iy * G + OY; n->p.z = z;
+    n->sec = sec; n->mover = mover; n->frame = frame; n->flags = flags;
+    for (int d = 0; d < 8; ++d) n->nbr[d] = -1;
+    unsigned h = hash_key(ix, iy);
+    hashNext[numNodes] = hashHead[h];
+    hashHead[h] = numNodes;
+    return numNodes++;
+}
+
+static void add_link(int from, int to, int type, float cost, float yaw, float speed, float harm, const rdVector3* land)
+{
+    if (from < 0 || to < 0 || from == to) return;
+    if (numLinks == capLinks) { capLinks = capLinks ? capLinks * 2 : 8192; links = realloc(links, capLinks * sizeof(*links)); }
+    PilotLink* l = &links[numLinks++];
+    memset(l, 0, sizeof(*l));
+    l->from = from; l->to = to; l->type = type; l->cost = cost; l->yaw = yaw; l->speed = speed; l->harm = harm;
+    if (land) { l->land.x = land->x; l->land.y = land->y; l->land.z = land->z; }
+}
+
+enum { STEP_OK, STEP_BLOCKED, STEP_LEDGE, STEP_WATER, STEP_DEATH, STEP_CROUCH };
+
+/* Big open sectors use a wider grid so outdoor maps stay a sensible size. */
+static uint8_t* secStep;
+static void measure_sectors(void)
+{
+    secStep = calloc(W->numSectors, 1);
+    for (int i = 0; i < W->numSectors; ++i) {
+        const SithSector* s = &W->aSectors[i];
+        float x0 = 1e9f, y0 = 1e9f, x1 = -1e9f, y1 = -1e9f;
+        for (uint32_t k = 0; k < s->numVertices; ++k) {
+            const rdVector3* v = &W->aVertices[s->aVertIdxs[k]];
+            if (v->x < x0) x0 = v->x; if (v->x > x1) x1 = v->x;
+            if (v->y < y0) y0 = v->y; if (v->y > y1) y1 = v->y;
+        }
+        float w = x1 - x0 < y1 - y0 ? x1 - x0 : y1 - y0;
+        secStep[i] = w > 6 ? 8 : w > 3.2f ? 4 : w > 1.6f ? 2 : 1;
+    }
+}
+
+static int floor_div(int a, int b) { return a >= 0 ? a / b : -((-a + b - 1) / b); }
+
+/* Next grid line in a direction, for the grid width used in this sector. */
+static int next_line(int i, int d, int st)
+{
+    if (!d) return i;
+    return d > 0 ? (floor_div(i, st) + 1) * st : -(floor_div(-i, st) + 1) * st;
+}
+
+static int walk_unit(const rdVector3* p, SithSector* s, float dx, float dy, float h, rdVector3* q, SithSector** qs, SithThing** floorThing);
+
+/* A walking step of any length, checked every grid width along the way. */
+static int walk_step(const rdVector3* p, SithSector* s, float dx, float dy, float h, rdVector3* q, SithSector** qs, SithThing** floorThing)
+{
+    int n = (int)ceilf(sqrtf(dx * dx + dy * dy) / 0.0725f);
+    if (n <= 1) return walk_unit(p, s, dx, dy, h, q, qs, floorThing);
+    rdVector3 a = *p; SithSector* as = s; int r = 0;
+    for (int k = 0; k < n; ++k) {
+        r = walk_unit(&a, as, dx / n, dy / n, h, q, qs, floorThing);
+        if (r != STEP_OK) return k ? STEP_BLOCKED : r;
+        a = *q; as = *qs;
+    }
+    return r;
+}
+
+/* One short walking step at standing height h. Fills q and qs when it works. */
+static int walk_unit(const rdVector3* p, SithSector* s, float dx, float dy, float h, rdVector3* q, SithSector** qs, SithThing** floorThing)
+{
+    float dist = sqrtf(dx * dx + dy * dy), z;
+    rdVector3 dir = {dx / dist, dy / dist, 0};
+    if (sweep(s, p, &dir, dist, moveR) < dist - 0.0005f) return STEP_BLOCKED;
+    q->x = p->x + dx; q->y = p->y + dy; q->z = p->z;
+    *qs = sector_at(s, p, q);
+    if (!*qs) return STEP_BLOCKED;
+    if ((*qs)->flags & SITH_SECTOR_UNDERWATER) return STEP_WATER;
+    if ((*qs)->flags & SITH_SECTOR_FALLDEATH) return STEP_DEATH;
+    if (!probe_floor(*qs, q, h * 2, &z, floorThing, NULL)) {
+        /* Shallow water right below counts as water, not as a ledge. */
+        rdVector3 d = {q->x, q->y, q->z - h};
+        SithSector* b = sector_at(*qs, q, &d);
+        if (b && (b->flags & SITH_SECTOR_UNDERWATER)) { *q = d; *qs = b; return STEP_WATER; }
+        if (b && (b->flags & SITH_SECTOR_FALLDEATH)) return STEP_DEATH;
+        return STEP_LEDGE;
+    }
+    float nz = z + h;
+    if (nz > q->z + 0.002f) {
+        rdVector3 up = {0, 0, 1};
+        if (sweep(*qs, q, &up, nz - q->z, moveR * 0.98f) < nz - q->z - 0.0005f) return STEP_BLOCKED;
+    }
+    rdVector3 r = {q->x, q->y, nz};
+    SithSector* rs = sector_at(*qs, q, &r);
+    if (!rs) return STEP_BLOCKED;
+    *q = r; *qs = rs;
+    if (rs->flags & SITH_SECTOR_UNDERWATER) return STEP_WATER;
+    if (rs->flags & SITH_SECTOR_FALLDEATH) return STEP_DEATH;
+    return STEP_OK;
+}
+
+static int* queue;
+static int qHead, qTail, qCap;
+static void push_queue(int n)
+{
+    if (qTail == qCap) { qCap = qCap ? qCap * 2 : 65536; queue = realloc(queue, qCap * sizeof(int)); }
+    queue[qTail++] = n;
+}
+
+static int water_node(const rdVector3* p, SithSector* s)
+{
+    int ix = (int)lroundf((p->x - OX) / (2 * G)) * 2, iy = (int)lroundf((p->y - OY) / (2 * G)) * 2;
+    float z = roundf((p->z - OZ) / 0.1f) * 0.1f + OZ;
+    rdVector3 c = {ix * G + OX, iy * G + OY, z};
+    rdVector3 d = {c.x - p->x, c.y - p->y, c.z - p->z};
+    float len = rdVector_Len3(&d);
+    if (len > 0.001f) {
+        rdVector_Scale3Acc(&d, 1 / len);
+        if (sweep(s, p, &d, len, moveR) < len - 0.001f) return -1;
+        s = sector_at(s, p, &c);
+        if (!s) return -1;
+    }
+    if (!(s->flags & SITH_SECTOR_UNDERWATER) || !fits(s, &c, moveR * 0.7f)) return -1;
+    int before = numNodes, n = add_node(ix, iy, z, sec_index(s), -1, 0, PILOT_NODE_WATER);
+    if (n >= 0 && numNodes > before) push_queue(n);
+    return n;
+}
+
+static void expand_water(int i)
+{
+    static const int D[6][3] = {{1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}};
+    const int st = secStep[nodes[i].sec], w = st >= 8 ? 4 : st >= 4 ? 2 : 1;
+    const int at[3] = {nodes[i].ix / 2, nodes[i].iy / 2, (int)lroundf((nodes[i].p.z - OZ) / 0.1f)};
+    int off[3], loose = 0;
+    for (int k = 0; k < 3; ++k) loose += off[k] = floor_div(at[k], w) * w != at[k];
+    for (int d = 0; d < 6; ++d) {
+        if (loose && !off[d / 2]) continue; /* first get back onto the wide grid */
+        int step = abs(next_line(at[d / 2], d & 1 ? -1 : 1, w) - at[d / 2]);
+        rdVector3 p = nodes[i].p, dir = {D[d][0], D[d][1], D[d][2]};
+        SithSector* s = &W->aSectors[nodes[i].sec];
+        if (step > 1 && sweep(s, &p, &dir, 0.1f * step, moveR) < 0.1f * step - 0.0005f) step = 1;
+        rdVector3 q = {p.x + dir.x * 0.1f * step, p.y + dir.y * 0.1f * step, p.z + dir.z * 0.1f * step};
+        if (sweep(s, &p, &dir, 0.1f * step, moveR) < 0.1f * step - 0.0005f) continue;
+        SithSector* t = sector_at(s, &p, &q);
+        if (t && !fits(t, &q, -0.01f)) t = sithSector_FindSectorAtPos(W, &q);
+        if (!t) continue;
+        if (!(t->flags & SITH_SECTOR_UNDERWATER)) {
+            if (d == 4) nodes[i].flags |= PILOT_NODE_SURFACE;
+            continue;
+        }
+        if (!fits(t, &q, moveR * 0.7f)) continue;
+        int before = numNodes;
+        int k = add_node(nodes[i].ix + D[d][0] * 2 * step, nodes[i].iy + D[d][1] * 2 * step, q.z, sec_index(t), -1, 0, PILOT_NODE_WATER);
+        if (k < 0) continue;
+        if (numNodes > before) push_queue(k);
+        nodes[i].nbr[d] = k;
+    }
+}
+
+static void expand(int i)
+{
+    if (nodes[i].flags & PILOT_NODE_WATER) { expand_water(i); return; }
+    const float h = (nodes[i].flags & PILOT_NODE_CROUCH) ? moveR + 0.01f : standH;
+    const int st = secStep[nodes[i].sec], ix = nodes[i].ix, iy = nodes[i].iy;
+    const int aligned = floor_div(ix, st) * st == ix && floor_div(iy, st) * st == iy;
+    for (int d = 0; d < 8; ++d) {
+        rdVector3 p = nodes[i].p, q; SithSector* qs; SithThing* ft = NULL;
+        SithSector* s = &W->aSectors[nodes[i].sec];
+        int tx = next_line(ix, DX[d], st), ty = next_line(iy, DY[d], st);
+        if (!aligned && (floor_div(tx, st) * st != tx || floor_div(ty, st) * st != ty)) continue;
+        float sx = (tx - ix) * G, sy = (ty - iy) * G;
+        int r = walk_step(&p, s, sx, sy, h, &q, &qs, &ft);
+        if (st > 1 && r != STEP_OK && r != STEP_WATER) {
+            /* Near an edge or wall, fall back to the fine grid. */
+            tx = ix + DX[d]; ty = iy + DY[d]; sx = DX[d] * G; sy = DY[d] * G; ft = NULL;
+            r = walk_step(&p, s, sx, sy, h, &q, &qs, &ft);
+        }
+        int flags = nodes[i].flags & PILOT_NODE_CROUCH;
+        if (r == STEP_BLOCKED && !(d & 1)) {
+            /* Would crouching fit? Try the same step at crouch height. */
+            rdVector3 c = p; c.z = p.z - h + moveR + 0.01f;
+            SithSector* cs = sector_at(s, &p, &c);
+            if (!flags && cs && walk_step(&c, cs, sx, sy, moveR + 0.01f, &q, &qs, &ft) == STEP_OK) {
+                /* Only useful if standing really is impossible there. */
+                rdVector3 up = {0, 0, 1};
+                if (sweep(qs, &q, &up, standH - moveR - 0.01f, moveR) < standH - moveR - 0.011f) {
+                    r = STEP_OK; flags = PILOT_NODE_CROUCH;
+                }
+            }
+        }
+        if (r == STEP_OK && (flags & PILOT_NODE_CROUCH) && (nodes[i].flags & PILOT_NODE_CROUCH)) {
+            rdVector3 up = {0, 0, 1};
+            if (sweep(qs, &q, &up, standH - moveR - 0.01f, moveR) >= standH - moveR - 0.011f) {
+                flags = 0;
+                rdVector3 t = q; t.z += standH - moveR - 0.01f;
+                SithSector* ts = sector_at(qs, &q, &t);
+                if (ts) { q = t; qs = ts; }
+            }
+        }
+        if (r == STEP_OK) {
+            int before = numNodes;
+            int k = add_node(tx, ty, q.z, sec_index(qs), -1, 0, flags);
+            if (k < 0) continue;
+            if (numNodes > before) push_queue(k);
+            nodes[i].nbr[d] = k;
+        } else if (r == STEP_LEDGE) nodes[i].ledge |= 1 << d;
+        else if (r == STEP_BLOCKED) nodes[i].wall |= 1 << d;
+        else if (r == STEP_WATER) {
+            int k = water_node(&q, qs);
+            if (k >= 0) add_link(i, k, PILOT_LINK_ENTERWATER, 0.3f, 0, 0, 0, &q);
+            nodes[i].flags |= PILOT_NODE_SHORE;
+        } else if (r == STEP_DEATH) nodes[i].flags |= PILOT_NODE_NEARDEATH;
+    }
+}
+
+static void drain(void) { while (qHead < qTail) expand(queue[qHead++]); }
+
+/* Seed the flood from any point: a thing's position or a landing spot. */
+static int seed_at(const rdVector3* p0, SithSector* s)
+{
+    rdVector3 p = *p0; float z; int first = -1;
+    if (!s) return -1;
+    if (s->flags & SITH_SECTOR_UNDERWATER) return water_node(&p, s);
+    if (!probe_floor(s, &p, 0.6f, &z, NULL, NULL)) return -1;
+    rdVector3 q = {p.x, p.y, z + standH};
+    SithSector* qs = sector_at(s, &p, &q);
+    if (!qs || (qs->flags & (SITH_SECTOR_FALLDEATH | SITH_SECTOR_UNDERWATER))) return -1;
+    int cx = (int)floorf((p.x - OX) / G), cy = (int)floorf((p.y - OY) / G);
+    float bd = 1e9f;
+    for (int ax = -1; ax <= 2; ++ax) for (int ay = -1; ay <= 2; ++ay) {
+        float dx = (cx + ax) * G + OX - q.x, dy = (cy + ay) * G + OY - q.y, d = sqrtf(dx * dx + dy * dy);
+        rdVector3 r = q; SithSector* rs = qs;
+        if (d > 0.0005f && walk_step(&q, qs, dx, dy, standH, &r, &rs, NULL) != STEP_OK) continue;
+        int before = numNodes, n = add_node(cx + ax, cy + ay, r.z, sec_index(rs), -1, 0, 0);
+        if (n < 0) continue;
+        if (numNodes > before) push_queue(n);
+        if (d < bd) { bd = d; first = n; }
+    }
+    return first;
+}
+
+/* ---- motion trials with the engine's own physics ---- */
+
+static void place(const rdVector3* p, SithSector* s, float yawDeg, float speed)
+{
+    rdVector3 pyr = {0, yawDeg, 0};
+    sithThing_DetachThing(me);
+    rdMatrix_BuildRotate34(&me->orient, &pyr);
+    rdVector_Zero3(&me->orient.scale);
+    me->position = *p;
+    if (me->sector != s) sithThing_SetSector(me, s, 0);
+    sithPhysics_ResetThingMovement(me);
+    me->physicsParams.flags &= ~(SITH_PF_CROUCHING | SITH_PF_ONWATERSURFACE);
+    me->physicsParams.physicsRolloverFrames = 0;
+    float a = yawDeg * 0.0174532925f;
+    me->physicsParams.vel.x = -sinf(a) * speed;
+    me->physicsParams.vel.y = cosf(a) * speed;
+    me->actorParams.health = 100;
+    me->flags &= ~(SITH_TF_DEAD | SITH_TF_DESTROYED);
+    sithPhysics_FindFloor(me, 1);
+}
+
+typedef struct { int landed, water; float t, harm; rdVector3 p; SithSector* s; } Trial;
+
+/* Hold forward (scale 0..2) for up to maxT seconds, jumping on step jumpStep. */
+static Trial trial(const rdVector3* p, SithSector* s, float yaw, float speed, float forward, int jumpStep, float maxT, int again)
+{
+    Trial r = {0};
+    ++numSims;
+    place(p, s, yaw, speed);
+    int air = 0;
+    float startZ = p->z;
+    for (int k = 0; k * SIM_DT < maxT; ++k) {
+        me->physicsParams.acceleration.x = 0;
+        me->physicsParams.acceleration.y = thrust * forward;
+        me->physicsParams.acceleration.z = 0;
+        if (k == jumpStep || (again && k % 5 == 0)) sithPlayerActions_JumpWithVel(me, 1.0);
+        sithPhysics_UpdateThing(me, SIM_DT);
+        sithThing_UpdateMove(me, SIM_DT);
+        r.t = (k + 1) * SIM_DT;
+        if (!me->sector || (me->sector->flags & SITH_SECTOR_FALLDEATH) || me->actorParams.health <= 0) return r;
+        if (me->position.z < startZ - 6.0f) return r;
+        if (me->sector->flags & SITH_SECTOR_UNDERWATER) {
+            if (k > 3 && !again) { r.water = 1; r.landed = 1; break; }
+            continue;
+        }
+        if (!me->attach_flags) air = 1;
+        else if (air) { r.landed = 1; break; }
+        else if (jumpStep < 0 && k * SIM_DT > 0.7f) return r; /* never left the floor */
+    }
+    r.p = me->position; r.s = me->sector; r.harm = 100 - me->actorParams.health;
+    return r;
+}
+
+static int node_near(const rdVector3* p, float zt)
+{
+    int cx = (int)lroundf((p->x - OX) / G), cy = (int)lroundf((p->y - OY) / G), best = -1; float bd = 0.16f;
+    for (int ax = -2; ax <= 2; ++ax) for (int ay = -2; ay <= 2; ++ay) {
+        int k = find_node(cx + ax, cy + ay, p->z, -1, 0, zt);
+        if (k < 0) continue;
+        float d = hypotf(nodes[k].p.x - p->x, nodes[k].p.y - p->y);
+        if (d < bd) { bd = d; best = k; }
+    }
+    return best;
+}
+
+/* Is b reachable from a on foot within about lim units of walking? */
+static int* seenStamp; static int seenCap, stamp;
+static int walk_near(int a, int b, float lim)
+{
+    static int* q2; static float* d2; static int cap2;
+    if (seenCap < numNodes) { seenStamp = realloc(seenStamp, capNodes * sizeof(int)); memset(seenStamp + seenCap, 0, (capNodes - seenCap) * sizeof(int)); seenCap = capNodes; }
+    if (!cap2) { cap2 = 4096; q2 = malloc(cap2 * sizeof(int)); d2 = malloc(cap2 * sizeof(float)); }
+    ++stamp;
+    int h = 0, t = 0;
+    q2[t] = a; d2[t++] = 0; seenStamp[a] = stamp;
+    while (h < t) {
+        int n = q2[h]; float d = d2[h++];
+        if (n == b) return 1;
+        if (d > lim) continue;
+        for (int k = 0; k < 8; ++k) {
+            int m = nodes[n].nbr[k];
+            if (m < 0 || seenStamp[m] == stamp) continue;
+            seenStamp[m] = stamp;
+            if (t == cap2) return 1; /* wide open floor: no jump needed */
+            q2[t] = m; d2[t++] = d + ((k & 1) ? G * 1.414f : G);
+        }
+    }
+    return 0;
+}
+
+static float runSpeed;
+
+static void try_trial(int i, int type, float yaw, float speed, float forward, int jumpStep)
+{
+    rdVector3 p = nodes[i].p;
+    SithSector* s = &W->aSectors[nodes[i].sec];
+    Trial r = trial(&p, s, yaw, speed, forward, jumpStep, 2.4f, 0);
+    if (!r.landed || !r.s) return;
+    if (r.harm > 60) return;
+    int to;
+    if (r.water) to = water_node(&r.p, r.s);
+    else {
+        rdVector3 q = r.p; float z;
+        if (!probe_floor(r.s, &q, standH * 2.2f, &z, NULL, NULL)) return;
+        q.z = z + standH;
+        to = node_near(&q, 0.08f);
+        if (to < 0) to = seed_at(&r.p, r.s);
+    }
+    if (to < 0 || to == i) return;
+    float d = hypotf(nodes[to].p.x - p.x, nodes[to].p.y - p.y);
+    if (!r.water && walk_near(i, to, 1.6f * d + 0.3f)) return;
+    for (int k = numLinks - 1; k >= 0 && links[k].from == i; --k)
+        if (hypotf(links[k].land.x - r.p.x, links[k].land.y - r.p.y) < 0.12f && fabsf(links[k].land.z - r.p.z) < 0.1f) return;
+    add_link(i, to, type, r.t + 0.25f + r.harm * 0.12f, yaw, speed, r.harm, &r.p);
+}
+
+static void trials_for(int i)
+{
+    if (nodes[i].flags & (PILOT_NODE_WATER | PILOT_NODE_CROUCH)) return;
+    if (nodes[i].flags & PILOT_NODE_TRIED) return;
+    nodes[i].flags |= PILOT_NODE_TRIED;
+    if (nodes[i].ledge || (nodes[i].flags & PILOT_NODE_NEARDEATH)) {
+        for (int a = 0; a < 16; ++a) {
+            int d = (a + 1) / 2 % 8; /* compass sector nearest this heading */
+            unsigned near = nodes[i].ledge | (nodes[i].flags & PILOT_NODE_NEARDEATH ? 0xffu : 0);
+            if (!(near & (1u << d)) && !(near & (1u << (a / 2 % 8)))) continue;
+            float yaw = -a * 22.5f;
+            try_trial(i, PILOT_LINK_DROP, yaw, runSpeed * 0.35f, 0.7f, -1);
+            try_trial(i, PILOT_LINK_JUMP, yaw, runSpeed, 2.0f, 0);
+            try_trial(i, PILOT_LINK_JUMP, yaw, runSpeed * 0.5f, 1.0f, 0);
+        }
+    }
+    if (nodes[i].wall && ((nodes[i].ix + nodes[i].iy) & 1) == 0) {
+        for (int d = 0; d < 8; ++d) {
+            if (!(nodes[i].wall & (1 << d))) continue;
+            rdVector3 up = {0, 0, 1}, p = nodes[i].p;
+            SithSector* s = &W->aSectors[nodes[i].sec];
+            float rise = sweep(s, &p, &up, 0.30f, moveR);
+            if (rise < 0.06f) continue;
+            rdVector3 q = {p.x, p.y, p.z + rise};
+            SithSector* qs = sector_at(s, &p, &q);
+            if (!qs) continue;
+            float len = (d & 1) ? 0.7071f : 1.0f;
+            rdVector3 dir = {DX[d] * len, DY[d] * len, 0};
+            float fwd = sweep(qs, &q, &dir, 0.22f, moveR);
+            if (fwd < 0.05f) continue;
+            rdVector3 t = {q.x + dir.x * fwd, q.y + dir.y * fwd, q.z};
+            SithSector* ts = sector_at(qs, &q, &t);
+            float z;
+            if (!ts || !probe_floor(ts, &t, rise + standH, &z, NULL, NULL)) continue;
+            if (z + standH < p.z + 0.05f) continue;
+            float yaw = -d * 45.0f;
+            try_trial(i, PILOT_LINK_CLIMB, yaw, 0, 2.0f, 0);
+        }
+    }
+}
+
+/* From the water's surface, swim at a bank and hop out. */
+static void water_exits(void)
+{
+    int count = numNodes;
+    for (int i = 0; i < count; ++i) {
+        if ((nodes[i].flags & (PILOT_NODE_WATER | PILOT_NODE_SURFACE)) != (PILOT_NODE_WATER | PILOT_NODE_SURFACE)) continue;
+        for (int a = 0; a < 8; ++a) {
+            rdVector3 p = nodes[i].p;
+            SithSector* s = &W->aSectors[nodes[i].sec];
+            float len = (a & 1) ? 0.7071f : 1.0f;
+            rdVector3 dir = {DX[a] * len, DY[a] * len, 0};
+            if (sweep(s, &p, &dir, 0.14f, moveR) >= 0.1399f) continue; /* no bank that way */
+            Trial r = trial(&p, s, -a * 45.0f, 0, 2.0f, -1, 1.6f, 1);
+            if (!r.landed || r.water || !r.s) continue;
+            rdVector3 q = r.p; float z;
+            if (!probe_floor(r.s, &q, standH * 2.2f, &z, NULL, NULL)) continue;
+            q.z = z + standH;
+            int to = node_near(&q, 0.08f);
+            if (to < 0) { to = seed_at(&r.p, r.s); drain(); }
+            if (to >= 0) add_link(i, to, PILOT_LINK_EXITWATER, r.t + 0.6f, -a * 45.0f, 0, r.harm, &r.p);
+        }
+    }
+}
+
+/* ---- moving things ---- */
+
+static void put_mover(SithThing* t, int f)
+{
+    rdVector3 pyr = t->trackParams.aFrames[f].rot;
+    rdMatrix_BuildRotate34(&t->orient, &pyr);
+    rdVector_Zero3(&t->orient.scale);
+    t->position = t->trackParams.aFrames[f].pos;
+    SithSector* s = sithSector_FindSectorAtPos(W, &t->position);
+    if (s && s != t->sector) sithThing_SetSector(t, s, 0);
+}
+
+static int is_mover(const SithThing* t)
+{
+    return t->type && t->moveType == SITH_MT_PATH && t->trackParams.loadedFrames > 0 && !(t->flags & (SITH_TF_DISABLED | SITH_TF_DESTROYED));
+}
+
+static void survey_platform(SithThing* t)
+{
+    const int id = (int)(t - W->aThings), frames = t->trackParams.loadedFrames;
+    float rad = t->renderData.type == RD_THING_MODEL3 && t->renderData.model3 ? t->renderData.model3->radius : t->collideSize;
+    if (rad > 6) rad = 6;
+    for (int f = 0; f < frames && f < 24; ++f) {
+        put_mover(t, f);
+        int cx = (int)lroundf((t->position.x - OX) / G), cy = (int)lroundf((t->position.y - OY) / G), span = (int)(rad / G) + 1, first = numNodes;
+        for (int ax = -span; ax <= span; ++ax) for (int ay = -span; ay <= span; ++ay) {
+            /* Look down from a little above the mover, in whichever sector that is. */
+            rdVector3 top = {(cx + ax) * G + OX, (cy + ay) * G + OY, t->position.z + rad + 0.02f};
+            SithSector* s = NULL;
+            for (float z = top.z; z > t->position.z - rad && !s; z -= 0.1f) { top.z = z; s = sithSector_FindSectorAtPos(W, &top); }
+            if (!s) continue;
+            SithThing* ft = NULL; float z;
+            /* Several floors can be stacked: take the first one that is this mover. */
+            if (!probe_floor(s, &top, 2 * rad + 0.3f, &z, &ft, NULL) || ft != t) continue;
+            rdVector3 q = {top.x, top.y, z + standH};
+            SithSector* qs = sithSector_FindSectorAtPos(W, &q);
+            if (!qs || (qs->flags & SITH_SECTOR_UNDERWATER)) continue;
+            rdVector3 dn = {0, 0, -1}, a = {q.x, q.y, q.z + 0.01f};
+            if (sweep(qs, &a, &dn, 0.012f, moveR) < 0.0119f) continue;
+            add_node(cx + ax, cy + ay, q.z, sec_index(qs), id, f, PILOT_NODE_PLATFORM);
+        }
+        int last = numNodes;
+        for (int i = first; i < last; ++i) for (int d = 0; d < 8; ++d) {
+            int k = find_node(nodes[i].ix + DX[d], nodes[i].iy + DY[d], nodes[i].p.z, id, f, 0.12f);
+            if (k >= 0) { nodes[i].nbr[d] = k; continue; }
+            for (int m = 1; m <= 3; ++m) {
+                rdVector3 p = nodes[i].p, q; SithSector* qs; SithThing* ft = NULL;
+                SithSector* s = &W->aSectors[nodes[i].sec];
+                int r = walk_step(&p, s, DX[d] * G * m, DY[d] * G * m, standH, &q, &qs, &ft);
+                if (r == STEP_BLOCKED) { nodes[i].wall |= 1 << d; break; }
+                if (r == STEP_OK && ft != t) {
+                    int before = numNodes;
+                    int to = find_node(nodes[i].ix + DX[d] * m, nodes[i].iy + DY[d] * m, q.z, -1, 0, 0.05f);
+                    if (to < 0) { to = add_node(nodes[i].ix + DX[d] * m, nodes[i].iy + DY[d] * m, q.z, sec_index(qs), -1, 0, 0); }
+                    if (to >= 0 && numNodes > before) push_queue(to);
+                    if (to >= 0) {
+                        add_link(i, to, PILOT_LINK_DOCK, G * m, 0, 0, 0, &q);
+                        if (fabsf(q.z - p.z) < standH - moveR) add_link(to, i, PILOT_LINK_DOCK, G * m, 0, 0, 0, &p);
+                    }
+                    break;
+                }
+                if (r == STEP_LEDGE && m == 3) nodes[i].ledge |= 1 << d;
+            }
+        }
+        /* Short hops between this mover and the ground around it. */
+        for (int i = first; i < last; ++i) {
+            if (!nodes[i].ledge || ((nodes[i].ix ^ nodes[i].iy) & 1)) continue;
+            for (int d = 0; d < 8; ++d) {
+                if (!(nodes[i].ledge & (1 << d))) continue;
+                for (int v = 0; v < 2; ++v) {
+                    rdVector3 p = nodes[i].p;
+                    Trial r = trial(&p, &W->aSectors[nodes[i].sec], -d * 45.0f, v ? runSpeed * 0.7f : runSpeed * 0.35f, v ? 2.0f : 0.7f, v ? 0 : -1, 1.8f, 0);
+                    if (!r.landed || r.water || r.harm > 50 || !r.s) continue;
+                    rdVector3 q = r.p; float z; SithThing* ft = NULL;
+                    if (!probe_floor(r.s, &q, standH * 2.2f, &z, &ft, NULL) || ft == t) continue;
+                    q.z = z + standH;
+                    int to = node_near(&q, 0.08f);
+                    if (to < 0) to = seed_at(&r.p, r.s);
+                    if (to >= 0) add_link(i, to, v ? PILOT_LINK_JUMP : PILOT_LINK_DROP, r.t + 0.3f + r.harm * 0.12f, -d * 45.0f, v ? runSpeed * 0.7f : runSpeed * 0.35f, r.harm, &r.p);
+                }
+            }
+        }
+        /* And from nearby ledges onto it. */
+        rdVector3 c = t->position;
+        int existing = numNodes;
+        for (int i = 0; i < existing && last > first; ++i) {
+            if (nodes[i].mover >= 0 || !(nodes[i].ledge || nodes[i].wall) || ((nodes[i].ix ^ nodes[i].iy) & 1)) continue;
+            if (fabsf(nodes[i].p.x - c.x) > rad + 1.0f || fabsf(nodes[i].p.y - c.y) > rad + 1.0f || fabsf(nodes[i].p.z - nodes[first].p.z) > 2.2f) continue;
+            float bx = 0, by = 0, bd = 1.0f; int hit = -1;
+            for (int k = first; k < last; ++k) {
+                float d = hypotf(nodes[k].p.x - nodes[i].p.x, nodes[k].p.y - nodes[i].p.y);
+                if (d < bd) { bd = d; bx = nodes[k].p.x; by = nodes[k].p.y; hit = k; }
+            }
+            if (hit < 0 || bd < 0.06f) continue;
+            if (nodes[hit].p.z > nodes[i].p.z + 0.34f) continue;
+            float yaw = atan2f(-(bx - nodes[i].p.x), by - nodes[i].p.y) * 57.29578f;
+            for (int v = 0; v < 3; ++v) {
+                rdVector3 p = nodes[i].p;
+                Trial r = trial(&p, &W->aSectors[nodes[i].sec], yaw, v == 0 ? 0 : v == 1 ? runSpeed * 0.5f : runSpeed, v == 1 ? 1.0f : 2.0f, 0, 1.8f, 0);
+                if (!r.landed || r.water || r.harm > 50 || !r.s) continue;
+                float z; SithThing* ft = NULL; rdVector3 q = r.p;
+                if (!probe_floor(r.s, &q, standH * 2.2f, &z, &ft, NULL) || ft != t) continue;
+                int to = -1; float nd = 0.12f;
+                for (int k = first; k < last; ++k) {
+                    float e = hypotf(nodes[k].p.x - q.x, nodes[k].p.y - q.y);
+                    if (e < nd) { nd = e; to = k; }
+                }
+                if (to >= 0) { add_link(i, to, v ? PILOT_LINK_JUMP : PILOT_LINK_CLIMB, r.t + 0.3f, yaw, v == 0 ? 0 : v == 1 ? runSpeed * 0.5f : runSpeed, r.harm, &r.p); break; }
+            }
+        }
+    }
+    put_mover(t, 0);
+}
+
+static int link_order(const void* a, const void* b)
+{
+    const PilotLink *x = a, *y = b;
+    return x->from != y->from ? (x->from < y->from ? -1 : 1) : (x->cost > y->cost) - (x->cost < y->cost);
+}
+
+int stdAgentSurvey_Run(const char* path)
+{
+    W = sithWorld_g_pCurrentWorld;
+    me = sithPlayer_g_pLocalPlayerThing;
+    if (!W || !me || !me->sector) return 0;
+    uint64_t t0 = SDL_GetTicks();
+    hashHead = malloc(HASH * sizeof(int));
+    memset(hashHead, 0xff, HASH * sizeof(int));
+    standH = sithPhysics_GetThingHeight(me);
+    moveR = me->moveSize;
+    thrust = me->actorParams.maxThrust + me->actorParams.extraSpeed;
+
+    measure_sectors();
+    /* Nothing scripted may react while the map is being measured. */
+    const int count = W->numThings + 1;
+    for (int i = 0; i < W->numSectors; ++i) W->aSectors[i].flags &= ~SITH_SECTOR_COGLINKED;
+    for (int i = 0; i < W->numSurfaces; ++i) W->surfaces[i].flags &= ~SITH_SURFACE_COG_LINKED;
+    unsigned char* wasMover = calloc(count, 1);
+    for (int i = 0; i < count; ++i) {
+        SithThing* t = &W->aThings[i];
+        if (!t->type) continue;
+        t->flags &= ~SITH_TF_CAPTURED;
+        if (t == me) continue;
+        if (is_mover(t)) { if (t->collide) wasMover[i] = 1; t->collide = 0; }
+        else if (t->type != SITH_THING_COG && t->type != SITH_THING_FREE) t->collide = 0;
+        else if (t->moveType == SITH_MT_PHYSICS) t->collide = 0; /* loose crates get pushed */
+    }
+
+    /* Measure the running speed on the spot the player spawned on. */
+    rdVector3 home = me->position; SithSector* homeSec = me->sector;
+    runSpeed = 0;
+    for (int a = 0; a < 8; ++a) {
+        place(&home, homeSec, a * 45.0f, 0);
+        for (int k = 0; k < 60; ++k) {
+            me->physicsParams.acceleration.y = thrust * 2; me->physicsParams.acceleration.x = me->physicsParams.acceleration.z = 0;
+            sithPhysics_UpdateThing(me, SIM_DT); sithThing_UpdateMove(me, SIM_DT);
+            float v = hypotf(me->physicsParams.vel.x, me->physicsParams.vel.y);
+            if (v > runSpeed) runSpeed = v;
+        }
+    }
+    printf("survey: height %.4f radius %.4f thrust %.3f run %.3f jump %.3f gravity %.2f\n", standH, moveR, thrust, runSpeed, me->actorParams.jumpSpeed, W->gravity);
+
+    seed_at(&home, homeSec);
+    for (int i = 0; i < count; ++i) {
+        SithThing* t = &W->aThings[i];
+        if (!t->type || !t->sector || wasMover[i]) continue;
+        if (t->type == SITH_THING_ITEM || t->type == SITH_THING_ACTOR || t->type == SITH_THING_PLAYER) seed_at(&t->position, t->sector);
+    }
+    drain();
+    printf("survey: walk %d nodes, %.1fs\n", numNodes, (SDL_GetTicks() - t0) / 1000.0); fflush(stdout);
+    for (int pass = 0; pass < 6; ++pass) {
+        int before = numNodes;
+        for (int i = 0; i < numNodes; ++i) trials_for(i);
+        water_exits();
+        drain();
+        printf("survey: pass %d, %d nodes, %d links, %ld trials, %.1fs\n", pass, numNodes, numLinks, numSims, (SDL_GetTicks() - t0) / 1000.0); fflush(stdout);
+        if (numNodes == before) break;
+    }
+    for (int i = 0; i < count; ++i) {
+        SithThing* t = &W->aThings[i];
+        if (!wasMover[i]) continue;
+        t->collide = SITH_COLLIDE_FACE;
+        if (t->flags & SITH_TF_STANDABLE) survey_platform(t);
+        t->collide = 0;
+        drain();
+    }
+    for (int pass = 0; pass < 4; ++pass) {
+        int before = numNodes;
+        for (int i = 0; i < numNodes; ++i) if (nodes[i].mover < 0) trials_for(i);
+        drain();
+        if (numNodes == before) break;
+    }
+    qsort(links, numLinks, sizeof(*links), link_order);
+    FILE* f = fopen(path, "wb");
+    if (!f) return 0;
+    PilotNavHeader h = {{'J', 'K', 'N', '1'}, numNodes, numLinks, standH, moveR, runSpeed};
+    fwrite(&h, sizeof(h), 1, f);
+    fwrite(nodes, sizeof(*nodes), numNodes, f);
+    fwrite(links, sizeof(*links), numLinks, f);
+    int ok = !ferror(f);
+    if (fclose(f)) ok = 0;
+    printf("survey: done %d nodes %d links %ld sweeps %ld trials %.1fs -> %s\n", numNodes, numLinks, numSweeps, numSims, (SDL_GetTicks() - t0) / 1000.0, path);
+    fflush(stdout);
+    return ok;
+}

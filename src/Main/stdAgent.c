@@ -1,5 +1,6 @@
 #define _GNU_SOURCE
 #include "Main/stdAgent.h"
+#include "Main/stdAgentPilot.h"
 #ifdef PLATFORM_JKZONE
 #include "Platform/Networking/JKZone/stdComm_JKZone.h"
 #endif
@@ -517,6 +518,8 @@ static void state_response(const stdAgentCommand* command, uint64_t now)
 
 void stdAgent_Poll(void)
 {
+    if (!active) return;
+    stdAgentPilot_Frame();
     if (!active) return;
     uint64_t now = SDL_GetTicks();
     if (!pointerReady) { SDL_GetMouseState(&pointerX, &pointerY); pointerReady = 1; }

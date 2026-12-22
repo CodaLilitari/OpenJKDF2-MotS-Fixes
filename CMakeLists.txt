@@ -252,7 +252,9 @@ if(NOT OPENJKDF2_AGENT_HOOKS)
         ${PROJECT_SOURCE_DIR}/src/Main/stdAgent.c
         ${PROJECT_SOURCE_DIR}/src/Main/stdAgentJson.c
         ${PROJECT_SOURCE_DIR}/src/Main/stdAgentProtocol.c
-        ${PROJECT_SOURCE_DIR}/src/Main/stdAgentSession.c)
+        ${PROJECT_SOURCE_DIR}/src/Main/stdAgentSession.c
+        ${PROJECT_SOURCE_DIR}/src/Main/stdAgentPilot.c
+        ${PROJECT_SOURCE_DIR}/src/Main/stdAgentSurvey.c)
 endif()
 
 # The software (CPU) renderer is desktop-only (RDRASTER_SOFTWARE_RENDERER, off on
