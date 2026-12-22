@@ -793,7 +793,18 @@ int sithDSSThing_ProcessPlayKey(SithMessage *pMsg)
                          arg2,
                          0);
                 if ( v4 >= 0 )
+                {
                     pThing->renderData.puppet->aTracks[v4].field_130 = arg3;
+                    // Fixed: as the script's own PlayKey does (sithCogFunctionThing_PlayKey). A key moves
+                    // such a thing from where it stands. Here it went from where it last set off, or, if it
+                    // had never gone anywhere, from the middle of the map.
+                    if ( pThing->moveType == SITH_MT_PATH )
+                    {
+                        if ( pThing->trackParams.flags )
+                            sithTrackThing_Stop(pThing);
+                        rdVector_Copy3(&pThing->trackParams.curOrient.scale, &pThing->position);
+                    }
+                }
                 return 1;
             }
         }
@@ -1604,13 +1615,12 @@ int sithDSSThing_ProcessFullDescription(SithMessage *pMsg)
         sithThing_SetSector(thing, v11, 1);
     sithInterp_Snap(thing); // Added: render interpolation, drawn there at once
 
-    uint32_t prevFlags = thing->flags;
     thing->flags = NETMSG_POPU32();
-    if ( sithMulti_IsCoop() && !sithNet_isServer && thing != sithPlayer_g_pLocalPlayerThing )
-    {
-        if ( thing->type == SITH_THING_ACTOR || (thing->type != SITH_THING_PLAYER && (prevFlags & SITH_TF_INVULN) != 0) )
-            thing->flags |= SITH_TF_INVULN;
-    }
+    // Added: all that a campaign's host sends a joiner is the host's, like the rest of the level
+    // (sithMulti_RemoveAllActorsFromWorld), and only the host's scripts are to hear of what happens to
+    // it. A guest's lifts reported each stop as well, and the scripts there ran once more a guest.
+    if ( sithMulti_IsCoop() && !sithNet_isServer && thing->type != SITH_THING_PLAYER )
+        thing->flags |= SITH_TF_INVULN;
     thing->msecLifeLeft = NETMSG_POPS32();
     thing->timer = NETMSG_POPS32();
     thing->msecNextPulseTime = NETMSG_POPS32();
@@ -1786,6 +1796,12 @@ void sithDSSThing_PathMove(SithThing *pThing, int16_t frame, flex32_t speed, int
     NETMSG_PUSHVEC3(out);
     NETMSG_PUSHS16(frame);
     NETMSG_PUSHF32(speed);
+    // Added: in a campaign, the stops it is between as well (sithDSSThing_ProcessPathMove).
+    if ( sithMulti_IsCoop() )
+    {
+        NETMSG_PUSHS16(pThing->curframe);
+        NETMSG_PUSHS16(pThing->field_258);
+    }
 
     NETMSG_END(DSS_PATHMOVE);
 
@@ -1816,6 +1832,21 @@ int sithDSSThing_ProcessPathMove(SithMessage *pMsg)
         rdMatrix_BuildRotate34(&pThing->orient, &lookAngles);
         int arg9 = NETMSG_POPS16();
         flex32_t arg10 = NETMSG_POPF32();
+        // Added: a campaign's guest has the thing go on from the stop where the host's is. Its own can
+        // be ahead or behind, and from there a thing with several stops took a way of its own: told
+        // to go where it was already, it went back to the first stop and past all the others.
+        if ( sithMulti_IsCoop() && NETMSG_IN_LEFT(pMsg) >= 4 )
+        {
+            const int atFrame = NETMSG_POPS16();
+            const int nextFrame = NETMSG_POPS16();
+            const int numFrames = pThing->trackParams.loadedFrames;
+            if ( atFrame >= -1 && atFrame < numFrames && nextFrame >= 0 && nextFrame < numFrames )
+            {
+                pThing->curframe = atFrame;
+                pThing->field_258 = nextFrame;
+                pThing->trackParams.field_1C = 0.0; // the rest of its own way
+            }
+        }
 
         if ( arg0 )
         {
@@ -1827,6 +1858,16 @@ int sithDSSThing_ProcessPathMove(SithMessage *pMsg)
             if ( arg0 == 2 )
             {
                 sithTrackThing_Stop(pThing);
+                return 1;
+            }
+            // Added: a campaign's thing that turns about one of its stops (RotatePivot).
+            if ( arg0 == 3 && sithMulti_IsCoop() && (uint32_t)arg9 < (uint32_t)pThing->trackParams.loadedFrames )
+            {
+                SithPathFrame* pFrame = &pThing->trackParams.aFrames[arg9];
+                const int bBack = arg10 <= 0.0;
+                rdVector3 rot;
+                rdVector_Scale3(&rot, &pFrame->rot, bBack ? -1.0 : 1.0);
+                sithTrackThing_RotatePivot(pThing, &pFrame->pos, &rot, bBack ? -arg10 : arg10);
                 return 1;
             }
         }
@@ -2089,6 +2130,21 @@ int sithDSSThing_ProcessTake(SithMessage *pMsg)
 
 void sithDSSThing_CreateThing(SithThing *pTemplate, SithThing *pNewThing, SithThing *pMarker, SithSector *pSector, rdVector3 *pos, rdVector3 *pyr, int outstream, int sendFlags)
 {
+    rdVector3 angles;
+
+    // Added: what a script made at something that came up during the game, in a campaign. Every
+    // game puts out its own sparks, and a guest whose spark was gone never got the enemy that the
+    // host's script had put there. Guests hear the place instead.
+    if ( pMarker && (pMarker->guid & 0xFFFF0000) != 0 && sithMulti_IsCoop() && pNewThing->sector
+      && (pNewThing->type == SITH_THING_ACTOR || pNewThing->type == SITH_THING_ITEM) )
+    {
+        rdMatrix_ExtractAngles34(&pNewThing->orient, &angles);
+        pyr = &angles;
+        pos = &pNewThing->position;
+        pSector = pNewThing->sector;
+        pMarker = NULL;
+    }
+
     NETMSG_START;
 
     NETMSG_PUSHS16(pTemplate->idx);

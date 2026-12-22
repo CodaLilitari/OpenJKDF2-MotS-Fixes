@@ -119,6 +119,7 @@ void sithComm_SyncWithPlayers();
 void sithComm_ClearMsgTmpBuf();
 int sithComm_cogMsg_Reset(SithMessage *msg);
 int stdComm_Recv(SithMessage *msg);
+int stdComm_DoReceive();
 int stdComm_SendToPlayer(SithMessage *msg, int sendto_id);
 uint32_t sithPlayer_GetPlayerNum(int playerId);
 void sithPlayer_Startup(int idx);
@@ -126,7 +127,8 @@ int sithMulti_ProcessSyncPlayers(SithMessage *pMsg);
 
 static void sithMessage_FileWrite(SithMessage* pMessage) { (void)pMessage; }
 static void sithMulti_QuitPlayer(int id) { (void)id; }
-static void sithMulti_ProcessPlayerLost(int idPlayer) { (void)idPlayer; }
+static int lostIds, lostTimes;
+static void sithMulti_ProcessPlayerLost(int idPlayer) { lostIds = lostIds * 10 + idPlayer; lostTimes++; }
 static void sithMulti_SyncPlayers(int idTo, int dpFlags) { (void)idTo; (void)dpFlags; }
 
 // What sithPlayer_Startup and sithMulti_ProcessSyncPlayers use besides
@@ -189,6 +191,10 @@ static void sithDuel_Process(SithMessage *msg) { (void)msg; }
 static void sithDuel_Forget(int slot, uint32_t id) { (void)slot; (void)id; }
 // Browser join tests run the real slot activation and WELCOME functions.
 static int stdComm_Imperial_bActive, stdComm_WSRelay_bViewer;
+#ifdef PLATFORM_WSRELAY
+static int npackets, runningKeysTo, runningKeysAfter; // to whom, and after how many packets
+static void jkCoop_SendRunningKeysTo(int id) { runningKeysTo = id; runningKeysAfter = npackets; }
+#endif
 static int sithNet_bSyncScores;
 #ifdef TEST_CAMPAIGN_DSS
 static int rosterNotifications;
@@ -270,8 +276,18 @@ int DirectPlay_Send(int idFrom, int idTo, void* data, uint32_t len)
     return 1;
 }
 
+// Players that the network has yet to say are gone, each a digit.
+static int goneIds;
+
 int DirectPlay_Receive(int* pIdOut, int* pMsgIdOut, int* pLenOut)
 {
+    if (goneIds)
+    {
+        *pIdOut = goneIds % 10;
+        *pLenOut = 0;
+        goneIds /= 10;
+        return 2;
+    }
     for (int i = 0; i < npackets; i++)
     {
         Packet* p = &packets[i];
@@ -914,6 +930,35 @@ static void testCampaignMessages(void)
 }
 #endif
 
+#ifdef TEST_CAMPAIGN_DSS
+// The queue is emptied unread as a level ends. In a campaign the party goes on to
+// the next level together, so who left just then is still heard of, once each.
+static void testLeftAsLevelEnds(void)
+{
+    for (int campaign = 0; campaign < 2; campaign++)
+    {
+        setup(3);
+        sithNet_isMulti = 1;
+        sithMulti_bCampaign = campaign;
+        use(1);
+        sithComm_netMsgTmp.netMsg.cogMsgId = TESTMSG;
+        sithComm_netMsgTmp.netMsg.msg_size = 4;
+        sithComm_netMsgTmp.pktData[0] = 7;
+        sithComm_SendMsgToPlayer(&sithComm_netMsgTmp, 1, 1, 0);
+        sithTime_g_msecGameTime += 2 * DELAY;
+        goneIds = 32;
+        lostIds = lostTimes = 0;
+        use(0);
+        CHECK(stdComm_DoReceive() == -1 && !goneIds, "the queue wasn't emptied");
+        CHECK(!runs[0][1][7], "a message of the last level was still read");
+        CHECK(lostIds == (campaign ? 23 : 0) && lostTimes == 2 * campaign, "who left as the level ended: heard of %d, %d times", lostIds, lostTimes);
+        stdComm_DoReceive();
+        CHECK(lostTimes == 2 * campaign, "a player left twice");
+    }
+    sithMulti_bCampaign = 0;
+}
+#endif
+
 static void testSaveOnlyMessages(void)
 {
     /* These IDs restore a save's inventory, controls, timers, cameras, screen
@@ -986,7 +1031,9 @@ static void testBrowserJoin(void)
     rosterNotifications = 0;
 #endif
     use(0);
+    const int sentBefore = npackets;
     sithMulti_CompleteJoin(2, 3);
+    CHECK(runningKeysTo == 3 && runningKeysAfter == sentBefore && npackets > sentBefore, "running keys go to the joiner ahead of the welcome");
     runFor(100);
     CHECK((games[0].players[2].flags & 1) && games[0].players[2].playerNetId == 3,
           "host did not activate its reserved slot");
@@ -1085,6 +1132,7 @@ int main(void)
     testSaveOnlyMessages();
 #ifdef TEST_CAMPAIGN_DSS
     testCampaignMessages();
+    testLeftAsLevelEnds();
 #endif
 
     use(cur);

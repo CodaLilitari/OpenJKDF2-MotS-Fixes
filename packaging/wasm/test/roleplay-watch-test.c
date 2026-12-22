@@ -1,6 +1,8 @@
 #include "Dss/sithMulti.h"
 #include "Engine/rdPuppet.h"
 #include "Gameplay/jkRoleplayPure.h"
+#include "Primitives/rdVector.h"
+#include "World/sithTrackThing.h"
 #include <assert.h>
 #include <math.h>
 #include <stdio.h>
@@ -28,6 +30,9 @@ static rdKeyframe* sithKeyFrame_GetByIdx(int id) {
     return NULL;
 }
 static void sithPuppet_DefaultCallback(SithThing* p, int32_t tr, uint32_t marker) {}
+// A key on something that goes from stop to stop stops it. Players don't go that way.
+void rdVector_Copy3(rdVector3* to, const rdVector3* from) { *to = *from; }
+void sithTrackThing_Stop(SithThing* p) { (void)p; assert(0); }
 void* _memset(void* dst, int value, size_t count) { return memset(dst, value, count); }
 static struct HostServices services;
 struct HostServices* rdroid_g_pHS = &services;
