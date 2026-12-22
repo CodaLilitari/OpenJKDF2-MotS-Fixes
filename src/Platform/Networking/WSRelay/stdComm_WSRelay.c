@@ -764,8 +764,9 @@ EM_JS(void, wsrelay_js_connect, (int netcode), {
            then go). Each sends what's missing again, in order, before
            anything newer for that player, which waits here meanwhile: a round
            trip, WAIT_MS at most. Only where both ends say they can ({"x":
-           {"got": 1}}). Position updates neither wait nor go again. */
-        var KEEP_MS = 20000, KEEP_MAX = 2000, WAIT_MS = 10000;
+           {"got": 1}}). Players' position updates neither wait nor go
+           again, and of any other thing's only the newest goes. */
+        var KEEP_MS = 20000, KEEP_MAX = 8000, WAIT_MS = 10000;
         net.waits = {};    // player id -> { key, queue, timer }
         net.lost = {};     // key of a link that dropped -> { id, kept, at }
 
@@ -810,9 +811,23 @@ EM_JS(void, wsrelay_js_connect, (int netcode), {
             delete net.lost[key];
             // Too late, once newer ones went.
             if (!w || w.key !== key) return;
-            var again = lost.kept.filter(function(k) { return k.n > got; }).map(function(k) { return k.bytes; });
+            var again = net.newestPos(lost.kept.filter(function(k) { return k.n > got; }).map(function(k) { return k.bytes; }));
             if (again.length) net.event('sending player ' + from + ' ' + again.length + ' messages again that the link dropped');
             net.endWait(from, again);
+        };
+
+        /* These packets without each thing's older positions. A campaign's
+           host sends some 150 a second for its enemies, more than all the
+           rest, and after a drop they all go through the lobby at once. */
+        net.newestPos = function(list) {
+            var newer = {};
+            return list.slice().reverse().filter(function(b) {
+                var dv = new DataView(b.buffer, b.byteOffset, b.byteLength);
+                if (b.byteLength < 16 || dv.getUint16(8, true) !== 1 || dv.getUint16(10, true) !== 0) return true;
+                var key = dv.getUint32(4, true) + ' ' + dv.getInt32(12, true), old = newer[key];
+                newer[key] = true;
+                return !old;
+            }).reverse();
         };
 
         /* What waited for player id goes, after first. null: they left. */
@@ -822,7 +837,7 @@ EM_JS(void, wsrelay_js_connect, (int netcode), {
             clearTimeout(w.timer);
             delete net.waits[id];
             if (first === null) return;
-            (first || []).concat(w.queue).forEach(function(b) { net.sendNow(b, net.route(+id)); });
+            net.newestPos((first || []).concat(w.queue)).forEach(function(b) { net.sendNow(b, net.route(+id)); });
         };
 
         /* Where a packet has to wait before it goes to id, the next on its
