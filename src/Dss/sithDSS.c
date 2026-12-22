@@ -629,6 +629,10 @@ int sithDSS_ProcessAnimStatus(SithMessage *pMsg)
     rdsurface = sithSurface_GetByIdx(idx);
     if (!rdsurface) {
         rdsurface = sithSurface_Alloc();
+        // Added: a campaign's guest keeps the host's number of it, by which the host
+        // stops it. With one of its own it went on for good.
+        if (rdsurface && sithMulti_IsCoop())
+            rdsurface->index = idx;
     }
 
     if (!rdsurface)
@@ -637,12 +641,14 @@ int sithDSS_ProcessAnimStatus(SithMessage *pMsg)
     }
 
 
-    rdsurface->flags = NETMSG_POPU32();
-    if (!rdsurface->flags )
+    // Changed: stopped before its flags are gone, by which a sliding floor lets go.
+    uint32_t flags = NETMSG_POPU32();
+    if (!flags)
     {
         sithSurface_StopAnim(rdsurface);
         return 1;
     }
+    rdsurface->flags = flags;
     
     if (rdsurface->flags & 0xC0000)
     {
@@ -673,6 +679,10 @@ int sithDSS_ProcessAnimStatus(SithMessage *pMsg)
         rdsurface->field_30 = NETMSG_POPU32();
         rdsurface->field_34 = NETMSG_POPU32();
         rdsurface->wallCel = NETMSG_POPU32();
+        // Added: the next step comes at a time on the host's clock, which can be
+        // minutes ahead of a guest's who joined later. It is one step away at most.
+        if ( sithMulti_IsCoop() && rdsurface->field_30 > sithTime_g_msecGameTime + rdsurface->field_34 )
+            rdsurface->field_30 = sithTime_g_msecGameTime + rdsurface->field_34;
     }
 
     if (rdsurface->flags & 0x400000)
