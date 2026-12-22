@@ -1447,9 +1447,10 @@ static void run_plan(void)
     if (stepIdx >= numSteps) { follow_mate(0.6f); return; }
     Step* s = &steps[stepIdx];
     if (s->who && s->who != role + 1) {
-        /* The other seat's job: stay close until they have done it. */
+        /* The other seat's job: keep watch here until they have done it. */
         if (step_done(s) || other->step > stepIdx || other->level != mine->level) { advance(); return; }
-        follow_mate(0.7f);
+        if (mate && alive(mate) && dist3(&mate->position, &me->position) > 4.5f) follow_mate(3.0f);
+        else { forget_path(); moveNote = "wait"; }
         return;
     }
     if (step_done(s)) { advance(); return; }

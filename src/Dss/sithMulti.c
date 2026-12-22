@@ -62,6 +62,13 @@ static uint32_t sithMulti_MixState(uint32_t hash, const void* pData, size_t size
 }
 #define SITHMULTI_MIX(hash, value) ((hash) = sithMulti_MixState((hash), &(value), sizeof(value)))
 
+// A killed creature takes a second to become a corpse, and only then is it
+// flagged dead. Until then nothing in its state update says so.
+static int sithMulti_IsKilledActor(const SithThing* pThing)
+{
+    return pThing->type == SITH_THING_ACTOR && pThing->actorParams.health <= 0.0;
+}
+
 static uint32_t sithMulti_GetThingState(const SithThing* pThing)
 {
     uint32_t hash = 2166136261u;
@@ -72,7 +79,11 @@ static uint32_t sithMulti_GetThingState(const SithThing* pThing)
     SITHMULTI_MIX(hash, pThing->collide);
     SITHMULTI_MIX(hash, pThing->renderData.curGeoMode);
     if (pThing->type == SITH_THING_ACTOR || pThing->type == SITH_THING_CORPSE)
+    {
+        const int bKilled = sithMulti_IsKilledActor(pThing);
         SITHMULTI_MIX(hash, pThing->actorParams.flags);
+        SITHMULTI_MIX(hash, bKilled);
+    }
     else if (pThing->type == SITH_THING_ITEM)
         SITHMULTI_MIX(hash, pThing->itemParams.flags);
     if (pThing->moveType == SITH_MT_PATH)
@@ -143,7 +154,7 @@ static uint32_t* sithMulti_SentThing(int idx) { return idx >= 0 && idx < sithMul
 static uint32_t* sithMulti_SentSurface(int idx) { return idx >= 0 && idx < sithMulti_numSentSurfaces ? &sithMulti_aSentState[sithMulti_numSentThings + idx] : NULL; }
 static uint32_t* sithMulti_SentSector(int idx) { return idx >= 0 && idx < sithMulti_numSentSectors ? &sithMulti_aSentState[sithMulti_numSentThings + sithMulti_numSentSurfaces + idx] : NULL; }
 
-static void sithMulti_SendThingTo(SithThing* pThing, int idx, int idTo)
+static void sithMulti_SendThingTo(SithThing* pThing, int idx, int idTo, int bInGame)
 {
     const int bIsCoopSync = sithMulti_IsCoop();
     uint32_t* pSent = sithMulti_SentThing(idx);
@@ -160,6 +171,19 @@ static void sithMulti_SendThingTo(SithThing* pThing, int idx, int idTo)
 
     sithDSSThing_Pos(pThing, idTo, 0);
 
+    if ( bIsCoopSync && sithMulti_IsKilledActor(pThing) )
+    {
+        // Only a game that is up and running can play a death. Until the
+        // joiner answers, leave this one open for the last look.
+        if ( bInGame )
+        {
+            sithDSSThing_Death(pThing, NULL, 0, idTo, 1);
+            return;
+        }
+        if ( pSent )
+            *pSent = 0;
+    }
+
     // Added: co-op late-join sync for living & dead AI puppets and AI sabers
     if ( bIsCoopSync && (pThing->type == SITH_THING_ACTOR || pThing->type == SITH_THING_CORPSE || pThing->type == SITH_THING_PLAYER) )
     {
@@ -175,7 +199,7 @@ static void sithMulti_SendThingTo(SithThing* pThing, int idx, int idTo)
 }
 
 // Everything that changed since it was sent to the joining player.
-static void sithMulti_SendChangedSince(SithWorld* pWorld, int idTo)
+static void sithMulti_SendChangedSince(SithWorld* pWorld, int idTo, int bInGame)
 {
     int numSent = 0;
     if (!pWorld || !idTo || idTo != sithMulti_sentStateId)
@@ -207,7 +231,7 @@ static void sithMulti_SendChangedSince(SithWorld* pWorld, int idTo)
     for (int i = 0; i < sithMulti_numSentThings && i <= pWorld->numThings; ++i)
     {
         SithThing* pThing = &pWorld->aThings[i];
-        const int sentGuid = sithMulti_aSentGuid[i], bWasSent = *sithMulti_SentThing(i) != 0;
+        const int sentGuid = sithMulti_aSentGuid[i], bWasSent = sentGuid != 0 || *sithMulti_SentThing(i) != 0;
         if (bWasSent && (!pThing->type || pThing->guid != sentGuid))
         {
             sithDSSThing_DestroyThing(sentGuid, idTo);
@@ -219,7 +243,7 @@ static void sithMulti_SendChangedSince(SithWorld* pWorld, int idTo)
             continue;
         if (*sithMulti_SentThing(i) == sithMulti_GetThingState(pThing))
             continue;
-        sithMulti_SendThingTo(pThing, i, idTo);
+        sithMulti_SendThingTo(pThing, i, idTo, bInGame);
         ++numSent;
     }
     sithMulti_verbosePrintf("Sent %d changes made during the join\n", numSent);
@@ -877,7 +901,7 @@ int sithMulti_ProcessWelcome(SithMessage *pMsg)
                 sithNet_bSyncScores = 1;
                 jkCoop_NotifyPlayerCountChanged();
                 if ( sithMulti_IsCoop() )
-                    sithMulti_SendChangedSince(sithWorld_g_pCurrentWorld, v2);
+                    sithMulti_SendChangedSince(sithWorld_g_pCurrentWorld, v2, 1);
             }
         }
         return 1;
@@ -1731,7 +1755,7 @@ void sithMulti_Update(int msecDeltaTime)
                             {
                                 if ( v14->type != SITH_THING_WEAPON && v14->type != SITH_THING_EXPLOSION )
                                 {
-                                    sithMulti_SendThingTo(v14, (int)(v14 - sithWorld_g_pCurrentWorld->aThings), sithMulti_newPlayerId);
+                                    sithMulti_SendThingTo(v14, (int)(v14 - sithWorld_g_pCurrentWorld->aThings), sithMulti_newPlayerId, 0);
                                     break; // Weird?
                                 }
                             }
@@ -1763,7 +1787,7 @@ void sithMulti_Update(int msecDeltaTime)
                                 }
                                 sithSurface_SyncFull(1);
                                 jkCoop_SyncAllSharedStateTo(sithMulti_newPlayerId);
-                                sithMulti_SendChangedSince(sithWorld_g_pCurrentWorld, sithMulti_newPlayerId);
+                                sithMulti_SendChangedSince(sithWorld_g_pCurrentWorld, sithMulti_newPlayerId, 0);
                             }
                             if ( (sithNet_MultiModeFlags & MULTIMODEFLAG_TEAMS) != 0 && (sithNet_MultiModeFlags & MULTIMODEFLAG_100) != 0 )
                                 jkPlayer_playerInfos[sithMulti_curWelcomePlayerNum].teamNum = (sithMulti_curWelcomePlayerNum & 1) + 1;

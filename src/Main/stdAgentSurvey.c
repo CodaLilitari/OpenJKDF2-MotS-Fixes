@@ -569,8 +569,18 @@ static void trials_for(int i)
             float z;
             if (!ts || !probe_floor(ts, &t, rise + standH, &z, NULL, NULL)) continue;
             if (z + standH < p.z + 0.05f) continue;
-            float yaw = -d * 45.0f;
-            if (!keep_trial(i, PILOT_LINK_CLIMB, yaw, 0, 2, HOP_ONCE)) keep_trial(i, PILOT_LINK_CLIMB, yaw, 0, 1, HOP_ONCE);
+            float yaw = -d * 45.0f, top = z + standH - p.z;
+            if (keep_trial(i, PILOT_LINK_CLIMB, yaw, 0, 2, HOP_ONCE) || keep_trial(i, PILOT_LINK_CLIMB, yaw, 0, 1, HOP_ONCE)) continue;
+            /* A high edge takes a run-up, with the jump a little way out from it. */
+            if (top < 0.18f || top > 0.36f) continue;
+            int j = i, done = 0;
+            for (int back = 1; back <= 7 && !done; ++back) {
+                j = nodes[j].nbr[(d + 4) & 7];
+                if (j < 0 || nodes[j].flags & (PILOT_NODE_WATER | PILOT_NODE_CROUCH)) break;
+                if (back < 2) continue;
+                float run = find_runway(j, yaw);
+                done = (run > 0 && keep_trial(j, PILOT_LINK_CLIMB, yaw, run, 2, HOP_ONCE)) || keep_trial(j, PILOT_LINK_CLIMB, yaw, 0, 2, HOP_ONCE);
+            }
         }
     }
 }
