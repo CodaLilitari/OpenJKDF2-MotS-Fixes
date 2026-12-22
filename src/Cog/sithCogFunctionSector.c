@@ -7,6 +7,7 @@
 #include "World/sithWorld.h"
 #include "Engine/rdColormap.h"
 #include "Engine/sithIntersect.h"
+#include "Dss/sithDSS.h"
 #include "Dss/sithMulti.h"
 #include "Main/Main.h"
 
@@ -108,7 +109,9 @@ void sithCogFunctionSector_SetSectorLight(sithCog *pCog)
         }
         else
         {
-            sithSurface_SetSectorLight(sector, extraLight, v4, 0);
+            rdSurface *v5 = sithSurface_SetSectorLight(sector, extraLight, v4, 0);
+            if ( v5 && sithMulti_IsCoop() && sithNet_isServer && COG_SHOULD_SYNC(pCog) )
+                sithDSS_AnimStatus(v5, -1, 255);
         }
     }
 }
