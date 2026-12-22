@@ -1900,8 +1900,93 @@ static void test_force_well(void)
     puts("PASS the Force well fills by a player's rank in a MotS campaign");
 }
 
+/* The campaign's last level leads to the credits, and from there to the main
+ * menu. Its game is closed on the way: a guest's at once, the host's when the
+ * guest has had time to hear of the end, or when the credits are skipped. */
+enum { JK_GAMEMODE_MAIN = 3, JK_GAMEMODE_GAMEPLAY = 5, JK_GAMEMODE_CREDITS = 13 };
+static int jkGuiRend_menuNestDepth, jkGuiRend_bStateChangePending, jkSmack_stopTick, jkSmack_nextGuiState;
+static int g_creditsThere, g_creditsOver, g_roomsClosed;
+static uint32_t sithComm_version;
+static int jkCredits_Show(void) { return g_creditsThere; }
+static int jkCredits_Tick(void) { return g_creditsOver; }
+static void jkCredits_Skip(void) {}
+static void sithEvent_RegisterTask(int id, void* fn, uint32_t rate, int mode) { (void)id; (void)fn; (void)rate; (void)mode; }
+static void sithDSSThing_ResetRemovedGuids(void) {}
+static void stdComm_Close(void) { ++g_roomsClosed; }
+static void stdComm_CloseConnection(void) {}
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wunused-parameter"
+#include "actual_credits.inc"
+#pragma GCC diagnostic pop
+
+static void test_credits_close_the_game(void)
+{
+    for (int server = 0; server < 2; ++server)
+        for (int skipped = 0; skipped < 2; ++skipped)
+        {
+            reset_env();
+            g_clock = 0xfffff000u; /* the clock starts again during the credits */
+            g_creditsThere = 1;
+            g_creditsOver = g_roomsClosed = jkSmack_nextGuiState = 0;
+            sithNet_isMulti = 1;
+            sithNet_isServer = server;
+            sithMulti_SetCoopMode(1);
+            jkPlayer_setDiff = 1;
+            jkCoopSessionConfig cfg;
+            jkCoop_InitDefaultConfig(&cfg);
+            cfg.difficulty = 2;
+            jkCoop_ApplySessionConfig(&cfg);
+            s_carryoverLoadout.valid = 1;
+            CHECK(jkPlayer_setDiff == 2 && sithMulti_IsCoop());
+
+            jkMain_CreditsShow(JK_GAMEMODE_CREDITS, JK_GAMEMODE_GAMEPLAY);
+            CHECK(sithNet_isMulti && !g_roomsClosed);
+            if (!skipped)
+            {
+                jkMain_CreditsTick(JK_GAMEMODE_CREDITS);
+                CHECK(sithNet_isMulti == server && g_roomsClosed == !server);
+                g_clock += 4999;
+                jkMain_CreditsTick(JK_GAMEMODE_CREDITS);
+                CHECK(sithNet_isMulti == server);
+                ++g_clock;
+                jkMain_CreditsTick(JK_GAMEMODE_CREDITS);
+                CHECK(!sithNet_isMulti && g_roomsClosed == 1);
+                CHECK(jkSmack_nextGuiState == 0); /* the credits go on */
+                g_creditsOver = 1;
+                jkMain_CreditsTick(JK_GAMEMODE_CREDITS);
+                CHECK(jkSmack_nextGuiState == JK_GAMEMODE_MAIN);
+            }
+            jkMain_CreditsLeave(JK_GAMEMODE_CREDITS, JK_GAMEMODE_MAIN);
+
+            /* Nothing of the campaign is left for the next game. */
+            CHECK(!sithNet_isMulti && !sithNet_isServer && !sithMulti_IsCoop());
+            CHECK(!s_carryoverLoadout.valid && jkPlayer_setDiff == 1);
+            CHECK(g_roomsClosed == 1);
+
+            /* The credits from the main menu have no game to close. */
+            jkMain_CreditsShow(JK_GAMEMODE_CREDITS, JK_GAMEMODE_MAIN);
+            g_clock += 6000;
+            jkMain_CreditsTick(JK_GAMEMODE_CREDITS);
+            jkMain_CreditsLeave(JK_GAMEMODE_CREDITS, JK_GAMEMODE_MAIN);
+            CHECK(g_roomsClosed == 1);
+        }
+
+    /* Without the credits' text it goes straight to the main menu. */
+    reset_env();
+    g_creditsThere = g_roomsClosed = jkSmack_nextGuiState = 0;
+    sithNet_isMulti = sithNet_isServer = 1;
+    sithMulti_SetCoopMode(1);
+    jkMain_CreditsShow(JK_GAMEMODE_CREDITS, JK_GAMEMODE_GAMEPLAY);
+    CHECK(jkSmack_nextGuiState == JK_GAMEMODE_MAIN);
+    jkMain_CreditsLeave(JK_GAMEMODE_CREDITS, JK_GAMEMODE_MAIN);
+    CHECK(!sithNet_isMulti && g_roomsClosed == 1);
+    reset_env();
+    puts("PASS a finished campaign's game is closed during the credits, and leaves nothing for the next one");
+}
+
 int main(void)
 {
+    test_credits_close_the_game();
     test_force_well();
     test_loadout_timers();
     test_things_made_as_a_level_starts();
