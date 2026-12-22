@@ -181,6 +181,7 @@ void jkCoop_SyncGoalBase(int goalBase, int idTo);
 void jkCoop_SyncAllSharedStateTo(int idTo);
 
 // A guest's level as the host sent it, around what its own scripts do as it starts
+int jkCoop_GoesOnFromStart(const sithCog* cog);
 void jkCoop_KeepLevel(void);
 void jkCoop_SettleLevel(void);
 
