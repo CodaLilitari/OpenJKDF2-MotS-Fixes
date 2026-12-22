@@ -714,6 +714,22 @@ static int here(void)
     return span;
 }
 
+/* On a beam with the shoulder to the wall: his middle is over its edge. */
+static int rim_here(void)
+{
+    if (!onGround || !nav.numNodes) return -1;
+    const float gx = nodes[0].p.x - nodes[0].ix * PILOT_GRID, gy = nodes[0].p.y - nodes[0].iy * PILOT_GRID;
+    const int cx = (int)lroundf((me->position.x - gx) / PILOT_GRID), cy = (int)lroundf((me->position.y - gy) / PILOT_GRID); int best = -1; float bd = 0.06f;
+    for (int ax = -1; ax <= 1; ++ax) for (int ay = -1; ay <= 1; ++ay)
+        for (int i = nhead[nkey(cx + ax, cy + ay)]; i >= 0; i = nnext[i]) {
+            const PilotNode* n = &nodes[i];
+            if (!(n->flags & PILOT_NODE_RIM) || n->ix != cx + ax || n->iy != cy + ay || fabsf(n->p.z - me->position.z) > 0.04f) continue;
+            const float d = hypotf(n->p.x - me->position.x, n->p.y - me->position.y);
+            if (d < bd) { bd = d; best = i; }
+        }
+    return best;
+}
+
 static int model_box(const SithThing* m, rdVector3* lo, rdVector3* hi)
 {
     if (m->renderData.type != RD_THING_MODEL3 || !m->renderData.model3) return 0;
@@ -1745,9 +1761,17 @@ static int handle_door(int m, const rdVector3* beyond)
         return 1;
     }
     /* Get close enough to touch it. */
-    if (pilot_sweep(me->sector, &me->position, &me->orient.lvec, 0.09f, me->moveSize * 0.9f) >= 0.089f) { key(K_W); }
+    const int room = pilot_sweep(me->sector, &me->position, &me->orient.lvec, 0.09f, me->moveSize * 0.9f) >= 0.089f;
+    if (room) key(K_W);
+    static uint32_t nearAt, nearSince; static int nearDoor = -1;
+    if (nearDoor != m || now - nearAt > 1500) { nearDoor = m; nearSince = now; }
+    nearAt = now;
+    if (room && now - nearSince < 1600 && !use_meets(yaw, pitch, -1, m)) return 1;
     press_use();
-    if (held[K_SPACE]) { want[K_SPACE] = 0; doorUse[m & 4095] = now; ++doorTries[m & 4095]; }
+    if (held[K_SPACE]) {
+        nearSince = now;
+        want[K_SPACE] = 0; doorUse[m & 4095] = now; ++doorTries[m & 4095];
+    }
     return 1;
 }
 
@@ -1899,6 +1923,15 @@ static int follow(void)
                     return 0;
                 }
             }
+            if (onGround && l->type == PILOT_LINK_JUMP && l->runway > 0.01f && on_slope()) {
+                /* A run-up that climbs starts where nobody stands still: hover about the spot, eyes ahead, and go. */
+                const float ex = me->position.x - sx, ey = me->position.y - sy, along = ex * dx + ey * dy, side = ex * dy - ey * dx;
+                const float going = me->physicsParams.vel.x * dx + me->physicsParams.vel.y * dy, off = look(l->yaw, 0);
+                fighting = 1;
+                if (off < 3 && fabsf(side) < 0.028f && along < 0.02f && along > -0.035f && going > -0.3f && speed2d < 0.35f) { linkState = 3; linkSince = now; linkAir = linkHopped = 0; linkTouch = 0; }
+                else settle(sx, sy, 0.012f);
+                return 0;
+            }
             linkLoose = 0;
             if (onGround && l->type == PILOT_LINK_DROP && l->runway < 0.01f && spent > 1200 && dist2(a->p.x, a->p.y) < 0.17f && fabsf(me->position.z - a->p.z) < 0.12f) {
                 /* On the brink already, and the exact spot cannot be had: over the edge from here. */
@@ -1959,7 +1992,7 @@ static int follow(void)
             forget_path(); return 0;
         }
         if (l->type == PILOT_LINK_STEPOFF && !linkAir && onGround && standing != &W->aThings[nodes[l->from].mover] && hypotf(me->position.x - l->land.x, me->position.y - l->land.y) < 0.12f) linkAir = 1;
-        if (linkAir && onGround && !linkTouch && pilot_feet_down()) linkTouch = now;
+        if (linkAir && onGround && !linkTouch && (pilot_feet_down() || (nodes[l->to].flags & PILOT_NODE_RIM && rim_here() >= 0))) linkTouch = now;
         if (linkAir && ((onGround && linkTouch) || (me->sector->flags & SITH_SECTOR_UNDERWATER))) {
             const float miss = hypotf(me->position.x - l->land.x, me->position.y - l->land.y), low = l->land.z - me->position.z;
             const int target = nodes[l->to].mover;
@@ -2049,6 +2082,18 @@ static int follow(void)
             return 0;
         }
         linkState = 1; linkSince = now;
+        return 0;
+    }
+
+    if ((nodes[path[near]].flags | nodes[path[near + 1 <= segEnd ? near + 1 : segEnd]].flags) & PILOT_NODE_RIM) {
+        /* Along a beam step by step, eyes on the way, never fast. */
+        int to = near + 1 <= segEnd ? near + 1 : segEnd;
+        while (to < segEnd && to < near + 4 && dist2(nodes[path[to]].p.x, nodes[path[to]].p.y) < 0.07f) ++to;
+        const PilotNode* t = &nodes[path[to]];
+        moveNote = "rim"; fighting = 0; narrow = 1;
+        if (to == segEnd && segEnd < last && dist2(t->p.x, t->p.y) < 0.05f) { linkState = 1; linkSince = now; pathAt = segEnd; return 0; }
+        if (to == last && dist2(t->p.x, t->p.y) < 0.05f) return settle(t->p.x, t->p.y, 0.05f);
+        if (speed2d > 0.42f) brake(); else steer(t->p.x, t->p.y, 0);
         return 0;
     }
 
