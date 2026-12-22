@@ -1520,9 +1520,10 @@ void sithCogFunction_ClearMultiModeFlags(sithCog *pCog)
 void sithCogFunction_IsMulti(sithCog *pCog)
 {
     // Let the campaign class grant its inventory before NEWPLAYER is guarded.
-    // Other scripts, including the level's weapon selection, keep their usual mode.
-    int campaignInit = pCog && sithCog_IsCoopPlayerInit(pCog, pCog->trigId);
-    sithCogExec_PushInt(pCog, sithNet_isMulti && !campaignInit);
+    // Its Force well works as in single player too. Other scripts, including
+    // the level's weapon selection, keep their usual mode.
+    int single = pCog && (sithCog_IsCoopPlayerInit(pCog, pCog->trigId) || sithCog_IsCoopForceWell(pCog));
+    sithCogExec_PushInt(pCog, sithNet_isMulti && !single);
 }
 
 void sithCogFunction_IsServer(sithCog *pCog)
