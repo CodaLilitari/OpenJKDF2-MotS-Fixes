@@ -78,14 +78,14 @@ typedef struct ActorView { volatile int32_t type, dead; volatile float hp, x, y,
 #define NVIEW 2048
 typedef struct PairLink { volatile uint32_t magic; SeatLink seat[2]; volatile int32_t spare[64]; ActorView view[2][NVIEW]; } PairLink;
 
-enum { V_GO, V_SECTOR, V_ITEM, V_USE, V_USETHING, V_BOARD, V_RIDE, V_KILL, V_WAIT, V_LOCK, V_UNLOCK, V_SYNC, V_UNTIL, V_END, V_AVOID, V_HOLD, V_FACE, V_SHOOT, V_JUMPTO, V_CLEAR, V_PRESS, V_MOUNT, V_STAY, V_DISMOUNT, V_CROSS, V_BREAK, V_RESPAWN };
-static const char* const VERBS[] = {"go", "sector", "item", "use", "usething", "board", "ride", "kill", "wait", "lock", "unlock", "sync", "until", "end", "avoid", "hold", "face", "shoot", "jumpto", "clear", "press", "mount", "stay", "dismount", "cross", "break", "respawn", NULL};
-enum { C_NONE, C_MOVER, C_GOAL, C_DEAD, C_GONE, C_INV, C_CEL, C_INSEC, C_MOVED, C_ABOVE, C_BELOW, C_NEAR, C_OPEN, C_WIND, C_MATEIN, C_MATENEAR };
+enum { V_GO, V_SECTOR, V_ITEM, V_USE, V_USETHING, V_BOARD, V_RIDE, V_KILL, V_WAIT, V_LOCK, V_UNLOCK, V_SYNC, V_UNTIL, V_END, V_AVOID, V_HOLD, V_FACE, V_SHOOT, V_JUMPTO, V_CLEAR, V_PRESS, V_MOUNT, V_STAY, V_DISMOUNT, V_CROSS, V_BREAK, V_RESPAWN, V_DASH };
+static const char* const VERBS[] = {"go", "sector", "item", "use", "usething", "board", "ride", "kill", "wait", "lock", "unlock", "sync", "until", "end", "avoid", "hold", "face", "shoot", "jumpto", "clear", "press", "mount", "stay", "dismount", "cross", "break", "respawn", "dash", NULL};
+enum { C_NONE, C_MOVER, C_GOAL, C_DEAD, C_GONE, C_INV, C_CEL, C_INSEC, C_MOVED, C_ABOVE, C_BELOW, C_NEAR, C_OPEN, C_WIND, C_MATEIN, C_MATENEAR, C_GUST };
 
 typedef struct Cond { int type, a, b; float f, g, h; } Cond;
 typedef struct Step {
     int who; /* 0 both, 1 host, 2 client */
-    int aside, verb, a, b, once, on;
+    int aside, verb, a, b, once, on, spot;
     float x, y, z, r, limit;
     Cond until;
     int tries;
@@ -117,7 +117,7 @@ static int *nhead, *nnext;
 static Step steps[512];
 static int numSteps, stepIdx;
 static uint32_t stepSince, stepBudgetAt;
-static char levelName[64];
+static char levelName[64]; static int levelsSeen;
 
 static void logline(const char* fmt, ...)
 {
@@ -306,6 +306,13 @@ static int cond_met(const Cond* c)
     case C_OPEN: return surface_open(c->a);
     case C_MATENEAR: return !mate || (alive(mate) && hypotf(mate->position.x - c->f, mate->position.y - c->g) < c->h);
     case C_MATEIN: return !mate || (alive(mate) && mate->sector == &W->aSectors[c->a]);
+    case C_GUST: { /* the wind has come up this far and is still rising */
+        static float last; static uint32_t roseAt;
+        const float wind = rdVector_Len3(&W->aSectors[c->a].thrust);
+        if (wind > last + 0.1f) roseAt = now;
+        last = wind;
+        return wind >= c->g && now - roseAt < 1700;
+    }
     case C_WIND: { const float wind = rdVector_Len3(&W->aSectors[c->a].thrust); return wind >= c->g && wind <= c->h; }
     }
     return 0;
@@ -463,6 +470,22 @@ static void add_rides(void)
         }
     }
     nav.numLinks += added;
+    /* Stepping on or off on the way: the ride from or to that stop takes its time too. */
+    for (int i = 0; i < nav.numLinks; ++i) {
+        PilotLink* l = &links[i];
+        if (l->type != PILOT_LINK_STEPON && l->type != PILOT_LINK_STEPOFF) continue;
+        const PilotNode* c = &nodes[l->type == PILOT_LINK_STEPON ? l->to : l->from]; const float z = nodes[l->type == PILOT_LINK_STEPON ? l->from : l->to].p.z;
+        float speed = 0.4f;
+        for (int k = 0; k < numLiftGos; ++k) {
+            const LiftGo* g = &liftGos[k];
+            if (g->mover != c->mover || (g->from != c->frame && g->to != c->frame) || g->secs < 0.1f) continue;
+            const SithThing* t = &W->aThings[g->mover];
+            if (g->from >= (int)t->trackParams.loadedFrames || g->to >= (int)t->trackParams.loadedFrames) continue;
+            speed = fabsf(t->trackParams.aFrames[g->from].pos.z - t->trackParams.aFrames[g->to].pos.z) / g->secs;
+            break;
+        }
+        l->cost += fabsf(c->p.z - z) / (speed > 0.05f ? speed : 0.05f);
+    }
     qsort(links, nav.numLinks, sizeof(*links), by_from);
     logline("%d lift rides on the map", added);
 }
@@ -1048,6 +1071,9 @@ static void add_use_spots(int surf, int thing, int on)
     float reach = thing >= 0 && W->aThings[thing].renderData.type == RD_THING_MODEL3 && W->aThings[thing].renderData.model3 ? W->aThings[thing].renderData.model3->radius : 0;
     if (reach > 1.2f) reach = 1.2f;
     int span = (int)((0.22f + reach) / PILOT_GRID) + 1;
+    /* Rather not from the very end of the arm's reach: nobody stands that exactly. */
+    const int before = numAims;
+    for (int slack = 1; slack >= 0 && numAims == before; --slack)
     for (int k = 0; k < np && numAims < 90; ++k) {
         int cx = (int)lroundf((pts[k].x - gx) / PILOT_GRID), cy = (int)lroundf((pts[k].y - gy) / PILOT_GRID);
         for (int ax = -span; ax <= span; ++ax) for (int ay = -span; ay <= span; ++ay)
@@ -1067,6 +1093,13 @@ static void add_use_spots(int surf, int thing, int on)
                     at = n->p; rdVector_ScaleAdd3Acc(&at, &d, go);
                 }
                 if (!use_hits(&n->p, &W->aSectors[n->sec], &at, surf, thing)) continue;
+                if (slack) {
+                    rdVector3 off = {n->p.x - at.x, n->p.y - at.y, 0}, back = n->p;
+                    if (rdVector_Normalize3Acc(&off) > 0.03f) {
+                        rdVector_ScaleAdd3Acc(&back, &off, 0.03f);
+                        if (!use_hits(&back, &W->aSectors[n->sec], &at, surf, thing)) continue;
+                    }
+                }
                 aims[numAims].node = i; aims[numAims++].at = at;
             }
     }
@@ -1229,6 +1262,18 @@ static int deck_spot_at(int mover, int frame, float level)
     return role && b >= 0 ? b : a;
 }
 
+/* Where on a deck a step wants him: near a point it names, or in the middle. */
+static int step_spot(const Step* s)
+{
+    if (!s->spot) return deck_spot(s->a, s->b);
+    int best = -1; float bd = 1e9f;
+    for (int i = 0; i < nav.numNodes; ++i) if (nodes[i].mover == s->a && nodes[i].frame == s->b) {
+        const float d = hypotf(nodes[i].p.x - s->x, nodes[i].p.y - s->y);
+        if (d < bd) { bd = d; best = i; }
+    }
+    return best;
+}
+
 static int assumeForStep(const Step* s) { return s->verb == V_BOARD; }
 
 /* Mark every node that would satisfy a step. 0 when the step needs no walking. */
@@ -1286,7 +1331,7 @@ static int stamp_step(const Step* s)
         goalSlack = 3.0f;
         return numAims;
     case V_BOARD: {
-        int k = deck_spot(s->a, s->b);
+        int k = step_spot(s);
         if (k < 0) return 0;
         stamp_goal(k); goalPoint = nodes[k].p; goalSlack = 0;
         return 1;
@@ -1710,7 +1755,7 @@ static int follow(void)
         const float r = l->yaw * 0.0174532925f, dx = -sinf(r), dy = cosf(r);
         moveNote = l->type == PILOT_LINK_PUSH ? "push" : l->type == PILOT_LINK_DROP ? "drop" : l->type == PILOT_LINK_CLIMB ? "climb" : "jump";
         fighting = 0;
-        const int there = nodes[l->to].mover < 0 || mover_ready(nodes[l->to].mover, nodes[l->to].frame, 0.7f);
+        const int there = nodes[l->to].mover < 0 || l->type >= PILOT_LINK_STEPON || mover_ready(nodes[l->to].mover, nodes[l->to].frame, 0.7f);
         if (linkState < 3 && !there) {
             /* Line up while the lift is on its way. */
             static uint32_t from;
@@ -1763,6 +1808,10 @@ static int follow(void)
                 if (l->type == PILOT_LINK_STEPOFF && standing != t) return -1;
                 if (now - linkSince > 45000) { linkFails[pathLink[pathAt + 1]]++; return -1; }
                 if (over < (vz > 0.05f && l->type == PILOT_LINK_STEPON ? 0.1f : 0.0f) || over > (l->type == PILOT_LINK_STEPON ? 0.45f : 0.2f)) return 0;
+                if (l->type == PILOT_LINK_STEPON) { /* only when it is going his way */
+                    const float left = t->trackParams.aFrames[c->frame].pos.z - t->position.z;
+                    if (fabsf(left) > 0.05f && vz * left <= 0) return 0;
+                }
                 logline("%s lift %d in passing, %.2f above it, going %.2f/s", l->type == PILOT_LINK_STEPON ? "onto" : "off", c->mover, over, vz);
             }
             linkState = 3; linkSince = now; linkAir = linkHopped = 0; linkTouch = 0;
@@ -1869,6 +1918,7 @@ static int follow(void)
             if (nodes[l->from].mover >= 0 && !mover_at(nodes[l->from].mover, nodes[l->from].frame)) { moveNote = "wait lift"; return 0; }
             float x = b->p.x, y = b->p.y;
             if (l->type == PILOT_LINK_ENTERWATER) { x = l->land.x; y = l->land.y; }
+            if ((b->flags | nodes[l->from].flags) & PILOT_NODE_CROUCH) key(K_C);
             if (dist2(x, y) < 0.06f && fabsf(b->p.z - me->position.z) < 0.15f) { ++pathAt; return pathAt == last; }
             static uint32_t slowAt; static int slowLink = -1;
             if (slowLink != pathLink[segEnd + 1] || speed2d > 0.12f) { slowLink = pathLink[segEnd + 1]; slowAt = now; }
@@ -2147,13 +2197,18 @@ static void allowance(void)
         sithInventory_SetInventory(me, G[i].bin, G[i].to);
         logline("allowance bin %d %.0f -> %.0f", G[i].bin, a, have(G[i].bin));
     }
+    /* A mission started by itself: everyone has the lightsaber from the fourth level on. */
+    if (levelsSeen == 1 && atoi(levelName) > 4 && have(SITHBIN_LIGHTSABER) < 1) {
+        sithInventory_SetInventory(me, SITHBIN_LIGHTSABER, 1);
+        logline("lightsaber given, since this did not start at the first level");
+    }
 }
 
 /* ---- plans ---- */
 
 static int parse_cond(char** tok, int n, int i, Cond* c)
 {
-    static const struct { const char* name; int type, args; } K[] = {{"mover", C_MOVER, 2}, {"goal", C_GOAL, 1}, {"dead", C_DEAD, 1}, {"gone", C_GONE, 1}, {"inv", C_INV, 2}, {"cel", C_CEL, 2}, {"insec", C_INSEC, 1}, {"moved", C_MOVED, 2}, {"above", C_ABOVE, 1}, {"below", C_BELOW, 1}, {"near", C_NEAR, 3}, {"open", C_OPEN, 1}, {"wind", C_WIND, 3}, {"matein", C_MATEIN, 1}, {"matenear", C_MATENEAR, 3}};
+    static const struct { const char* name; int type, args; } K[] = {{"mover", C_MOVER, 2}, {"goal", C_GOAL, 1}, {"dead", C_DEAD, 1}, {"gone", C_GONE, 1}, {"inv", C_INV, 2}, {"cel", C_CEL, 2}, {"insec", C_INSEC, 1}, {"moved", C_MOVED, 2}, {"above", C_ABOVE, 1}, {"below", C_BELOW, 1}, {"near", C_NEAR, 3}, {"open", C_OPEN, 1}, {"wind", C_WIND, 3}, {"gust", C_GUST, 2}, {"matein", C_MATEIN, 1}, {"matenear", C_MATENEAR, 3}};
     if (i >= n) return i;
     for (unsigned k = 0; k < sizeof(K) / sizeof(K[0]); ++k) if (!strcmp(tok[i], K[k].name)) {
         c->type = K[k].type;
@@ -2191,10 +2246,12 @@ static int load_plan(const char* level)
         s->tries = 6; s->limit = 0; s->on = -1;
         switch (s->verb) {
         case V_MOUNT: case V_CROSS: if (i < n) snprintf(s->what, sizeof(s->what), "%s", tok[i++]); /* fall through */
-        case V_GO: case V_HOLD: case V_FACE: case V_SHOOT: case V_JUMPTO: case V_DISMOUNT:
+        case V_GO: case V_HOLD: case V_FACE: case V_SHOOT: case V_JUMPTO: case V_DISMOUNT: case V_DASH:
             if (i + 2 < n) { s->x = atof(tok[i]); s->y = atof(tok[i + 1]); s->z = atof(tok[i + 2]); i += 3; }
             break;
-        case V_BOARD: case V_RIDE: s->a = atoi(tok[i]); s->b = i + 1 < n ? atoi(tok[i + 1]) : 0; i += 2; break;
+        case V_BOARD: case V_RIDE: s->a = atoi(tok[i]); s->b = i + 1 < n ? atoi(tok[i + 1]) : 0; i += 2;
+            if (i + 2 < n && !strcmp(tok[i], "at")) { s->spot = 1; s->x = atof(tok[i + 1]); s->y = atof(tok[i + 2]); i += 3; }
+            break;
         case V_WAIT: s->limit = i < n ? atof(tok[i]) : 1; ++i; break;
         case V_UNTIL: i = parse_cond(tok, n, i, &s->until); break;
         case V_SYNC: case V_END: case V_CLEAR: case V_STAY: case V_RESPAWN: break;
@@ -2683,7 +2740,7 @@ static void run_plan(void)
             if (onGround && age > 1200) { set_step(stepIdx > 0 && steps[stepIdx - 1].verb == V_BOARD ? stepIdx - 1 : stepIdx); if (steps[stepIdx].verb == V_RIDE && now - stepBudgetAt > 6000) { stepBudgetAt = now; rebase("fell off"); } }
         } else {
             /* Stay on our spot, well inside the edges. */
-            int k = deck_spot(s->a, s->b);
+            int k = step_spot(s);
             if (k >= 0) {
                 const rdVector3* f = &standing->trackParams.aFrames[s->b].pos;
                 settle(standing->position.x + nodes[k].p.x - f->x, standing->position.y + nodes[k].p.y - f->y, 0.05f);
@@ -2738,6 +2795,12 @@ static void run_plan(void)
         if (now - stepUsedAt > 600 && onGround) advance();
         break;
     }
+    case V_DASH: /* straight over a floor that is on the move */
+        moveNote = "dash"; fighting = 0;
+        if (dist2(s->x, s->y) < 0.15f && fabsf(me->position.z - s->z) < 0.3f) { advance(); break; }
+        steer(s->x, s->y, 1);
+        if (age > (s->limit > 0 ? s->limit : 8) * 1000) rebase("held up");
+        break;
     case V_MOUNT:
         if (mount(s) == 1) { busyMoving = 0; advance(); break; }
         if (hopGo && now - hopAt > 5000) { hopGo = 0; rebase("missed it"); }
@@ -2853,6 +2916,7 @@ static int begin_level(void)
     numThingsAtLoad = W->numThingsLoaded;
     free(signAtLoad); signAtLoad = calloc(numThingsAtLoad + 1, sizeof(*signAtLoad));
     for (int i = 0; i < numThingsAtLoad; ++i) signAtLoad[i] = W->aThings[i].signature;
+    ++levelsSeen;
     logline("level %s things %d difficulty %d", levelName, W->numThingsLoaded, jkCoop_GetDifficulty());
     free(avoidSec); avoidSec = calloc(W->numSectors + 1, 1);
     free(hurtSec); hurtSec = calloc(W->numSectors + 1, 1);

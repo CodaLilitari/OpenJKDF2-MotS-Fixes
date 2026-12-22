@@ -1597,35 +1597,53 @@ static int deck_place(const rdVector3* p, SithSector* s, int id, int f)
 /* From the top of a crate up through a hatch hardly wider than a player. */
 static void hatches(SithThing* t, int id, int f, int first, int last)
 {
+    enum { SPAN = 9, WIDE = 2 * SPAN + 1 };
+    static const float STEP = 0.01f;
     for (int c = 0; c < numCargo; ++c) {
-        float best = 0.45f, yaw = 0; int v = 0; Trial up; Way way; rdVector3 from; SithSector* fs = NULL;
-        for (int ax = -4; ax <= 4; ++ax) for (int ay = -4; ay <= 4; ++ay) {
-            rdVector3 p = {cargo[c]->position.x + ax * 0.02f, cargo[c]->position.y + ay * 0.02f, cargo[c]->position.z + 0.02f}, q; float z; SithThing* ft = NULL;
-            SithSector* s = sithSector_FindSectorAtPos(W, &p);
-            if (!s) continue;
-            p.z += 0.08f;
-            if (!probe_floor(s, &p, 0.2f, &z, &ft, NULL) || ft != cargo[c]) continue;
-            p.z = z + standH;
-            for (int d = 0; d < 8; ++d) for (int w = 1; w < 3; ++w) {
+        /* The spot with the most room for error around it, over all directions. */
+        float best = 0, yaw = 0; int v = 0; rdVector3 from; SithSector* fs = NULL;
+        for (int d = 0; d < 8; ++d) for (int w = 1; w < 3; ++w) {
+            uint8_t ok[WIDE][WIDE] = {{0}}; int any = 0;
+            for (int ax = 0; ax < WIDE; ++ax) for (int ay = 0; ay < WIDE; ++ay) {
+                rdVector3 p = {cargo[c]->position.x + (ax - SPAN) * STEP, cargo[c]->position.y + (ay - SPAN) * STEP, cargo[c]->position.z + 0.02f}, q; float z; SithThing* ft = NULL;
+                SithSector* s = sithSector_FindSectorAtPos(W, &p);
+                if (!s) continue;
+                p.z += 0.08f;
+                if (!probe_floor(s, &p, 0.2f, &z, &ft, NULL) || ft != cargo[c]) continue;
+                p.z = z + standH;
                 q = p;
-                Trial r = trial(&q, s, -d * 45.0f, 0, w, HOP_ONCE, 2.0f);
+                const Trial r = trial(&q, s, -d * 45.0f, 0, w, HOP_ONCE, 2.0f);
                 if (!r.landed || r.water || r.harm > 5 || !r.s || r.p.z < p.z + 0.15f) continue;
-                const Way path = track_way(); SithThing* on = NULL;
-                q = r.p;
-                if (!probe_floor(r.s, &q, standH * 2.2f, &z, &on, NULL) || !on_deck(on, t)) continue;
-                q = p;
-                const float risk = motion_risk(&q, s, -d * 45.0f, 0, w, HOP_ONCE, &r.p) + hypotf(ax, ay) * 0.005f;
-                if (risk < best) { best = risk; yaw = -d * 45.0f; v = w; up = r; way = path; from = p; fs = s; }
+                q = r.p; ft = NULL;
+                if (probe_floor(r.s, &q, standH * 2.2f, &z, &ft, NULL) && on_deck(ft, t)) ok[ax][ay] = 1, any = 1;
+            }
+            if (!any) continue;
+            for (int ax = 0; ax < WIDE; ++ax) for (int ay = 0; ay < WIDE; ++ay) {
+                if (!ok[ax][ay]) continue;
+                float room = 0.05f;
+                for (int bx = ax - 5; bx <= ax + 5; ++bx) for (int by = ay - 5; by <= ay + 5; ++by) {
+                    if (bx >= 0 && by >= 0 && bx < WIDE && by < WIDE && ok[bx][by]) continue;
+                    const float far = hypotf(bx - ax, by - ay) * STEP;
+                    if (far < room) room = far;
+                }
+                if (room <= best) continue;
+                rdVector3 p = {cargo[c]->position.x + (ax - SPAN) * STEP, cargo[c]->position.y + (ay - SPAN) * STEP, cargo[c]->position.z + 0.1f}; float z;
+                SithSector* s = sithSector_FindSectorAtPos(W, &p);
+                if (!probe_floor(s, &p, 0.2f, &z, NULL, NULL)) continue;
+                p.z = z + standH;
+                best = room; yaw = -d * 45.0f; v = w; from = p; fs = s;
             }
         }
         if (!v) continue;
+        rdVector3 q = from;
+        const Trial up = trial(&q, fs, yaw, 0, v, HOP_ONCE, 2.0f); const Way way = track_way();
         const int i = deck_place(&from, fs, id, f), to = deck_near(first, last, up.p.z, up.p.x, up.p.y, 0.1f), near = deck_near(first, last, from.z, from.x, from.y, 0.08f);
         if (i < 0 || to < 0 || near < 0 || fabsf(nodes[near].p.z - from.z) > 0.03f) continue;
         add_link(near, i, PILOT_LINK_DOCK, 0.1f, 0, 0, 1, 0, &from);
         add_link(i, near, PILOT_LINK_DOCK, 0.1f, 0, 0, 1, 0, &nodes[near].p);
         add_link(i, to, PILOT_LINK_CLIMB, up.t + 0.35f, yaw, 0, v, 0, &up.p);
-        set_way(&up.touch, &way); links[numLinks - 1].risk = best;
-        printf("survey: lift %d stop %d: up through a hatch from %.2f %.2f %.2f, risk %.2f\n", id, f, from.x, from.y, from.z, best);
+        set_way(&up.touch, &way); links[numLinks - 1].risk = best > 0.015f ? 0 : 0.25f;
+        printf("survey: lift %d stop %d: up through a hatch from %.2f %.2f %.2f, room for error %.2f\n", id, f, from.x, from.y, from.z, best);
     }
 }
 
@@ -1671,7 +1689,21 @@ static void survey_platform(SithThing* t)
                 rdVector3 p = nodes[i].p, q; SithSector* qs; SithThing* ft = NULL;
                 SithSector* s = &W->aSectors[nodes[i].sec];
                 int r = walk_step(&p, s, DX[d] * G * m, DY[d] * G * m, standH, &q, &qs, &ft);
-                if (r == STEP_BLOCKED) { nodes[i].wall |= 1 << d; break; }
+                if (r == STEP_BLOCKED) { /* a hole to crawl into? */
+                    const float down = standH - moveR - 0.01f; rdVector3 e = p; e.z -= down;
+                    for (int n = m; n <= 3; ++n) {
+                        ft = NULL;
+                        if (walk_step(&e, s, DX[d] * G * n, DY[d] * G * n, moveR + 0.01f, &q, &qs, &ft) != STEP_OK || !qs) break;
+                        if (on_deck(ft, t)) continue;
+                        rdVector3 up = {0, 0, 1};
+                        if (sweep(qs, &q, &up, down, moveR) >= down - 0.001f) break; /* tall enough after all */
+                        const int before = numNodes, to = add_node(nodes[i].ix + DX[d] * n, nodes[i].iy + DY[d] * n, q.z, sec_index(qs), -1, 0, PILOT_NODE_CROUCH);
+                        if (to >= 0 && numNodes > before) push_queue(to);
+                        if (to >= 0) { add_link(i, to, PILOT_LINK_DOCK, G * n / 0.35f, 0, 0, 1, 0, &q); add_link(to, i, PILOT_LINK_DOCK, G * n / 0.35f, 0, 0, 1, 0, &p); }
+                        break;
+                    }
+                    nodes[i].wall |= 1 << d; break;
+                }
                 if (r == STEP_OK && !on_deck(ft, t)) {
                     int before = numNodes;
                     int to = find_node(nodes[i].ix + DX[d] * m, nodes[i].iy + DY[d] * m, q.z, -1, 0, 0.05f, sec_index(qs));
