@@ -1837,7 +1837,8 @@ void sithMulti_FeedKeyframe(int idTo)
         SithThing* pThing = &pWorld->aThings[i];
         if (!sithThing_CanSync(pThing) || pThing->type == SITH_THING_WEAPON || pThing->type == SITH_THING_EXPLOSION)
             continue;
-        if ((pThing->guid & 0xFFFF0000) != 0)
+        // A campaign's lifts and other movers with their way there, as above.
+        if ((pThing->guid & 0xFFFF0000) != 0 || (sithMulti_IsCoop() && pThing->moveType == SITH_MT_PATH))
             sithDSSThing_FullDescription(pThing, idTo, 1);
         else
             sithDSSThing_UpdateState(pThing, idTo, 1);
