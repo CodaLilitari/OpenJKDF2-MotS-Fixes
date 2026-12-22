@@ -610,8 +610,7 @@ void sithCogFunctionThing_ThingLightAnim(sithCog *pCog)
     {
         if ( COG_SHOULD_SYNC(pCog) && sithMulti_IsCoop() && sithNet_isServer )
         {
-            rdVector3 startVec = { light, 0.0f, 0.0f };
-            jkCoop_SendLevelVerbThing(JK_COOP_VERB_THING_LIGHT, pThing, 1, 0, light2, idk_, &startVec);
+            sithDSS_AnimStatus(surface, -1, 255); // with its number, for when it stops
         }
         sithCogExec_PushInt(pCog, surface->index);
     }

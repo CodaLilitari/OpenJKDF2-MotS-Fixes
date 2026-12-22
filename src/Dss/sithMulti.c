@@ -1754,7 +1754,7 @@ void sithMulti_Update(int msecDeltaTime)
                                     if ( (pCog->flags & SITH_COG_LOCAL) == 0 )
                                         sithDSSCog_SyncCogState(pCog, sithMulti_newPlayerId, 1);
                                 }
-                                sithSurface_SyncFull(1);
+                                sithSurface_SyncFullTo(sithMulti_newPlayerId, 1);
                                 jkCoop_SyncAllSharedStateTo(sithMulti_newPlayerId);
                             }
                             if ( (sithNet_MultiModeFlags & MULTIMODEFLAG_TEAMS) != 0 && (sithNet_MultiModeFlags & MULTIMODEFLAG_100) != 0 )
