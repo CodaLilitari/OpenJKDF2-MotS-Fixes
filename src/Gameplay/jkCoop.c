@@ -2664,24 +2664,6 @@ static int jkCoop_ProcessLevelVerb(SithMessage* pMsg)
                     sithThing_EnterSector(pThing, pSec, 1, 0);
             }
             return 1;
-        case JK_COOP_VERB_ROTATE_PIVOT:
-            if (pThing->moveType == SITH_MT_PATH && i0 >= 0 && i0 < pThing->trackParams.loadedFrames && pThing->trackParams.aFrames)
-            {
-                flex_t speed = (f0 == 0.0f) ? (flex_t)1.0 : (flex_t)f0;
-                rdVector3* pos = &pThing->trackParams.aFrames[i0].pos;
-                rdVector3* rot = &pThing->trackParams.aFrames[i0].rot;
-                if (speed <= (flex_t)0.0)
-                {
-                    rdVector3 negRot;
-                    rdVector_Neg3(&negRot, rot);
-                    sithTrackThing_RotatePivot(pThing, pos, &negRot, -speed);
-                }
-                else
-                {
-                    sithTrackThing_RotatePivot(pThing, pos, rot, speed);
-                }
-            }
-            return 1;
         case JK_COOP_VERB_ROTATE:
             if (pThing->moveType == SITH_MT_PATH)
                 sithTrackThing_Rotate(pThing, &vec);
