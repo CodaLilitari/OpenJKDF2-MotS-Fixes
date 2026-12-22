@@ -168,16 +168,32 @@ static float wrap(float a) { while (a > 180) a -= 360; while (a < -180) a += 360
 /* Turn with the mouse. Counts are whole numbers, like a real mouse. */
 static float yawScale = 0.4f, pitchScale = 0.3f, maxTurn = 34;
 static uint32_t lookFrame;
+/* The game takes a mouse movement over the next physics steps, not at once.
+   What is still under way must not be asked for again, or the view swings. */
+static float turningYaw, turningPitch; static uint32_t turnedAt;
 static float look(float toYaw, float toPitch)
 {
-    float dy = wrap(toYaw - yaw), dp = toPitch - pitch;
-    if (lookFrame == now) return fabsf(dy);
+    const float seen = fabsf(wrap(toYaw - yaw));
+    if (lookFrame == now) return seen;
     lookFrame = now;
+    float dy = wrap(toYaw - yaw - turningYaw), dp = toPitch - pitch - turningPitch;
     float cy = dy > maxTurn ? maxTurn : dy < -maxTurn ? -maxTurn : dy;
     float cp = dp > maxTurn ? maxTurn : dp < -maxTurn ? -maxTurn : dp;
     int mx = (int)lroundf(-cy / yawScale), my = (int)lroundf(-cp / pitchScale);
-    if (mx || my) { stdAgent_PilotMouse(mx, my); journal("mouse", mx, my); }
-    return fabsf(dy);
+    if (mx || my) {
+        stdAgent_PilotMouse(mx, my); journal("mouse", mx, my);
+        turningYaw -= mx * yawScale; turningPitch -= my * pitchScale; turnedAt = now;
+    }
+    return seen;
+}
+/* Once per frame: how much of the turn asked for has happened by now? */
+static void follow_turn(void)
+{
+    static float wasYaw, wasPitch;
+    const float y = wrap(yaw - wasYaw), p = pitch - wasPitch;
+    wasYaw = yaw; wasPitch = pitch;
+    turningYaw = now - turnedAt > 100 || turningYaw * (turningYaw - y) <= 0 ? 0 : turningYaw - y;
+    turningPitch = now - turnedAt > 100 || turningPitch * (turningPitch - p) <= 0 ? 0 : turningPitch - p;
 }
 
 static float yaw_to(float x, float y) { return atan2f(-(x - me->position.x), y - me->position.y) * 57.29578f; }
@@ -202,6 +218,8 @@ static int mover_at(int id, int frame)
 }
 
 static const LiftCall* lift_call(int mover, int frame);
+/* Doors with a catch: one side only, a key, or not by hand at all. */
+static struct { int16_t side, oneway; uint8_t key, shut, opened; } doorRule[4096];
 /* How long each lift stands at a stop, learned by watching it. */
 static uint32_t stoppedAt[4096], stayedAt[4096][8]; static uint8_t wasMoving[4096], runsAlone[4096];
 #define stayed(id, frame) stayedAt[(id) & 4095][(frame) & 7]
@@ -212,7 +230,7 @@ static void watch_lifts(int n)
         if (!t->type || t->moveType != SITH_MT_PATH || !t->trackParams.loadedFrames) continue;
         const int m = mover_moving(t);
         if (m == wasMoving[i]) continue;
-        wasMoving[i] = m;
+        wasMoving[i] = m; doorRule[i].opened = 1;
         if (!m) stoppedAt[i] = now;
         else {
             if (stoppedAt[i]) stayed(i, t->curframe) = now - stoppedAt[i];
@@ -264,6 +282,9 @@ static int cond_met(const Cond* c)
 /* ---- the map ---- */
 
 static unsigned nkey(int ix, int iy) { return ((unsigned)(ix * 73856093) ^ (unsigned)(iy * 19349663)) & (NHASH - 1); }
+
+/* Swimming where there is water at the moment, walking where there is none. */
+static int in_season(int i) { return !(nodes[i].flags & PILOT_NODE_WATER) == !(W->aSectors[nodes[i].sec].flags & SITH_SECTOR_UNDERWATER); }
 
 /* Specks of map the survey found inside furniture are no use as a location:
    from them hardly anywhere else can be walked to. */
@@ -334,6 +355,7 @@ static void load_lifts(const char* level)
 }
 
 static uint8_t* avoidSec; /* sectors a plan rules out */
+static uint8_t* hurtSec;  /* sectors that cost some health */
 static uint8_t* locked;   /* movers that would not open */
 static uint32_t* lockedAt;
 static int numThingsAtLoad;
@@ -438,16 +460,21 @@ static int load_nav(const char* level)
         char w[32]; int k;
         while (fscanf(f, "%31s", w) == 1) {
             if (*w == 's') { k = atoi(w + 1); if (k >= 0 && k < W->numSurfaces) mark_floor(k, deadly); }
+            else if (*w == 'h') { k = atoi(w + 1); if (k >= 0 && k < (int)W->numSectors) hurtSec[k] = 1; }
             else { k = atoi(w); if (k >= 0 && k < (int)W->numSectors) avoidSec[k] = 2; }
         }
         fclose(f);
     }
-    numSwitchDoors = 0;
+    numSwitchDoors = 0; memset(doorRule, 0, sizeof(doorRule));
     snprintf(path, sizeof(path), "%s/nav/%s.doors", arg, level);
     if ((f = fopen(path, "r"))) {
         char line[200];
         while (numSwitchDoors < 64 && fgets(line, sizeof(line), f)) {
             SwitchDoor* d = &switchDoors[numSwitchDoors]; int used, k; char* c = line;
+            if (sscanf(line, "side %d %d", &used, &k) == 2) { doorRule[used & 4095].side = k + 1; continue; }
+            if (sscanf(line, "oneway %d %d", &used, &k) == 2) { doorRule[used & 4095].oneway = k + 1; continue; }
+            if (sscanf(line, "key %d %d", &used, &k) == 2) { doorRule[used & 4095].key = k; continue; }
+            if (sscanf(line, "shut %d", &used) == 1) { doorRule[used & 4095].shut = 1; continue; }
             d->n = 0;
             if (sscanf(c, "%d%n", &d->door, &used) != 1) continue;
             for (c += used; d->n < 8 && sscanf(c, "%d%n", &k, &used) == 1; c += used) d->surf[d->n++] = k;
@@ -468,7 +495,7 @@ static int nearest_node(const rdVector3* p, int moverId, int frame, float maxd)
     for (int ax = -span; ax <= span; ++ax) for (int ay = -span; ay <= span; ++ay)
         for (int i = nhead[nkey(cx + ax, cy + ay)]; i >= 0; i = nnext[i]) {
             const PilotNode* n = &nodes[i];
-            if (n->ix != cx + ax || n->iy != cy + ay) continue;
+            if (n->ix != cx + ax || n->iy != cy + ay || !in_season(i)) continue;
             if (moverId >= 0 ? (n->mover != moverId || n->frame != frame) : n->mover >= 0) continue;
             float dz = fabsf(n->p.z - p->z);
             if (moverId < 0 && dz > 0.35f) continue;
@@ -669,6 +696,17 @@ static int link_blocked(int li)
     return 0;
 }
 
+/* Will this closed door open for someone standing at node n? */
+static int door_opens(int d, int n)
+{
+    if (spawned(d) || W->aThings[d].curframe != 0) return 1;
+    if (doorRule[d & 4095].shut) return 0;
+    if (doorRule[d & 4095].key && sithInventory_GetInventory(me, doorRule[d & 4095].key) < 1) return 0;
+    if (coverStamp[n] == coverNow) return 1; /* already past the question */
+    if (doorRule[d & 4095].side && !doorRule[d & 4095].opened && nodes[n].sec != doorRule[d & 4095].side - 1) return 0;
+    return !doorRule[d & 4095].oneway || nodes[n].sec == doorRule[d & 4095].oneway - 1;
+}
+
 /* A* to any node stamped as a goal. Returns 1 and fills path[]. */
 static uint32_t openNow;
 /* For finding out why there is no way: rules left out of the search. */
@@ -719,7 +757,9 @@ static int search_path(int start, const rdVector3* target, float slack, float ma
             }
             if (closed[m] == closedNow) continue;
             const PilotNode* b = &nodes[m];
+            if (!in_season(m)) continue;
             if (((avoidSec[b->sec] || deadly[m]) && !(relax & RELAX_AVOID)) || (blockUntil[m] > now && !(relax & RELAX_FAILS))) continue;
+            if (hurtSec[b->sec]) c += 0.25f;
             if (b->mover >= 0) {
                 /* A lift that is elsewhere can still be used if it can be called
                    or comes back by itself. */
@@ -730,7 +770,7 @@ static int search_path(int start, const rdVector3* target, float slack, float ma
                 }
             }
             if (coverStamp[m] == coverNow) {
-                if (is_locked(coverBy[m]) && !(relax & RELAX_LOCKS)) continue;
+                if ((is_locked(coverBy[m]) || !door_opens(coverBy[m], n)) && !(relax & RELAX_LOCKS)) continue;
                 c += coverStamp[n] == coverNow ? 0.05f : 2.5f;
             }
             float g = gCost[n] + c;
@@ -782,7 +822,7 @@ static void explain_no_path(int start, const rdVector3* target, float slack)
         logline("  there would be a way (%d nodes) but for %s", pathN, R[i].what);
         for (int k = 1; k < pathN; ++k) {
             const PilotNode* b = &nodes[path[k]]; const int li = pathLink[k];
-            const char* why = avoidSec[b->sec] || deadly[path[k]] ? "avoided" : blockUntil[path[k]] > now ? "blocked" : coverStamp[path[k]] == coverNow && is_locked(coverBy[path[k]]) ? "locked" : li >= 0 && (linkFails[li] > 4 || linkShut[li] > now) ? "failed link" : b->mover >= 0 && nodes[path[k - 1]].mover != b->mover && !mover_at(b->mover, b->frame) && !lift_call(b->mover, b->frame) ? "lift away" : NULL;
+            const char* why = avoidSec[b->sec] || deadly[path[k]] ? "avoided" : blockUntil[path[k]] > now ? "blocked" : coverStamp[path[k]] == coverNow && (is_locked(coverBy[path[k]]) || !door_opens(coverBy[path[k]], path[k - 1])) ? "locked" : li >= 0 && (linkFails[li] > 4 || linkShut[li] > now) ? "failed link" : b->mover >= 0 && nodes[path[k - 1]].mover != b->mover && !mover_at(b->mover, b->frame) && !lift_call(b->mover, b->frame) ? "lift away" : NULL;
             if (why) { logline("  first at %.2f %.2f %.2f sector %d mover %d frame %d: %s", b->p.x, b->p.y, b->p.z, b->sec, b->mover, b->frame, why); break; }
         }
         pathN = 0;
@@ -886,7 +926,7 @@ static int stamp_near(const rdVector3* p, float r, float dz)
     for (int ax = -span; ax <= span; ++ax) for (int ay = -span; ay <= span; ++ay)
         for (int i = nhead[nkey(cx + ax, cy + ay)]; i >= 0; i = nnext[i]) {
             const PilotNode* n = &nodes[i];
-            if (n->ix != cx + ax || n->iy != cy + ay || fabsf(n->p.z - p->z) > dz) continue;
+            if (n->ix != cx + ax || n->iy != cy + ay || fabsf(n->p.z - p->z) > dz || !in_season(i)) continue;
             if (hypotf(n->p.x - p->x, n->p.y - p->y) > r + 0.001f) continue;
             stamp_goal(i); ++c;
         }
@@ -937,7 +977,7 @@ static int stamp_step(const Step* s)
     case V_SECTOR: {
         int c = 0; goalSlack = 0;
         rdVector_Zero3(&goalPoint);
-        for (int i = 0; i < nav.numNodes; ++i) if (nodes[i].sec == s->a && (nodes[i].mover < 0 || mover_at(nodes[i].mover, nodes[i].frame))) { stamp_goal(i); if (!c++) goalPoint = nodes[i].p; }
+        for (int i = 0; i < nav.numNodes; ++i) if (nodes[i].sec == s->a && in_season(i) && (nodes[i].mover < 0 || mover_at(nodes[i].mover, nodes[i].frame))) { stamp_goal(i); if (!c++) goalPoint = nodes[i].p; }
         goalSlack = 3;
         return c;
     }
@@ -1003,8 +1043,8 @@ static const char* moveNote = "";
 static int detour, detourFrame;
 static void start_detour(int mover, int frame);
 
-static int rideLink = -1;
-static void forget_path(void) { pathN = 0; pathAt = 0; linkState = 0; rideLink = -1; }
+static int rideLink = -1, exitLink = -1, exitAt; static uint32_t exitSince;
+static void forget_path(void) { pathN = 0; pathAt = 0; linkState = 0; rideLink = -1; exitLink = -1; }
 
 /* Hold the direction keys that best move us toward a heading. */
 static void walk_toward(float heading, int run)
@@ -1214,6 +1254,7 @@ static int ride(int li)
 }
 
 static float top_of(const SithThing* t);
+static const char* foe_name(int i);
 /* 1 while dealing with a door. */
 static int handle_door(int m, const rdVector3* beyond)
 {
@@ -1229,7 +1270,10 @@ static int handle_door(int m, const rdVector3* beyond)
     moveNote = "door";
     if (switch_door(m)) { start_detour(m, -1); return 1; }
     if (blockedDoor != m) { blockedDoor = m; doorSince = now; doorTries[m & 4095] = 0; }
-    if (mover_moving(t)) { if (now - doorSince > 9000) { doorSince = now; ++doorTries[m & 4095]; } return 1; }
+    if (mover_moving(t)) {
+        if (now - doorSince > 5000) { doorSince = now; doorTries[m & 4095] += 2; logline("mover %d (%s) in the way, frame %d, moving, at %.2f %.2f %.2f", m, foe_name(m), t->curframe, t->position.x, t->position.y, t->position.z); }
+        if (doorTries[m & 4095] < 4) return 1;
+    }
     if (now - doorUse[m & 4095] < 900) return 1;
     rdVector3 at = *beyond;
     float h = yaw_to(at.x, at.y);
@@ -1258,6 +1302,20 @@ static int follow(void)
         if (pathAt < last && pathLink[pathAt + 1] == rideLink) return ride(rideLink);
         rideLink = -1;
     }
+    if (exitLink >= 0) { /* hopping out of the water, in it and above it alike */
+        const PilotLink* l = &links[exitLink]; const PilotNode* a = &nodes[l->from];
+        moveNote = "climb out"; fighting = 0;
+        if (onGround && pilot_feet_down() && !(me->sector->flags & SITH_SECTOR_UNDERWATER)) {
+            const int ok = hypotf(me->position.x - l->land.x, me->position.y - l->land.y) < 0.35f && fabsf(me->position.z - l->land.z) < 0.15f;
+            if (!ok) { linkFails[exitLink]++; exitLink = -1; return -1; }
+            exitLink = -1; pathAt = exitAt;
+            return pathAt == last;
+        }
+        if (now - exitSince > 7000 || dist2(a->p.x, a->p.y) > 0.5f) { linkFails[exitLink] += 2; exitLink = -1; return -1; }
+        look(l->yaw, 0); key(K_W); key(K_SHIFT);
+        if (now / 60 % 2) key(K_X);
+        return 0;
+    }
     if (me->sector->flags & SITH_SECTOR_UNDERWATER) {
         /* Swim: face the next few nodes and hold forward. */
         moveNote = "swim";
@@ -1274,11 +1332,8 @@ static int follow(void)
         for (int i = near + 1; i <= last && i <= near + 3; ++i) { if (pathLink[i] >= 0) { to = i; break; } to = i; }
         const PilotLink* l = to <= last && pathLink[to] >= 0 ? &links[pathLink[to]] : NULL;
         rdVector3 q = nodes[path[to]].p;
-        if (l && l->type == PILOT_LINK_EXITWATER) {
-            look(l->yaw, 0); key(K_W); key(K_SHIFT);
-            if (now / 100 % 2) key(K_X);
-            return 0;
-        }
+        if (l && l->type == PILOT_LINK_EXITWATER && dist3(&nodes[l->from].p, &me->position) < 0.12f) { exitLink = pathLink[to]; exitAt = to; exitSince = now; return 0; }
+        if (l && l->type == PILOT_LINK_EXITWATER) q = nodes[l->from].p;
         float dx = q.x - me->position.x, dy = q.y - me->position.y, dz = q.z - me->position.z, h = hypotf(dx, dy);
         if (h > 0.05f) look(yaw_to(q.x, q.y), atan2f(dz, h) * 57.29578f); else look(yaw, dz > 0 ? 70 : -70);
         key(K_W); key(K_SHIFT);
@@ -1596,11 +1651,18 @@ static int combat(void)
     /* On a beam or a narrow ledge keep going. A fight there ends below. */
     if (narrow && r > 0.9f) return 0;
     fighting = 1;
-    /* The big rifle kicks. Fire it only with floor behind us. */
+    /* The big rifle kicks. Fire it only with floor or a wall behind us. */
     const float back = yaw_to(t->position.x, t->position.y) * 0.0174532925f;
-    const int footing = !onGround || pilot_walk_line(&me->position, me->sector, me->position.x + sinf(back) * 0.3f, me->position.y - cosf(back) * 0.3f, 0, NULL) || pilot_sweep(me->sector, &me->position, &(rdVector3){sinf(back), -cosf(back), 0}, 0.12f, me->moveSize) < 0.1f;
-    int heavy = footing && have(SITHBIN_CONCUSSION_RIFLE) > 0 && have(SITHBIN_POWER) >= 8;
-    int bin = heavy ? SITHBIN_CONCUSSION_RIFLE : have(SITHBIN_STORMTROOPER_RIFLE) > 0 && have(SITHBIN_ENERGY) >= 1 ? SITHBIN_STORMTROOPER_RIFLE : have(SITHBIN_ENERGY) >= 1 ? SITHBIN_BRYARPISTOL : SITHBIN_FISTS;
+    const rdVector3 away = {sinf(back), -cosf(back), 0};
+    const float room = pilot_sweep(me->sector, &me->position, &away, 0.3f, me->moveSize) - 0.01f;
+    const int footing = !onGround || room < 0.05f || pilot_walk_line(&me->position, me->sector, me->position.x + away.x * room, me->position.y + away.y * room, 0, NULL);
+    static int bin; static uint32_t binAt;
+    if (now - binAt > 1500 || now < binAt || have(bin) <= 0) { /* a choice is kept for a moment: every change costs half a second */
+        const int heavy = footing && have(SITHBIN_CONCUSSION_RIFLE) > 0 && have(SITHBIN_POWER) >= 8;
+        const int now_ = heavy ? SITHBIN_CONCUSSION_RIFLE : have(SITHBIN_STORMTROOPER_RIFLE) > 0 && have(SITHBIN_ENERGY) >= 1 ? SITHBIN_STORMTROOPER_RIFLE : have(SITHBIN_ENERGY) >= 1 ? SITHBIN_BRYARPISTOL : SITHBIN_FISTS;
+        if (now_ != bin) binAt = now;
+        bin = now_;
+    }
     int armed = use_weapon(bin);
     /* Lead by flight time. */
     float v = bin == SITHBIN_CONCUSSION_RIFLE ? 7.0f : 6.0f, lead = r / v;
@@ -1612,6 +1674,8 @@ static int combat(void)
     if (wantPitch > 75) wantPitch = 75; if (wantPitch < -75) wantPitch = -75;
     if (!may_swing(wantYaw)) return 1; /* slow down first */
     float off = look(wantYaw, wantPitch);
+    static uint32_t toldAt;
+    if (getenv("OPENJKDF2_PILOT_TRACE") && now - toldAt > 1500 && now - lastShot > 1200) { toldAt = now; logline("no shot at %d: weapon %d want %d armed %d footing %d off %.0f pitch %.0f/%.0f range %.1f", foe, weapon_now(), bin, armed, footing, off, pitch, wantPitch, r); }
     if (armed && off < 5 + 6 / (r + 0.4f) && fabsf(wantPitch - pitch) < 8) {
         /* The concussion rifle's second mode hits at once, reaches 5 units and
            spares its owner the blast of the first. */
@@ -1797,7 +1861,7 @@ static int walk_to_step(const Step* s)
     if (leave_shaft()) return 0;
     if (run_detour()) return 0;
     if (!pathN || now >= replanAt) {
-        if ((linkState || rideLink >= 0) && pathN) goto go;
+        if ((linkState || rideLink >= 0 || exitLink >= 0) && pathN) goto go;
         if (!onGround && !(me->sector->flags & SITH_SECTOR_UNDERWATER)) return 0;
         if (standing && standing->moveType == SITH_MT_PATH && mover_moving(standing)) return 0;
         int from = here();
@@ -1817,7 +1881,7 @@ static int walk_to_step(const Step* s)
         noPath = 0; pathAt = 0; linkState = 0; pathSince = now;
         replanAt = now + 20000;
         if (getenv("OPENJKDF2_PILOT_TRACE")) {
-            static const char* const T[] = {"?", "drop", "jump", "climb", "dock", "enterwater", "exitwater", "ride", "push"};
+            static const char* const T[] = {"?", "drop", "jump", "climb", "dock", "enterwater", "exitwater", "ride", "push", "swim"};
             char b[400]; int len = 0; b[0] = 0;
             for (int i = 1; i < pathN && len < 340; ++i) if (pathLink[i] >= 0) { const PilotLink* l = &links[pathLink[i]]; len += snprintf(b + len, sizeof(b) - len, " %s(%.1f %.1f %.1f)%s", T[l->type], nodes[l->from].p.x, nodes[l->from].p.y, nodes[l->from].p.z, nodes[l->to].mover >= 0 ? "on" : ""); }
             logline("route %d nodes cost %.1f:%s", pathN, pathCost, b);
@@ -2320,6 +2384,7 @@ static int begin_level(void)
     for (int i = 0; i < numThingsAtLoad; ++i) signAtLoad[i] = W->aThings[i].signature;
     logline("level %s things %d difficulty %d", levelName, W->numThingsLoaded, jkCoop_GetDifficulty());
     free(avoidSec); avoidSec = calloc(W->numSectors + 1, 1);
+    free(hurtSec); hurtSec = calloc(W->numSectors + 1, 1);
     free(locked); locked = calloc(W->numThingsLoaded + 1, 1);
     free(lockedAt); lockedAt = calloc(W->numThingsLoaded + 1, sizeof(*lockedAt));
     memset(ignoreUntil, 0, sizeof(ignoreUntil)); memset(errandSkip, 0, sizeof(errandSkip)); errand = -1; errandAt = 0;
@@ -2369,6 +2434,7 @@ static void play(void)
     rdVector3 pyr; rdMatrix_ExtractAngles34(&me->orient, &pyr);
     yaw = pyr.y; pitch = me->actorParams.headPYR.x;
     speed2d = hypotf(me->physicsParams.vel.x, me->physicsParams.vel.y);
+    follow_turn();
     onGround = me->attach_flags != 0;
     standing = (me->attach_flags & (SITH_ATTACH_THING | SITH_ATTACH_THINGFACE)) ? me->attachedThing : NULL;
     ++mine->beat;

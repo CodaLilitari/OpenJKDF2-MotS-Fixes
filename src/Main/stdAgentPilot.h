@@ -14,6 +14,7 @@ enum {
     PILOT_LINK_DROP = 1, PILOT_LINK_JUMP, PILOT_LINK_CLIMB, PILOT_LINK_DOCK, PILOT_LINK_ENTERWATER, PILOT_LINK_EXITWATER,
     PILOT_LINK_RIDE, /* added while playing, from the lift scripts */
     PILOT_LINK_PUSH, /* keep walking at a low edge and roll over it */
+    PILOT_LINK_SWIM, /* straight through a pipe or shaft the grid does not fit */
 };
 
 typedef struct PilotVec { float x, y, z; } PilotVec;

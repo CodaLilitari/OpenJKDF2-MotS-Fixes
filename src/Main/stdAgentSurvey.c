@@ -134,21 +134,22 @@ static int fits(const SithSector* s, const rdVector3* p, float wall)
 
 static unsigned hash_key(int ix, int iy) { return ((unsigned)(ix * 73856093) ^ (unsigned)(iy * 19349663)) & (HASH - 1); }
 
-static int find_node(int ix, int iy, float z, int mover, int frame, float tol)
+static int find_kind(int ix, int iy, float z, int mover, int frame, float tol, int water)
 {
     int best = -1; float bd = tol;
     for (int i = hashHead[hash_key(ix, iy)]; i >= 0; i = hashNext[i]) {
         const PilotNode* n = &nodes[i];
-        if (n->ix != ix || n->iy != iy || n->mover != mover || n->frame != frame) continue;
+        if (n->ix != ix || n->iy != iy || n->mover != mover || n->frame != frame || (n->flags & PILOT_NODE_WATER) != water) continue;
         float d = fabsf(n->p.z - z);
         if (d < bd) { bd = d; best = i; }
     }
     return best;
 }
+static int find_node(int ix, int iy, float z, int mover, int frame, float tol) { return find_kind(ix, iy, z, mover, frame, tol, 0); }
 
 static int add_node(int ix, int iy, float z, int sec, int mover, int frame, int flags)
 {
-    int k = find_node(ix, iy, z, mover, frame, 0.045f);
+    int k = find_kind(ix, iy, z, mover, frame, 0.045f, flags & PILOT_NODE_WATER);
     if (k >= 0) return k;
     if (numNodes == capNodes) {
         if (capNodes >= 1500000) return -1;
@@ -205,18 +206,20 @@ static void set_way(const rdVector3* touch, const Way* w)
 enum { STEP_OK, STEP_BLOCKED, STEP_LEDGE, STEP_WATER, STEP_DEATH, STEP_CROUCH };
 
 /* Big open sectors use a wider grid so outdoor maps stay a sensible size. */
-static uint8_t* secStep;
+static uint8_t *secStep, *secTight;
 static void measure_sectors(void)
 {
-    secStep = calloc(W->numSectors, 1);
+    secStep = calloc(W->numSectors, 1); secTight = calloc(W->numSectors, 1);
     for (int i = 0; i < W->numSectors; ++i) {
         const SithSector* s = &W->aSectors[i];
-        float x0 = 1e9f, y0 = 1e9f, x1 = -1e9f, y1 = -1e9f;
+        float x0 = 1e9f, y0 = 1e9f, x1 = -1e9f, y1 = -1e9f, z0 = 1e9f, z1 = -1e9f;
         for (uint32_t k = 0; k < s->numVertices; ++k) {
             const rdVector3* v = &W->aVertices[s->aVertIdxs[k]];
             if (v->x < x0) x0 = v->x; if (v->x > x1) x1 = v->x;
             if (v->y < y0) y0 = v->y; if (v->y > y1) y1 = v->y;
+            if (v->z < z0) z0 = v->z; if (v->z > z1) z1 = v->z;
         }
+        secTight[i] = x1 - x0 < 0.45f || y1 - y0 < 0.45f || z1 - z0 < 0.3f;
         float w = x1 - x0 < y1 - y0 ? x1 - x0 : y1 - y0;
         secStep[i] = w > 6 ? 8 : w > 3.2f ? 4 : w > 1.6f ? 2 : 1;
     }
@@ -291,53 +294,80 @@ static void push_queue(int n)
     queue[qTail++] = n;
 }
 
-static int water_node(const rdVector3* p, SithSector* s)
+/* The nearest place on the water grid that a swimmer at p gets to. */
+static int water_node(const rdVector3* p, SithSector* s0)
 {
-    int ix = (int)lroundf((p->x - OX) / (2 * G)) * 2, iy = (int)lroundf((p->y - OY) / (2 * G)) * 2;
-    float z = roundf((p->z - OZ) / 0.1f) * 0.1f + OZ;
-    rdVector3 c = {ix * G + OX, iy * G + OY, z};
-    rdVector3 d = {c.x - p->x, c.y - p->y, c.z - p->z};
-    float len = rdVector_Len3(&d);
-    if (len > 0.001f) {
-        rdVector_Scale3Acc(&d, 1 / len);
-        if (sweep(s, p, &d, len, moveR) < len - 0.001f) return -1;
-        s = sector_at(s, p, &c);
-        if (!s) return -1;
+    const int cx = (int)lroundf((p->x - OX) / (2 * G)) * 2, cy = (int)lroundf((p->y - OY) / (2 * G)) * 2, cz = (int)lroundf((p->z - OZ) / 0.1f);
+    float tried = -1;
+    for (int n = 0; n < 27; ++n) {
+        /* Nearest first. Just under the surface the closest grid level is often above it. */
+        int bx = 0, by = 0, bz = 0; float bd = 1e9f;
+        for (int k = 0; k < 27; ++k) {
+            const int ix = cx + 2 * (k % 3 - 1), iy = cy + 2 * (k / 3 % 3 - 1), iz = cz + k / 9 - 1;
+            const float dx = ix * G + OX - p->x, dy = iy * G + OY - p->y, dz = iz * 0.1f + OZ - p->z, d = sqrtf(dx * dx + dy * dy + dz * dz) + k * 1e-6f;
+            if (d > tried && d < bd) { bd = d; bx = ix; by = iy; bz = iz; }
+        }
+        if (bd > 0.17f) return -1;
+        tried = bd;
+        const rdVector3 c = {bx * G + OX, by * G + OY, bz * 0.1f + OZ};
+        rdVector3 d; rdVector_Sub3(&d, &c, p);
+        const float len = rdVector_Normalize3Acc(&d);
+        SithSector* s = s0;
+        if (len > 0.001f) {
+            if (sweep(s0, p, &d, len, moveR) < len - 0.001f) continue;
+            rdVector3 q = c;
+            s = sector_at(s0, p, &q);
+        }
+        if (!s || !(s->flags & SITH_SECTOR_UNDERWATER) || !fits(s, &c, moveR * 0.7f)) continue;
+        const int before = numNodes, k = add_node(bx, by, c.z, sec_index(s), -1, 0, PILOT_NODE_WATER);
+        if (k >= 0 && numNodes > before) push_queue(k);
+        return k;
     }
-    if (!(s->flags & SITH_SECTOR_UNDERWATER) || !fits(s, &c, moveR * 0.7f)) return -1;
-    int before = numNodes, n = add_node(ix, iy, z, sec_index(s), -1, 0, PILOT_NODE_WATER);
-    if (n >= 0 && numNodes > before) push_queue(n);
-    return n;
+    return -1;
 }
 
+/* Half a step off the grid, for pipes and shafts the grid misses. */
+static int half_z(float z) { return (int)lroundf((z - OZ) / 0.05f) & 1; }
 static void expand_water(int i)
 {
     static const int D[6][3] = {{1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}};
-    const int st = secStep[nodes[i].sec], w = st >= 8 ? 4 : st >= 4 ? 2 : 1;
-    const int at[3] = {nodes[i].ix / 2, nodes[i].iy / 2, (int)lroundf((nodes[i].p.z - OZ) / 0.1f)};
+    const int half[3] = {nodes[i].ix & 1, nodes[i].iy & 1, half_z(nodes[i].p.z)}, odd = half[0] | half[1] | half[2];
+    const int st = secStep[nodes[i].sec], w = odd ? 1 : st >= 8 ? 4 : st >= 4 ? 2 : 1;
+    const int at[3] = {floor_div(nodes[i].ix, 2), floor_div(nodes[i].iy, 2), (int)lroundf((nodes[i].p.z - OZ) / 0.1f)};
     int off[3], loose = 0;
     for (int k = 0; k < 3; ++k) loose += off[k] = floor_div(at[k], w) * w != at[k];
     for (int d = 0; d < 6; ++d) {
         if (loose && !off[d / 2]) continue; /* first get back onto the wide grid */
-        int step = abs(next_line(at[d / 2], d & 1 ? -1 : 1, w) - at[d / 2]);
-        rdVector3 p = nodes[i].p, dir = {D[d][0], D[d][1], D[d][2]};
-        SithSector* s = &W->aSectors[nodes[i].sec];
-        if (step > 1 && sweep(s, &p, &dir, 0.1f * step, moveR) < 0.1f * step - 0.0005f) step = 1;
-        rdVector3 q = {p.x + dir.x * 0.1f * step, p.y + dir.y * 0.1f * step, p.z + dir.z * 0.1f * step};
-        if (sweep(s, &p, &dir, 0.1f * step, moveR) < 0.1f * step - 0.0005f) continue;
-        SithSector* t = sector_at(s, &p, &q);
-        if (t && !fits(t, &q, -0.01f)) t = sithSector_FindSectorAtPos(W, &q);
-        if (!t) continue;
-        if (!(t->flags & SITH_SECTOR_UNDERWATER)) {
-            if (d == 4) nodes[i].flags |= PILOT_NODE_SURFACE;
-            continue;
+        const int step = abs(next_line(at[d / 2], d & 1 ? -1 : 1, w) - at[d / 2]);
+        /* The full step, a short one, and where it is tight half a one. */
+        for (int t = 0; t < 3; ++t) {
+            if (t == 0 && step <= 1) continue;
+            const int halves = t == 0 ? 2 * step : t == 1 ? 2 : 1;
+            if (t == 1 && odd && (nodes[i].pad[0] > 14)) continue;
+            const float len = 0.05f * halves;
+            rdVector3 p = nodes[i].p, dir = {D[d][0], D[d][1], D[d][2]};
+            SithSector* s = &W->aSectors[nodes[i].sec];
+            if (sweep(s, &p, &dir, len, moveR) < len - 0.0005f) continue;
+            rdVector3 q = {p.x + dir.x * len, p.y + dir.y * len, p.z + dir.z * len};
+            SithSector* e = sector_at(s, &p, &q);
+            if (e && !fits(e, &q, -0.01f)) e = sithSector_FindSectorAtPos(W, &q);
+            if (!e) continue;
+            if (!(e->flags & SITH_SECTOR_UNDERWATER)) {
+                if (d == 4) nodes[i].flags |= PILOT_NODE_SURFACE;
+                if (t == 1 && d == 4 && secTight[nodes[i].sec]) continue; /* half a step may still be under water */
+                break;
+            }
+            if (t == 2 && !secTight[nodes[i].sec] && !secTight[sec_index(e)]) break;
+            if (!fits(e, &q, moveR * 0.7f)) continue;
+            const int before = numNodes, k = add_node(nodes[i].ix + D[d][0] * halves, nodes[i].iy + D[d][1] * halves, q.z, sec_index(e), -1, 0, PILOT_NODE_WATER);
+            if (k < 0) break;
+            if (numNodes > before) {
+                nodes[k].pad[0] = (nodes[k].ix & 1) | (nodes[k].iy & 1) | half_z(q.z) ? nodes[i].pad[0] + 1 : 0;
+                push_queue(k);
+            }
+            nodes[i].nbr[d] = k;
+            break;
         }
-        if (!fits(t, &q, moveR * 0.7f)) continue;
-        int before = numNodes;
-        int k = add_node(nodes[i].ix + D[d][0] * 2 * step, nodes[i].iy + D[d][1] * 2 * step, q.z, sec_index(t), -1, 0, PILOT_NODE_WATER);
-        if (k < 0) continue;
-        if (numNodes > before) push_queue(k);
-        nodes[i].nbr[d] = k;
     }
 }
 
@@ -424,6 +454,133 @@ static void expand(int i)
             nodes[i].flags |= PILOT_NODE_SHORE;
         } else if (r == STEP_DEATH) { nodes[i].flags |= PILOT_NODE_NEARDEATH; nodes[i].ledge |= 1 << d; }
     }
+}
+
+/* ---- pipes and shafts under water ---- */
+
+/* Barely wider than a swimmer, they lie between the grid lines. Their openings
+   and middles become places of their own, joined wherever a straight swim fits. */
+static void to_the_middle(rdVector3* p, SithSector** s)
+{
+    enum { REACH = 15 }; /* hundredths */
+    for (int turn = 0; turn < 24; ++turn) {
+        rdVector3 push = {0, 0, 0}; float most = 0;
+        for (int d = 0; d < 26; ++d) {
+            const int k = d < 13 ? d : d + 1; /* all neighbours of a cube but its middle */
+            rdVector3 dir = {k % 3 - 1, k / 3 % 3 - 1, k / 9 - 1};
+            rdVector_Normalize3Acc(&dir);
+            const float free = sweep(*s, p, &dir, REACH * 0.01f, 0.01f), miss = REACH * 0.01f - free;
+            if (miss <= 0) continue;
+            rdVector_ScaleAdd3Acc(&push, &dir, -miss);
+            if (miss > most) most = miss;
+        }
+        const float len = rdVector_Len3(&push);
+        if (len < 0.004f) return;
+        const float step = len * 0.12f < 0.012f ? len * 0.12f : 0.012f;
+        rdVector3 q = *p; rdVector_ScaleAdd3Acc(&q, &push, step / len);
+        SithSector* t = sector_at(*s, p, &q);
+        if (!t || !(t->flags & SITH_SECTOR_UNDERWATER)) return;
+        *p = q; *s = t;
+    }
+}
+static int firstFree;
+static int free_node(const rdVector3* p, SithSector* s)
+{
+    if (!s || !(s->flags & SITH_SECTOR_UNDERWATER)) return -1;
+    for (int k = firstFree; k < numNodes; ++k) if (fabsf(nodes[k].p.x - p->x) < 0.022f && fabsf(nodes[k].p.y - p->y) < 0.022f && fabsf(nodes[k].p.z - p->z) < 0.022f) return k;
+    if (numNodes == capNodes) return -1; /* room is made by add_node */
+    PilotNode* n = &nodes[numNodes];
+    memset(n, 0, sizeof(*n));
+    n->ix = (int)lroundf((p->x - OX) / G); n->iy = (int)lroundf((p->y - OY) / G); n->p = *p;
+    n->sec = sec_index(s); n->mover = -1; n->flags = PILOT_NODE_WATER;
+    for (int d = 0; d < 8; ++d) n->nbr[d] = -1;
+    rdVector3 up = {0, 0, 1}, q = {p->x, p->y, p->z + 0.12f};
+    if (sweep(s, p, &up, 0.12f, moveR) > 0.119f) { SithSector* a = sector_at(s, p, &q); if (a && !(a->flags & SITH_SECTOR_UNDERWATER)) n->flags |= PILOT_NODE_SURFACE; }
+    unsigned h = hash_key(n->ix, n->iy);
+    hashNext[numNodes] = hashHead[h]; hashHead[h] = numNodes;
+    return numNodes++;
+}
+static int swims(int a, int b)
+{
+    rdVector3 d; rdVector_Sub3(&d, &nodes[b].p, &nodes[a].p);
+    const float len = rdVector_Normalize3Acc(&d);
+    return len > 0.004f && sweep(&W->aSectors[nodes[a].sec], &nodes[a].p, &d, len, moveR * 0.97f) > len - 0.002f;
+}
+static void join(int a, int b)
+{
+    const float len = sqrtf(rdVector_DistSquared3(&nodes[a].p, &nodes[b].p));
+    if (swims(a, b)) add_link(a, b, PILOT_LINK_SWIM, len / 0.75f, 0, 0, 1, 0, &nodes[b].p);
+    if (swims(b, a)) add_link(b, a, PILOT_LINK_SWIM, len / 0.75f, 0, 0, 1, 0, &nodes[a].p);
+}
+static void tight_water(void)
+{
+    const int first = firstFree = numNodes;
+    for (int i = 0; i < W->numSectors; ++i) {
+        SithSector* s = &W->aSectors[i];
+        if (!(s->flags & SITH_SECTOR_UNDERWATER) || !secTight[i] || numNodes + 600 >= capNodes) continue;
+        rdVector3 c = {0, 0, 0};
+        for (uint32_t k = 0; k < s->numVertices; ++k) rdVector_Add3Acc(&c, &W->aVertices[s->aVertIdxs[k]]);
+        rdVector_Scale3Acc(&c, 1.0f / s->numVertices);
+        SithSector* t = s; to_the_middle(&c, &t); free_node(&c, t);
+        for (uint32_t k = 0; k < s->numSurfaces; ++k) {
+            const SithSurface* f = &s->surfaces[k];
+            if (!f->pAdjoin || !(f->pAdjoin->flags & SITHSURF_ADJOIN_ALLOW_MOVEMENT)) continue;
+            const rdFace* g = &f->surfaceInfo.face; rdVector3 m = {0, 0, 0};
+            for (uint32_t v = 0; v < g->numVertices; ++v) rdVector_Add3Acc(&m, &W->aVertices[g->vertexPosIdx[v]]);
+            rdVector_Scale3Acc(&m, 1.0f / g->numVertices);
+            rdVector_ScaleAdd3Acc(&m, &g->normal, 0.004f); /* just inside */
+            t = s; to_the_middle(&m, &t); free_node(&m, t);
+        }
+    }
+    /* From each of them as far as a straight swim goes, this way and that. */
+    const int middles = numNodes;
+    for (int i = first; i < middles; ++i)
+        for (int d = 0; d < 26 && numNodes + 60 < capNodes; ++d) {
+            const int k = d < 13 ? d : d + 1;
+            rdVector3 dir = {k % 3 - 1, k / 3 % 3 - 1, k / 9 - 1}, p = nodes[i].p;
+            rdVector_Normalize3Acc(&dir);
+            SithSector* s = &W->aSectors[nodes[i].sec];
+            const float far = sweep(s, &p, &dir, 1.2f, moveR * 0.99f) - 0.002f;
+            if (far < 0.03f) continue;
+            for (int half = 0; half < 2; ++half) {
+                const float at = half ? far / 2 : far;
+                if (half && far < 0.12f) break;
+                rdVector3 q = p; rdVector_ScaleAdd3Acc(&q, &dir, at);
+                const int e = free_node(&q, sector_at(s, &p, &q));
+                if (e >= middles && at > 0.3f) join(i, e);
+            }
+        }
+    for (int i = first; i < numNodes; ++i)
+        for (int ax = -7; ax <= 7; ++ax) for (int ay = -7; ay <= 7; ++ay)
+            for (int k = hashHead[hash_key(nodes[i].ix + ax, nodes[i].iy + ay)]; k >= 0; k = hashNext[k]) {
+                if (nodes[k].ix != nodes[i].ix + ax || nodes[k].iy != nodes[i].iy + ay || !(nodes[k].flags & PILOT_NODE_WATER) || (k >= first && k <= i)) continue;
+                if (rdVector_DistSquared3(&nodes[k].p, &nodes[i].p) < (k >= first ? 0.09f : 0.03f)) join(i, k);
+            }
+    /* Stepping into a shaft's mouth from the floor around it. */
+    int mouths = 0;
+    for (int i = first; i < numNodes; ++i) {
+        if (!(nodes[i].flags & PILOT_NODE_SURFACE)) continue;
+        for (int ax = -6; ax <= 6; ++ax) for (int ay = -6; ay <= 6; ++ay)
+            for (int k = hashHead[hash_key(nodes[i].ix + ax, nodes[i].iy + ay)]; k >= 0; k = hashNext[k]) {
+                const PilotNode* w = &nodes[k];
+                if (w->ix != nodes[i].ix + ax || w->iy != nodes[i].iy + ay || w->flags & PILOT_NODE_WATER || w->mover >= 0) continue;
+                const float down = w->p.z - nodes[i].p.z;
+                if (down < 0 || down > 0.4f) continue;
+                rdVector3 p = w->p, over = {nodes[i].p.x, nodes[i].p.y, w->p.z}, d;
+                rdVector_Sub3(&d, &over, &p);
+                const float len = rdVector_Normalize3Acc(&d);
+                SithSector* s = &W->aSectors[w->sec];
+                if (len > 0.002f) {
+                    if (sweep(s, &p, &d, len, moveR * 0.97f) < len - 0.002f) continue;
+                    s = sector_at(s, &p, &over);
+                    if (!s) continue;
+                }
+                rdVector3 dn = {0, 0, -1};
+                if (sweep(s, &over, &dn, down, moveR * 0.97f) < down - 0.01f) continue;
+                add_link(k, i, PILOT_LINK_ENTERWATER, 0.4f + len, 0, 0, 1, 0, &nodes[i].p); ++mouths;
+            }
+    }
+    if (numNodes > first) printf("survey: %d places in pipes, %d ways in\n", numNodes - first, mouths);
 }
 
 static void drain(void) { while (qHead < qTail) expand(queue[qHead++]); }
@@ -536,6 +693,8 @@ static Trial trial(const rdVector3* p, SithSector* s, float yaw, float runway, f
             sithPlayerActions_JumpWithVel(me, 1.0);
             hopped = 1;
         }
+        /* Below the surface the jump key swims upward. */
+        if (hop == HOP_REPEAT && !me->attach_flags && (me->sector->flags & SITH_SECTOR_UNDERWATER) && !(me->physicsParams.flags & SITH_PF_ONWATERSURFACE)) me->physicsParams.acceleration.z = me->actorParams.maxThrust * 0.5f;
         sithPhysics_UpdateThing(me, SIM_DT);
         sithThing_UpdateMove(me, SIM_DT);
         r.t = (k + 1) * SIM_DT;
@@ -792,17 +951,23 @@ static void trials_for(int i)
 }
 
 /* From the water's surface, swim at a bank and hop out. */
-static void water_exits(void)
+static void water_exits(int sideways)
 {
     int count = numNodes;
     for (int i = 0; i < count; ++i) {
-        if ((nodes[i].flags & (PILOT_NODE_WATER | PILOT_NODE_SURFACE)) != (PILOT_NODE_WATER | PILOT_NODE_SURFACE)) continue;
+        if (!(nodes[i].flags & PILOT_NODE_WATER) || (!sideways && !(nodes[i].flags & PILOT_NODE_SURFACE)) || !(W->aSectors[nodes[i].sec].flags & SITH_SECTOR_UNDERWATER)) continue;
         for (int a = 0; a < 8; ++a) {
             rdVector3 p = nodes[i].p;
             SithSector* s = &W->aSectors[nodes[i].sec];
             float len = (a & 1) ? 0.7071f : 1.0f;
             rdVector3 dir = {DX[a] * len, DY[a] * len, 0};
-            if (sweep(s, &p, &dir, 0.14f, moveR) >= 0.1399f) continue; /* no bank that way */
+            const int open = sweep(s, &p, &dir, 0.14f, moveR) >= 0.1399f;
+            if (open != sideways) continue; /* no bank that way */
+            if (sideways) { /* out through the side of water that has a dry place next to it */
+                rdVector3 q = {p.x + dir.x * 0.14f, p.y + dir.y * 0.14f, p.z};
+                const SithSector* t = sector_at(s, &p, &q);
+                if (!t || (t->flags & SITH_SECTOR_UNDERWATER)) continue;
+            }
             Trial r = trial(&p, s, -a * 45.0f, 0, 2, HOP_REPEAT, 1.6f);
             if (!r.landed || r.water || !r.s) continue;
             rdVector3 q = r.p; float z;
@@ -1084,11 +1249,12 @@ int stdAgentSurvey_Run(const char* path)
         fclose(seeds);
     }
     drain();
+    tight_water();
     printf("survey: walk %d nodes, %.1fs\n", numNodes, (SDL_GetTicks() - t0) / 1000.0); fflush(stdout);
     for (int pass = 0; pass < 6; ++pass) {
         int before = numNodes;
         for (int i = 0; i < numNodes; ++i) trials_for(i);
-        water_exits();
+        water_exits(0);
         drain();
         printf("survey: pass %d, %d nodes, %d links, %ld trials, %.1fs\n", pass, numNodes, numLinks, numSims, (SDL_GetTicks() - t0) / 1000.0); fflush(stdout);
         if (numNodes == before) break;
@@ -1106,6 +1272,39 @@ int stdAgentSurvey_Run(const char* path)
         for (int i = 0; i < numNodes; ++i) if (nodes[i].mover < 0) trials_for(i);
         drain();
         if (numNodes == before) break;
+    }
+    /* What a puzzle changes later on: water that drains, openings that clear.
+       Dry floor and water of the same place are both kept. While playing only
+       the one that is there at the time is used. */
+    snprintf(seedPath, sizeof(seedPath), "%.*s.after", (int)(strlen(path) > 4 ? strlen(path) - 4 : strlen(path)), path);
+    if ((seeds = fopen(seedPath, "r"))) {
+        char what[16]; int k, before = numNodes;
+        int dried[64], numDried = 0;
+        while (fscanf(seeds, "%15s %d", what, &k) == 2) {
+            if (!strcmp(what, "dry") && k < (int)W->numSectors) { W->aSectors[k].flags &= ~SITH_SECTOR_UNDERWATER; if (numDried < 64) dried[numDried++] = k; }
+            else if (!strcmp(what, "pass") && k < W->numSurfaces && W->surfaces[k].pAdjoin) {
+                W->surfaces[k].pAdjoin->flags |= SITHSURF_ADJOIN_ALLOW_MOVEMENT;
+                if (W->surfaces[k].pAdjoin->mirror) W->surfaces[k].pAdjoin->mirror->flags |= SITHSURF_ADJOIN_ALLOW_MOVEMENT;
+            }
+        }
+        fclose(seeds);
+        for (int i = 0; i < before; ++i) if (nodes[i].mover < 0 && nodes[i].flags & PILOT_NODE_SHORE) { nodes[i].flags &= ~PILOT_NODE_TRIED; push_queue(i); }
+        for (int i = 0; i < numDried; ++i) {
+            const SithSector* s = &W->aSectors[dried[i]]; rdVector3 c = {0, 0, 0};
+            for (uint32_t v = 0; v < s->numVertices; ++v) rdVector_Add3Acc(&c, &W->aVertices[s->aVertIdxs[v]]);
+            rdVector_Scale3Acc(&c, 1.0f / s->numVertices);
+            seed_at(&c, (SithSector*)s);
+        }
+        drain();
+        water_exits(1);
+        drain();
+        for (int pass = 0; pass < 4; ++pass) {
+            const int was = numNodes;
+            for (int i = 0; i < numNodes; ++i) if (nodes[i].mover < 0) trials_for(i);
+            drain();
+            if (numNodes == was) break;
+        }
+        printf("survey: %d more places after the changes in %s\n", numNodes - before, seedPath);
     }
     qsort(links, numLinks, sizeof(*links), link_order);
     FILE* f = fopen(path, "wb");
