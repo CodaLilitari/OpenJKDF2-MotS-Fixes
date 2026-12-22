@@ -46,14 +46,20 @@ void sithCogFunctionThing_GetThingType(sithCog *pCog)
         sithCogExec_PushInt(pCog, -1);
 }
 
-// Added: In Co-op, non-local level COGs run SITH_MESSAGE_STARTUP on clients too
-// (e.g. 00_replaceenemy.cog); suppress duplicate client-local AI actor spawns
-// because the host authoritatively spawns and syncs them.
-static int sithCogFunctionThing_ShouldSkipCoopClientActorCreate(const sithCog *pCog, const SithThing *pTemplate)
+// Added: in a campaign, level COGs that aren't local run SITH_MESSAGE_STARTUP in
+// a joiner's game too. The host's game has made what they make then, and sends
+// it to each joiner that comes in (sithMulti_Update). A joiner that made its own
+// had one too many: an enemy (00_replaceenemy.cog), or a crate that stood where
+// 02_cratepuzzle_a.cog starts them and never moved. What isn't sent (shots,
+// explosions, short-lived effects) a joiner still makes itself.
+static int sithCogFunctionThing_ShouldSkipCoopClientCreate(const sithCog *pCog, SithThing *pTemplate)
 {
-    return sithMulti_IsCoop() && !sithNet_isServer
-        && pCog && !(pCog->flags & SITH_COG_LOCAL)
-        && pTemplate && pTemplate->type == SITH_THING_ACTOR;
+    if ( !sithMulti_IsCoop() || sithNet_isServer || !pCog || (pCog->flags & SITH_COG_LOCAL) || !pTemplate )
+        return 0;
+    if ( pTemplate->type == SITH_THING_ACTOR )
+        return 1;
+    return pCog->trigId == SITH_MESSAGE_STARTUP && sithThing_CanSync(pTemplate)
+        && pTemplate->type != SITH_THING_WEAPON && pTemplate->type != SITH_THING_EXPLOSION;
 }
 
 void sithCogFunctionThing_CreateThing(sithCog *pCog)
@@ -64,7 +70,7 @@ void sithCogFunctionThing_CreateThing(sithCog *pCog)
 
     v1 = sithCogExec_PopThing(pCog);
     v2 = sithCogExec_PopTemplate(pCog);
-    if ( sithCogFunctionThing_ShouldSkipCoopClientActorCreate(pCog, v2) )
+    if ( sithCogFunctionThing_ShouldSkipCoopClientCreate(pCog, v2) )
     {
         sithCogExec_PushInt(pCog, -1);
         return;
@@ -92,7 +98,7 @@ void sithCogFunctionThing_CreateThingNr(sithCog *pCog)
 
     v1 = sithCogExec_PopThing(pCog);
     v2 = sithCogExec_PopTemplate(pCog);
-    if ( sithCogFunctionThing_ShouldSkipCoopClientActorCreate(pCog, v2) )
+    if ( sithCogFunctionThing_ShouldSkipCoopClientCreate(pCog, v2) )
     {
         sithCogExec_PushInt(pCog, -1);
         return;
@@ -122,7 +128,7 @@ void sithCogFunctionThing_createThingUnused(sithCog *pCog)
 
     v1 = sithCogExec_PopThing(pCog);
     v2 = sithCogExec_PopTemplate(pCog);
-    if ( sithCogFunctionThing_ShouldSkipCoopClientActorCreate(pCog, v2) )
+    if ( sithCogFunctionThing_ShouldSkipCoopClientCreate(pCog, v2) )
     {
         sithCogExec_PushInt(pCog, -1);
         return;
@@ -195,7 +201,7 @@ void sithCogFunctionThing_createThingAtPos_nr_Mots(sithCog *pCog, int idk, SithT
     sithCogExec_PopVector(pCog, &pos);
     popSector = sithCogExec_PopSector(pCog);
     popTemplate = sithCogExec_PopTemplate(pCog);
-    if ( !popTemplate || !popSector || sithCogFunctionThing_ShouldSkipCoopClientActorCreate(pCog, popTemplate) )
+    if ( !popTemplate || !popSector || sithCogFunctionThing_ShouldSkipCoopClientCreate(pCog, popTemplate) )
     {
         sithCogExec_PushInt(pCog, -1);
         return;
@@ -270,7 +276,7 @@ void sithCogFunctionThing_createThingAtPos_nr(sithCog *pCog, int idk)
     sithCogExec_PopVector(pCog, &pos);
     popSector = sithCogExec_PopSector(pCog);
     popTemplate = sithCogExec_PopTemplate(pCog);
-    if ( !popTemplate || !popSector || sithCogFunctionThing_ShouldSkipCoopClientActorCreate(pCog, popTemplate) )
+    if ( !popTemplate || !popSector || sithCogFunctionThing_ShouldSkipCoopClientCreate(pCog, popTemplate) )
     {
         sithCogExec_PushInt(pCog, -1);
         return;
