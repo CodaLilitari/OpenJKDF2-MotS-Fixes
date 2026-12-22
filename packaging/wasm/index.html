@@ -12511,15 +12511,14 @@
         var games = (Array.isArray(s.games) ? s.games : []).slice(0, 64).filter(function(g) {
           return g && typeof g === 'object';
         }).map(function(g) {
-          // The regular relay can also carry desktop campaign games. The
-          // status may expose the listing's mode, the match's, or neither.
-          // A co-op level's ladder exclusion alone says nothing about this.
-          var match = live(g.live);
-          var campaign = !!((num(g.mode) | num(g.multiModeFlags) | (match ? match.mode : 0)) & 0x10000);
           return { id: num(g.id), name: str(g.name, 32), game: g.game === 'mots' ? 'mots' : 'jk1',
                    map: str(g.map, 64), title: str(g.title, 48), episode: str(g.episode, 64), mod: str(g.mod, 64),
                    locked: !!g.locked, players: num(g.players), max: num(g.max), names: names(g.names),
-                   net: num(g.net), rank: g.rank === undefined ? -1 : Math.min(num(g.rank), 99), live: match, campaign: campaign,
+                   net: num(g.net), rank: g.rank === undefined ? -1 : Math.min(num(g.rank), 99), live: live(g.live),
+                   // A desktop campaign, whose listing carries a JKCP record,
+                   // from a lobby that says so (campaign: 1). The co-op mode
+                   // flag doesn't: Experimental Co-op, hosted here, has it too.
+                   campaign: !!g.campaign,
                    // Whether its match can be watched (1 or 0; -1 from a
                    // lobby that doesn't say), and by how many pages; feed: 1
                    // when its host's game sends the feed a game watches it
@@ -12892,7 +12891,7 @@
       function a2RoomOf(game) { return game === 'mots' ? 'sith-asteroid' : 'nar-shaddaa'; }
 
       // Status is a hint. The engine also checks the raw list and welcome
-      // for the mode flag and the desktop campaign metadata (JKCP).
+      // for the desktop campaign's record (JKCP).
       var CAMPAIGN_HELP = 'Campaign co-op needs a compatible desktop build. Choose Co-op, then Join Co-op on JK Zone.';
       function campaignRoom(id) {
         return lobbyLive.status && lobbyLive.status.games.find(function(g) { return g.campaign && g.id === Number(id); });

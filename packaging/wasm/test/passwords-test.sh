@@ -79,6 +79,7 @@ statics() {
             wsrelay_storedTailEnum wsrelay_pendingRoom wsrelay_bListReceived wsrelay_numListed wsrelay_aListRooms \
             wsrelay_aListEntries wsrelay_aListTails wsrelay_numShown wsrelay_aShownRooms wsrelay_aShownTails \
             wsrelay_aListHits wsrelay_aShownHits wsrelay_aListPw wsrelay_aShownPw \
+            wsrelay_aListCampaign wsrelay_aShownCampaign \
             wsrelay_bListAsked wsrelay_msecListAsked wsrelay_bListDropped wsrelay_bListGaveUp wsrelay_bListMots \
             wsrelay_straightStep wsrelay_straightRoom wsrelay_bStraightImperial wsrelay_msecStraightStep \
             wsrelay_bListForget wsrelay_bListUnshown

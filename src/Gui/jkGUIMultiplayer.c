@@ -769,7 +769,7 @@ void jkGuiMultiplayer_sub_413E50(int idx)
 
 #ifdef PLATFORM_WSRELAY
     // Keep the room visible for discovery, including on a lobby whose web
-    // status lacks mode flags. A link can select it but cannot submit Ok.
+    // status doesn't mark campaigns. A link can select it but cannot submit Ok.
     if ( stdComm_WSRelay_IsCampaign(idx) )
     {
         jkGui_guid_556040 = jkGuiMultiplayer_aEntries[idx].guidInstance;

@@ -858,20 +858,34 @@ static void test_campaign(void)
     snprintf(line, sizeof(line), "welcome 2 %s%s", normal, mod);
     CHECK(join(1, u"", line) == 0 && joinRoom == 6 && !strcmp(wsrelay_storedTailEnum, mod), "the ordinary mod joins");
 
-    // A missing flag still can't turn JKCP into a mod. Conversely a flag
-    // alone is enough to block even if no metadata was sent.
-    snprintf(line, sizeof(line), "list 5 1 %s%s 6 1 %s 7 1 %s", normal, coop, normal, flagged);
+    // A missing flag still can't turn JKCP into a mod.
+    snprintf(line, sizeof(line), "list 5 1 %s%s 6 1 %s 7 1 %s%s", normal, coop, normal, flagged, mod);
     lobbySays(line);
     stdComm_EnumSessions(1, NULL);
-    CHECK(wsrelay_numShown == 3 && stdComm_WSRelay_IsCampaign(0) && stdComm_WSRelay_IsCampaign(2)
-          && !stdComm_WSRelay_IsCampaign(1), "either marker blocks the room in the list");
+    CHECK(wsrelay_numShown == 3 && stdComm_WSRelay_IsCampaign(0) && !stdComm_WSRelay_IsCampaign(1),
+          "the record blocks the room in the list without the flag");
     sent = joins;
-    CHECK(join(0, u"", NULL) == STDCOMM_WSRELAY_CAMPAIGN && join(2, u"", NULL) == STDCOMM_WSRELAY_CAMPAIGN
-          && joins == sent, "both incompatible rooms blocked before sending join");
+    CHECK(join(0, u"", NULL) == STDCOMM_WSRELAY_CAMPAIGN && joins == sent, "blocked before sending join");
+
+    // Experimental Co-op, hosted in another browser (Host, Advanced), has the
+    // flag and no record. It's an ordinary room: it joins, with its mod and
+    // its mode, whether the list or only the welcome has the flag.
+    CHECK(!stdComm_WSRelay_IsCampaign(2) && !strcmp(wsrelay_aShownTails[2], mod)
+          && (jkGuiMultiplayer_aEntries[2].multiModeFlags & MULTIMODEFLAG_COOP), "Experimental Co-op is listed as it is");
+    for (int i = 1; i <= 2; ++i)
+    {
+        const char* desc = i == 2 ? mod : "";
+        sithMulti_multiModeFlags = sithNet_MultiModeFlags = 0;
+        snprintf(line, sizeof(line), "welcome 2 %s%s", flagged, desc);
+        CHECK(join(i, u"", line) == 0 && joinRoom == 5 + i && !strcmp(wsrelay_storedTailEnum, desc),
+              "Experimental Co-op joins (case %d)", i);
+        CHECK(sithMulti_multiModeFlags == MULTIMODEFLAG_COOP && sithNet_MultiModeFlags == MULTIMODEFLAG_COOP,
+              "in its own mode (case %d)", i);
+    }
 
     int before = contentChecks, started = rtcStarts;
     sithMulti_multiModeFlags = sithNet_MultiModeFlags = 8;
-    const char* tails[] = { "", coop, "4a4b4350", coop };
+    const char* tails[] = { coop, coop, "4a4b4350", coop };
     for (int i = 0; i < 4; ++i)
     {
         const char* entry = i == 0 ? flagged : normal;

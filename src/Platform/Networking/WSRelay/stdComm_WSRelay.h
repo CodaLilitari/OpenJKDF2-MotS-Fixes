@@ -36,6 +36,7 @@ extern "C" {
 
 // A desktop campaign room on the regular relay, including one whose
 // welcome differs from the listing. This build can't play that protocol.
+// Not an Experimental Co-op room, which another browser hosts.
 #define STDCOMM_WSRELAY_CAMPAIGN (0x4A4B4350)
 int stdComm_WSRelay_IsCampaign(int idx);
 

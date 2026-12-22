@@ -3222,6 +3222,12 @@ static int wsrelay_numShown = 0;
 static int wsrelay_aShownRooms[WSRELAY_MAX_LISTED];
 static char wsrelay_aShownTails[WSRELAY_MAX_LISTED][WSRELAY_MAX_TAIL_HEX + 1];
 
+// Whether each listed game is a desktop campaign (wsrelay_CampaignTail).
+// MULTIMODEFLAG_COOP alone doesn't say so: a browser host's Experimental
+// Co-op room has it too, and this build plays those.
+static int wsrelay_aListCampaign[WSRELAY_MAX_LISTED];
+static int wsrelay_aShownCampaign[WSRELAY_MAX_LISTED];
+
 // The hit rules each listed game's host plays by, as its entry says
 // (wsrelay_EntryHits): rules | reach ms << 8, or -1 if it doesn't say.
 static int wsrelay_aListHits[WSRELAY_MAX_LISTED];
@@ -3298,9 +3304,9 @@ static int wsrelay_CampaignTail(const char* pTail, size_t len)
         || (len >= 32 && !__strnicmp(pTail + len - 32, "4a4b4350", 8));
 }
 
-// Both lists and welcomes pass through this decoder. Treat either campaign
-// marker as unsupported, even without the other. Never pass JKCP to mods.js.
-static int wsrelay_EntryFromHex(const char* pHex, jkMultiEntry* pOut, char* pTail)
+// Both lists and welcomes pass through this decoder. *pCampaign is set for a
+// desktop campaign, whose tail is left out: never pass JKCP to mods.js.
+static int wsrelay_EntryFromHex(const char* pHex, jkMultiEntry* pOut, char* pTail, int* pCampaign)
 {
     const size_t entryHex = sizeof(jkMultiEntry)*2;
     if (!pHex)
@@ -3315,9 +3321,9 @@ static int wsrelay_EntryFromHex(const char* pHex, jkMultiEntry* pOut, char* pTai
     }
     if (!wsrelay_DecodeHex(pHex, pOut, sizeof(jkMultiEntry)))
         return 0;
-    if ((pOut->multiModeFlags & MULTIMODEFLAG_COOP) || wsrelay_CampaignTail(pHex + entryHex, len - entryHex))
+    *pCampaign = wsrelay_CampaignTail(pHex + entryHex, len - entryHex);
+    if (*pCampaign)
     {
-        pOut->multiModeFlags |= MULTIMODEFLAG_COOP;
         pTail[0] = 0;
         return 1;
     }
@@ -3584,7 +3590,7 @@ static void wsrelay_HandleList(char* pArgs)
             break;
 
         jkMultiEntry* pEntry = &wsrelay_aListEntries[n];
-        if (!wsrelay_EntryFromHex(pHex, pEntry, wsrelay_aListTails[n]))
+        if (!wsrelay_EntryFromHex(pHex, pEntry, wsrelay_aListTails[n], &wsrelay_aListCampaign[n]))
             continue;
         // Demo games and full games run different files, so nobody can join
         // across: each kind lists only its own.
@@ -3707,8 +3713,9 @@ static void wsrelay_HandleText(char* pText)
         {
             // The room may have changed since the player picked it. Fail
             // before adopting any session state. stdComm_Open sends leave.
-            int valid = pId && wsrelay_EntryFromHex(pHex, &entry, tail);
-            if (!valid || (entry.multiModeFlags & MULTIMODEFLAG_COOP))
+            int campaign = 0;
+            int valid = pId && wsrelay_EntryFromHex(pHex, &entry, tail, &campaign);
+            if (!valid || campaign)
             {
                 wsrelay_bJoining = 0;
                 wsrelay_joinError = valid ? STDCOMM_WSRELAY_CAMPAIGN : 1;
@@ -5738,8 +5745,7 @@ void stdComm_CloseConnection()
 
 int stdComm_WSRelay_IsCampaign(int idx)
 {
-    return !stdComm_Imperial_bActive && idx >= 0 && idx < wsrelay_numShown
-        && (jkGuiMultiplayer_aEntries[idx].multiModeFlags & MULTIMODEFLAG_COOP);
+    return !stdComm_Imperial_bActive && idx >= 0 && idx < wsrelay_numShown && wsrelay_aShownCampaign[idx];
 }
 
 int stdComm_Open(int idx, char16_t* pwPassword)
@@ -6024,6 +6030,7 @@ static void wsrelay_ShowList()
         jkGuiMultiplayer_aEntries[i] = wsrelay_aListEntries[i];
         wsrelay_aShownRooms[i] = wsrelay_aListRooms[i];
         strcpy(wsrelay_aShownTails[i], wsrelay_aListTails[i]);
+        wsrelay_aShownCampaign[i] = wsrelay_aListCampaign[i];
         wsrelay_aShownHits[i] = wsrelay_aListHits[i];
         wsrelay_aShownPw[i] = wsrelay_aListPw[i];
 
