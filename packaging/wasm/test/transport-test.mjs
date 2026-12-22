@@ -1051,6 +1051,53 @@ test('a link that drops loses nothing: each end sends again what the other didn\
     }
 });
 
+test('of what a link lost, only the newest position of each thing goes again', async () => {
+    // A campaign's host sends some 150 a second for its enemies.
+    const enemy = (guid, n) => {
+        const body = new Uint8Array(4 + 56);
+        const view = new DataView(body.buffer);
+        view.setUint16(0, 1, true);
+        view.setUint32(4, guid, true);
+        view.setUint32(8, n, true);
+        return body;
+    };
+    const world = makeWorld();
+    const games = await room(world, [2]);
+    const H = games.find(g => g.id === 1), B = games.find(g => g.id === 2);
+    let n = 0, dead = false;
+    const timer = world.every(() => {
+        n++;
+        for (const guid of [500, 501, 502]) send(H, 2, enemy(guid, n));
+        if (n % 5 === 0) send(H, 2, message(n / 5));
+    }, 20);
+    await world.run(2000);
+    world.oneWay = (x, y) => (dead && x + y === 3 ? 1e9 : 20);
+    received(B);
+    const from = n;
+    dead = true;
+    for (const [g, other] of [[H, 2], [B, 1]]) world.later(() => g.net.peers[other] && g.net.peers[other].pc.setState('disconnected'), 4000);
+    await world.run(4000);
+    dead = false;
+    await world.run(6000);
+    world.cancel(timer);
+    await world.run(2000);
+    const got = received(B), at = new Map();
+    assert.deepEqual(got.filter(p => p.msg === 30).map(p => p.n).slice(-10), Array.from({ length: 10 }, (_, i) => Math.floor(n / 5) - 9 + i));
+    const told = got.filter(p => p.msg === 30).map(p => p.n);
+    assert.deepEqual(told, Array.from({ length: told.length }, (_, i) => told[0] + i), 'every other message, in order');
+    assert.ok(told[0] <= from / 5 + 2, 'from the moment the path died');
+    let positions = 0;
+    for (const p of got.filter(p => p.msg === 1)) {
+        const where = new DataView(p.bytes).getUint32(16, true);
+        assert.ok(where > (at.get(p.n) || 0), `thing ${p.n} went back to ${where} from ${at.get(p.n)}`);
+        at.set(p.n, where);
+        positions++;
+    }
+    for (const guid of [500, 501, 502]) assert.equal(at.get(guid), n, `thing ${guid} is where it was last`);
+    // 4 s of 150 a second were lost.
+    assert.ok(positions < (n - from) * 3 - 500, `${positions} of ${(n - from) * 3} positions came`);
+});
+
 test('packets over a joiners\' link wait for the switch, which comes after what went through the host', async () => {
     const world = makeWorld();
     world.oneWay = (a, b) => (a === 1 || b === 1 ? 300 : 5);
