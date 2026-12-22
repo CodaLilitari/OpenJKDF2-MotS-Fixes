@@ -175,7 +175,7 @@ void sithCogFunctionSurface_SlideWall(sithCog *pCog)
         {
             sithSurface_SyncSurface(v4);
             if ( sithMulti_IsCoop() && sithNet_isServer )
-                jkCoop_SendLevelVerbSurface(JK_COOP_VERB_SLIDE_WALL, v4, 0, 0, 0.0f, 0.0f, &v7);
+                sithDSS_AnimStatus(v5, -1, 255); // with its number, for when it stops
         }
         sithCogExec_PushInt(pCog, v5->index);
     }
