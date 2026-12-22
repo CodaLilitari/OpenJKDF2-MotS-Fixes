@@ -360,3 +360,12 @@ jobs:
         with:
           name: openjkdf2-wasm
           path: web/
+      # For playing the build in real browsers by script (packaging/wasm/play).
+      - name: Make the play tests' engine
+        run: |
+          source "$RUNNER_TEMP/emsdk/emsdk_env.sh"
+          bash packaging/wasm/play/build.sh play-web both
+      - uses: actions/upload-artifact@v4
+        with:
+          name: jkweb-play-test
+          path: play-web/
