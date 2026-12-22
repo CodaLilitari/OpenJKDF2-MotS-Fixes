@@ -1975,7 +1975,7 @@ static void survey_platform(SithThing* t)
                 SithSector* qs = sithSector_FindSectorAtPos(W, &q);
                 if (!qs || (qs->flags & SITH_SECTOR_UNDERWATER)) continue;
                 rdVector3 dn = {0, 0, -1}, a = {q.x, q.y, q.z + 0.01f};
-                if (sweep(qs, &a, &dn, 0.012f, moveR) < 0.0119f) continue;
+                if (sweep(qs, &a, &dn, 0.012f, moveR) < 0.0119f || !fits(qs, &q, moveR - 0.012f)) continue;
                 add_node(cx + ax, cy + ay, q.z, sec_index(qs), id, f, PILOT_NODE_PLATFORM);
             }
         }

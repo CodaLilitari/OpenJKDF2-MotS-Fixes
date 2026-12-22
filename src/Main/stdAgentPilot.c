@@ -1058,7 +1058,7 @@ static int search_path(int start, const rdVector3* target, float slack, float ma
                 if (with < 0) c *= 1 + push * (push > 0.8f ? 8 : 3);
             }
             if ((gate_shut(nodeGate[m]) || (li >= 0 && gate_shut(linkGate[li]))) && !(relax & RELAX_LOCKS)) continue;
-            if (li >= 0 && links[li].harm > me->actorParams.health - 3 && links[li].harm > 0) c += 30; /* a fall he would not survive: any other way, or some health on the way there */
+            if (li >= 0 && links[li].harm > me->actorParams.health - 3 && links[li].harm > 0) c += 12; /* a fall he would not survive: any other way, or some health on the way there */
             if (avoidSec[b->sec] && avoidSec[nodes[start].sec]) c += 1; /* in there already: out again, the short way */
             if ((((avoidSec[b->sec] && !avoidSec[nodes[start].sec]) || deadly[m]) && !(relax & RELAX_AVOID)) || (blockUntil[m] > now && !(relax & RELAX_FAILS))) continue;
             if (hurtSec[b->sec]) c += 0.25f;
@@ -1133,7 +1133,12 @@ static void explain_no_path(int start, const rdVector3* target, float slack)
         pathN = 0;
         return;
     }
-    logline("  no way at all, whatever is left out");
+    relax = 15; search_path(start, target, slack, 1e9f); relax = 0;
+    int near = -1; float d = 1e9f;
+    for (int i = 0; i < nav.numNodes && target; ++i) if (openStamp[i] == openNow && dist3(&nodes[i].p, target) < d) { d = dist3(&nodes[i].p, target); near = i; }
+    if (near < 0) logline("  no way at all, whatever is left out");
+    else logline("  no way at all, whatever is left out; as far as %.2f %.2f %.2f sector %d mover %d", nodes[near].p.x, nodes[near].p.y, nodes[near].p.z, nodes[near].sec, nodes[near].mover);
+    pathN = 0;
 }
 
 /* ---- goals for each kind of step ---- */
@@ -1579,8 +1584,26 @@ static int step_needs_walk(const Step* s)
     return 0;
 }
 
+/* A target given by its name: the nearest one there is by now. */
+static int named(const SithThing* t, const char* what);
+static uint32_t stepSince;
+static int resolve(const Step* c)
+{
+    Step* s = (Step*)c;
+    if (!s->what[0] || (s->verb != V_KILL && s->verb != V_ITEM)) return 1;
+    float bd = 1e9f; int best = -1;
+    for (int i = 0; i < W->numThings + 1; ++i) {
+        const SithThing* t = &W->aThings[i];
+        if (!t->type || !t->sector || !named(t, s->what) || (s->verb == V_KILL ? t->type != SITH_THING_ACTOR || !alive(t) : t->type != SITH_THING_ITEM || (t->flags & (SITH_TF_DISABLED | SITH_TF_DESTROYED)))) continue;
+        const float d = rdVector_DistSquared3(&t->position, &me->position);
+        if (d < bd) { bd = d; best = i; }
+    }
+    s->a = best;
+    return best >= 0;
+}
 static int step_done(const Step* s)
 {
+    if (!s->until.type && !resolve(s)) return s->verb == V_KILL && now - stepSince > 4000; /* none left */
     if (s->until.type && s->verb != V_UNTIL && s->verb != V_STAY && s->verb != V_NEED && s->verb != V_SKIP) return cond_met(&s->until);
     if (s->verb == V_ITEM) {
 #ifdef SITH_DEBUG_STRUCT_NAMES /* the party has it already; keys come back after a while */
@@ -1596,6 +1619,7 @@ static int step_done(const Step* s)
 static int reachable(const Step* s, int from)
 {
     if (!step_needs_walk(s)) return 1;
+    if (!resolve(s)) return 0;
     if (!stamp_step(s)) return 0;
     if (assumeForStep(s)) { assumeMover = s->a; assumeFrame = s->b; }
     int ok = find_path(from, &goalPoint, goalSlack, 1e9f);
@@ -2482,6 +2506,17 @@ static int follow(void)
             return 0;
         }
     } else fighting = 0;
+    { /* Pushing against something and getting nowhere, however much he fidgets: that way is no good. */
+        static int headN, headBest; static uint32_t headSince;
+        if (headN != pathN || near > headBest || fighting) { headN = pathN; headBest = near; headSince = now; }
+        else if (now - headSince > 7000 && near < last) {
+            for (int i = near + 1; i <= near + 3 && i <= last; ++i) if (pathLink[i] >= 0) { linkFails[pathLink[i]] += 3; break; }
+            block_floor(&nodes[path[near + 1]].p, 0.04f, 15000);
+            logline("no headway at %.2f %.2f %.2f toward %.2f %.2f", me->position.x, me->position.y, me->position.z, nodes[path[near + 1]].p.x, nodes[path[near + 1]].p.y);
+            headSince = now;
+            return -1;
+        }
+    }
     /* Look ahead as far as the floor allows. */
     static const int TRY[] = {40, 26, 17, 11, 7, 4, 2, 1};
     int to = near + 1 <= segEnd ? near + 1 : segEnd; float tz;
@@ -2895,7 +2930,9 @@ static int load_plan(const char* level)
         case V_SYNC: case V_END: case V_CLEAR: case V_STAY: case V_RESPAWN: case V_RUSH: case V_CALM: case V_NOFIRE: case V_FIRE: break;
         case V_MANUAL: s->a = atoi(tok[i++]); break;
         case V_BREAK: if (i < n && !strcmp(tok[i], "thing")) { s->b = 1; ++i; } /* fall through */
-        default: s->a = i < n ? atoi(tok[i]) : 0; ++i; break;
+        default:
+            if (i < n && (s->verb == V_KILL || s->verb == V_ITEM) && !(tok[i][0] >= '0' && tok[i][0] <= '9')) { snprintf(s->what, sizeof(s->what), "%s", tok[i++]); s->a = -1; break; } /* something that is made only later: by its name */
+            s->a = i < n ? atoi(tok[i]) : 0; ++i; break;
         }
         while (i < n) {
             if (!strcmp(tok[i], "until")) i = parse_cond(tok, n, i + 1, &s->until);
@@ -3369,6 +3406,7 @@ static void run_plan(void)
         return;
     }
     if (step_done(s)) { advance(); return; }
+    if (!resolve(s)) { moveNote = "wait"; return; } /* not there yet */
     const uint32_t age = now - stepSince;
     switch (s->verb) {
     case V_SECTOR:
