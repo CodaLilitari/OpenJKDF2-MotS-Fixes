@@ -29,6 +29,7 @@ SOURCE_PATHS = (
     "src/types.h",
     "src/AI/sithAICmd.c",
     "src/Main/jkEpisode.c",
+    "src/Main/jkMain.c",
     "src/Dss/jkDSS.c",
     "src/Gameplay/jkCoop.h",
     "src/Gameplay/jkCoop.c",
@@ -281,6 +282,17 @@ def extract_production(directory: Path) -> dict[str, bytes]:
         extract_block(src["src/Cog/sithCogFunction.c"], r"^void sithCogFunction_IsMulti\(", "sithCogFunction_IsMulti"),
     ]
     (directory / "actual_loadout_timers.inc").write_text("\n\n".join(loadout) + "\n", encoding="utf-8")
+
+    # A finished campaign's credits, which close its game.
+    main_src = src["src/Main/jkMain.c"]
+    credits_parts = [
+        extract_block(multi_src, r"^void sithMulti_Shutdown\(", "sithMulti_Shutdown"),
+        unique_match(r"^static uint32_t jkMain_msecCredits;$", main_src, "jkMain_msecCredits").group(),
+        extract_block(main_src, r"^void jkMain_CreditsShow\(", "jkMain_CreditsShow"),
+        extract_block(main_src, r"^void jkMain_CreditsTick\(", "jkMain_CreditsTick"),
+        extract_block(main_src, r"^void jkMain_CreditsLeave\(", "jkMain_CreditsLeave"),
+    ]
+    (directory / "actual_credits.inc").write_text("\n\n".join(credits_parts) + "\n", encoding="utf-8")
 
     # 8. Campaign cursor lookup and the actual end-level send/receive paths.
     types_src = src["src/types.h"]
