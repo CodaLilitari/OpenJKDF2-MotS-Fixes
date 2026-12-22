@@ -701,6 +701,7 @@ static int seed_at(const rdVector3* p0, SithSector* s)
 
 /* ---- motion trials with the engine's own physics ---- */
 
+static uint32_t bodyFlags; /* as the living player has them */
 static void place(const rdVector3* p, SithSector* s, float yawDeg, float speed)
 {
     rdVector3 pyr = {0, yawDeg, 0};
@@ -710,7 +711,9 @@ static void place(const rdVector3* p, SithSector* s, float yawDeg, float speed)
     me->position = *p;
     if (me->sector != s) sithThing_SetSector(me, s, 0);
     sithPhysics_ResetThingMovement(me);
-    me->physicsParams.flags &= ~(SITH_PF_CROUCHING | SITH_PF_ONWATERSURFACE);
+    /* All of them, since a fatal trial leaves him with the loose limbs of the dead. */
+    if (!bodyFlags) bodyFlags = me->physicsParams.flags & ~(SITH_PF_CROUCHING | SITH_PF_ONWATERSURFACE);
+    me->physicsParams.flags = bodyFlags;
     me->physicsParams.physicsRolloverFrames = 0;
     float a = yawDeg * 0.0174532925f;
     me->physicsParams.vel.x = -sinf(a) * speed;
@@ -865,19 +868,23 @@ static float runSpeed;
 /* The same motion from slightly different starts: how often does it miss? */
 static float motion_risk(const rdVector3* p, SithSector* s, float yaw, float runway, float forward, int hop, const rdVector3* land)
 {
-    static const float OFF[4][4] = {{0.02f, 0, 0.6f, 0.02f}, {-0.02f, 0, -0.6f, -0.025f}, {0, 0.022f, 1.0f, -0.035f}, {0, -0.022f, -1.0f, 0.01f}};
+    /* As far off as one is now and then, and farther off than one should ever be: that only decides between equals. */
+    static const float OFF[8][4] = {{0.02f, 0, 0.6f, 0.02f}, {-0.02f, 0, -0.6f, -0.025f}, {0, 0.022f, 1.0f, -0.035f}, {0, -0.022f, -1.0f, 0.01f},
+        {0.035f, 0, 1.6f, 0.01f}, {-0.035f, 0, -1.6f, -0.02f}, {0, 0.036f, -1.6f, -0.01f}, {0, -0.036f, 1.6f, -0.01f}};
     const float a = yaw * 0.0174532925f, dx = -sinf(a), dy = cosf(a);
-    int tested = 0, missed = 0;
-    for (int k = 0; k < 4; ++k) {
+    int tested[2] = {0, 0}, missed[2] = {0, 0};
+    for (int k = 0; k < 8; ++k) {
         rdVector3 q; SithSector* qs;
+        if (k == 4 && missed[0]) break;
         if (walk_step(p, s, dx * OFF[k][0] + dy * OFF[k][1], dy * OFF[k][0] - dx * OFF[k][1], standH, &q, &qs, NULL) != STEP_OK) continue;
         hopShift = hop == HOP_ONCE ? OFF[k][3] : 0;
         Trial t = trial(&q, qs, yaw + OFF[k][2], runway, forward, hop, 2.6f);
         hopShift = 0;
-        ++tested;
-        if (!t.landed || hypotf(t.p.x - land->x, t.p.y - land->y) > 0.2f || fabsf(t.p.z - land->z) > 0.1f) ++missed;
+        ++tested[k / 4];
+        if (!t.landed || hypotf(t.p.x - land->x, t.p.y - land->y) > 0.2f || fabsf(t.p.z - land->z) > 0.1f) ++missed[k / 4];
     }
-    return tested ? (float)missed / tested : 0.5f;
+    if (!tested[0]) return 0.5f;
+    return missed[0] ? (float)missed[0] / tested[0] : tested[1] ? 0.12f * missed[1] / tested[1] : 0.06f;
 }
 
 static int keep_trial(int i, int type, float yaw, float runway, float forward, int hop)
@@ -914,6 +921,25 @@ static int keep_trial(int i, int type, float yaw, float runway, float forward, i
     set_way(&r.touch, &way);
     links[numLinks - 1].risk = risk;
     return 1;
+}
+
+/* Look harder for a way from one room into another: every heading and run-up, for
+   an opening that has to be met just so. */
+static void try_hard(int from, int to)
+{
+    static const float RUN[] = {0, 0.1f, 0.2f, 0.3f, 0.42f, 0.6f};
+    int found = 0;
+    for (int i = 0, n = numNodes; i < n; ++i) {
+        if (nodes[i].sec != from || nodes[i].mover >= 0 || nodes[i].flags & (PILOT_NODE_CROUCH | PILOT_NODE_WATER)) continue;
+        SithSector* s = &W->aSectors[from];
+        for (int h = 0; h < 72; ++h) for (int k = 0; k < 6; ++k) for (int v = 0; v < 4; ++v) {
+            rdVector3 p = nodes[i].p; const int hop = v & 1 ? HOP_ONCE : HOP_NONE; const float forward = v & 2 ? 2 : 1;
+            if (!hop && RUN[k] > 0.45f) continue;
+            const Trial r = trial(&p, s, h * 5.0f, RUN[k], forward, hop, 2.6f);
+            if (r.landed && r.s && sec_index(r.s) == to && r.harm <= 60) found += keep_trial(i, hop ? PILOT_LINK_JUMP : PILOT_LINK_DROP, h * 5.0f, RUN[k], forward, hop);
+        }
+    }
+    printf("survey: %d ways from room %d into room %d\n", found, from, to);
 }
 
 /* Walk at a low edge without jumping. A player's round body rolls over it. */
@@ -2132,6 +2158,19 @@ int stdAgentSurvey_Run(const char* path)
         else if (t->moveType == SITH_MT_PHYSICS) t->collide = 0; /* loose crates get pushed */
     }
 
+    /* Draughts that come in gusts count as calm: whoever plays waits for that. */
+    char seedPath[600];
+    snprintf(seedPath, sizeof(seedPath), "%.*s.after", (int)(strlen(path) > 4 ? strlen(path) - 4 : strlen(path)), path);
+    FILE* seeds = fopen(seedPath, "r");
+    if (seeds) {
+        char what[16]; int k;
+        while (fscanf(seeds, "%15s %d", what, &k) == 2) {
+            if (!strcmp(what, "try") && fscanf(seeds, "%*d") < 0) break;
+            if (!strcmp(what, "still") && k < W->numSectors) { W->aSectors[k].flags &= ~SITH_SECTOR_USETHRUST; rdVector_Zero3(&W->aSectors[k].thrust); }
+        }
+        fclose(seeds);
+    }
+
     /* Measure the running speed on the spot the player spawned on. */
     rdVector3 home = me->position; SithSector* homeSec = me->sector;
     runSpeed = 0;
@@ -2173,9 +2212,8 @@ int stdAgentSurvey_Run(const char* path)
         if (t->type == SITH_THING_ITEM || t->type == SITH_THING_ACTOR || t->type == SITH_THING_PLAYER) seed_at(&t->position, t->sector);
     }
     /* Places the level file names that this session did not spawn. */
-    char seedPath[600];
     snprintf(seedPath, sizeof(seedPath), "%.*s.seeds", (int)(strlen(path) > 4 ? strlen(path) - 4 : strlen(path)), path);
-    FILE* seeds = fopen(seedPath, "r");
+    seeds = fopen(seedPath, "r");
     if (seeds) {
         float x, y, z;
         while (fscanf(seeds, "%f %f %f", &x, &y, &z) == 3) {
@@ -2231,10 +2269,11 @@ int stdAgentSurvey_Run(const char* path)
     snprintf(seedPath, sizeof(seedPath), "%.*s.after", (int)(strlen(path) > 4 ? strlen(path) - 4 : strlen(path)), path);
     if ((seeds = fopen(seedPath, "r"))) {
         char what[16]; int k, before = numNodes;
-        int dried[64], numDried = 0;
+        int dried[64], numDried = 0, hard[16][2], numHard = 0;
         uint8_t* changed = calloc(W->numSectors, 1);
         while (fscanf(seeds, "%15s %d", what, &k) == 2) {
-            if (!strcmp(what, "wet") && k < (int)W->numSectors) { W->aSectors[k].flags |= SITH_SECTOR_UNDERWATER; if (numDried < 64) dried[numDried++] = k; }
+            if (!strcmp(what, "try")) { int to; if (fscanf(seeds, "%d", &to) != 1) break; if (numHard < 16) { hard[numHard][0] = k; hard[numHard++][1] = to; } }
+            else if (!strcmp(what, "wet") && k < (int)W->numSectors) { W->aSectors[k].flags |= SITH_SECTOR_UNDERWATER; if (numDried < 64) dried[numDried++] = k; }
             else if (!strcmp(what, "dry") && k < (int)W->numSectors) { W->aSectors[k].flags &= ~SITH_SECTOR_UNDERWATER; if (numDried < 64) dried[numDried++] = k; }
             else if (!strcmp(what, "calm") && k < (int)W->numSectors) { /* a draught that is switched off */
                 W->aSectors[k].flags &= ~SITH_SECTOR_USETHRUST; rdVector_Zero3(&W->aSectors[k].thrust);
@@ -2311,6 +2350,13 @@ int stdAgentSurvey_Run(const char* path)
             t->collide = SITH_COLLIDE_FACE;
             survey_platform(t);
             t->collide = 0;
+            drain();
+        }
+        for (int i = 0; i < numHard; ++i) {
+            const int was = numNodes;
+            try_hard(hard[i][0], hard[i][1]);
+            drain();
+            for (int j = was; j < numNodes; ++j) if (nodes[j].mover < 0) trials_for(j);
             drain();
         }
         printf("survey: %d more places after the changes in %s\n", numNodes - before, seedPath);

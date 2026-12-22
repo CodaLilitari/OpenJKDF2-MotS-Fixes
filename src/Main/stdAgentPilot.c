@@ -568,6 +568,16 @@ static int load_nav(const char* level)
     memset(nhead, 0xff, NHASH * sizeof(int));
     nnext = malloc(nav.numNodes * sizeof(int));
     for (int i = 0; i < nav.numNodes; ++i) { unsigned h = nkey(nodes[i].ix, nodes[i].iy); nnext[i] = nhead[h]; nhead[h] = i; }
+    /* A jump that starts on a slope is hard to repeat, since nobody stands still there: rather from level ground. */
+    for (int i = 0; i < nav.numLinks; ++i) {
+        PilotLink* l = &links[i]; const PilotNode* n = &nodes[l->from]; int tilted = 0;
+        if (l->type != PILOT_LINK_JUMP) continue;
+        for (int d = 0; d < 8 && !tilted; ++d) if (n->nbr[d] >= 0) {
+            const rdVector3* q = &nodes[n->nbr[d]].p;
+            tilted = fabsf(q->z - n->p.z) > 0.45f * hypotf(q->x - n->p.x, q->y - n->p.y);
+        }
+        if (tilted) l->cost += 1.2f;
+    }
     load_lifts(level);
     add_rides();
     linkStart = calloc(nav.numNodes + 2, sizeof(int));
@@ -1228,6 +1238,36 @@ static float current(int sec)
     return s->flags & SITH_SECTOR_USETHRUST ? rdVector_Len3(&s->thrust) : 0;
 }
 
+/* Draughts that come and go. They blow hard for a moment and then rest for a few seconds. */
+static struct { uint8_t blowing, pulses; uint32_t since, lull, from; } gust[2048];
+static void forget_path(void);
+static void watch_wind(void)
+{
+    for (int i = 0; i < W->numSectors && i < 2048; ++i) {
+        if (!(W->aSectors[i].flags & SITH_SECTOR_USETHRUST)) { if (avoidSec[i] == 4) { avoidSec[i] = 0; forget_path(); } continue; }
+        const float v = current(i);
+        if (v > 0.6f && !gust[i].blowing) { if (gust[i].since) gust[i].lull = now - gust[i].since; gust[i].blowing = 1; }
+        else if (v < 0.25f && gust[i].blowing) { gust[i].blowing = 0; gust[i].pulses = 1; gust[i].since = now; }
+        if (v > 0.6f) { if (!gust[i].from) gust[i].from = now; } else gust[i].from = 0;
+        /* One that blows for good, and sideways hard enough to carry off anybody: no way through until something stops it. */
+        const rdVector3* t = &W->aSectors[i].thrust;
+        if (gust[i].from && now - gust[i].from > 1500 && hypotf(t->x, t->y) > 5.5f && !(W->aSectors[i].flags & SITH_SECTOR_UNDERWATER)) { if (!avoidSec[i]) avoidSec[i] = 4; }
+        else if (avoidSec[i] == 4 && !gust[i].from) { avoidSec[i] = 0; forget_path(); }
+    }
+}
+static int gusty(int sec) { return sec >= 0 && sec < 2048 && gust[sec].pulses; }
+/* Off his feet in an updraught that never rests. */
+static int lifted(void) { return !onGround && me->sector->flags & SITH_SECTOR_USETHRUST && !gusty(me->sector - W->aSectors) && me->sector->thrust.z > W->gravity; }
+/* 1 while it is no time to go in there: it blows, or will before one is through. */
+static int blows_soon(int sec, uint32_t need)
+{
+    if (!gusty(sec)) return 0;
+    if (gust[sec].blowing) return 1;
+    const uint32_t calm = now - gust[sec].since;
+    if (calm < 350) return 0; /* never a better moment */
+    return calm + need > (gust[sec].lull ? gust[sec].lull : 8000); /* the first calm ever: something switched it off, for a while at least */
+}
+
 /* Places to break a surface from: a clear line to its middle, or to a wall close
    enough for the blast to reach it, and out of the blast oneself. */
 static rdVector3 hits[200]; static int numHits; /* where a blast reaches the surface */
@@ -1313,6 +1353,11 @@ static void find_shot_spots(int surf, int thing)
             const PilotNode* q = &nodes[i];
             if (fabsf(q->p.x - c.x) > hi || fabsf(q->p.y - c.y) > hi || fabsf(q->p.z - c.z) > hi || q->mover >= 0 || !in_season(i) || (band < 4 && (nodeGate[i] || (current(q->sec) > 1.1f) != (band == 3)))) continue;
             near[n++] = i;
+        }
+        if (band == 4) for (int j = 0; j < n && j < 24; ++j) { /* the closest first: a blade is short */
+            int b = j;
+            for (int k = j + 1; k < n; ++k) if (dist3(&nodes[near[k]].p, &c) < dist3(&nodes[near[b]].p, &c)) b = k;
+            const int swap = near[j]; near[j] = near[b]; near[b] = swap;
         }
         for (int j = 0, stride = n / 500 + 1; j < n && numAims < (band < 4 ? 80 : 96); j += stride) {
             const PilotNode* q = &nodes[near[j]];
@@ -1831,6 +1876,7 @@ static int ride(int li)
 
 static float top_of(const SithThing* t);
 static const char* foe_name(int i);
+static uint32_t moverStill[4096]; /* at rest since */
 /* Something came to rest on the way, a crate that fell for one, and stays: over
    it, for the first place on the way that is clear of it. */
 static int overMover = -1; static uint32_t overSince, overHopAt, overGaveUp[4096]; static rdVector3 overTo, overDir; static float overLeft;
@@ -1876,7 +1922,7 @@ static int handle_door(int m, const rdVector3* beyond)
     }
     moveNote = "door";
     if (switch_door(m)) { start_detour(m, -1); return 1; }
-    if (!mover_moving(t) && t->trackParams.loadedFrames > 1 && t->curframe == (int)t->trackParams.loadedFrames - 1 && !is_locked(m) && climb_over(m, beyond)) return 1;
+    if (!mover_moving(t) && t->trackParams.loadedFrames > 1 && t->curframe == (int)t->trackParams.loadedFrames - 1 && now - moverStill[m & 4095] > 3500 && !is_locked(m) && climb_over(m, beyond)) return 1; /* an open door shuts again before that */
     if (blockedDoor != m) { blockedDoor = m; doorSince = now; doorTries[m & 4095] = 0; }
     if (mover_moving(t)) {
         if (now - doorSince > 5000) { doorSince = now; doorTries[m & 4095] += 2; logline("mover %d (%s) in the way, frame %d, moving, at %.2f %.2f %.2f", m, foe_name(m), t->curframe, t->position.x, t->position.y, t->position.z); }
@@ -1887,7 +1933,8 @@ static int handle_door(int m, const rdVector3* beyond)
     float h = yaw_to(at.x, at.y);
     if (look(h, 0) > 6) return 1;
     if (doorTries[m & 4095] >= 4) {
-        logline("door %d will not open", m);
+        use_meets(yaw, pitch, -1, m);
+        logline("door %d will not open: frame %d%s, at %.2f %.2f %.2f, a Use would meet surface %d thing %d at %.3f", m, t->curframe, mover_moving(t) ? ", moving" : "", me->position.x, me->position.y, me->position.z, useSurf, useThing, useDist);
         block_floor(beyond, 0.06f, 20000u + 20000u * (locks[m & 4095] < 5 ? locks[m & 4095] : 5)); ++locks[m & 4095];
         locked[m] = 1; lockedAt[m] = now;
         blockedDoor = -1; forget_path();
@@ -2240,6 +2287,12 @@ static int follow(void)
                 }
                 logline("%s lift %d in passing, %.2f above it, going %.2f/s", l->type == PILOT_LINK_STEPON ? "onto" : "off", c->mover, over, vz);
             }
+            if (gusty(nodes[l->to].sec) || gusty(nodes[l->from].sec)) { /* through a draught in the calm between two gusts */
+                static uint32_t from; static int which = -1;
+                if (which != pathLink[pathAt + 1]) { which = pathLink[pathAt + 1]; from = now; }
+                if ((blows_soon(nodes[l->to].sec, 1200) || blows_soon(nodes[l->from].sec, 600)) && now - from < 20000) { moveNote = "wait lift"; linkSince = now; return 0; }
+                which = -1;
+            }
             linkState = 3; linkSince = now; linkAir = linkHopped = 0; linkTouch = 0;
             if (getenv("OPENJKDF2_PILOT_TRACE")) logline("go %s from %.3f %.3f %.3f (at %.3f %.3f %.3f) yaw %.1f (%.1f) runway %.2f keys %.0f to %.3f %.3f %.3f risk %.2f", moveNote, a->p.x, a->p.y, a->p.z, me->position.x, me->position.y, me->position.z, l->yaw, yaw, l->runway, l->forward, l->land.x, l->land.y, l->land.z, l->risk);
         }
@@ -2378,6 +2431,23 @@ static int follow(void)
         return 0;
     }
 
+    if (!gusty(me->sector - W->aSectors)) { /* a draught ahead: in as it dies down, and across in one go */
+        int in = -1; uint32_t need = 300;
+        for (int i = near; i < pathN; ++i) {
+            const int g = gusty(nodes[path[i]].sec);
+            if (in < 0 && (i > near + 5 || (i > segEnd && !g))) break;
+            if (in < 0 && g) in = i;
+            if (in >= 0) { if (!g) break; need += i > 0 && pathLink[i] >= 0 ? 700 : 55; }
+        }
+        static uint32_t since, seenAt;
+        if (in >= 0) { if (now - seenAt > 2000) since = now; seenAt = now; }
+        if (in > near && blows_soon(nodes[path[in]].sec, need) && now - since < 20000) {
+            moveNote = "wait lift";
+            const PilotNode* n = &nodes[path[in - 1 > near ? near + 1 : near]];
+            settle(n->p.x, n->p.y, 0.05f);
+            return 0;
+        }
+    } else fighting = 0;
     /* Look ahead as far as the floor allows. */
     static const int TRY[] = {40, 26, 17, 11, 7, 4, 2, 1};
     int to = near + 1 <= segEnd ? near + 1 : segEnd; float tz;
@@ -2672,6 +2742,10 @@ static int combat(void)
     }
     if (now - foeSince < 250 || fabsf(d.z) > 0.55f) return 0; /* and past what only peeks out or stands on another floor */
     if (standing && can_move(standing)) return 0; /* nobody lingers on a lift */
+    { /* Waiting for something at a chosen spot, maybe with a belt beside it: shoot, but stay. */
+        const Step* now_ = stepIdx < numSteps ? &steps[stepIdx] : NULL;
+        if (now_ && (now_->verb == V_MOUNT || now_->verb == V_CROSS || (now_->verb == V_UNTIL && stepIdx + 1 < numSteps && now_[1].verb == V_JUMPTO))) return 0;
+    }
     /* Sidestep, as long as there is floor to do it on. */
     static int side = 1; static uint32_t sideAt;
     if (now - sideAt > 700u + (now >> 4) % 500) { side = -side; sideAt = now; }
@@ -2726,8 +2800,9 @@ static void allowance(void)
         sithInventory_SetInventory(me, G[i].bin, G[i].to);
         logline("allowance bin %d %.0f -> %.0f", G[i].bin, a, have(G[i].bin));
     }
-    /* A mission started by itself: everyone has the lightsaber from the fourth level on. */
-    if (levelsSeen == 1 && atoi(levelName) > 4 && have(SITHBIN_LIGHTSABER) < 1) {
+    /* A mission started by itself: everyone has the lightsaber from the fourth level on,
+       but for the fight with Sariss, where the story takes it away. */
+    if (levelsSeen == 1 && atoi(levelName) > 4 && strncasecmp(levelName, "17asarris", 9) && have(SITHBIN_LIGHTSABER) < 1) {
         sithInventory_SetInventory(me, SITHBIN_LIGHTSABER, 1);
         logline("lightsaber given, since this did not start at the first level");
     }
@@ -3045,7 +3120,7 @@ static int run_errand(void)
     const int pocket = calm && have(SITHBIN_BACTATANK) < 5, shields = calm && have(SITHBIN_SHIELDS) < 120;
     if (!hurt && !pocket && !shields) return 0;
     if (detour >= 0 || now < errandAt || linkState || !onGround || (standing && can_move(standing)) || (pathN && pathAt < pathN - 1 && nodes[path[pathAt]].mover >= 0)) return 0;
-    errandAt = now + 1500;
+    errandAt = now + (hurt ? 400 : 1500);
     int tried = 0;
     for (int i = 0; i < W->numThings + 1 && tried < 3; ++i) {
         const SithThing* t = &W->aThings[i];
@@ -3119,6 +3194,7 @@ static void track_movers(void)
         if (!t->type || t->moveType != SITH_MT_PATH) { moverId[i] = 0; continue; }
         if (moverId[i] == t->signature + 1 && dt < 1000) { rdVector_Sub3(&moverVel[i], &t->position, &moverPos[i]); rdVector_Scale3Acc(&moverVel[i], 1000.0f / dt); }
         else rdVector_Zero3(&moverVel[i]);
+        if (moverId[i] != t->signature + 1 || moverVel[i].x != 0 || moverVel[i].y != 0 || moverVel[i].z != 0) moverStill[i] = now;
         moverId[i] = t->signature + 1; moverPos[i] = t->position;
     }
 }
@@ -3148,7 +3224,7 @@ static int mount(const Step* s)
         if (fabsf(t->position.z - s->z) > 0.7f || (onGround && (rise > 0.3f || rise < -0.7f))) continue;
         if (d < bd || (hopGo && d < bd + 0.35f)) { bd = d; best = i; }
     }
-    if (best < 0) { if (hopGo && onGround) { hopGo = 0; } look(yaw_to(s->x, s->y), 0); busyMoving = 0; return 0; }
+    if (best < 0) { if (hopGo && onGround) { hopGo = 0; } if (!fighting) look(yaw_to(s->x, s->y), 0); busyMoving = 0; return 0; }
     const SithThing* t = &W->aThings[best];
     const rdVector3* v = speed_of(t);
     if (!hopGo) { hopGo = 1; hopAt = now; logline("getting on %d (%s) at %.2f %.2f %.2f", best, foe_name(best), t->position.x, t->position.y, t->position.z); }
@@ -3179,7 +3255,10 @@ static int dismount(const Step* s)
         float a = h * 0.0174532925f, dx = -sinf(a), dy = cosf(a);
         float along = (me->position.x - standing->position.x) * dx + (me->position.y - standing->position.y) * dy, edge = edge_along(standing, dx, dy);
         if (d > 0.5f) key(K_SHIFT);
-        if ((s->z - nav.standHeight > feet() + 0.03f || d > edge - along + 0.22f) && along > edge - 0.07f - speed2d * 0.03f) key(K_X);
+        /* Going up it brings him there by itself: at its edge by then, against the wall as the opening comes, and no hop. */
+        const float vz = speed_of(standing)->z, rise = s->z - nav.standHeight - feet();
+        if (vz > 0.1f) { if (rise > vz * 0.25f + 0.02f && along > edge - 0.06f - speed2d * 0.08f) { want[K_W] = 0; if (speed2d > 0.15f) brake(); } }
+        else if ((rise > 0.03f || d > edge - along + 0.22f) && along > edge - 0.07f - speed2d * 0.03f) key(K_X);
     }
     return 0;
 }
@@ -3295,7 +3374,16 @@ static void run_plan(void)
             }
         }
         const Aim* a = NULL; static Aim here_; int n = -1;
-        if (!gun && away < 0.5f && onGround && !linkState && exitLink < 0 && squeezeLink < 0) { /* already face to face with it, however cramped */
+        if (!s->b && !gun && away >= 0.4f && lifted()) { /* carried up past it: over to its front in good time, blade in hand */
+            const rdVector3* f = &W->surfaces[s->a].surfaceInfo.face.normal; const float d = rdVector_Dot3(f, &me->position) - rdVector_Dot3(f, &mid) > 0 ? 0.2f : -0.2f;
+            moveNote = "rise"; fighting = 1;
+            const float x = mid.x + f->x * d, y = mid.y + f->y * d;
+            if (dist2(x, y) > 0.05f) { look(yaw_to(x, y), 0); if (dist2(x, y) > speed2d * 0.4f) key(K_W); else if (speed2d > 0.2f) key(K_S); }
+            else look(yaw_to(mid.x, mid.y), 0);
+            use_weapon(SITHBIN_LIGHTSABER);
+            break;
+        }
+        if (!gun && away < 0.5f && (onGround || lifted()) && !linkState && exitLink < 0 && squeezeLink < 0) { /* already face to face with it, however cramped */
             rdVector3 eye = me->position, d; rdVector_Add3Acc(&eye, &me->actorParams.eyeOffset); rdVector_Sub3(&d, &mid, &eye);
             const float len = rdVector_Normalize3Acc(&d); const SithSurface* f = &W->surfaces[s->b ? 0 : s->a];
             pilot_sweep(me->sector, &eye, &d, len + 0.03f, 0.006f);
@@ -3406,6 +3494,7 @@ static void run_plan(void)
         moveNote = "until";
         if (cond_met(&s->until)) advance();
         else if (s->limit > 0 && age > s->limit * 1000) { logline("gave up waiting: %s", s->text); if (s->back) set_step(stepIdx - s->back); else advance(); }
+        else if (stepIdx + 1 < numSteps && s[1].verb == V_JUMPTO && foe < 0) look(yaw_to(s[1].x, s[1].y), 0); /* facing where he will have to jump */
         break;
     case V_LOCK: case V_UNLOCK: case V_AVOID: case V_CLEAR: case V_RUSH: case V_CALM: case V_MANUAL: case V_NOFIRE: case V_FIRE: plan_rule(s); advance(); break;
     case V_SYNC:
@@ -3455,7 +3544,7 @@ static void run_plan(void)
             if (look(yaw_to(s->x, s->y), 0) < 12) key(K_W);
             break;
         }
-        if (dist2(s->x, s->y) < 0.15f && fabsf(me->position.z - s->z) < 0.3f) { advance(); break; }
+        if ((dist2(s->x, s->y) < 0.15f && fabsf(me->position.z - s->z) < 0.3f) || (lifted() && me->position.z > s->z)) { advance(); break; }
         steer(s->x, s->y, 1);
         { /* a lip in the way: over it without stopping to think */
             static uint32_t freeAt;
@@ -3467,6 +3556,7 @@ static void run_plan(void)
     case V_MOUNT:
         if (mount(s) == 1) { busyMoving = 0; advance(); break; }
         if (hopGo && now - hopAt > 5000) { hopGo = 0; rebase("missed it"); }
+        else if (!hopGo && onGround && age > 1000 && dist2(s->x, s->y) > (s->r > 0 ? s->r : 0.3f) + 0.5f) rebase("not there any more"); /* fell off, or the belt took him along */
         else if (!hopGo && age > (s->limit > 0 ? s->limit * 1000 : 60000)) rebase("nothing came");
         break;
     case V_STAY: {
@@ -3663,13 +3753,14 @@ static void play(void)
         if (test_switches()) { push_inputs(); return; }
         compare_views();
         track_movers();
+        watch_wind();
         watch_lifts(numThingsAtLoad);
         note_wounds();
         use_bacta();
         /* Eyes on the landing, not on a target, in the middle of a jump. */
         int hold = 0;
         look_for_mines();
-        if (linkState >= 2 || busyMoving) fighting = 0; else { hold = combat(); if (!hold) hold = clear_mines(); }
+        if (linkState >= 2 || busyMoving || (gusty(me->sector - W->aSectors) && current(me->sector - W->aSectors) < 0.6f)) fighting = 0; else { hold = combat(); if (!hold) hold = clear_mines(); }
         if (linkState >= 2 || busyMoving || (standing && standing->moveType == SITH_MT_PATH && mover_moving(standing) && !hold)) hold = 0;
         if (hold && !(me->sector->flags & SITH_SECTOR_UNDERWATER)) { stuckAt = me->position; stuckSince = now; moveNote = "fight"; }
         else {
