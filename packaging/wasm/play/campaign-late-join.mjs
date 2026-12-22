@@ -14,7 +14,7 @@ const alone = async n => {
     }
     throw new Error('never got to level ' + n + ': ' + brief(await host.state()));
 };
-let took = ''; const come = async () => { const from = host.log.length; join = new Player('join', { fresh: true }); let t0 = 0, s; const going = joinLive(join, 'JoinTest'); while (!(s = await host.state()).sync[0]) await sleep(20); t0 = Date.now(); await going; await host.waitLog(/has joined the game/, 45000, from); while ((await host.state()).sync[0]) await sleep(20); const at = host.log.slice(from).find(l => /has joined the game/.test(l)); took = `${s.marks[0]} walls and ${s.marks[1]} rooms marked, sent in ${((T0 + parseFloat(at) * 1000 - t0) / 1000).toFixed(1)} s`; await join.shrink(); };
+let took = ''; const come = async () => { const from = host.log.length; join = new Player('join', { fresh: true }); let t0 = 0, s; const going = joinLive(join, 'JoinTest'); while (!(s = await host.state()).sync[0]) await sleep(20); t0 = Date.now(); await going; await host.waitLog(/has joined the game/, 45000, from); while ((await host.state()).sync[0]) await sleep(20); const at = host.log.slice(from).find(l => /has joined the game/.test(l)); took = `${s.marks ? s.marks[0] + ' walls and ' + s.marks[1] + ' rooms marked, ' : ''}sent in ${((T0 + parseFloat(at) * 1000 - t0) / 1000).toFixed(1)} s`; await join.shrink(); };
 const everywhere = async () => { await host.hook('NoEnd', 1); await host.hook('Invul', 1); await host.hook('Keys'); for (let i = 0; ; i += 500) { const left = await host.hook('TryAll', i, 500); await sleep(60); if (left <= 0) break; } };
 const parts = async kind => {
     // Pictures and lights that change by themselves are watched for some seconds. If both games' do, and look alike at some time, they are the same.
@@ -29,9 +29,10 @@ try {
     for (const n of levels) {
         const level = n === 1 ? (await host.state()).level : await alone(n);
         if (process.env.WITH) await come(); await everywhere(); await sleep(Number(process.env.WAIT || 9000)); if (!process.env.WITH) await come(); await sleep(3500);
-        // Things three times, 4 s apart: what moves is somewhere else each time, and only what stays apart counts.
-        const looks = []; for (let i = 0; i < 3; i++) { if (i) await sleep(4000); looks.push(compare(...await Promise.all([host.things(), join.things()]))); }
-        const what = l => l.split(':')[0].split(' at ')[0], t = { same: looks[2].same, out: looks[2].out.filter(l => looks.every(x => x.out.some(m => what(m) === what(l)))) }, s = await parts(0), c = await parts(1);
+        // Things six times in 8 s: what moves is somewhere else each time, and only what stays apart counts. Lights that change in both games don't.
+        const looks = []; for (let i = 0; i < 6; i++) { if (i) await sleep(1600); const [x, y] = await Promise.all([host.things(), join.things()]); looks.push({ x, y, ...compare(x, y) }); }
+        const what = l => l.split(':')[0].split(' at ')[0], lights = (m, g) => new Set(looks.map(l => [...l[m].values()].find(t => t.guid === g)?.light)).size, last = looks[5];
+        const t = { same: last.same, out: last.out.filter(l => looks.every(x => x.out.some(m => what(m) === what(l))) && !(/: light \S+ \/ \S+$/.test(l) && lights('x', Number(l.match(/#(\d+)/)[1])) > 1 && lights('y', Number(l.match(/#(\d+)/)[1])) > 1)) }, s = await parts(0), c = await parts(1);
         note(`level ${n} (${level}), ${took}: ${t.same} things, ${t.out.length} differ; ${s.all} surfaces, ${[...s.groups.values()].reduce((x, y) => x + y.length, 0)} differ (and ${s.moving} that change by themselves in both); ${c.all} sectors, ${[...c.groups.values()].reduce((x, y) => x + y.length, 0)} differ`);
         for (const l of t.out.slice(0, 12)) note('      ' + l); for (const g of [s.groups, c.groups]) for (const [k, l] of g) note(`      ${l.length} by ${k}: ` + l.slice(0, 4).join(' | '));
         { const [x, y] = (await Promise.all([host, join].map(p => p.hook('Anims')))).map(s => { const m = new Map(); for (const l of s.split('\n').filter(Boolean)) { const k = l.replace(/ by .*/, ''); m.set(k, (m.get(k) || 0) + 1); } return m; }), d = [...new Set([...x.keys(), ...y.keys()])].filter(k => (x.get(k) || 0) !== (y.get(k) || 0));

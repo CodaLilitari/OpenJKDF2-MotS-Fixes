@@ -51,6 +51,6 @@ export class Player {
     // The test build's hooks (testhook.inc).
     async hook(name, ...args) { return this.page.evaluate((n, a) => { const r = Module['_jkTest_' + n](...a); return n === 'State' ? JSON.parse(Module.UTF8ToString(r)) : ['Things', 'Inv', 'World', 'Part', 'Anims'].includes(n) ? Module.UTF8ToString(r) : r; }, name, args); }
     async state() { return this.hook('State'); }
-    async things() { const m = new Map(); for (const l of (await this.hook('Things')).split('\n')) { if (!l) continue; const [i, type, guid, tmpl, x, y, z, hp, flags, sector, light, stop] = l.split('\t'); m.set(Number(i), { i: Number(i), type: Number(type), guid: Number(guid), tmpl, pos: [x, y, z].map(Number), hp: Number(hp), flags: Number(flags), sector: Number(sector), light: Number(light), stop }); } return m; }
+    async things() { const m = new Map(); for (const l of (await this.hook('Things')).split('\n')) { if (!l) continue; const [i, type, guid, tmpl, x, y, z, hp, flags, sector, light, stop, way] = l.split('\t'); m.set(Number(i), { i: Number(i), type: Number(type), guid: Number(guid), tmpl, pos: [x, y, z].map(Number), hp: Number(hp), flags: Number(flags), sector: Number(sector), light: Number(light), stop, way: (way || '').split(' ').map(Number) }); } return m; }
     async pickFolder() { const i = await this.page.$('#gamedir'); await i.uploadFile(GAME); }
 }
