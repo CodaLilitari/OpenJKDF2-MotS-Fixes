@@ -1,0 +1,9 @@
+{
+  "name": "jkweb-play-tests",
+  "private": true,
+  "type": "module",
+  "dependencies": {
+    "puppeteer-core": "^26.3.0",
+    "ws": "^8.23.4"
+  }
+}
