@@ -15,6 +15,7 @@ enum {
     PILOT_LINK_RIDE, /* added while playing, from the lift scripts */
     PILOT_LINK_PUSH, /* keep walking at a low edge and roll over it */
     PILOT_LINK_SWIM, /* straight through a pipe or shaft the grid does not fit */
+    PILOT_LINK_SQUEEZE, /* straight through a gap hardly wider than a player, from way[0]; runway 1 = crouched */
 };
 
 typedef struct PilotVec { float x, y, z; } PilotVec;

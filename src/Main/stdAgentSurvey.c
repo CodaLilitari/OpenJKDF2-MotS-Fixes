@@ -220,6 +220,15 @@ static void measure_sectors(void)
             if (v->z < z0) z0 = v->z; if (v->z > z1) z1 = v->z;
         }
         secTight[i] = x1 - x0 < 0.45f || y1 - y0 < 0.45f || z1 - z0 < 0.3f;
+        /* A slanting duct is as narrow as the space between its walls. */
+        for (uint32_t k = 0; k < W->aSectors[i].numSurfaces && !secTight[i]; ++k) {
+            const rdFace* f = &W->aSectors[i].surfaces[k].surfaceInfo.face; float deep = 0;
+            for (uint32_t v = 0; v < W->aSectors[i].numVertices; ++v) {
+                rdVector3 d; rdVector_Sub3(&d, &W->aVertices[W->aSectors[i].aVertIdxs[v]], &W->aVertices[f->vertexPosIdx[0]]);
+                if (rdVector_Dot3(&d, &f->normal) > deep) deep = rdVector_Dot3(&d, &f->normal);
+            }
+            if (deep < (fabsf(f->normal.z) > 0.7f ? 0.3f : 0.4f)) secTight[i] = 1;
+        }
         float w = x1 - x0 < y1 - y0 ? x1 - x0 : y1 - y0;
         secStep[i] = w > 6 ? 8 : w > 3.2f ? 4 : w > 1.6f ? 2 : 1;
     }
@@ -341,13 +350,17 @@ static void expand_water(int i)
     const int at[3] = {floor_div(nodes[i].ix, 2), floor_div(nodes[i].iy, 2), (int)lroundf((nodes[i].p.z - OZ) / 0.1f)};
     int off[3], loose = 0;
     for (int k = 0; k < 3; ++k) loose += off[k] = floor_div(at[k], w) * w != at[k];
-    for (int d = 0; d < 6; ++d) {
-        if (loose && !off[d / 2]) continue; /* first get back onto the wide grid */
+    for (int o = 0; o < 6; ++o) {
+        const int d = (o + 4) % 6; /* upwards first: whether this is the surface matters for the rest */
+        /* First get back onto the wide grid. The layer right under the surface is
+           followed too: it leads onto shelves and into shallows. */
+        if (loose && !off[d / 2] && !(loose == off[2] && nodes[i].flags & PILOT_NODE_SURFACE)) continue;
         const int step = abs(next_line(at[d / 2], d & 1 ? -1 : 1, w) - at[d / 2]);
-        /* The full step, a short one, and where it is tight half a one. */
-        for (int t = 0; t < 3; ++t) {
+        /* The full step, a short one, and where it is tight half a one. Between
+           two grid lines the nearer line comes first. */
+        for (int t = half[d / 2] ? -1 : 0; t < 3; ++t) {
             if (t == 0 && step <= 1) continue;
-            const int halves = t == 0 ? 2 * step : t == 1 ? 2 : 1;
+            const int halves = t < 0 ? 1 : t == 0 ? 2 * step : t == 1 ? 2 : 1;
             if (t == 1 && odd && (nodes[i].pad[0] > 14)) continue;
             const float len = 0.05f * halves;
             rdVector3 p = nodes[i].p, dir = {D[d][0], D[d][1], D[d][2]};
@@ -358,8 +371,9 @@ static void expand_water(int i)
             if (e && !fits(e, &q, -0.01f)) e = sithSector_FindSectorAtPos(W, &q);
             if (!e) continue;
             if (!(e->flags & SITH_SECTOR_UNDERWATER)) {
+                if (t <= 0) continue; /* a shorter step may still be under water */
                 if (d == 4) nodes[i].flags |= PILOT_NODE_SURFACE;
-                if (t == 1 && d == 4 && secTight[nodes[i].sec]) continue; /* half a step may still be under water */
+                if (t == 1 && d == 4 && secTight[nodes[i].sec]) continue;
                 break;
             }
             if (t == 2 && !secTight[nodes[i].sec] && !secTight[sec_index(e)]) break;
@@ -492,7 +506,7 @@ static int firstFree;
 static int free_node(const rdVector3* p, SithSector* s)
 {
     if (!s || !(s->flags & SITH_SECTOR_UNDERWATER)) return -1;
-    for (int k = firstFree; k < numNodes; ++k) if (fabsf(nodes[k].p.x - p->x) < 0.022f && fabsf(nodes[k].p.y - p->y) < 0.022f && fabsf(nodes[k].p.z - p->z) < 0.022f) return k;
+    for (int k = firstFree; k < numNodes; ++k) if (fabsf(nodes[k].p.x - p->x) < 0.03f && fabsf(nodes[k].p.y - p->y) < 0.03f && fabsf(nodes[k].p.z - p->z) < 0.03f) return k;
     if (numNodes == capNodes) return -1; /* room is made by add_node */
     PilotNode* n = &nodes[numNodes];
     memset(n, 0, sizeof(*n));
@@ -517,12 +531,13 @@ static void join(int a, int b)
     if (swims(a, b)) add_link(a, b, PILOT_LINK_SWIM, len / 0.75f, 0, 0, 1, 0, &nodes[b].p);
     if (swims(b, a)) add_link(b, a, PILOT_LINK_SWIM, len / 0.75f, 0, 0, 1, 0, &nodes[a].p);
 }
-static void tight_water(void)
+static int by_distance(const void* a, const void* b) { const float x = *(const float*)a, y = *(const float*)b; return x < y ? -1 : x > y; }
+static void tight_water(const uint8_t* only)
 {
     const int first = firstFree = numNodes;
     for (int i = 0; i < W->numSectors; ++i) {
         SithSector* s = &W->aSectors[i];
-        if (!(s->flags & SITH_SECTOR_UNDERWATER) || !secTight[i] || numNodes + 600 >= capNodes) continue;
+        if (!(s->flags & SITH_SECTOR_UNDERWATER) || !secTight[i] || (only && !only[i]) || numNodes + 600 >= capNodes) continue;
         rdVector3 c = {0, 0, 0};
         for (uint32_t k = 0; k < s->numVertices; ++k) rdVector_Add3Acc(&c, &W->aVertices[s->aVertIdxs[k]]);
         rdVector_Scale3Acc(&c, 1.0f / s->numVertices);
@@ -555,12 +570,56 @@ static void tight_water(void)
                 if (e >= middles && at > 0.3f) join(i, e);
             }
         }
-    for (int i = first; i < numNodes; ++i)
-        for (int ax = -7; ax <= 7; ++ax) for (int ay = -7; ay <= 7; ++ay)
-            for (int k = hashHead[hash_key(nodes[i].ix + ax, nodes[i].iy + ay)]; k >= 0; k = hashNext[k]) {
-                if (nodes[k].ix != nodes[i].ix + ax || nodes[k].iy != nodes[i].iy + ay || !(nodes[k].flags & PILOT_NODE_WATER) || (k >= first && k <= i)) continue;
-                if (rdVector_DistSquared3(&nodes[k].p, &nodes[i].p) < (k >= first ? 0.09f : 0.03f)) join(i, k);
+    /* A duct runs along the edges between its walls, whatever way it slants. */
+    for (int i = first; i < middles; ++i) {
+        SithSector* s = &W->aSectors[nodes[i].sec];
+        rdVector3 seen[24]; int numSeen = 0;
+        for (uint32_t a = 0; a < s->numSurfaces && a < 24; ++a) for (uint32_t b = a + 1; b < s->numSurfaces && b < 24 && numSeen < 24; ++b) {
+            rdVector3 ax; rdVector_Cross3(&ax, &s->surfaces[a].surfaceInfo.face.normal, &s->surfaces[b].surfaceInfo.face.normal);
+            if (rdVector_Normalize3Acc(&ax) < 0.2f) continue;
+            int known = 0;
+            for (int q = 0; q < numSeen; ++q) if (fabsf(rdVector_Dot3(&ax, &seen[q])) > 0.996f) known = 1;
+            if (known) continue;
+            seen[numSeen++] = ax;
+            for (int way = -1; way <= 1; way += 2) {
+                rdVector3 dir = ax, p = nodes[i].p; rdVector_Scale3Acc(&dir, way);
+                const float far = sweep(s, &p, &dir, 4.0f, moveR * 0.99f) - 0.002f;
+                if (far < 0.15f) continue;
+                int prev = i; SithSector* t = s;
+                for (float at = 0; at < far && numNodes + 60 < capNodes;) {
+                    at = at + 0.25f < far - 0.05f ? at + 0.25f : far;
+                    rdVector3 q = nodes[i].p; rdVector_ScaleAdd3Acc(&q, &dir, at);
+                    t = sector_at(t, &p, &q); p = q;
+                    const int e = free_node(&q, t);
+                    if (e < 0) break;
+                    if (e != prev) join(prev, e);
+                    prev = e;
+                }
             }
+        }
+    }
+    /* Joined with the nearest place in every direction, so that a wide room with
+       many openings does not end up with everything tied to everything. */
+    for (int i = first; i < numNodes; ++i) {
+        static struct { float d; int k; } c[4096]; int n = 0; uint32_t taken[2] = {0, 0};
+        for (int ax = -7; ax <= 7; ++ax) for (int ay = -7; ay <= 7; ++ay)
+            for (int k = hashHead[hash_key(nodes[i].ix + ax, nodes[i].iy + ay)]; k >= 0 && n < 4096; k = hashNext[k]) {
+                if (nodes[k].ix != nodes[i].ix + ax || nodes[k].iy != nodes[i].iy + ay || !(nodes[k].flags & PILOT_NODE_WATER) || k == i) continue;
+                const float d = rdVector_DistSquared3(&nodes[k].p, &nodes[i].p);
+                const int st = secStep[nodes[k].sec]; const float far = k >= first ? 0.3f : st >= 8 ? 0.36f : st >= 4 ? 0.25f : 0.175f;
+                if (d < far * far) { c[n].d = d; c[n++].k = k; }
+            }
+        qsort(c, n, sizeof(c[0]), by_distance);
+        for (int q = 0; q < n; ++q) {
+            const int grid = c[q].k < first;
+            rdVector3 d; rdVector_Sub3(&d, &nodes[c[q].k].p, &nodes[i].p); rdVector_Normalize3Acc(&d);
+            int best = 0; float bd = -2;
+            for (int k = 0; k < 27; ++k) { rdVector3 e = {k % 3 - 1, k / 3 % 3 - 1, k / 9 - 1}; if (k == 13) continue; rdVector_Normalize3Acc(&e); if (rdVector_Dot3(&d, &e) > bd) { bd = rdVector_Dot3(&d, &e); best = k; } }
+            if (taken[grid] & (1u << best) || !swims(i, c[q].k)) continue;
+            taken[grid] |= 1u << best;
+            join(i, c[q].k);
+        }
+    }
     /* Stepping into a shaft's mouth from the floor around it. */
     int mouths = 0;
     for (int i = first; i < numNodes; ++i) {
@@ -985,6 +1044,74 @@ static void water_exits(int sideways)
     }
 }
 
+/* ---- openings hardly wider than a player ---- */
+
+/* Fence rails and gaps between boards rarely line up with the grid. Try to walk
+   or crawl straight through the middle of every narrow upright opening. */
+static void squeezes(void)
+{
+    const float D = 0.17f;
+    int found = 0;
+    for (int i = 0; i < W->numSurfaces; ++i) {
+        const SithSurface* f = &W->surfaces[i];
+        if (!f->pAdjoin || !(f->pAdjoin->flags & SITHSURF_ADJOIN_ALLOW_MOVEMENT) || !f->pSector) continue;
+        rdVector3 n = f->surfaceInfo.face.normal, c = {0, 0, 0};
+        if (fabsf(n.z) > 0.3f) continue;
+        const float l = hypotf(n.x, n.y); n.x /= l; n.y /= l; n.z = 0;
+        const rdVector3 t = {-n.y, n.x, 0};
+        float lo = 1e9f, hi = -1e9f, z0 = 1e9f, z1 = -1e9f;
+        for (uint32_t v = 0; v < f->surfaceInfo.face.numVertices; ++v) {
+            const rdVector3* p = &W->aVertices[f->surfaceInfo.face.vertexPosIdx[v]];
+            const float d = p->x * t.x + p->y * t.y;
+            if (d < lo) lo = d; if (d > hi) hi = d; if (p->z < z0) z0 = p->z; if (p->z > z1) z1 = p->z;
+            c = *p;
+        }
+        if (hi - lo < moveR * 2 || hi - lo > 0.4f || z1 - z0 < moveR * 2) continue;
+        const float mid = (lo + hi) / 2 - (c.x * t.x + c.y * t.y);
+        c.x += t.x * mid + n.x * 0.004f; c.y += t.y * mid + n.y * 0.004f; c.z = (z0 + z1) / 2;
+        if (!sithSector_FindSectorAtPos(W, &c)) continue;
+        for (int low = 0; low < 2; ++low) { /* upright first, then crouched */
+            const float h = low ? moveR + 0.01f : standH; float z;
+            rdVector3 p0 = {c.x + n.x * D, c.y + n.y * D, c.z}, p1, was; SithSector *s0, *s1;
+            s0 = sector_at((SithSector*)f->pSector, &c, &p0);
+            if (!s0 || s0->flags & SITH_SECTOR_UNDERWATER || !probe_floor(s0, &p0, 0.5f, &z, NULL, NULL)) break;
+            if (z + h > z1 - moveR + 0.02f || z < z0 - 0.06f) continue;
+            was = p0; p0.z = z + h; s0 = sector_at(s0, &was, &p0);
+            if (!s0) continue;
+            const rdVector3 dir = {-n.x, -n.y, 0};
+            if (sweep(s0, &p0, &dir, 2 * D, moveR) < 2 * D - 0.0005f) continue;
+            p1.x = p0.x + dir.x * 2 * D; p1.y = p0.y + dir.y * 2 * D; p1.z = p0.z;
+            s1 = sector_at(s0, &p0, &p1);
+            if (!s1 || s1->flags & SITH_SECTOR_UNDERWATER || !probe_floor(s1, &p1, 0.5f, &z, NULL, NULL)) break;
+            rdVector3 a0 = {p0.x, p0.y, p0.z - h + standH}, b0 = {p1.x, p1.y, z + standH};
+            int a = node_near(&a0, 0.06f), b = node_near(&b0, 0.06f);
+            if (a < 0) { a = seed_at(&a0, sector_at(s0, &p0, &a0)); drain(); }
+            if (b < 0) { b = seed_at(&b0, sector_at(s1, &p1, &b0)); drain(); }
+            if (a < 0 || b < 0 || a == b || walk_near(a, b, 0.8f)) break;
+            /* The engine has the last word. */
+            const float yaw = atan2f(n.x, -n.y) * 57.29578f;
+            place(&p0, s0, yaw, 0);
+            float along = 0;
+            for (int k = 0, m = steps_in(3); k < m && along < 2 * D - 0.03f; ++k) {
+                if (low) me->physicsParams.flags |= SITH_PF_CROUCHING;
+                press_forward(low ? 0.5f : 1);
+                sithPhysics_UpdateThing(me, SIM_DT); sithThing_UpdateMove(me, SIM_DT);
+                if (!me->sector) break;
+                along = (me->position.x - p0.x) * dir.x + (me->position.y - p0.y) * dir.y;
+            }
+            me->physicsParams.flags &= ~SITH_PF_CROUCHING;
+            if (along < 2 * D - 0.03f) continue;
+            add_link(a, b, PILOT_LINK_SQUEEZE, low ? 1.6f : 1.0f, yaw, low, 1, 0, &p1);
+            Way w;
+            for (int k = 0; k < PILOT_WAY; ++k) { const float q = 2 * D * k / (PILOT_WAY - 1); w.p[k].x = p0.x + dir.x * q; w.p[k].y = p0.y + dir.y * q; w.p[k].z = p0.z; }
+            set_way(&p1, &w);
+            ++found;
+            break;
+        }
+    }
+    if (found) printf("survey: %d narrow openings\n", found);
+}
+
 /* ---- moving things ---- */
 
 static void put_mover(SithThing* t, int f)
@@ -1168,7 +1295,8 @@ int pilot_walk_line(const rdVector3* p, SithSector* s, float x, float y, int cro
 static int link_order(const void* a, const void* b)
 {
     const PilotLink *x = a, *y = b;
-    return x->from != y->from ? (x->from < y->from ? -1 : 1) : (x->cost > y->cost) - (x->cost < y->cost);
+    const float c = x->cost + x->risk * 24, d = y->cost + y->risk * 24;
+    return x->from != y->from ? (x->from < y->from ? -1 : 1) : (c > d) - (c < d);
 }
 
 int stdAgentSurvey_Run(const char* path)
@@ -1185,7 +1313,10 @@ int stdAgentSurvey_Run(const char* path)
     SIM_DT = DELTA_PHYSTICK_FPS;
 
     measure_sectors();
-    /* Nothing scripted may react while the map is being measured. */
+    /* Nothing scripted may react while the map is being measured, and
+       hundreds of thousands of test dives need no splash each. */
+    me->flags &= ~SITH_TF_SPLASHES;
+    me->pSoundClass = NULL;
     const int count = W->numThings + 1;
     for (int i = 0; i < W->numSectors; ++i) W->aSectors[i].flags &= ~SITH_SECTOR_COGLINKED;
     for (int i = 0; i < W->numSurfaces; ++i) W->surfaces[i].flags &= ~SITH_SURFACE_COG_LINKED;
@@ -1254,7 +1385,7 @@ int stdAgentSurvey_Run(const char* path)
         fclose(seeds);
     }
     drain();
-    tight_water();
+    tight_water(NULL);
     printf("survey: walk %d nodes, %.1fs\n", numNodes, (SDL_GetTicks() - t0) / 1000.0); fflush(stdout);
     for (int pass = 0; pass < 6; ++pass) {
         int before = numNodes;
@@ -1278,6 +1409,7 @@ int stdAgentSurvey_Run(const char* path)
         drain();
         if (numNodes == before) break;
     }
+    for (int was = -1; was != numNodes;) { was = numNodes; squeezes(); for (int i = was; i < numNodes; ++i) if (nodes[i].mover < 0) trials_for(i); drain(); if (was == numNodes) break; }
     /* What a puzzle changes later on: water that drains, openings that clear.
        Dry floor and water of the same place are both kept. While playing only
        the one that is there at the time is used. */
@@ -1285,15 +1417,35 @@ int stdAgentSurvey_Run(const char* path)
     if ((seeds = fopen(seedPath, "r"))) {
         char what[16]; int k, before = numNodes;
         int dried[64], numDried = 0;
+        uint8_t* changed = calloc(W->numSectors, 1);
         while (fscanf(seeds, "%15s %d", what, &k) == 2) {
-            if (!strcmp(what, "dry") && k < (int)W->numSectors) { W->aSectors[k].flags &= ~SITH_SECTOR_UNDERWATER; if (numDried < 64) dried[numDried++] = k; }
+            if (!strcmp(what, "wet") && k < (int)W->numSectors) { W->aSectors[k].flags |= SITH_SECTOR_UNDERWATER; if (numDried < 64) dried[numDried++] = k; }
+            else if (!strcmp(what, "dry") && k < (int)W->numSectors) { W->aSectors[k].flags &= ~SITH_SECTOR_UNDERWATER; if (numDried < 64) dried[numDried++] = k; }
             else if (!strcmp(what, "pass") && k < W->numSurfaces && W->surfaces[k].pAdjoin) {
+                changed[sec_index(W->surfaces[k].pSector)] = 1;
+                if (W->surfaces[k].pAdjoin->mirror && W->surfaces[k].pAdjoin->mirror->surface) changed[sec_index(W->surfaces[k].pAdjoin->mirror->surface->pSector)] = 1;
+                /* A step or a hop next to it may go through now. */
+                const rdFace* f = &W->surfaces[k].surfaceInfo.face; rdVector3 c = {0, 0, 0}; float reach = 0;
+                for (uint32_t v = 0; v < f->numVertices; ++v) rdVector_Add3Acc(&c, &W->aVertices[f->vertexPosIdx[v]]);
+                rdVector_Scale3Acc(&c, 1.0f / f->numVertices);
+                for (uint32_t v = 0; v < f->numVertices; ++v) { rdVector3 d; rdVector_Sub3(&d, &W->aVertices[f->vertexPosIdx[v]], &c); if (rdVector_Len3(&d) > reach) reach = rdVector_Len3(&d); }
+                for (int i = 0; i < before; ++i) {
+                    rdVector3 d; rdVector_Sub3(&d, &nodes[i].p, &c);
+                    if (nodes[i].mover < 0 && rdVector_Len3(&d) < reach + 0.3f) { nodes[i].flags &= ~PILOT_NODE_TRIED; push_queue(i); }
+                }
                 W->surfaces[k].pAdjoin->flags |= SITHSURF_ADJOIN_ALLOW_MOVEMENT;
                 if (W->surfaces[k].pAdjoin->mirror) W->surfaces[k].pAdjoin->mirror->flags |= SITHSURF_ADJOIN_ALLOW_MOVEMENT;
             }
         }
         fclose(seeds);
-        for (int i = 0; i < before; ++i) if (nodes[i].mover < 0 && nodes[i].flags & PILOT_NODE_SHORE) { nodes[i].flags &= ~PILOT_NODE_TRIED; push_queue(i); }
+        for (int i = 0; i < before; ++i) if (nodes[i].mover < 0) {
+            int near = nodes[i].flags & PILOT_NODE_SHORE;
+            /* Next to a room that is flooded now: a step down there ends in water. */
+            const int sunk = !(nodes[i].flags & PILOT_NODE_WATER) && W->aSectors[nodes[i].sec].flags & SITH_SECTOR_UNDERWATER;
+            for (int d = 0; d < 8 && !near && !sunk; ++d) if (nodes[i].nbr[d] >= 0 && !(nodes[nodes[i].nbr[d]].flags & PILOT_NODE_WATER) && W->aSectors[nodes[nodes[i].nbr[d]].sec].flags & SITH_SECTOR_UNDERWATER) near = 1;
+            if (near && !sunk) { nodes[i].flags &= ~PILOT_NODE_TRIED; push_queue(i); }
+        }
+        for (int i = 0; i < numDried; ++i) changed[dried[i]] = 1;
         for (int i = 0; i < numDried; ++i) {
             const SithSector* s = &W->aSectors[dried[i]]; rdVector3 c = {0, 0, 0};
             for (uint32_t v = 0; v < s->numVertices; ++v) rdVector_Add3Acc(&c, &W->aVertices[s->aVertIdxs[v]]);
@@ -1301,6 +1453,8 @@ int stdAgentSurvey_Run(const char* path)
             seed_at(&c, (SithSector*)s);
         }
         drain();
+        tight_water(changed); free(changed);
+        water_exits(0);
         water_exits(1);
         drain();
         for (int pass = 0; pass < 4; ++pass) {
@@ -1312,6 +1466,15 @@ int stdAgentSurvey_Run(const char* path)
         printf("survey: %d more places after the changes in %s\n", numNodes - before, seedPath);
     }
     qsort(links, numLinks, sizeof(*links), link_order);
+    /* Of the same move found over and over only the best is worth keeping. */
+    int kept = 0;
+    for (int i = 0; i < numLinks; ++i) {
+        const PilotLink* l = &links[i]; int same = 0;
+        for (int k = kept - 1; k >= 0 && links[k].from == l->from && same < 2; --k) if (links[k].to == l->to && links[k].type == l->type && (l->type >= PILOT_LINK_DOCK || fabsf(links[k].yaw - l->yaw) < 4 || ++same > 1)) same = 2;
+        if (same < 2) links[kept++] = *l;
+    }
+    printf("survey: %d of %d links kept\n", kept, numLinks);
+    numLinks = kept;
     FILE* f = fopen(path, "wb");
     if (!f) return 0;
     PilotNavHeader h = {{'J', 'K', 'N', '4'}, numNodes, numLinks, standH, moveR, runSpeed};

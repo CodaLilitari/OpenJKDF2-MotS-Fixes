@@ -78,9 +78,9 @@ typedef struct ActorView { volatile int32_t type, dead; volatile float hp, x, y,
 #define NVIEW 2048
 typedef struct PairLink { volatile uint32_t magic; SeatLink seat[2]; volatile int32_t spare[64]; ActorView view[2][NVIEW]; } PairLink;
 
-enum { V_GO, V_SECTOR, V_ITEM, V_USE, V_USETHING, V_BOARD, V_RIDE, V_KILL, V_WAIT, V_LOCK, V_UNLOCK, V_SYNC, V_UNTIL, V_END, V_AVOID, V_HOLD, V_FACE, V_SHOOT, V_JUMPTO, V_CLEAR, V_PRESS, V_MOUNT, V_STAY, V_DISMOUNT, V_CROSS };
-static const char* const VERBS[] = {"go", "sector", "item", "use", "usething", "board", "ride", "kill", "wait", "lock", "unlock", "sync", "until", "end", "avoid", "hold", "face", "shoot", "jumpto", "clear", "press", "mount", "stay", "dismount", "cross", NULL};
-enum { C_NONE, C_MOVER, C_GOAL, C_DEAD, C_GONE, C_INV, C_CEL, C_INSEC, C_MOVED, C_ABOVE, C_BELOW, C_NEAR };
+enum { V_GO, V_SECTOR, V_ITEM, V_USE, V_USETHING, V_BOARD, V_RIDE, V_KILL, V_WAIT, V_LOCK, V_UNLOCK, V_SYNC, V_UNTIL, V_END, V_AVOID, V_HOLD, V_FACE, V_SHOOT, V_JUMPTO, V_CLEAR, V_PRESS, V_MOUNT, V_STAY, V_DISMOUNT, V_CROSS, V_BREAK };
+static const char* const VERBS[] = {"go", "sector", "item", "use", "usething", "board", "ride", "kill", "wait", "lock", "unlock", "sync", "until", "end", "avoid", "hold", "face", "shoot", "jumpto", "clear", "press", "mount", "stay", "dismount", "cross", "break", NULL};
+enum { C_NONE, C_MOVER, C_GOAL, C_DEAD, C_GONE, C_INV, C_CEL, C_INSEC, C_MOVED, C_ABOVE, C_BELOW, C_NEAR, C_OPEN };
 
 typedef struct Cond { int type, a, b; float f, g, h; } Cond;
 typedef struct Step {
@@ -260,6 +260,16 @@ static void find_mate(void)
 /* Read-only: the drawn pose of a level's goal bins. */
 static int goal_done(int n) { return ((int)sithInventory_GetInventory(me, 100 + n) & GOAL_COMPLETE) != 0; }
 
+static void load_gates(const char* level);
+static float dist3(const rdVector3* a, const rdVector3* b);
+
+/* A grate that has been cut or a pane that has been broken lets people through. */
+static int surface_open(int s)
+{
+    const SithSurfaceAdjoin* a = s >= 0 && s < W->numSurfaces ? W->surfaces[s].pAdjoin : NULL;
+    return a && (a->flags & SITHSURF_ADJOIN_ALLOW_MOVEMENT);
+}
+
 static int cond_met(const Cond* c)
 {
     const SithThing* t;
@@ -275,6 +285,7 @@ static int cond_met(const Cond* c)
     case C_ABOVE: return me->position.z > c->f;
     case C_BELOW: return me->position.z < c->f;
     case C_NEAR: return hypotf(me->position.x - c->f, me->position.y - c->g) < c->h;
+    case C_OPEN: return surface_open(c->a);
     }
     return 0;
 }
@@ -482,8 +493,73 @@ static int load_nav(const char* level)
         }
         fclose(f);
     }
+    load_gates(level);
     return 1;
 }
+
+/* ---- openings that are shut until somebody breaks them ---- */
+
+static int gateSurf[32], numGates;
+static uint8_t *nodeGate, *linkGate;
+
+/* Distance from a surface's plane, and whether the point lies over the surface. */
+static float over_surface(int s, const rdVector3* p, float margin, int* over)
+{
+    const rdFace* f = &W->surfaces[s].surfaceInfo.face;
+    rdVector3 d; rdVector_Sub3(&d, p, &W->aVertices[f->vertexPosIdx[0]]);
+    const float dist = rdVector_Dot3(&f->normal, &d);
+    *over = 1;
+    for (uint32_t i = 0; i < f->numVertices; ++i) {
+        const rdVector3 *a = &W->aVertices[f->vertexPosIdx[i]], *b = &W->aVertices[f->vertexPosIdx[(i + 1) % f->numVertices]];
+        rdVector3 e, in, q; rdVector_Sub3(&e, b, a); rdVector_Sub3(&q, p, a);
+        rdVector_Cross3(&in, &f->normal, &e);
+        const float len = rdVector_Len3(&in);
+        if (len > 1e-6f && rdVector_Dot3(&in, &q) / len < -margin) *over = 0;
+    }
+    return dist;
+}
+
+static void load_gates(const char* level)
+{
+    char p[512], what[16]; int k;
+    numGates = 0;
+    nodeGate = realloc(nodeGate, nav.numNodes + 1); linkGate = realloc(linkGate, nav.numLinks + 1);
+    memset(nodeGate, 0, nav.numNodes + 1); memset(linkGate, 0, nav.numLinks + 1);
+    snprintf(p, sizeof(p), "%s/nav/%s.after", arg, level);
+    FILE* f = fopen(p, "r");
+    if (!f) return;
+    while (fscanf(f, "%15s %d", what, &k) == 2) if (!strcmp(what, "pass") && k >= 0 && k < W->numSurfaces && W->surfaces[k].pAdjoin && numGates < 32) gateSurf[numGates++] = k;
+    fclose(f);
+    for (int g = 0; g < numGates; ++g) {
+        int over;
+        const rdFace* q = &W->surfaces[gateSurf[g]].surfaceInfo.face;
+        const rdVector3 c = W->aVertices[q->vertexPosIdx[0]];
+        float reach = 0.2f;
+        for (uint32_t i = 1; i < q->numVertices; ++i) { rdVector3 d; rdVector_Sub3(&d, &W->aVertices[q->vertexPosIdx[i]], &c); if (rdVector_Len3(&d) + 0.2f > reach) reach = rdVector_Len3(&d) + 0.2f; }
+        for (int i = 0; i < nav.numNodes; ++i) {
+            if (nodeGate[i] || fabsf(nodes[i].p.x - c.x) > reach || fabsf(nodes[i].p.y - c.y) > reach || fabsf(nodes[i].p.z - c.z) > reach) continue;
+            if (fabsf(over_surface(gateSurf[g], &nodes[i].p, 0.05f, &over)) < 0.07f && over) nodeGate[i] = g + 1;
+        }
+        for (int i = 0; i < nav.numLinks; ++i) {
+            const PilotLink* l = &links[i];
+            if (linkGate[i] || dist3(&nodes[l->from].p, &c) > reach + 4) continue;
+            rdVector3 a = nodes[l->from].p;
+            for (int w = 0; w <= PILOT_WAY && !linkGate[i]; ++w) {
+                rdVector3 b = nodes[l->to].p;
+                if (w < PILOT_WAY) { b.x = l->way[w].x; b.y = l->way[w].y; b.z = l->way[w].z; if (b.x == 0 && b.y == 0 && b.z == 0) continue; }
+                const float da = over_surface(gateSurf[g], &a, 0, &over), db = over_surface(gateSurf[g], &b, 0, &over);
+                if (da * db < 0) {
+                    rdVector3 m = b; rdVector_Sub3Acc(&m, &a); rdVector_Scale3Acc(&m, da / (da - db)); rdVector_Add3Acc(&m, &a);
+                    over_surface(gateSurf[g], &m, 0.05f, &over);
+                    if (over) linkGate[i] = g + 1;
+                }
+                a = b;
+            }
+        }
+    }
+    if (numGates) logline("%d openings to break", numGates);
+}
+static int gate_shut(int g) { return g && !surface_open(gateSurf[g - 1]); }
 
 /* Closest node to a point: same height first, then anything near. */
 static int nearest_node(const rdVector3* p, int moverId, int frame, float maxd)
@@ -758,6 +834,15 @@ static int search_path(int start, const rdVector3* target, float slack, float ma
             if (closed[m] == closedNow) continue;
             const PilotNode* b = &nodes[m];
             if (!in_season(m)) continue;
+            if (isWater && W->aSectors[a->sec].flags & SITH_SECTOR_USETHRUST) {
+                /* No swimming up a strong current. */
+                const rdVector3* t = &W->aSectors[a->sec].thrust; const float push = rdVector_Len3(t);
+                rdVector3 d; rdVector_Sub3(&d, &b->p, &a->p);
+                const float with = rdVector_Dot3(&d, t) / (push * rdVector_Len3(&d) + 1e-6f);
+                if (push > 1.1f && with < -0.3f && !(relax & RELAX_FAILS)) continue;
+                if (with < 0) c *= 1 + push * 3;
+            }
+            if ((gate_shut(nodeGate[m]) || (li >= 0 && gate_shut(linkGate[li]))) && !(relax & RELAX_LOCKS)) continue;
             if (((avoidSec[b->sec] || deadly[m]) && !(relax & RELAX_AVOID)) || (blockUntil[m] > now && !(relax & RELAX_FAILS))) continue;
             if (hurtSec[b->sec]) c += 0.25f;
             if (b->mover >= 0) {
@@ -822,7 +907,7 @@ static void explain_no_path(int start, const rdVector3* target, float slack)
         logline("  there would be a way (%d nodes) but for %s", pathN, R[i].what);
         for (int k = 1; k < pathN; ++k) {
             const PilotNode* b = &nodes[path[k]]; const int li = pathLink[k];
-            const char* why = avoidSec[b->sec] || deadly[path[k]] ? "avoided" : blockUntil[path[k]] > now ? "blocked" : coverStamp[path[k]] == coverNow && (is_locked(coverBy[path[k]]) || !door_opens(coverBy[path[k]], path[k - 1])) ? "locked" : li >= 0 && (linkFails[li] > 4 || linkShut[li] > now) ? "failed link" : b->mover >= 0 && nodes[path[k - 1]].mover != b->mover && !mover_at(b->mover, b->frame) && !lift_call(b->mover, b->frame) ? "lift away" : NULL;
+            const char* why = avoidSec[b->sec] || deadly[path[k]] ? "avoided" : blockUntil[path[k]] > now ? "blocked" : coverStamp[path[k]] == coverNow && (is_locked(coverBy[path[k]]) || !door_opens(coverBy[path[k]], path[k - 1])) ? "locked" : li >= 0 && (linkFails[li] > 4 || linkShut[li] > now) ? "failed link" : b->mover >= 0 && nodes[path[k - 1]].mover != b->mover && !mover_at(b->mover, b->frame) && !lift_call(b->mover, b->frame) ? "lift away" : gate_shut(nodeGate[path[k]]) || (li >= 0 && gate_shut(linkGate[li])) ? "not broken open" : NULL;
             if (why) { logline("  first at %.2f %.2f %.2f sector %d mover %d frame %d: %s", b->p.x, b->p.y, b->p.z, b->sec, b->mover, b->frame, why); break; }
         }
         pathN = 0;
@@ -915,6 +1000,77 @@ static void add_use_spots(int surf, int thing, int on)
 
 static void find_use_spots(int surf, int thing, int on) { numAims = 0; add_use_spots(surf, thing, on); }
 
+/* How hard the water or air of a room pushes. A swimmer makes about 1.2. */
+static float current(int sec)
+{
+    const SithSector* s = &W->aSectors[sec];
+    return s->flags & SITH_SECTOR_USETHRUST ? rdVector_Len3(&s->thrust) : 0;
+}
+
+/* Places to break a surface from: a clear line to its middle, or to a wall close
+   enough for the blast to reach it, and out of the blast oneself. */
+static rdVector3 hits[200]; static int numHits; /* where a blast reaches the surface */
+static void find_shot_spots(int surf)
+{
+    static int lastSurf = -1; static uint32_t lastAt;
+    if (surf == lastSurf && now - lastAt < 4000 && numAims) return;
+    lastSurf = surf; lastAt = now; numAims = 0;
+    SithSurface* f = &W->surfaces[surf]; SithSurface* back = f->pAdjoin && f->pAdjoin->mirror ? f->pAdjoin->mirror->surface : NULL;
+    /* Its middle seen from either side, then the walls around it on either side. */
+    rdVector3 c; uint8_t sideOf[200];
+    numHits = 2;
+    surface_middle(surf, &c); hits[0] = hits[1] = c; sideOf[0] = 0; sideOf[1] = 1;
+    for (int side = 0; side < 2; ++side) {
+        SithSurface* g = side ? back : f;
+        if (!g || !g->pSector) continue;
+        rdVector3 p = c; rdVector_ScaleAdd3Acc(&p, &g->surfaceInfo.face.normal, 0.05f);
+        for (int k = 0; k < 343 && numHits < (side ? 200 : 100); ++k) { /* all around, from the shell of a cube */
+            rdVector3 d = {k % 7 - 3, k / 7 % 7 - 3, k / 49 - 3};
+            if ((fabsf(d.x) < 3 && fabsf(d.y) < 3 && fabsf(d.z) < 3) || rdVector_Dot3(&d, &g->surfaceInfo.face.normal) < -0.1f) continue;
+            rdVector_Normalize3Acc(&d);
+            const float far = pilot_sweep((SithSector*)g->pSector, &p, &d, 0.42f, 0.004f);
+            if (far > 0.419f || far < 0.03f) continue;
+            rdVector3 h = p; rdVector_ScaleAdd3Acc(&h, &d, far);
+            int known = 0;
+            for (int q = 2; q < numHits && !known; ++q) if (sideOf[q] == side && rdVector_DistSquared3(&hits[q], &h) < 0.0036f) known = 1;
+            if (!known) { hits[numHits] = h; sideOf[numHits++] = side; }
+        }
+    }
+    int spots[2] = {0, 0}; /* only one side of it may be within reach */
+    static int near[30000];
+    for (int band = 0; band < 5; ++band) {
+        /* 0-2: standing still at a safe distance; 3: in passing, carried along by
+           a current; 4: right at it, with the saber. */
+        const float lo = band == 4 ? 0.05f : band == 3 ? 1.1f : band == 2 ? 0.62f : 0.8f, hi = band == 4 ? 0.45f : band ? 2.6f : 1.5f;
+        const int open[2] = {band == 4 || !spots[0], band == 4 || !spots[1]};
+        if (band == 4) spots[0] = spots[1] = 0;
+        if (!open[0] && !open[1]) continue;
+        int n = 0;
+        for (int i = 0; i < nav.numNodes && n < 30000; ++i) {
+            const PilotNode* q = &nodes[i];
+            if (fabsf(q->p.x - c.x) > hi || fabsf(q->p.y - c.y) > hi || fabsf(q->p.z - c.z) > hi || q->mover >= 0 || !in_season(i) || (band < 4 && (nodeGate[i] || (current(q->sec) > 1.1f) != (band == 3)))) continue;
+            near[n++] = i;
+        }
+        for (int j = 0, stride = n / 500 + 1; j < n && numAims < (band < 4 ? 80 : 96); j += stride) {
+            const PilotNode* q = &nodes[near[j]];
+            rdVector3 eye = q->p; rdVector_Add3Acc(&eye, &me->actorParams.eyeOffset);
+            SithSector* s = sithCollision_FindSectorInRadius(&W->aSectors[q->sec], &q->p, &eye, 0.0);
+            if (!s) continue;
+            for (int k = 0; k < (band < 4 ? numHits : 2); ++k) {
+                if (!open[sideOf[k]] || spots[sideOf[k]] >= (band < 4 ? 40 : 8)) continue;
+                rdVector3 d; rdVector_Sub3(&d, &hits[k], &eye);
+                const float len = rdVector_Normalize3Acc(&d);
+                if (len < lo || len > hi || (band < 4 && fabsf(d.z) > 0.92f)) continue;
+                const float far = pilot_sweep(s, &eye, &d, len + 0.03f, 0.006f);
+                if (k < 2 ? !pilot_hitSurface || pilot_hitSurface != (k ? back : f) : far < len - 0.03f) continue;
+                aims[numAims].node = near[j]; aims[numAims++].at = hits[k]; ++spots[sideOf[k]];
+                break;
+            }
+        }
+    }
+    if (getenv("OPENJKDF2_PILOT_TRACE")) logline("surface %d: %d places to hit near it, %d spots in all, %d and %d right at it", surf, numHits, numAims, spots[0], spots[1]);
+}
+
 static rdVector3 goalPoint; static float goalSlack;
 
 static void stamp_goal(int n) { goalStamp[n] = searchNow; }
@@ -995,6 +1151,11 @@ static int stamp_step(const Step* s)
         if (s->verb == V_USE) surface_middle(s->a, &goalPoint); else goalPoint = W->aThings[s->a].position;
         goalSlack = 1.6f;
         return numAims;
+    case V_BREAK:
+        find_shot_spots(s->a);
+        for (int i = 0; i < numAims; ++i) stamp_goal(aims[i].node);
+        surface_middle(s->a, &goalPoint); goalSlack = 2.6f;
+        return numAims;
     case V_BOARD: {
         int k = deck_spot(s->a, s->b);
         if (k < 0) return 0;
@@ -1010,7 +1171,7 @@ static int stamp_step(const Step* s)
 
 static int step_needs_walk(const Step* s)
 {
-    switch (s->verb) { case V_GO: case V_SECTOR: case V_ITEM: case V_USE: case V_USETHING: case V_BOARD: case V_KILL: case V_HOLD: case V_FACE: case V_SHOOT: case V_JUMPTO: return 1; }
+    switch (s->verb) { case V_GO: case V_SECTOR: case V_ITEM: case V_USE: case V_USETHING: case V_BOARD: case V_KILL: case V_HOLD: case V_FACE: case V_SHOOT: case V_JUMPTO: case V_BREAK: return 1; }
     return 0;
 }
 
@@ -1043,8 +1204,9 @@ static const char* moveNote = "";
 static int detour, detourFrame;
 static void start_detour(int mover, int frame);
 
+static int squeezeLink = -1, squeezePhase; static uint32_t squeezeAt;
 static int rideLink = -1, exitLink = -1, exitAt, exitPhase, exitTries, exitDry, exitSide; static float exitTop; static uint32_t exitSince, exitPhaseAt;
-static void forget_path(void) { pathN = 0; pathAt = 0; linkState = 0; rideLink = -1; exitLink = -1; }
+static void forget_path(void) { pathN = 0; pathAt = 0; linkState = 0; rideLink = -1; exitLink = -1; squeezeLink = -1; }
 
 /* Hold the direction keys that best move us toward a heading. */
 static void walk_toward(float heading, int run)
@@ -1308,6 +1470,23 @@ static int follow(void)
         if (pathAt < last && pathLink[pathAt + 1] == rideLink) return ride(rideLink);
         rideLink = -1;
     }
+    if (squeezeLink >= 0) {
+        const PilotLink* l = &links[squeezeLink];
+        const float r = l->yaw * 0.0174532925f, dx = -sinf(r), dy = cosf(r), along = (me->position.x - l->way[0].x) * dx + (me->position.y - l->way[0].y) * dy;
+        const int low = l->runway > 0.5f;
+        moveNote = "squeeze"; fighting = 0;
+        if (now - squeezeAt > (squeezePhase ? 4500 : 4000)) { linkFails[squeezeLink]++; squeezeLink = -1; return -1; }
+        if (squeezePhase == 0) {
+            if (!settle(l->way[0].x, l->way[0].y, now - squeezeAt < 2000 ? 0.012f : 0.02f) || look(l->yaw, 0) > 0.8f) return 0;
+            squeezePhase = 1; squeezeAt = now;
+        }
+        look(l->yaw, 0);
+        if (low) key(K_C);
+        if (low && now - squeezeAt < 300) return 0; /* down first */
+        key(K_W);
+        if (along > hypotf(l->land.x - l->way[0].x, l->land.y - l->way[0].y) - 0.04f) { squeezeLink = -1; ++pathAt; return pathAt == last; }
+        return 0;
+    }
     if (exitLink >= 0) { /* hopping out of the water, in it and above it alike */
         const PilotLink* l = &links[exitLink]; const PilotNode* a = &nodes[l->from];
         moveNote = "climb out"; fighting = 0;
@@ -1512,6 +1691,7 @@ static int follow(void)
             return 0;
         }
         const PilotNode* b = &nodes[l->to];
+        if (l->type == PILOT_LINK_SQUEEZE) { pathAt = segEnd; squeezeLink = pathLink[segEnd + 1]; squeezePhase = 0; squeezeAt = now; return 0; }
         if (l->type == PILOT_LINK_DOCK || l->type == PILOT_LINK_ENTERWATER) {
             if (b->mover >= 0 && !mover_at(b->mover, b->frame)) { moveNote = "wait lift"; return 0; }
             if (nodes[l->from].mover >= 0 && !mover_at(nodes[l->from].mover, nodes[l->from].frame)) { moveNote = "wait lift"; return 0; }
@@ -1561,7 +1741,7 @@ static int follow(void)
     if (crouch) key(K_C);
     if (stopAhead && segEnd < last && pathLink[segEnd + 1] >= 0) {
         const PilotLink* l = &links[pathLink[segEnd + 1]];
-        if (l->type != PILOT_LINK_RIDE && l->type != PILOT_LINK_DOCK && l->type != PILOT_LINK_ENTERWATER) { linkState = 1; linkSince = now; pathAt = segEnd; return 0; }
+        if (l->type != PILOT_LINK_RIDE && l->type != PILOT_LINK_DOCK && l->type != PILOT_LINK_ENTERWATER && l->type != PILOT_LINK_SQUEEZE) { linkState = 1; linkSince = now; pathAt = segEnd; return 0; }
     }
     if (to == last && left < 0.12f) { if (settle(t->p.x, t->p.y, 0.05f)) return 1; return left < 0.05f; }
     narrow = 0;
@@ -1801,7 +1981,7 @@ static void allowance(void)
 
 static int parse_cond(char** tok, int n, int i, Cond* c)
 {
-    static const struct { const char* name; int type, args; } K[] = {{"mover", C_MOVER, 2}, {"goal", C_GOAL, 1}, {"dead", C_DEAD, 1}, {"gone", C_GONE, 1}, {"inv", C_INV, 2}, {"cel", C_CEL, 2}, {"insec", C_INSEC, 1}, {"moved", C_MOVED, 2}, {"above", C_ABOVE, 1}, {"below", C_BELOW, 1}, {"near", C_NEAR, 3}};
+    static const struct { const char* name; int type, args; } K[] = {{"mover", C_MOVER, 2}, {"goal", C_GOAL, 1}, {"dead", C_DEAD, 1}, {"gone", C_GONE, 1}, {"inv", C_INV, 2}, {"cel", C_CEL, 2}, {"insec", C_INSEC, 1}, {"moved", C_MOVED, 2}, {"above", C_ABOVE, 1}, {"below", C_BELOW, 1}, {"near", C_NEAR, 3}, {"open", C_OPEN, 1}};
     if (i >= n) return i;
     for (unsigned k = 0; k < sizeof(K) / sizeof(K[0]); ++k) if (!strcmp(tok[i], K[k].name)) {
         c->type = K[k].type;
@@ -1917,7 +2097,7 @@ static int walk_to_step(const Step* s)
     if (leave_shaft()) return 0;
     if (run_detour()) return 0;
     if (!pathN || now >= replanAt) {
-        if ((linkState || rideLink >= 0 || exitLink >= 0) && pathN) goto go;
+        if ((linkState || rideLink >= 0 || exitLink >= 0 || squeezeLink >= 0) && pathN) goto go;
         if (!onGround && !(me->sector->flags & SITH_SECTOR_UNDERWATER)) return 0;
         if (standing && standing->moveType == SITH_MT_PATH && mover_moving(standing)) return 0;
         int from = here();
@@ -1937,7 +2117,7 @@ static int walk_to_step(const Step* s)
         noPath = 0; pathAt = 0; linkState = 0; pathSince = now;
         replanAt = now + 20000;
         if (getenv("OPENJKDF2_PILOT_TRACE")) {
-            static const char* const T[] = {"?", "drop", "jump", "climb", "dock", "enterwater", "exitwater", "ride", "push", "swim"};
+            static const char* const T[] = {"?", "drop", "jump", "climb", "dock", "enterwater", "exitwater", "ride", "push", "swim", "squeeze"};
             char b[400]; int len = 0; b[0] = 0;
             for (int i = 1; i < pathN && len < 340; ++i) if (pathLink[i] >= 0) { const PilotLink* l = &links[pathLink[i]]; len += snprintf(b + len, sizeof(b) - len, " %s(%.1f %.1f %.1f)%s", T[l->type], nodes[l->from].p.x, nodes[l->from].p.y, nodes[l->from].p.z, nodes[l->to].mover >= 0 ? "on" : ""); }
             logline("route %d nodes cost %.1f:%s", pathN, pathCost, b);
@@ -2231,6 +2411,52 @@ static void run_plan(void)
             if (now - stepUsedAt > 2500) { key(K_X); if (now - stepUsedAt > 5000) { logline("could not pick up: %s", s->text); advance(); } }
             replanAt = now + 20000;
         }
+        break;
+    }
+    case V_BREAK: { /* rail charges at a grate or a pane until it gives way */
+        if (surface_open(s->a)) { advance(); break; }
+        rdVector3 mid; surface_middle(s->a, &mid);
+        const float away = dist3(&mid, &me->position);
+        /* Have the launcher out in time, and take any shot that offers itself on the way. */
+        if (away < 3.5f && away > 0.9f && foe < 0 && use_weapon(SITHBIN_RAIL_DETONATOR) && now - stepUsedAt > 1500) {
+            const float a = yaw * 0.0174532925f, e = pitch * 0.0174532925f;
+            rdVector3 eye = me->position, d = {-sinf(a) * cosf(e), cosf(a) * cosf(e), sinf(e)};
+            rdVector_Add3Acc(&eye, &me->actorParams.eyeOffset);
+            const float far = pilot_sweep(me->sector, &eye, &d, 3.0f, 0.006f);
+            const SithSurface* f = &W->surfaces[s->a];
+            int good = pilot_hitSurface && (pilot_hitSurface == f || (f->pAdjoin && f->pAdjoin->mirror && pilot_hitSurface == f->pAdjoin->mirror->surface));
+            rdVector_ScaleAdd3Acc(&eye, &d, far);
+            for (int k = 0; k < numHits && !good; ++k) if (dist3(&hits[k], &eye) < 0.06f) good = 1;
+            if (good && far > 0.8f && far < 2.9f) {
+                wantFire = 1; stepUsedAt = now;
+                logline("shot %d at surface %d from %.2f %.2f %.2f, %.1f away", ++stepUses, s->a, me->position.x, me->position.y, me->position.z, far);
+            }
+        }
+        if (walk_to_step(s) != 1) break;
+        const int n = path[pathN - 1]; const Aim* a = NULL;
+        for (int i = 0; i < numAims; ++i) if (aims[i].node == n) a = &aims[i];
+        if (!a) { forget_path(); break; }
+        const float h = dist2(a->at.x, a->at.y), dz = a->at.z - me->position.z, p = atan2f(dz - me->actorParams.eyeOffset.z, h) * 57.29578f;
+        fighting = 1;
+        if (dist3(&a->at, &me->position) < 0.55f) { /* no room for a blast: up against it with the saber */
+            moveNote = "cut";
+            const int wet = me->sector->flags & SITH_SECTOR_UNDERWATER;
+            if (h > 0.03f) look(yaw_to(a->at.x, a->at.y), p);
+            if (h > 0.1f) key(K_W);
+            if (wet) { if (dz < -0.06f) key(K_C); else if (dz > 0.06f) key(K_X); }
+            if (use_weapon(SITHBIN_LIGHTSABER) && now - stepUsedAt > 900) {
+                wantFire = 1; stepUsedAt = now;
+                logline("cut %d at surface %d from %.2f %.2f %.2f", ++stepUses, s->a, me->position.x, me->position.y, me->position.z);
+            }
+            break;
+        }
+        moveNote = "break";
+        const int armed = use_weapon(SITHBIN_RAIL_DETONATOR);
+        if (look(yaw_to(a->at.x, a->at.y), p) > 2 || fabsf(p - pitch) > 2 || !armed) break;
+        if (stepUsedAt && now - stepUsedAt < 2200) break;
+        wantFire = 1; stepUsedAt = now;
+        logline("shot %d at surface %d from %.2f %.2f %.2f", ++stepUses, s->a, me->position.x, me->position.y, me->position.z);
+        if (stepUses % 4 == 0) { block_floor(&nodes[n].p, 0.12f, 60000); forget_path(); }
         break;
     }
     case V_USE: case V_USETHING: {
