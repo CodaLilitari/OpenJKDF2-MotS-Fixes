@@ -53,6 +53,14 @@ int jkGuiRend_IsMenuActive(void)
 {
     return jkGuiRend_HandlerIsSet > 0;
 }
+
+// Added: which button the pointer is over (its id), for a script that uses the
+// menus the way a player does; -1 when there is none.
+int jkGuiRend_GetHoveredId(void)
+{
+    const jkGuiElement* pElement = jkGuiRend_activeMenu ? jkGuiRend_activeMenu->lastMouseOverClickable : NULL;
+    return pElement ? pElement->hoverId : -1;
+}
 static int32_t jkGuiRend_fillColor = 0;
 
 // Added: PNG menu background support

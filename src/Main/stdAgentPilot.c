@@ -1452,8 +1452,29 @@ static int stamp_step(const Step* s)
         return 1;
     }
     case V_KILL:
-        goalPoint = W->aThings[s->a].position; goalSlack = 2.2f;
-        return stamp_near(&goalPoint, 1.8f, 0.9f);
+        goalPoint = W->aThings[s->a].position; {
+        /* From wherever there is a line to him: he may float beside a walkway, or under it. */
+        static int near[30000]; int n = 0, c = 0, close = -1; float nd = 1e9f;
+        goalSlack = 4.0f;
+        for (int i = 0; i < nav.numNodes && n < 30000; ++i) {
+            const PilotNode* q = &nodes[i];
+            if (q->mover >= 0 || !in_season(i) || deadly[i] || avoidSec[q->sec] || nodeGate[i] || q->flags & PILOT_NODE_WATER) continue;
+            const float d = dist3(&q->p, &goalPoint);
+            if (d < nd) { nd = d; close = i; }
+            if (d < 4.0f) near[n++] = i;
+        }
+        for (int edge = 0; edge < 2 && !c; ++edge) for (int j = 0, stride = n / 400 + 1; j < n; j += stride) {
+            const PilotNode* q = &nodes[near[j]];
+            if (!edge && q->ledge) continue; /* the brink only if nothing else will do */
+            rdVector3 eye = q->p, a; rdVector_Add3Acc(&eye, &me->actorParams.eyeOffset);
+            SithSector* in = sithCollision_FindSectorInRadius(&W->aSectors[q->sec], &q->p, &eye, 0.0);
+            rdVector_Sub3(&a, &goalPoint, &eye);
+            const float len = rdVector_Normalize3Acc(&a);
+            if (in && pilot_sweep(in, &eye, &a, len, 0.02f) > len - 0.15f) { stamp_goal(near[j]); ++c; }
+        }
+        if (!c) { goalSlack = 2.2f; c = stamp_near(&goalPoint, 1.8f, 0.9f); }
+        if (!c && close >= 0) { stamp_goal(close); goalSlack = nd + 0.2f; c = 1; }
+        return c; }
     }
     return 0;
 }
@@ -3384,9 +3405,19 @@ static void run_menus(void)
     int gui = jkSmack_currentGuiState, menu = jkGuiRend_IsMenuActive();
     if (gui != lastGui || menu != lastMenu) { logline("screen gui %d menu %d", gui, menu); lastGui = gui; lastMenu = menu; at = t; phase = 0; }
     if (phase == 1) { if (t - at > 120) { stdAgent_PilotKey(K_ENTER, 0); stdAgent_PilotKey(K_ESC, 0); phase = 0; at = t; } return; }
+    if (phase == 2) { if (t - at > 120) { stdAgent_PilotButton(1, 0); phase = 0; at = t; } return; }
     if (t - at < 1200) return;
     int k = menu ? K_ENTER : K_ESC;
     if (gui == 5 && !menu) return;
+    jkCoopVoteState vote; jkCoop_GetVoteState(&vote);
+    if (menu && vote.active && !vote.resolved) { /* the light side or the dark: the pointer onto the button for the light one, and a click */
+        static int looked;
+        if (vote.localVote == JK_COOP_VOTE_LIGHT) return;
+        if (jkGuiRend_GetHoveredId() == 45) { logline("votes for the light side"); stdAgent_PilotButton(1, 1); journal("button", 1, 1); phase = 2; at = t; return; }
+        stdAgent_PilotPoint(looked ? (looked % 9 + 1) / 10.0f : 0.734f, looked ? (looked / 9 % 9 + 1) / 10.0f : 0.62f);
+        journal("point", looked, 0); ++looked; at = t - 1000;
+        return;
+    }
     stdAgent_PilotKey(k, 1); journal("menu", k, 1);
     phase = 1; at = t;
 }

@@ -288,6 +288,14 @@ int stdAgent_PilotButton(int button, int down)
     stdAgent_ApplyInput(&input, &c, SDL_GetTicks());
     return 1;
 }
+/* The pointer to a place in the window, given as parts of its width and height. */
+int stdAgent_PilotPoint(float across, float down)
+{
+    int width = 1, height = 1;
+    if (!active) return 0;
+    if (displayWindow) SDL_GetWindowSize(displayWindow, &width, &height);
+    return stdAgent_PilotMouse((int)lroundf(across * width - pointerX), (int)lroundf(down * height - pointerY));
+}
 int stdAgent_PilotMouse(int dx, int dy)
 {
     if (!active) return 0;

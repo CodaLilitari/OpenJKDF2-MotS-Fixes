@@ -63,6 +63,7 @@ int stdAgentSurvey_Run(const char* path);
 int stdAgent_PilotKey(int scancode, int down);
 int stdAgent_PilotButton(int button, int down);
 int stdAgent_PilotMouse(int dx, int dy);
+int stdAgent_PilotPoint(float across, float down);
 void stdAgent_PilotPointer(float* x, float* y);
 int stdAgent_WantsFrame(void);
 
