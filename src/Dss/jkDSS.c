@@ -717,6 +717,13 @@ int jkDSS_ProcessSetSaberInfo2(SithMessage *msg)
     int isNotPlayer = NETMSG_POPU16();
     int playerInfoIdx = NETMSG_POPS16();
 
+    // Added: the number comes from the other game, which sends 0x7FFF for a
+    // saber that's in no list. A player's stays within the player list, which
+    // jkPlayer_maxPlayers counts below. MotS checks its enemies' below.
+    int numSlots = isNotPlayer ? NUM_JKPLAYER_THINGS : JKPLAYER_NUM_INFOS;
+    if (playerInfoIdx < 0 || (playerInfoIdx >= numSlots && !(isNotPlayer && Main_bMotsCompat)))
+        return 1;
+
     // MOTS altered: added checks
     if (Main_bMotsCompat) {
         if ( isNotPlayer ) {

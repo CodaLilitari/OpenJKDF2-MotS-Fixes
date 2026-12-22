@@ -824,10 +824,12 @@ static void testWire(void)
 
 static void testSaveOnlyMessages(void)
 {
-    /* These IDs restore a save's inventory and local controls. They must not
-       be live peer messages, but local save replay must still invoke them. */
-    const int ids[] = { DSS_INVENTORY, DSS_ID_1F };
-    for (int i = 0; i < 2; i++)
+    /* These IDs restore a save's inventory, controls, timers, cameras, screen
+       effects and HUD. They must not be live peer messages, but local save
+       replay must still invoke them. */
+    const int ids[] = { DSS_INVENTORY, DSS_ID_1F, DSS_SYNCEVENTS, DSS_SYNCCAMERAS, DSS_SYNCPALEFFECTS,
+                        DSS_ID_32, DSS_ID_33, DSS_HUDTARGET, DSS_ID_36 };
+    for (int i = 0; i < (int)(sizeof(ids) / sizeof(ids[0])); i++)
     {
         setup(2);
         games[1].typeFuncs[ids[i]] = onTestMessage;

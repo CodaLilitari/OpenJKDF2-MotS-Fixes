@@ -306,11 +306,14 @@ LABEL_14:
                 {
 LABEL_22:
 #ifdef PLATFORM_WSRELAY
-                    /* These messages restore a save's local inventory and
-                       controls; no live peer sends them. Keep file replay
+                    /* These messages restore a save's local inventory,
+                       controls, timers, cameras, screen effects and HUD; no
+                       live peer sends them. Keep file replay
                        (sithMessage_Process), Imperial and viewer feeds intact. */
                     if (!stdComm_Imperial_bActive && !stdComm_WSRelay_bViewer &&
-                        (v2 == DSS_INVENTORY || v2 == DSS_ID_1F))
+                        (v2 == DSS_INVENTORY || v2 == DSS_ID_1F || v2 == DSS_SYNCEVENTS ||
+                         v2 == DSS_SYNCCAMERAS || v2 == DSS_SYNCPALEFFECTS || v2 == DSS_ID_32 ||
+                         v2 == DSS_ID_33 || v2 == DSS_HUDTARGET || v2 == DSS_ID_36))
                         goto LABEL_25;
                     // Added: Hit what you see: another player's swing,
                     // animation and sound messages wait until this game

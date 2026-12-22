@@ -271,6 +271,11 @@ jobs:
       # index that changes hands, and how a receiver acks and drops repeats.
       - name: Test reliable messages
         run: sh packaging/wasm/test/sithcomm-test.sh
+      # The chat and saber handlers, cut out of sithMulti.c and jkDSS.c: a
+      # number from another player's game that's in none of this game's lists
+      # changes nothing, in Jedi Knight and in Mysteries of the Sith.
+      - name: Test numbers that come from other players' games
+        run: sh packaging/wasm/test/message-bounds-test.sh
       # Dynamic multiplayer pickups (backpacks and Force-Pulled guns) cut out of
       # src/: out-of-sector destruction and sync-queue eviction in multi-step
       # frames, late state-sync resurrection, out-of-order removals before
