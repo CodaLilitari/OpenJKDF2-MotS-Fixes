@@ -88,7 +88,8 @@ static jkGuiElement jkGuiCoop_aHostElements[] = {
     {ELEMENT_END}
 };
 static jkGuiMenu jkGuiCoop_menuHost = {
-    jkGuiCoop_aHostElements, 0, 0xFFFF, 0xFFFF, 0xF, NULL, NULL, jkGui_stdBitmaps, jkGui_stdFonts,
+    // -1: no line for hints. As 0, it was the title, which the hints blanked.
+    jkGuiCoop_aHostElements, -1, 0xFFFF, 0xFFFF, 0xF, NULL, NULL, jkGui_stdBitmaps, jkGui_stdFonts,
     0, NULL, "thermloop01.wav", "thrmlpu2.wav", NULL, NULL, NULL, 0, NULL, NULL
 };
 

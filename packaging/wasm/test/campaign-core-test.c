@@ -76,7 +76,7 @@ enum {
     SITHBIN_GOAL00 = 100,
     SITH_THING_PLAYER = 10,
     SITH_THING_ACTOR = 2,
-    SITH_THING_CORPSE = 11,
+    SITH_THING_CORPSE = 9,
     SITH_MT_NONE = 0,
     SITH_MT_PHYSICS = 1,
     SITH_MT_PATH = 2,
@@ -192,6 +192,7 @@ struct SithThing {
     uint32_t type;
     uint32_t moveType;
     uint32_t controlType;
+    int32_t msecLifeLeft;
     flex_t moveSize;
     uint32_t attach_flags;
     SithSector* sector;
@@ -530,6 +531,11 @@ static uint32_t sithMulti_msecQuitGameTime;
 static void jkDSS_SendSetSaberInfo2(SithThing* thing) { (void)thing; }
 static void jkDSS_SendSetSaberInfo(SithThing* thing) { (void)thing; }
 #include "actual_campaign.inc"
+typedef struct sithCog { uint32_t flags, trigId; } sithCog;
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wparentheses" // the engine's own sithThing_CanSync
+#include "actual_startup_things.inc"
+#pragma GCC diagnostic pop
 
 static int sithMessage_ProcessMessages(void)
 {
@@ -1714,8 +1720,52 @@ static void test_aistatus_leak_and_bounds_fix(void)
     puts("PASS sithDSS_ProcessAIStatus guid lookup, bounds checks, and aFrames lifetime");
 }
 
+// A joiner's game runs the level's own COGs as it starts, as the host's does. What
+// they make then comes from the host, so the joiner's game leaves it out.
+static void test_things_made_as_a_level_starts(void)
+{
+    static const struct { uint32_t type; int32_t life; int sent; const char* what; } things[] = {
+        {SITH_THING_ACTOR, 0, 1, "an enemy (00_replaceenemy.cog)"}, {SITH_THING_COG, 0, 1, "a crate (02_cratepuzzle_a.cog)"},
+        {SITH_THING_ITEM, 0, 1, "an item"}, {SITH_THING_GHOST, 0, 1, "a ghost"}, {SITH_THING_DEBRIS, 0, 1, "debris that stays"},
+        {SITH_THING_DEBRIS, 2000, 0, "debris that goes"}, {SITH_THING_PARTICLE, 500, 0, "a puff of smoke"},
+        {SITH_THING_WEAPON, 0, 0, "a shot"}, {SITH_THING_EXPLOSION, 100, 0, "an explosion"},
+    };
+    for (size_t i = 0; i < sizeof(things) / sizeof(things[0]); i++)
+    {
+        SithThing tmpl;
+        memset(&tmpl, 0, sizeof(tmpl));
+        tmpl.type = things[i].type;
+        tmpl.msecLifeLeft = things[i].life;
+        sithCog level = {0, SITH_MESSAGE_STARTUP}, mine = {SITH_COG_LOCAL, SITH_MESSAGE_STARTUP}, later = {0, SITH_MESSAGE_STARTUP + 1};
+        // The host's side of it (sithMulti_Update, stage 3).
+        int sent = sithThing_CanSync(&tmpl) && tmpl.type != SITH_THING_WEAPON && tmpl.type != SITH_THING_EXPLOSION;
+        CHECK(sent == things[i].sent);
+
+        reset_env();
+        sithNet_isMulti = 1;
+        sithMulti_SetCoopMode(1);
+        sithNet_isServer = 0;
+        CHECK(sithCogFunctionThing_ShouldSkipCoopClientCreate(&level, &tmpl) == sent);
+        CHECK(!sithCogFunctionThing_ShouldSkipCoopClientCreate(&mine, &tmpl));
+        // After the start only enemies are left out, as before.
+        CHECK(sithCogFunctionThing_ShouldSkipCoopClientCreate(&later, &tmpl) == (tmpl.type == SITH_THING_ACTOR));
+        CHECK(!sithCogFunctionThing_ShouldSkipCoopClientCreate(&level, NULL));
+        sithNet_isServer = 1;
+        CHECK(!sithCogFunctionThing_ShouldSkipCoopClientCreate(&level, &tmpl));
+
+        // Any other game, Experimental Co-op's among them, makes them as it always did.
+        sithNet_isServer = 0;
+        sithMulti_SetCoopMode(0);
+        CHECK(!sithCogFunctionThing_ShouldSkipCoopClientCreate(&level, &tmpl));
+        sithMulti_multiModeFlags = MULTIMODEFLAG_COOP;
+        CHECK(!sithCogFunctionThing_ShouldSkipCoopClientCreate(&level, &tmpl));
+    }
+    puts("PASS a joiner leaves the things a level starts with to the host");
+}
+
 int main(void)
 {
+    test_things_made_as_a_level_starts();
     test_campaign_end_level();
     test_jkcp_wire_metadata();
     test_sithmulti_iscoop_and_rules();
