@@ -34,6 +34,8 @@ sh packaging/wasm/test/scripted-test.sh
 python3 packaging/wasm/test/campaign-core-test.py --cc gcc --sanitize
 sh packaging/wasm/test/campaign-late-join-test.sh
 sh packaging/wasm/test/campaign-movers-test.sh
+sh packaging/wasm/test/campaign-enemies-test.sh
+sh packaging/wasm/test/key-on-a-mover-test.sh
 ```
 
 The WebAssembly workflow builds Asyncify and JSPI. Serve its web artifact with a compatible lobby. For a multiplayer smoke test, use separate browser profiles and a private room. Keep game data out of the web artifact.

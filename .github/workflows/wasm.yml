@@ -60,6 +60,8 @@ jobs:
         run: sh packaging/wasm/test/campaign-late-join-test.sh
       - name: Check a campaign's lifts, doors and water
         run: sh packaging/wasm/test/campaign-movers-test.sh
+      - name: Check what a campaign's guest hears of the enemies
+        run: sh packaging/wasm/test/campaign-enemies-test.sh
       # The JSPI engine: no invoke_* or JavaScript exception imports (a
       # JavaScript frame under a pause), only the expected imports can pause,
       # only main is promising, and no other export reaches a pause through
