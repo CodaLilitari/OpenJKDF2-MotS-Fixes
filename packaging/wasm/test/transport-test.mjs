@@ -2061,6 +2061,16 @@ test('a lobby socket that stops answering in a match is given up on, and the sea
     // The computer still takes the packet or two that wait at any moment.
     let asked = 0;
     Object.defineProperty(old, 'bufferedAmount', { get: () => (asked++ % 2 ? 0 : 84) });
+    // Asked to close it, the browser may say at once that it's closed.
+    const close = old.close, said = [], event = join.net.event;
+    old.close = function() {
+        close.call(old);
+        if (old.onclose) old.onclose({ code: 1005, reason: '' });
+    };
+    join.net.event = text => {
+        said.push(text);
+        event(text);
+    };
     await world.run(5000);
     join.net.peers[1].pc.setState('disconnected');
     host.net.peers[2].pc.setState('disconnected');
@@ -2068,6 +2078,7 @@ test('a lobby socket that stops answering in a match is given up on, and the sea
     await world.run(10000);
     assert.notEqual(join.net.ws, old, 'a new socket');
     assert.equal(join.net.state, 1);
+    assert.equal(said.filter(text => text.startsWith('lost the relay')).length, 1, 'lost once');
     // Its messages get there again, through the lobby until the link with the
     // host is back (the first offer of one went into the old socket).
     received(host);
