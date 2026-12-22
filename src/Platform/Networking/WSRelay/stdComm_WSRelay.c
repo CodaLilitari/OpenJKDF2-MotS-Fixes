@@ -5627,6 +5627,11 @@ BOOL DirectPlay_Send(DPID idFrom, DPID idTo, void *lpData, DWORD dwDataSize)
         return 1;
     }
 
+    // Added: the second look at the level for a joiner only sends them what
+    // they haven't been told (sithMulti_JoinerCatchUp).
+    if (sithMulti_JoinerHas(idTo, lpData, dwDataSize))
+        return 1;
+
     if (stdComm_Imperial_bActive) // Added: the Imperial Network Protocol connection
         return stdComm_Imperial_Send(idFrom, idTo, lpData, dwDataSize);
 
