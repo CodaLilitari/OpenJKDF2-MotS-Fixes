@@ -11,6 +11,7 @@
 #include "World/sithMaterial.h"
 #include "Gameplay/sithTime.h"
 #include "Dss/sithDSS.h"
+#include "Dss/sithMulti.h"
 #include "jk.h"
 
 #ifdef TARGET_TWL
@@ -568,7 +569,7 @@ void sithSurface_ShowSectorAdjoin(SithSurfaceAdjoin *pAdjoin)
     }
 }
 
-void sithSurface_SetSectorLight(SithSector *sector, flex_t extraLight, flex_t a3, int a4)
+rdSurface* sithSurface_SetSectorLight(SithSector *sector, flex_t extraLight, flex_t a3, int a4)
 {
     flex_d_t v5; // st7
     rdSurface *v6; // eax
@@ -577,12 +578,12 @@ void sithSurface_SetSectorLight(SithSector *sector, flex_t extraLight, flex_t a3
     flex_d_t v9; // st7
     flex_t a1a; // [esp+4h] [ebp+4h]
 
+    v6 = NULL;
     v5 = extraLight - sector->extraLight;
     if ( v5 != 0.0 )
     {
         //v6 = (rdSurface *)sithSurface_numAvail;
         // Added: fix undef behavior?
-        v6 = NULL;
         if ( sithSurface_numAvail )
         {
             v7 = sithSurface_aAvail[sithSurface_numAvail--];
@@ -605,6 +606,7 @@ void sithSurface_SetSectorLight(SithSector *sector, flex_t extraLight, flex_t a3
             v6->field_40 = extraLight;
         }
     }
+    return v6; // Changed: for sithDSS_AnimStatus
 }
 
 rdSurface* sithSurface_SurfaceAnim(SithSurface *parent, flex_t a2, uint16_t flags)
@@ -1021,6 +1023,14 @@ int sithSurface_StopAnim(rdSurface *surface)
         v2->flags &= ~SITH_SURFACE_SCROLLING;
         rdVector_Zero3(&surface->field_24);
         rdVector_Zero2(&surface->scrollVector);
+    }
+    // Added: a light that faded stays as it is now. A campaign's host sends it to whoever joins later.
+    if ( (surface->flags & SITH_SURFACE_400000) != 0 && sithMulti_IsCoop() && sithNet_isServer )
+    {
+        if ( (surface->flags & SITH_SURFACE_WATER) != 0 && surface->sithSurfaceParent )
+            surface->sithSurfaceParent->flags |= SITH_SURFACE_CHANGED;
+        if ( (surface->flags & 0x2000000) != 0 && surface->sector )
+            surface->sector->flags |= SITH_SECTOR_SYNC;
     }
     surface->flags = 0;
     v4 = sithSurface_numAvail;
@@ -1532,13 +1542,19 @@ rdSurface* sithSurface_GetByIdx(int idx)
 
 void sithSurface_SyncFull(int mpFlags)
 {
+    sithSurface_SyncFullTo(0, mpFlags);
+}
+
+// Added: to one player. Nobody has the number 0, which is for a saved game.
+void sithSurface_SyncFullTo(int idTo, int mpFlags)
+{
     if (!(sithMessage_g_outputstream & mpFlags)) return;
 
     for (int32_t i = 0; i <= sithSurface_numSurfaces; i++) // TODO: off by one?
     {
         int32_t flags = sithSurface_aSurfaces[i].flags;
         if ( flags && ((flags & 0xC0000) == 0 || !sithSurface_aSurfaces[i].parent_thing || sithThing_CanSync(sithSurface_aSurfaces[i].parent_thing)) )
-            sithDSS_AnimStatus(&sithSurface_aSurfaces[i], 0, mpFlags);
+            sithDSS_AnimStatus(&sithSurface_aSurfaces[i], idTo, mpFlags);
     }
 }
 
@@ -1575,6 +1591,10 @@ void sithSurface_SyncSurface(SithSurface *pSurface)
 {
     SITH_ASSERTREL(pSurface); // Added: ported from OpenJones3D
     pSurface->flags |= SITH_SURFACE_CHANGED;
+
+    // Added: as in sithSector_SyncSector, more than the list holds.
+    if ( sithSurface_numUnsyncedSurfaces >= 0x20 && sithMulti_IsCoop() )
+        sithSurface_SyncSurfaces();
 
     if ( sithSurface_numUnsyncedSurfaces < 0x20 )
     {
