@@ -561,7 +561,6 @@ static SithThing* sithCogExec_PopThing(sithCog* cog) { (void)cog; return cogThin
 static uint32_t sithInventory_SelectWeaponFollowing(uint32_t bin) { return bin + SITHBIN_MOTS_NONE; }
 static void sithInventory_SetInventory(SithThing* t, int bin, flex_t amount) { t->actorParams.pPlayer->aItems[bin].amount = amount; }
 static flex_t sithInventory_GetInventory(SithThing* t, int bin) { return t->actorParams.pPlayer->aItems[bin].amount; }
-static void jkCoop_SyncGoalBase(int base, int idTo) { (void)base; (void)idTo; }
 static int cogPushed;
 static void sithCogExec_PushInt(sithCog* cog, int value) { (void)cog; cogPushed = value; }
 static int sithCog_IsCoopPlayerInit(const sithCog* cog, int32_t messageType) { (void)cog; (void)messageType; return 0; }
@@ -1874,6 +1873,66 @@ static void test_loadout_timers(void)
     puts("PASS a guest's game sets up its own player's powers and weapons, and leaves the party's keys");
 }
 
+/* 00_secretareas.cog counts a level's secrets as it starts: SetInv(player, 70, 0)
+ * and SetInv(player, 71, maxSecrets). In a guest's game its count begins with the
+ * host's, and a late joiner's comes when some may have been found. */
+static void test_shared_things_as_a_level_starts(void)
+{
+    enum { SECRETS = SITHBIN_SECRETS, IN_LEVEL = SITHBIN_MAXSECRETS, KEY = SITHBIN_KEYIMPERIAL + 3 };
+    /* A guest in a campaign, the host, and somebody in an ordinary match, in both games. */
+    for (int mots = 0; mots < 2; ++mots)
+        for (int who = 0; who < 3; ++who)
+        {
+            reset_env();
+            Main_bMotsCompat = mots;
+            sithNet_isMulti = 1;
+            sithNet_isServer = who == 1;
+            sithMulti_SetCoopMode(who != 2);
+            sithMessage_g_outputstream = 5;
+            SithThing player = {0};
+            player.type = SITH_THING_PLAYER;
+            player.actorParams.pPlayer = &jkPlayer_playerInfos[0];
+            jkPlayer_playerInfos[0].pLocalPlayer = &player;
+            sithPlayer_g_pLocalPlayerThing = &player;
+            sithPlayer_g_pLocalPlayer = &jkPlayer_playerInfos[0];
+            SithInventoryItem* items = jkPlayer_playerInfos[0].aItems;
+            items[SECRETS].amount = 2;
+            items[IN_LEVEL].amount = 6;
+            items[KEY].amount = 1;
+
+            sithCog secretAreas = {0, SITH_MESSAGE_STARTUP, 0, NULL};
+            cogThing = &player;
+            const struct { uint32_t bin; double amount; } set[] = {{SECRETS, 0}, {IN_LEVEL, 12}, {KEY, 0}, {SITHBIN_STRINGOFFS, 1000}};
+            for (size_t i = 0; i < sizeof(set) / sizeof(set[0]); ++i)
+            {
+                double before = items[set[i].bin].amount;
+                int sent = g_sentMessages;
+                cogBin = set[i].bin;
+                cogAmount = set[i].amount;
+                sithCogFunctionThing_SetInventory(&secretAreas);
+                CHECK_NEAR(items[set[i].bin].amount, who == 0 ? before : set[i].amount, 1e-6);
+                CHECK(g_sentMessages - sent == (who == 1));
+            }
+
+            /* The player's own things are set in every game. */
+            cogBin = SITHBIN_SHIELDS;
+            cogAmount = 50;
+            sithCogFunctionThing_SetInventory(&secretAreas);
+            CHECK_NEAR(items[SITHBIN_SHIELDS].amount, 50, 1e-6);
+
+            /* After the start, what a guest finds or uses up counts for the party. */
+            secretAreas.trigId = SITH_MESSAGE_STARTUP + 1;
+            int sent = g_sentMessages;
+            cogBin = SECRETS;
+            cogAmount = 3;
+            sithCogFunctionThing_SetInventory(&secretAreas);
+            CHECK_NEAR(items[SECRETS].amount, 3, 1e-6);
+            CHECK(g_sentMessages - sent == (who != 2));
+        }
+    reset_env();
+    puts("PASS a guest's game leaves the party's keys, secrets and objectives to the host as a level starts");
+}
+
 /* MotS's Force well counts by single player's rules in a campaign, for host and
  * guest. Every other script, and an ordinary match, still hears of a match. */
 static void test_force_well(void)
@@ -1989,6 +2048,7 @@ int main(void)
     test_credits_close_the_game();
     test_force_well();
     test_loadout_timers();
+    test_shared_things_as_a_level_starts();
     test_things_made_as_a_level_starts();
     test_campaign_end_level();
     test_jkcp_wire_metadata();
