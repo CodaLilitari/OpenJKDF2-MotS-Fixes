@@ -270,7 +270,12 @@ static int walk_unit(const rdVector3* p, SithSector* s, float dx, float dy, floa
         /* Shallow water right below counts as water, not as a ledge. */
         rdVector3 d = {q->x, q->y, q->z - h};
         SithSector* b = sector_at(*qs, q, &d);
-        if (b && (b->flags & SITH_SECTOR_UNDERWATER)) { *q = d; *qs = b; return STEP_WATER; }
+        if (b && (b->flags & SITH_SECTOR_UNDERWATER)) {
+            /* Unless that is only a crack between two banks, too narrow to fall through. */
+            rdVector3 dn = {0, 0, -1};
+            if (sweep(*qs, q, &dn, h, moveR * 0.9f) < h - 0.01f) return STEP_BLOCKED;
+            *q = d; *qs = b; return STEP_WATER;
+        }
         return ((*qs)->flags & SITH_SECTOR_FALLDEATH) || (b && (b->flags & SITH_SECTOR_FALLDEATH)) ? STEP_DEATH : STEP_LEDGE;
     }
     float nz = z + h;

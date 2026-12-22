@@ -1043,7 +1043,7 @@ static const char* moveNote = "";
 static int detour, detourFrame;
 static void start_detour(int mover, int frame);
 
-static int rideLink = -1, exitLink = -1, exitAt; static uint32_t exitSince;
+static int rideLink = -1, exitLink = -1, exitAt, exitPhase, exitTries, exitDry, exitSide; static float exitTop; static uint32_t exitSince, exitPhaseAt;
 static void forget_path(void) { pathN = 0; pathAt = 0; linkState = 0; rideLink = -1; exitLink = -1; }
 
 /* Hold the direction keys that best move us toward a heading. */
@@ -1075,6 +1075,12 @@ static float dist2(float x, float y) { return hypotf(x - me->position.x, y - me-
 static float dist3(const rdVector3* a, const rdVector3* b) { return sqrtf(rdVector_DistSquared3(a, b)); }
 
 /* Creep onto a spot and stop there. */
+/* A slope steep enough to slide down: creeping up it gets nowhere. */
+static int on_slope(void)
+{
+    return (me->attach_flags & SITH_ATTACH_SURFACE) && me->attachedSurface && me->attachedSurface->surfaceInfo.face.normal.z < 0.93f;
+}
+
 static int settle(float x, float y, float tol)
 {
     float d = dist2(x, y);
@@ -1083,7 +1089,7 @@ static int settle(float x, float y, float tol)
     if (d > brake + tol * 0.5f) {
         if (!fighting && look(yaw_to(x, y), 0) > 25) return 0;
         walk_toward(yaw_to(x, y), d > 0.45f);
-        if (d < 0.12f) key(K_CAPS);
+        if (d < 0.12f && !on_slope()) key(K_CAPS);
     }
     return 0;
 }
@@ -1311,14 +1317,49 @@ static int follow(void)
             exitLink = -1; pathAt = exitAt;
             return pathAt == last;
         }
-        if (now - exitSince > 7000 || dist2(a->p.x, a->p.y) > 0.5f) { linkFails[exitLink] += 2; exitLink = -1; return -1; }
+        if (now - exitSince > 9000 || dist2(a->p.x, a->p.y) > 0.6f) { linkFails[exitLink] += 2; exitLink = -1; return -1; }
+        const int wet = me->sector->flags & SITH_SECTOR_UNDERWATER;
+        if (!wet) exitDry = 1;
+        else if (exitDry) { exitDry = 0; exitPhase = 0; ++exitTries; exitPhaseAt = now; } /* fell back in: once more */
+        if (exitPhase == 0) { /* to where the map's hop began, below the surface */
+            const float dx = a->p.x - me->position.x, dy = a->p.y - me->position.y, dz = a->p.z - me->position.z, h = hypotf(dx, dy);
+            if (wet && (h > 0.05f || dz < -0.03f) && now - exitPhaseAt < 1600) {
+                if (h > 0.05f) { look(yaw_to(a->p.x, a->p.y), 0); if (fabsf(wrap(yaw_to(a->p.x, a->p.y) - yaw)) < 40) key(K_W); } else look(l->yaw, 0);
+                if (dz < -0.03f) key(K_C); else if (dz > 0.05f) key(K_X);
+                return 0;
+            }
+            if (wet && look(l->yaw, 0) > 6 && now - exitPhaseAt < 2200) return 0;
+            exitPhase = 1; exitPhaseAt = now;
+        }
         look(l->yaw, 0); key(K_W); key(K_SHIFT);
-        if (now / 60 % 2) key(K_X);
+        if (exitPhase == 2 && (wet || (!exitSide && me->physicsParams.vel.z > 0 && me->position.z < exitTop + 0.07f))) {
+            /* A hair off the bank while passing the surface: its edges bump a body that touches them. */
+            want[K_W] = want[K_SHIFT] = 0;
+            if (now - exitPhaseAt < 60) key(K_S);
+        }
+        if (!wet) return 0;
+        exitTop = me->position.z;
+        const float vz = me->physicsParams.vel.z;
+        if (exitPhase == 1) { /* up against the bank first: a hop on the way to it glances off */
+            const int still = speed2d < 0.05f && now - exitPhaseAt > 250;
+            if (still || now - exitPhaseAt > 1100) { exitPhase = 2; exitSide = !still; exitPhaseAt = now; }
+            else { if (me->position.z > a->p.z + 0.02f) key(K_C); else if (me->position.z < a->p.z - 0.03f && vz < 0.1f) key(K_X); return 0; }
+        }
+        /* The engine notices the surface only while the body rises slower than 0.2,
+           and a fresh press of the jump key there adds the hop to that speed. */
+        if (me->physicsParams.flags & SITH_PF_ONWATERSURFACE) { if (!held[K_X]) key(K_X); }
+        else if (vz < 0.16f) key(K_X);
         return 0;
     }
     if (me->sector->flags & SITH_SECTOR_UNDERWATER) {
         /* Swim: face the next few nodes and hold forward. */
         moveNote = "swim";
+        if (linkState) { /* jumped or dropped in */
+            const PilotLink* l = &links[pathLink[pathAt + 1]];
+            linkState = 0;
+            if (!(nodes[l->to].flags & PILOT_NODE_WATER) || dist3(&nodes[l->to].p, &me->position) > 0.6f) return -1;
+            ++pathAt;
+        }
         int near = pathAt; float bd = 1e9f;
         for (int i = pathAt; i <= last && i < pathAt + 14; ++i) {
             rdVector3 d; rdVector_Sub3(&d, &nodes[path[i]].p, &me->position);
@@ -1332,7 +1373,7 @@ static int follow(void)
         for (int i = near + 1; i <= last && i <= near + 3; ++i) { if (pathLink[i] >= 0) { to = i; break; } to = i; }
         const PilotLink* l = to <= last && pathLink[to] >= 0 ? &links[pathLink[to]] : NULL;
         rdVector3 q = nodes[path[to]].p;
-        if (l && l->type == PILOT_LINK_EXITWATER && dist3(&nodes[l->from].p, &me->position) < 0.12f) { exitLink = pathLink[to]; exitAt = to; exitSince = now; return 0; }
+        if (l && l->type == PILOT_LINK_EXITWATER && dist3(&nodes[l->from].p, &me->position) < 0.12f) { exitLink = pathLink[to]; exitAt = to; exitSince = exitPhaseAt = now; exitPhase = exitTries = exitDry = 0; return 0; }
         if (l && l->type == PILOT_LINK_EXITWATER) q = nodes[l->from].p;
         float dx = q.x - me->position.x, dy = q.y - me->position.y, dz = q.z - me->position.z, h = hypotf(dx, dy);
         if (h > 0.05f) look(yaw_to(q.x, q.y), atan2f(dz, h) * 57.29578f); else look(yaw, dz > 0 ? 70 : -70);
@@ -1364,6 +1405,15 @@ static int follow(void)
             /* As exact as time allows: the map was measured from this very spot. */
             const uint32_t spent = now - linkSince;
             linkTol = belt[l->from] ? 0.05f : spent < 1500 ? 0.014f : spent < 3000 ? 0.028f : 0.05f;
+            if (onGround && l->type == PILOT_LINK_CLIMB && l->runway < 0.01f && on_slope() && spent > 500) {
+                /* No standing still here: go at it and hop on the way past. */
+                const float along = (me->position.x - a->p.x) * dx + (me->position.y - a->p.y) * dy, side = (me->position.x - a->p.x) * dy - (me->position.y - a->p.y) * dx;
+                if (fabsf(side) < 0.07f && along > -0.16f) {
+                    look(l->yaw, 0); key(K_W); key(K_SHIFT);
+                    if (along > -0.03f || (speed2d < 0.05f && spent > 900)) { linkState = 3; linkSince = now; linkAir = linkHopped = 0; linkTouch = 0; }
+                    return 0;
+                }
+            }
             if (!onGround || !settle(sx, sy, linkTol)) return 0;
             linkState = 2; linkSince = now;
         }
@@ -1468,6 +1518,12 @@ static int follow(void)
             float x = b->p.x, y = b->p.y;
             if (l->type == PILOT_LINK_ENTERWATER) { x = l->land.x; y = l->land.y; }
             if (dist2(x, y) < 0.06f && fabsf(b->p.z - me->position.z) < 0.15f) { ++pathAt; return pathAt == last; }
+            static uint32_t slowAt; static int slowLink = -1;
+            if (slowLink != pathLink[segEnd + 1] || speed2d > 0.12f) { slowLink = pathLink[segEnd + 1]; slowAt = now; }
+            if (l->type == PILOT_LINK_ENTERWATER && now - slowAt > 700) { /* held up on the bank: straight for the water, then give this way up */
+                x = b->p.x; y = b->p.y;
+                if (now - slowAt > 2600) { linkFails[slowLink]++; slowAt = now; return -1; }
+            }
             steer(x, y, l->type == PILOT_LINK_ENTERWATER);
             return 0;
         }
@@ -2468,13 +2524,13 @@ static void play(void)
     }
     static int tracing = -1; static uint32_t traceAt;
     if (tracing < 0) tracing = getenv("OPENJKDF2_PILOT_TRACE") ? atoi(getenv("OPENJKDF2_PILOT_TRACE")) : 0;
-    if (tracing && (narrow || linkState || tracing > 2) && now - traceAt > (tracing == 2 ? 0 : 70) && (pathN || tracing > 2)) {
+    if (tracing && (narrow || linkState || exitLink >= 0 || tracing > 2) && now - traceAt > (tracing == 2 ? 0 : 70) && (pathN || tracing > 2)) {
         traceAt = now;
         char ks[12]; int kn = 0;
-        if (want[K_W]) ks[kn++] = 'W'; if (want[K_A]) ks[kn++] = 'A'; if (want[K_S]) ks[kn++] = 'S'; if (want[K_D]) ks[kn++] = 'D'; if (want[K_X]) ks[kn++] = 'X'; if (want[K_SHIFT]) ks[kn++] = 'r'; if (want[K_CAPS]) ks[kn++] = 's';
+        if (want[K_W]) ks[kn++] = 'W'; if (want[K_A]) ks[kn++] = 'A'; if (want[K_S]) ks[kn++] = 'S'; if (want[K_D]) ks[kn++] = 'D'; if (want[K_X]) ks[kn++] = 'X'; if (want[K_C]) ks[kn++] = 'C'; if (want[K_SHIFT]) ks[kn++] = 'r'; if (want[K_CAPS]) ks[kn++] = 's';
         ks[kn] = 0;
         const PilotNode* q = pathN ? &nodes[path[pathAt < pathN ? pathAt : pathN - 1]] : &nodes[0];
-        logline("~ %.3f %.3f %.3f v %.2f %.2f yaw %.0f %s keys %s path %d node %.2f %.2f link %d fight %d", me->position.x, me->position.y, me->position.z, me->physicsParams.vel.x, me->physicsParams.vel.y, yaw, moveNote, ks, pathAt, q->p.x, q->p.y, linkState, fighting);
+        logline("~ %.3f %.3f %.3f v %.2f %.2f %.2f yaw %.0f %s keys %s path %d node %.2f %.2f link %d fight %d%s", me->position.x, me->position.y, me->position.z, me->physicsParams.vel.x, me->physicsParams.vel.y, me->physicsParams.vel.z, yaw, moveNote, ks, pathAt, q->p.x, q->p.y, linkState, fighting, me->physicsParams.flags & SITH_PF_ONWATERSURFACE ? " surface" : "");
     }
     push_inputs();
     if (now - lastBeat > 2000) {
