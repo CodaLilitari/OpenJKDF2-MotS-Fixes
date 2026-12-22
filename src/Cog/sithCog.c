@@ -1321,7 +1321,11 @@ void sithCog_SendMessage(sithCog *pCog, int32_t messageType, int32_t senderType,
     if (sithCog_IsCoopPlayerInit(pCog, messageType) && pCog != sithPlayer_g_pLocalPlayerThing->pCog)
         return;
 
-    if (messageType == SITH_MESSAGE_STARTUP || messageType == SITH_MESSAGE_SHUTDOWN || !sithNet_isMulti
+    // LOADING binds local resources (e.g. the cargo ship's power core).
+    // In co-op it runs before the next map has accepted this client's slot.
+    // Forwarding it as a trigger here can cause a pre-join ejection.
+    if (messageType == SITH_MESSAGE_STARTUP || messageType == SITH_MESSAGE_SHUTDOWN
+        || (messageType == SITH_MESSAGE_LOADING && sithMulti_IsCoop()) || !sithNet_isMulti
         || sithNet_isServer || (pCog->flags & SITH_COG_LOCAL) || sithCog_IsCoopPrisonReset(pCog, messageType))
     {
 execute:
@@ -1480,7 +1484,8 @@ cog_flex_t sithCog_SendMessageEx(sithCog *pCog, int32_t messageType, int32_t sen
     if (sithCog_IsCoopPlayerInit(pCog, messageType) && pCog != sithPlayer_g_pLocalPlayerThing->pCog)
         return -9999.9873046875;
 
-    if ( messageType == SITH_MESSAGE_STARTUP || messageType == SITH_MESSAGE_SHUTDOWN || !sithNet_isMulti || sithNet_isServer || (v13 & 0x40) != 0 )
+    if ( messageType == SITH_MESSAGE_STARTUP || messageType == SITH_MESSAGE_SHUTDOWN
+        || (messageType == SITH_MESSAGE_LOADING && sithMulti_IsCoop()) || !sithNet_isMulti || sithNet_isServer || (v13 & 0x40) != 0 )
     {
 execute:
         pCog->senderId = linkId;

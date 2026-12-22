@@ -414,12 +414,12 @@ static void jkGuiCoop_VoteIdle(jkGuiMenu* pMenu);
 
 static jkGuiElement jkGuiCoop_aVoteElements[COOPVOTE_END + 1] = {
     { ELEMENT_TEXT,       0,                  6, "GUIEXT_COOP_VOTE_TITLE",    3, {  20,  24, 600,  40 }, 1, 0, NULL, NULL, NULL, NULL, {0}, 0 },
-    { ELEMENT_TEXT,       0,                  2, "GUI_LIGHT_OR_DARK",         3, {  40,  76, 560,  32 }, 1, 0, NULL, NULL, NULL, NULL, {0}, 0 },
+    { ELEMENT_TEXT,       0,                  2, NULL,                        3, {  40,  76, 560,  32 }, 1, 0, NULL, NULL, NULL, NULL, {0}, 0 },
     { ELEMENT_TEXT,       0,                  0, "GUIEXT_COOP_VOTE_SUBTITLE", 3, {  40, 114, 560,  24 }, 1, 0, NULL, NULL, NULL, NULL, {0}, 0 },
     { ELEMENT_TEXT,       0,                  2, jkGuiCoop_wVoteTally,        3, {  40, 156, 560,  32 }, 1, 0, NULL, NULL, NULL, NULL, {0}, 0 },
     { ELEMENT_TEXT,       0,                  1, jkGuiCoop_wVoteStatus,       3, {  40, 196, 560,  26 }, 1, 0, NULL, NULL, NULL, NULL, {0}, 0 },
-    { ELEMENT_TEXTBUTTON, JKGUICOOP_BTN_VOTE_B,2,"GUI_DECIDE_B",              3, {  40, 275, 260,  44 }, 1, 0, NULL, NULL, NULL, NULL, {0}, 0 },
-    { ELEMENT_TEXTBUTTON, JKGUICOOP_BTN_VOTE_A,2,"GUI_DECIDE_A",              3, { 340, 275, 260,  44 }, 1, 0, NULL, NULL, NULL, NULL, {0}, 0 },
+    { ELEMENT_TEXTBUTTON, JKGUICOOP_BTN_VOTE_B,2, NULL,                       3, { 40, 275, 260,  44 }, 1, 0, NULL, NULL, NULL, NULL, {0}, 0 },
+    { ELEMENT_TEXTBUTTON, JKGUICOOP_BTN_VOTE_A,2, NULL,                       3, { 340, 275, 260,  44 }, 1, 0, NULL, NULL, NULL, NULL, {0}, 0 },
     { ELEMENT_END,        0,                  0, NULL,                        0, {   0,   0,   0,   0 }, 0, 0, NULL, NULL, NULL, NULL, {0}, 0 },
 };
 
@@ -434,7 +434,7 @@ static void jkGuiCoop_RefreshVoteUi(int bRedraw)
     jkCoop_GetVoteState(&vs);
 
     char tallyBuf[160];
-    snprintf(tallyBuf, sizeof(tallyBuf), "Light Side: %d    |    Dark Side: %d    (%d / %d voted)",
+    snprintf(tallyBuf, sizeof(tallyBuf), "Light %d     Dark %d     Votes %d/%d",
              vs.lightVotes, vs.darkVotes, vs.lightVotes + vs.darkVotes, vs.totalVoters);
     stdString_CharToWchar(jkGuiCoop_wVoteTally, tallyBuf, 159);
     jkGuiCoop_wVoteTally[159] = 0;
@@ -538,6 +538,14 @@ void jkGuiCoop_Startup(void)
     jkGui_InitMenu(&jkGuiCoop_menuVote, jkGui_stdBitmaps[JKGUI_BM_BK_DECISION]);
     jkGuiCoop_aReadyElements[COOPREADY_SUBTITLE].wstr = jkGuiCoop_wReadySubtitle;
     jkGuiCoop_aReadyElements[COOPREADY_STARS].wstr = jkGuiCoop_wReadyStars;
+    // Retail JK does not define the single-player decision menu's keys
+    // in every release. Never render an unresolved narrow key as UTF-16.
+    const char16_t* prompt = jkStrings_GetUniString("GUI_LIGHT_OR_DARK");
+    const char16_t* light = jkStrings_GetUniString("GUI_LIGHTSIDE");
+    const char16_t* dark = jkStrings_GetUniString("GUI_DARKSIDE");
+    jkGuiCoop_aVoteElements[COOPVOTE_PROMPT].wstr = prompt ? prompt : u"Choose a path";
+    jkGuiCoop_aVoteElements[COOPVOTE_LIGHT_BTN].wstr = light ? light : u"Light Side";
+    jkGuiCoop_aVoteElements[COOPVOTE_DARK_BTN].wstr = dark ? dark : u"Dark Side";
     jkGuiCoop_aVoteElements[COOPVOTE_TALLY].wstr = jkGuiCoop_wVoteTally;
     jkGuiCoop_aVoteElements[COOPVOTE_STATUS].wstr = jkGuiCoop_wVoteStatus;
     jkCoop_SetIntermissionUiHooks(jkGuiCoop_ShowIntermissionReady, jkGuiCoop_ShowStoryVote);

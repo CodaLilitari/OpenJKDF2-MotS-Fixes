@@ -868,6 +868,30 @@ static void testCampaignMessages(void)
         }
     }
 
+    // Between a campaign's levels the world is gone: ready states and votes
+    // still count, and a late message of the old level is acked, not run.
+    // Other games are never in the room without a world, and keep all.
+    const int late[] = { TESTMSG, DSS_COOP_READY, DSS_COOP_VOTE, DSS_COOP_CONFIG, DSS_COOP_GOAL };
+    for (int campaign = 0; campaign <= 1; ++campaign)
+    {
+        setup(2);
+        sithMulti_bCampaign = campaign;
+        sithWorld_g_pCurrentWorld = NULL;
+        for (int i = 0; i < 5; ++i)
+        {
+            SithMessage m = {0};
+            m.netMsg.cogMsgId = late[i];
+            m.netMsg.msg_size = 4;
+            m.pktData[0] = i;
+            use(0);
+            sithComm_SendMsgToPlayer(&m, 2, 1, 1);
+            runFor(200);
+            CHECK(runs[1][0][i] == (campaign ? i == 1 || i == 2 : i == 0),
+                  "ID %d ran %d times without a world, campaign %d", late[i], runs[1][0][i], campaign);
+            CHECK(slotsInUse(0) == 0, "ID %d was not acknowledged without a world", late[i]);
+        }
+    }
+
     sithMulti_multiModeFlags = sithNet_MultiModeFlags = sithMulti_bCampaign = 0;
     sithWorld_g_pCurrentWorld = NULL;
 }
