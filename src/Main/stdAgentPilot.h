@@ -12,6 +12,7 @@ enum {
 enum {
     PILOT_LINK_DROP = 1, PILOT_LINK_JUMP, PILOT_LINK_CLIMB, PILOT_LINK_DOCK, PILOT_LINK_ENTERWATER, PILOT_LINK_EXITWATER,
     PILOT_LINK_RIDE, /* added while playing, from the lift scripts */
+    PILOT_LINK_PUSH, /* keep walking at a low edge and roll over it */
 };
 
 typedef struct PilotVec { float x, y, z; } PilotVec;
@@ -29,6 +30,7 @@ typedef struct PilotLink {
     float runway;  /* start this far behind the take-off point */
     float forward; /* 1 walk key, 2 walk and run keys */
     float harm;
+    float risk;    /* share of slightly different starts that miss */
     PilotVec land;
 } PilotLink;
 
@@ -55,6 +57,7 @@ int stdAgent_WantsFrame(void);
 extern SithThing* pilot_hitThing;
 extern SithSurface* pilot_hitSurface;
 void pilot_bind(void);
+int pilot_feet_down(void);
 float pilot_sweep(SithSector* s, const rdVector3* p, const rdVector3* dir, float dist, float radius);
 int pilot_floor(SithSector* s, const rdVector3* p, float range, float* z, SithThing** thing);
 int pilot_walk_line(const rdVector3* p, SithSector* s, float x, float y, int crouch, float* z);
