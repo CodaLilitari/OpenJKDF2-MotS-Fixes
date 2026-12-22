@@ -79,7 +79,8 @@ statics() {
             wsrelay_aListEntries wsrelay_aListTails wsrelay_numShown wsrelay_aShownRooms wsrelay_aShownTails \
             wsrelay_aListHits wsrelay_aShownHits wsrelay_aListPw wsrelay_aShownPw \
             wsrelay_bListAsked wsrelay_msecListAsked wsrelay_bListDropped wsrelay_bListGaveUp wsrelay_bListMots \
-            wsrelay_bListForget wsrelay_bListUnshown
+            wsrelay_bListForget wsrelay_bListUnshown \
+            wsrelay_straightStep wsrelay_straightRoom wsrelay_bStraightImperial wsrelay_msecStraightStep
     cut_out "$relay" 'static int wsrelay_EntryHits('
     cut_out "$relay" 'static int wsrelay_HexNibble('
     cut_out "$relay" 'static int wsrelay_DecodeHex('

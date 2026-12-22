@@ -88,6 +88,8 @@ static void stdString_SafeStrCopy(char* pDst, const char* pSrc, uint32_t lenDst)
 }
 
 static int imperialOpens = 0;
+static int imperialWantsJoin = 0;
+static int stdComm_Imperial_WantsJoin(void) { return imperialWantsJoin; }
 static int stdComm_Imperial_Open(int idx, char16_t* pwPassword) { imperialOpens++; return 0x80004005; }
 static int stdComm_Imperial_EnumSessions(void) { return 0; }
 static void stdComm_Imperial_Startup(void) {}
@@ -155,7 +157,20 @@ static void wsrelay_js_map_unhost(void) {}
 static void wsrelay_js_mod_unhost(void) {}
 static int wsrelay_js_direct_open(int id) { return 0; }
 static void wsrelay_js_mod_restart(char* pOut, int maxLen) { pOut[0] = 0; }
-static int wsrelay_js_take_join_room(void) { return 0; }
+// Read the one-shot link before taking the room, as the page does.
+static int pageRoom = -1, pageStraight = 0;
+static int wsrelay_js_take_join_straight(void)
+{
+    int mode = pageStraight;
+    pageStraight = 0;
+    return mode == 1 && pageRoom <= 0 ? 0 : mode;
+}
+static int wsrelay_js_take_join_room(void)
+{
+    int room = pageRoom;
+    pageRoom = -1;
+    return room;
+}
 // Watching a match in the game (Main_StartupViewer): not here.
 static int wsrelay_js_take_watch_room(void) { return 0; }
 static int stdComm_WSRelay_bViewer = 0;
@@ -820,6 +835,35 @@ static void test_demo_list(void)
     demoMode = 0;
 }
 
+// A link starts the menu sequence. An ordinary selection must clear it.
+static void test_join_startup(void)
+{
+    pageStraight = 2;
+    imperialWantsJoin = 0;
+    stdComm_WSRelay_Startup();
+    CHECK(!wsrelay_straightStep, "no Imperial game selected");
+
+    pageStraight = 2;
+    imperialWantsJoin = 1;
+    stdComm_WSRelay_Startup();
+    CHECK(wsrelay_straightStep == STDCOMM_WSRELAY_STRAIGHT_MAIN &&
+          wsrelay_bStraightImperial && wsrelay_straightRoom == -1, "Imperial link");
+
+    imperialWantsJoin = 0;
+    pageStraight = 1;
+    pageRoom = 3;
+    now++;
+    stdComm_WSRelay_Startup();
+    CHECK(wsrelay_pendingRoom == 3 && wsrelay_straightRoom == 3 &&
+          wsrelay_straightStep == STDCOMM_WSRELAY_STRAIGHT_MAIN &&
+          !wsrelay_bStraightImperial && wsrelay_msecStraightStep == now, "relay link");
+
+    pageRoom = 4;
+    stdComm_WSRelay_Startup();
+    CHECK(wsrelay_pendingRoom == 4 && wsrelay_straightRoom == -1 &&
+          !wsrelay_straightStep && !wsrelay_bStraightImperial, "ordinary room selection");
+}
+
 int main(void)
 {
     // Each line as it's printed, should a test crash.
@@ -833,6 +877,7 @@ int main(void)
     test_screen_opens();
     test_give_up();
     test_demo_list();
+    test_join_startup();
 
     printf("%d checks, %d failed\n", checks, failures);
     return failures ? 1 : 0;

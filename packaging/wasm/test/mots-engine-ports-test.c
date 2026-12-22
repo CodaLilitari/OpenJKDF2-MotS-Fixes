@@ -593,12 +593,6 @@ int sithThing_MotsTick(int a, int b, flex_t c)
     (void)c;
     return 1;
 }
-flex_t sithInventory_ChangeInventory(SithThing *p, int bin, flex_t amt)
-{
-    if (p && p->actorParams.pPlayer && bin >= 0 && bin < SITHBIN_NUMBINS)
-        p->actorParams.pPlayer->aItems[bin].amount += amt;
-    return amt;
-}
 int sithInventory_IsInventoryAvailable(SithThing *p, int bin)
 {
     (void)p;
@@ -1458,6 +1452,27 @@ static void test_inventory_backpack_team_and_dss(void)
     sithDSSThing_UpdateState(&bp, -1, 1);
     CHECK(g_sentPacketCount == 1);
     CHECK(g_lastSentPacket.netMsg.cogMsgId == DSS_SYNCTHING);
+
+    /* Mods can put bacta in backpacks. Only usable items with a positive
+     * resulting amount should become available, even when a bin is capped. */
+    const int packFlags = SITHINVENTORY_TYPE_REGISTERED | SITHINVENTORY_TYPE_BACKPACKITEM;
+    sithInventory_g_aTypes[SITHBIN_BACTATANK].flags = packFlags | ITEMINFO_ITEM;
+    sithInventory_g_aTypes[SITHBIN_BACTATANK].max = 5;
+    sithInventory_g_aTypes[SITHBIN_ENERGY].flags = packFlags;
+    sithInventory_g_aTypes[SITHBIN_ENERGY].max = 100;
+    sithInventory_g_aTypes[SITHBIN_IRGOGGLES].flags = packFlags | ITEMINFO_ITEM;
+    sithInventory_g_aTypes[SITHBIN_IRGOGGLES].max = 0;
+    bp.itemParams.numBins = 3;
+    bp.itemParams.contents[0] = (SithBackpackItem){.binIdx = SITHBIN_BACTATANK, .value = 1};
+    bp.itemParams.contents[1] = (SithBackpackItem){.binIdx = SITHBIN_ENERGY, .value = 10};
+    bp.itemParams.contents[2] = (SithBackpackItem){.binIdx = SITHBIN_IRGOGGLES, .value = 1};
+    sithInventory_PickupBackpack(&playerThing, &bp);
+    CHECK(localPlr.aItems[SITHBIN_BACTATANK].amount == 1);
+    CHECK(localPlr.aItems[SITHBIN_BACTATANK].state & SITHINVENTORY_ITEM_AVAILABLE);
+    CHECK(localPlr.aItems[SITHBIN_ENERGY].amount == 10);
+    CHECK(!(localPlr.aItems[SITHBIN_ENERGY].state & SITHINVENTORY_ITEM_AVAILABLE));
+    CHECK(localPlr.aItems[SITHBIN_IRGOGGLES].amount == 0);
+    CHECK(!(localPlr.aItems[SITHBIN_IRGOGGLES].state & SITHINVENTORY_ITEM_AVAILABLE));
 
     SithThing targetItem;
     memset(&targetItem, 0, sizeof(targetItem));
