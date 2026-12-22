@@ -830,6 +830,29 @@ static void mark_movers(void)
 
 /* ---- path search ---- */
 
+/* Mines: things that go off when somebody comes within their reach. */
+static int mines[64], numMines; static uint8_t* mined;
+static void look_for_mines(void)
+{
+    static uint32_t at; static int numNodesThen;
+    if (mined && now - at < 700 && numNodesThen == nav.numNodes) return;
+    at = now;
+    int found[64], n = 0;
+    for (int i = 0; i < W->numThings + 1 && n < 64; ++i) {
+        const SithThing* t = &W->aThings[i];
+        if (t->type == SITH_THING_WEAPON && t->sector && t->weaponParams.flags & SITH_WF_PROXIMITY && !(t->flags & (SITH_TF_DISABLED | SITH_TF_DESTROYED))) found[n++] = i;
+    }
+    if (mined && numNodesThen == nav.numNodes && n == numMines && !memcmp(found, mines, n * sizeof(int))) return;
+    if (numNodesThen != nav.numNodes) { free(mined); mined = NULL; }
+    if (!mined) mined = malloc(nav.numNodes + 1);
+    numNodesThen = nav.numNodes; numMines = n; memcpy(mines, found, n * sizeof(int));
+    memset(mined, 0, nav.numNodes);
+    for (int k = 0; k < n; ++k) {
+        const SithThing* t = &W->aThings[mines[k]]; const float reach = t->collideSize + me->collideSize + 0.05f;
+        for (int i = 0; i < nav.numNodes; ++i) if (rdVector_DistSquared3(&nodes[i].p, &t->position) < reach * reach) mined[i] = 1;
+    }
+}
+
 static float* gCost; static int *cameFrom, *cameLink; static uint32_t *openStamp, *goalStamp; static uint32_t searchNow;
 typedef struct { float f; int n; } HeapItem;
 static HeapItem* heap; static int heapN, heapCap;
@@ -1004,6 +1027,7 @@ static int search_path(int start, const rdVector3* target, float slack, float ma
             if (avoidSec[b->sec] && avoidSec[nodes[start].sec]) c += 1; /* in there already: out again, the short way */
             if ((((avoidSec[b->sec] && !avoidSec[nodes[start].sec]) || deadly[m]) && !(relax & RELAX_AVOID)) || (blockUntil[m] > now && !(relax & RELAX_FAILS))) continue;
             if (hurtSec[b->sec]) c += 0.25f;
+            if (mined && mined[m]) c += mined[n] ? 1 : 6;
             if (b->mover >= 0) {
                 /* A lift that is elsewhere can still be used if it can be called
                    or comes back by itself. */
@@ -1807,6 +1831,37 @@ static int ride(int li)
 
 static float top_of(const SithThing* t);
 static const char* foe_name(int i);
+/* Something came to rest on the way, a crate that fell for one, and stays: over
+   it, for the first place on the way that is clear of it. */
+static int overMover = -1; static uint32_t overSince, overHopAt, overGaveUp[4096]; static rdVector3 overTo, overDir; static float overLeft;
+static int climb_over(int m, const rdVector3* beyond)
+{
+    const SithThing* t = &W->aThings[m];
+    if (now < overGaveUp[m & 4095]) return 0;
+    const float r = t->collideSize + 0.04f; int i = pathAt;
+    overMover = m; overSince = overHopAt = now; overLeft = 1e9f; overTo = *beyond;
+    while (i < pathN - 1 && dist3(&nodes[path[i]].p, &t->position) >= r) ++i;
+    while (i < pathN - 1 && dist3(&nodes[path[i]].p, &t->position) < r) ++i;
+    if (pathN && dist3(&nodes[path[i]].p, &t->position) < r + 1.0f) overTo = nodes[path[i]].p;
+    rdVector_Sub3(&overDir, &overTo, &me->position); overDir.z = 0; rdVector_Normalize3Acc(&overDir);
+    logline("over thing %d (%s), which lies in the way, to %.2f %.2f %.2f", m, foe_name(m), overTo.x, overTo.y, overTo.z);
+    return 1;
+}
+/* 1 while at it. */
+static int going_over(void)
+{
+    if (overMover < 0) return 0;
+    const SithThing* t = &W->aThings[overMover];
+    const float left = (overTo.x - me->position.x) * overDir.x + (overTo.y - me->position.y) * overDir.y; /* along the way only */
+    if (left < 0.12f && standing != t && onGround && fabsf(me->position.z - overTo.z) < 0.25f) { overMover = -1; forget_path(); return 0; }
+    if (now - overSince > 12000) { logline("could not get over thing %d", overMover); overGaveUp[overMover & 4095] = now + 20000; overMover = -1; forget_path(); return 0; }
+    moveNote = "over"; fighting = 0;
+    steer(overTo.x + overDir.x * 0.35f, overTo.y + overDir.y * 0.35f, 1); /* right down the far side of it */
+    if (left < overLeft - 0.02f) { overLeft = left; overHopAt = now; }
+    if (onGround && now - overHopAt > 900) { key(K_X); if (held[K_X]) { want[K_X] = 0; overHopAt = now; } }
+    return 1;
+}
+
 /* 1 while dealing with a door. */
 static int handle_door(int m, const rdVector3* beyond)
 {
@@ -1821,6 +1876,7 @@ static int handle_door(int m, const rdVector3* beyond)
     }
     moveNote = "door";
     if (switch_door(m)) { start_detour(m, -1); return 1; }
+    if (!mover_moving(t) && t->trackParams.loadedFrames > 1 && t->curframe == (int)t->trackParams.loadedFrames - 1 && !is_locked(m) && climb_over(m, beyond)) return 1;
     if (blockedDoor != m) { blockedDoor = m; doorSince = now; doorTries[m & 4095] = 0; }
     if (mover_moving(t)) {
         if (now - doorSince > 5000) { doorSince = now; doorTries[m & 4095] += 2; logline("mover %d (%s) in the way, frame %d, moving, at %.2f %.2f %.2f", m, foe_name(m), t->curframe, t->position.x, t->position.y, t->position.z); }
@@ -1910,6 +1966,8 @@ static int follow(void)
     if (!pathN) return -1;
     const int last = pathN - 1;
     moveNote = "walk";
+    if (going_over()) return 0;
+    if (!pathN) return -1;
     if (after_you()) return 0;
     if (rideLink >= 0) {
         if (pathAt < last && pathLink[pathAt + 1] == rideLink) return ride(rideLink);
@@ -2362,6 +2420,10 @@ static int follow(void)
     if (narrow && near < to && pathLink[near + 1] < 0 && dist2(nodes[path[near]].p.x, nodes[path[near]].p.y) > 0.035f && to > near + 3) t = &nodes[path[near + 2]];
     int tight = nodes[path[near]].ledge && left < 0.22f;
     const int uphill = onGround && on_slope() && speed2d < 0.2f && t->p.z > me->position.z + 0.01f; /* a steep floor takes a run */
+    /* Where one slope meets the next, feet that find now this one and now that one get nowhere: a hop onto it. */
+    static uint32_t climbAt;
+    if (!uphill || crouch || narrow || now - climbAt > 5000) climbAt = now;
+    else if (now - climbAt > 350) { key(K_X); if (held[K_X]) { want[K_X] = 0; climbAt = now + 250; } }
     steer(t->p.x, t->p.y, uphill || (!stopAhead && !tight && !crouch));
     return 0;
 }
@@ -2485,6 +2547,36 @@ static int may_swing(float toYaw)
         if (!pilot_walk_line(&me->position, me->sector, me->position.x + vx * reach, me->position.y + vy * reach, 0, NULL)
             && pilot_sweep(me->sector, &me->position, &d, speed2d * reach, me->moveSize) > speed2d * reach * 0.9f) return 0;
     }
+    return 1;
+}
+
+/* A mine on the way ahead is set off from a safe distance. */
+static int clear_mines(void)
+{
+    static uint32_t leave[4096], since, shotAt; static int at = -1, shots;
+    if (!numMines || foe >= 0 || rushing || quiet || !onGround || linkState || rideLink >= 0 || (standing && can_move(standing)) || !pathN || have(SITHBIN_POWER) < 8) return 0;
+    int best = -1; float bd = 3.2f;
+    rdVector3 eye = me->position; rdVector_Add3Acc(&eye, &me->actorParams.eyeOffset);
+    for (int k = 0; k < numMines; ++k) {
+        const SithThing* t = &W->aThings[mines[k]];
+        const float d = dist3(&t->position, &me->position); int near = 0;
+        if (t->type != SITH_THING_WEAPON || leave[mines[k] & 4095] > now || d < 0.95f || d > bd) continue;
+        for (int i = pathAt; i < pathN && i < pathAt + 70 && !near; ++i) if (rdVector_DistSquared3(&nodes[path[i]].p, &t->position) < 0.36f) near = 1;
+        if (!near) continue;
+        rdVector3 to; rdVector_Sub3(&to, &t->position, &eye);
+        const float len = rdVector_Normalize3Acc(&to);
+        if (pilot_sweep(me->sector, &eye, &to, len, 0.045f) < len - 0.13f) continue; /* the shot leaves from beside the eye */
+        bd = d; best = mines[k];
+    }
+    if (best < 0) { at = -1; return 0; }
+    if (best != at) { at = best; since = now; shots = 0; }
+    if (now - since > 5000 || shots > 2) { leave[at & 4095] = now + 20000; at = -1; return 0; }
+    fighting = 1; moveNote = "mine";
+    const rdVector3* q = &W->aThings[at].position;
+    const float p = atan2f(q->z - eye.z, dist2(q->x, q->y)) * 57.29578f;
+    if (!use_weapon(SITHBIN_CONCUSSION_RIFLE) || look(yaw_to(q->x, q->y), p) > 2 || fabsf(p - pitch) > 2 || now - shotAt < 1500) return 1;
+    wantFire = 1; shotAt = now; ++shots;
+    logline("sets off a mine, %.1f away", bd);
     return 1;
 }
 
@@ -2917,7 +3009,7 @@ static void follow_mate(float gap)
 
 /* Hurt and with a health pack close by: fetch it first. On the quiet stretches also
    what lies near the way: bacta tanks for the pocket, and shields. */
-static int errand = -1, errandKind; static uint32_t errandAt, errandSince, errandSkip[4096];
+static int errand = -1, errandKind, errandTries; static uint32_t errandAt, errandSince, errandSkip[4096];
 static int kind_of_help(const SithThing* t)
 {
 #ifdef SITH_DEBUG_STRUCT_NAMES
@@ -2939,7 +3031,12 @@ static int run_errand(void)
         }
         int f = pathN ? follow() : -1;
         if (f == 1) { steer(t->position.x, t->position.y, 0); if (dist2(t->position.x, t->position.y) < 0.04f) { errandSkip[errand & 4095] = now + 30000; errand = -1; forget_path(); } }
-        else if (f < 0) { errandSkip[errand & 4095] = now + 15000; errand = -1; forget_path(); }
+        else if (f < 0) {
+            rdVector3 q = t->position; q.z += nav.standHeight - 0.03f;
+            ready_search();
+            if (++errandTries > 3 || !stamp_near(&q, 0.09f, 0.22f) || !find_path(here(), &q, 0.3f, errandKind == 1 ? 5 : 3)) { errandSkip[errand & 4095] = now + (errandKind == 1 ? 15000 : 90000); errand = -1; forget_path(); }
+            else { pathAt = 0; linkState = 0; }
+        }
         return 1;
     }
     const int hurt = me->actorParams.health <= 60; const Step* s = &steps[stepIdx < numSteps ? stepIdx : 0];
@@ -2966,8 +3063,8 @@ static int run_errand(void)
             ok = stamp_near(&me->position, 0.12f, 0.2f) && find_path(there, &me->position, 0.3f, 4);
             if (ok) { ready_search(); ok = stamp_near(&q, 0.09f, 0.22f) && find_path(here(), &q, 0.3f, 2.6f); }
         }
-        if (!ok) { errandSkip[i & 4095] = now + 20000; continue; }
-        errand = i; errandKind = kind; errandSince = now; pathAt = 0; linkState = 0;
+        if (!ok) { errandSkip[i & 4095] = now + (need ? 20000 : 60000); continue; }
+        errand = i; errandKind = kind; errandTries = 0; errandSince = now; pathAt = 0; linkState = 0;
         logline("fetching %s %d at %.2f %.2f %.2f, hp %.0f", kind == 1 ? "health" : kind == 2 ? "bacta" : "shields", i, t->position.x, t->position.y, t->position.z, me->actorParams.health);
         return 1;
     }
@@ -3360,6 +3457,11 @@ static void run_plan(void)
         }
         if (dist2(s->x, s->y) < 0.15f && fabsf(me->position.z - s->z) < 0.3f) { advance(); break; }
         steer(s->x, s->y, 1);
+        { /* a lip in the way: over it without stopping to think */
+            static uint32_t freeAt;
+            if (!onGround || speed2d > 0.45f || age < 700) freeAt = now;
+            else if (now - freeAt > 80) { key(K_X); if (held[K_X]) { want[K_X] = 0; freeAt = now + 500; } }
+        }
         if (age > (s->limit > 0 ? s->limit : 8) * 1000) rebase("held up");
         break;
     case V_MOUNT:
@@ -3566,7 +3668,8 @@ static void play(void)
         use_bacta();
         /* Eyes on the landing, not on a target, in the middle of a jump. */
         int hold = 0;
-        if (linkState >= 2 || busyMoving) fighting = 0; else hold = combat();
+        look_for_mines();
+        if (linkState >= 2 || busyMoving) fighting = 0; else { hold = combat(); if (!hold) hold = clear_mines(); }
         if (linkState >= 2 || busyMoving || (standing && standing->moveType == SITH_MT_PATH && mover_moving(standing) && !hold)) hold = 0;
         if (hold && !(me->sector->flags & SITH_SECTOR_UNDERWATER)) { stuckAt = me->position; stuckSince = now; moveNote = "fight"; }
         else {
@@ -3591,7 +3694,8 @@ static void play(void)
         if (want[K_W]) ks[kn++] = 'W'; if (want[K_A]) ks[kn++] = 'A'; if (want[K_S]) ks[kn++] = 'S'; if (want[K_D]) ks[kn++] = 'D'; if (want[K_X]) ks[kn++] = 'X'; if (want[K_C]) ks[kn++] = 'C'; if (want[K_SHIFT]) ks[kn++] = 'r'; if (want[K_CAPS]) ks[kn++] = 's';
         ks[kn] = 0;
         const PilotNode* q = pathN ? &nodes[path[pathAt < pathN ? pathAt : pathN - 1]] : &nodes[0];
-        logline("~ %.3f %.3f %.3f v %.2f %.2f %.2f yaw %.0f/%.0f %s keys %s path %d node %.2f %.2f %.2f link %d fight %d%s", me->position.x, me->position.y, me->position.z, me->physicsParams.vel.x, me->physicsParams.vel.y, me->physicsParams.vel.z, yaw, pitch, moveNote, ks, pathAt, q->p.x, q->p.y, q->p.z, linkState, fighting, me->physicsParams.flags & SITH_PF_ONWATERSURFACE ? " surface" : "");
+        logline("~ %.3f %.3f %.3f v %.2f %.2f %.2f yaw %.0f/%.0f %s keys %s path %d node %.2f %.2f %.2f link %d fight %d on %.2f%s", me->position.x, me->position.y, me->position.z, me->physicsParams.vel.x, me->physicsParams.vel.y, me->physicsParams.vel.z, yaw, pitch, moveNote, ks, pathAt, q->p.x, q->p.y, q->p.z, linkState, fighting, me->attach_flags & SITH_ATTACH_SURFACE && me->attachedSurface ? me->attachedSurface->surfaceInfo.face.normal.z : me->attach_flags ? 1.0 : 0.0, me->physicsParams.flags & SITH_PF_ONWATERSURFACE ? " surface" : "");
+        if (tracing > 3) logline("  acc %.2f %.2f %.2f thrust %.2f + %.2f flags %x af %x up %.2f %.2f %.2f mass %.0f drag %.2f h %.3f dt %.5f", me->physicsParams.acceleration.x, me->physicsParams.acceleration.y, me->physicsParams.acceleration.z, me->actorParams.maxThrust, me->actorParams.extraSpeed, me->physicsParams.flags, me->actorParams.flags, me->orient.uvec.x, me->orient.uvec.y, me->orient.uvec.z, me->physicsParams.mass, me->physicsParams.surfDrag, me->physicsParams.height, sithTime_g_frameTimeFlex);
     }
     push_inputs();
     if (now - lastBeat > 2000) {
