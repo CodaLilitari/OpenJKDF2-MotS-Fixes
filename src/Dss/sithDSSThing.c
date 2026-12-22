@@ -793,7 +793,18 @@ int sithDSSThing_ProcessPlayKey(SithMessage *pMsg)
                          arg2,
                          0);
                 if ( v4 >= 0 )
+                {
                     pThing->renderData.puppet->aTracks[v4].field_130 = arg3;
+                    // Fixed: as the script's own PlayKey does (sithCogFunctionThing_PlayKey). A key moves
+                    // such a thing from where it stands. Here it went from where it last set off, or, if it
+                    // had never gone anywhere, from the middle of the map.
+                    if ( pThing->moveType == SITH_MT_PATH )
+                    {
+                        if ( pThing->trackParams.flags )
+                            sithTrackThing_Stop(pThing);
+                        rdVector_Copy3(&pThing->trackParams.curOrient.scale, &pThing->position);
+                    }
+                }
                 return 1;
             }
         }

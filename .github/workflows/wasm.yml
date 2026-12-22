@@ -240,6 +240,12 @@ jobs:
       # drawn as before.
       - name: Test a JK level's own colored surface light
         run: sh packaging/wasm/test/surface-rgb-test.sh
+      # A level's script that plays a key on something that goes from stop to
+      # stop, such as a pump's pistons or a ship that takes off, with the
+      # engine's own code for the call, the message and the moving: other
+      # players see it move from where it stands, as the host does.
+      - name: Test a key that a script plays on a mover
+        run: sh packaging/wasm/test/key-on-a-mover-test.sh
       # A host's map upload to a player joining mid-match, over a modelled
       # upload with queues the page can't see, through the lobby, over the
       # map channel and on the Imperial Network Protocol: the map comes, sent
