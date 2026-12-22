@@ -67,8 +67,6 @@ typedef enum jkCoopLevelVerbOp
     JK_COOP_VERB_CLEAR_PHYS_FLAGS = 6,
     JK_COOP_VERB_THING_LIGHT      = 7,
     JK_COOP_VERB_AMPUTATE_JOINT   = 8,
-    JK_COOP_VERB_SURFACE_ANIM     = 9,
-    JK_COOP_VERB_SLIDE_WALL       = 10,
     JK_COOP_VERB_PARSE_ARG        = 11,
     JK_COOP_VERB_SET_GRAVITY      = 12,
     JK_COOP_VERB_BUBBLE           = 13,
@@ -183,6 +181,10 @@ void jkCoop_SyncGoalFlags(int goalIdx, int flags, int bClear, int idTo);
 void jkCoop_SyncGoalBase(int goalBase, int idTo);
 void jkCoop_SyncAllSharedStateTo(int idTo);
 
+// A guest's level as the host sent it, around what its own scripts do as it starts
+void jkCoop_KeepHostLevel(void);
+void jkCoop_PutBackHostLevel(void);
+
 // Cutscene, camera, party teleport, level-verb & AI SkillTarget fan-out
 void jkCoop_BroadcastCameraFocus(int cameraIdx, SithThing* pFocusThing);
 void jkCoop_BroadcastCurrentCamera(int cameraIdx);
@@ -190,7 +192,6 @@ void jkCoop_BroadcastActorLockFlags(uint32_t lockFlags, int bClear);
 void jkCoop_BroadcastPartyTeleport(SithSector* pSector, const rdVector3* pPos, const rdVector3* pPyr);
 void jkCoop_BroadcastMotsCutscene(int bBegin, int bStartup);
 void jkCoop_SendLevelVerbThing(int op, SithThing* pThing, int i0, int i1, flex_t f0, flex_t f1, const rdVector3* pVec);
-void jkCoop_SendLevelVerbSurface(int op, SithSurface* pSurf, int i0, int i1, flex_t f0, flex_t f1, const rdVector3* pVec);
 void jkCoop_SendLevelVerbParseArg(SithThing* pThing, const char* pArgs);
 void jkCoop_SendLevelVerbGravity(flex_t gravity);
 void jkCoop_SendSkillTarget(SithThing* pTarget, SithThing* pSender, int skillId, flex_t param);
