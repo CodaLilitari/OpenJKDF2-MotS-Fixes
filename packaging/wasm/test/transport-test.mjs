@@ -975,6 +975,52 @@ test('a try at a joiners\' link that falls due while the other is quiet goes onc
     assert.equal(two.net.route(3), 3);
 });
 
+// The two joiners' own link is up at both ends.
+const linked = (a, b) => !!(a.net.peers[b.id] && a.net.peers[b.id].open && b.net.peers[a.id] && b.net.peers[a.id].open);
+
+test('someone new who gets the number of a player who left links with every joiner', async () => {
+    // The lobby hands out the lowest free number, so it's often reused.
+    for (const id of [2, 3, 5]) {
+        const world = makeWorld();
+        const [host, ...joiners] = await room(world, [2, 3, 4, 5]);
+        const stay = joiners.filter(g => g.id !== id), left = joiners.find(g => g.id === id);
+        const talk = [host, ...joiners];
+        chatter(world, talk);
+        await world.run(5000);
+        assert.ok(stay.every(g => linked(g, left)), 'linked with the first number ' + id);
+        talk.splice(talk.indexOf(left), 1);
+        left.js.wsrelay_js_rtc_end();
+        left.net.ws.drop();
+        host.net.ws.deliver('peer-left ' + id);
+        await world.run(10000);
+        const fresh = makeGame(world, { id });
+        await world.run(5);
+        world.lobby.seat(fresh.net.ws, 1, id);
+        await world.run(50);
+        fresh.js.wsrelay_js_rtc_begin(0);
+        talk.push(fresh);
+        await world.run(5000);
+        for (const g of stay) assert.ok(linked(g, fresh), g.id + ' and the new number ' + id);
+        for (const a of stay) for (const b of stay) if (a !== b) assert.ok(linked(a, b), a.id + ' and ' + b.id + ' stay linked');
+    }
+});
+
+test('a hello that comes while this game opens its lobby socket again isn\'t lost', async () => {
+    for (const dropped of [2, 3]) {
+        const world = makeWorld();
+        const [, two, three] = await room(world, [2, 3]);
+        // The new socket's lobby line, which says it passes joiners' signals,
+        // takes a while; the other's hello comes before it.
+        const opened = world.lobby.opened;
+        world.lobby.opened = ws => world.later(() => opened(ws), 250);
+        (dropped === 2 ? two : three).net.ws.drop();
+        await world.run(1005);
+        chatter(world, [two, three]);
+        await world.run(5000);
+        assert.ok(linked(two, three), dropped + ' was reconnecting');
+    }
+});
+
 test('packets over a joiners\' link wait for the switch, which comes after what went through the host', async () => {
     const world = makeWorld();
     world.oneWay = (a, b) => (a === 1 || b === 1 ? 300 : 5);

@@ -40,6 +40,8 @@
 // sent: until their link is up, packets between them go through the host as
 // before; then each switches as above, with its switch going through the host.
 // A link that drops is closed at once and tried again after 5, 15 and 45 s.
+// The lobby hands out the lowest free id, so someone new often gets one that
+// another client had: their hello starts the link over with nothing kept.
 // Two clients on a link learn each other's IP address, as a host and a client
 // do.
 //
@@ -688,7 +690,7 @@ EM_JS(void, wsrelay_js_connect, (int netcode), {
            (net.linkOffer). */
         net.heardFrom = function(from) {
             var l = net.links[from], now = performance.now();
-            if (l) {
+            if (l && l.said) {
                 l.heardAt = now;
                 if (l.due) {
                     l.due = false;
@@ -697,8 +699,12 @@ EM_JS(void, wsrelay_js_connect, (int netcode), {
                 return;
             }
             if (from === net.myId() || !net.linksOn()) return;
-            net.links[from] = { tries: 0, retryAt: 0, heardAt: now };
+            // hello: theirs came first, or while this game's lobby socket was
+            // being opened again and links were off.
+            var hello = !!l && l.hello;
+            net.links[from] = { tries: 0, retryAt: 0, heardAt: now, said: true, hello: hello };
             net.sendPacket(net.linkFrame(LINK_HELLO, from), 1);
+            if (hello && net.myId() < from) net.linkOffer(from);
         };
 
         net.onLinkFrame = function(from, data) {
@@ -706,9 +712,19 @@ EM_JS(void, wsrelay_js_connect, (int netcode), {
             if (dv.getUint8(13) !== 1) return;
             var type = dv.getUint8(12), key = dv.getUint32(16, true);
             if (type === LINK_HELLO && from > 1) {
+                // A second hello under one number is someone new: the lobby
+                // hands out the lowest free number, so what's kept here is
+                // about the player who had it before. Start over with them.
+                if (net.links[from] && net.links[from].hello) {
+                    if (net.peers[from]) net.closePeer(from);
+                    delete net.links[from];
+                }
                 // Both have said hello: the lower id offers.
+                var known = net.links[from];
+                if (known) known.hello = true;
+                else net.links[from] = { tries: 0, retryAt: 0, heardAt: performance.now(), said: false, hello: true };
                 net.heardFrom(from);
-                if (net.links[from] && net.myId() < from) net.linkOffer(from);
+                if (known && known.said && net.myId() < from) net.linkOffer(from);
             } else if (type === LINK_SWITCH && key) {
                 // For the link that's up, or one that closed while it waited.
                 var p = net.peers[from];
