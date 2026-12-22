@@ -1171,13 +1171,31 @@ int sithCog_IsCoopPlayerInit(const sithCog* cog, int32_t messageType)
         && (cog->pScript == kyle || cog->pScript == mara);
 }
 
-// Stronghold's master SetTimer removes personal weapons after spawn.
-// An ordinary server-only timer leaves joining clients with a usable saber.
-int sithCog_IsCoopPrisonReset(const sithCog* cog, int32_t messageType)
+// Three MotS levels put together what the player carries in their master
+// script's timer, a moment after they begin: Kyle's Force powers (the first
+// level), Mara's own powers and weapons (her first) and nothing at all in the
+// prison. Only the host's game runs timers, for the host's player. A guest had
+// no powers on the first level, began as Mara with everything Kyle had, and
+// kept a saber in prison. So a guest's game runs these for its own player.
+int sithCog_IsCoopLoadoutTimer(const sithCog* cog, int32_t messageType, int32_t timerId)
 {
-    return messageType == SITH_MESSAGE_TIMER && Main_bMotsCompat && !sithNet_isServer
-        && sithMulti_IsCoop() && cog && cog == sithCog_g_pMasterCog && cog->pScript
-        && cog->pScript == stdHashtbl_Find(sithCog_g_pHashtable, "s2l4_endlevel.cog");
+    if (messageType != SITH_MESSAGE_TIMER || !Main_bMotsCompat || sithNet_isServer || !sithMulti_IsCoop()
+        || !cog || cog != sithCog_g_pMasterCog || !cog->pScript)
+        return 0;
+    if (cog->pScript == stdHashtbl_Find(sithCog_g_pHashtable, "s2l1_endlevel.cog"))
+        return timerId == 8; // Mara's first level has another timer, for a goal
+    return cog->pScript == stdHashtbl_Find(sithCog_g_pHashtable, "s1l1_endlevel.cog")
+        || cog->pScript == stdHashtbl_Find(sithCog_g_pHashtable, "s2l4_endlevel.cog");
+}
+
+// MotS's Force well goes by the player's rank all the time in single player, but
+// only by the rank they have as the level loads when IsMulti says so. A guest's
+// comes after that, and Kyle's on the first level, so both had no mana out of
+// a maximum of none, and with a full well every power is free.
+int sithCog_IsCoopForceWell(const sithCog* cog)
+{
+    return Main_bMotsCompat && sithMulti_IsCoop() && cog && cog->pScript
+        && cog->pScript == stdHashtbl_Find(sithCog_g_pHashtable, "force_well.cog");
 }
 
 void sithCog_BroadcastMessage(int32_t msgType, int32_t senderType, int32_t senderIdx, int32_t srcType, int32_t srcIdx)
@@ -1326,7 +1344,7 @@ void sithCog_SendMessage(sithCog *pCog, int32_t messageType, int32_t senderType,
     // Forwarding it as a trigger here can cause a pre-join ejection.
     if (messageType == SITH_MESSAGE_STARTUP || messageType == SITH_MESSAGE_SHUTDOWN
         || (messageType == SITH_MESSAGE_LOADING && sithMulti_IsCoop()) || !sithNet_isMulti
-        || sithNet_isServer || (pCog->flags & SITH_COG_LOCAL) || sithCog_IsCoopPrisonReset(pCog, messageType))
+        || sithNet_isServer || (pCog->flags & SITH_COG_LOCAL) || sithCog_IsCoopLoadoutTimer(pCog, messageType, linkId))
     {
 execute:
         pCog->params[0] = 0.0;
@@ -1485,7 +1503,8 @@ cog_flex_t sithCog_SendMessageEx(sithCog *pCog, int32_t messageType, int32_t sen
         return -9999.9873046875;
 
     if ( messageType == SITH_MESSAGE_STARTUP || messageType == SITH_MESSAGE_SHUTDOWN
-        || (messageType == SITH_MESSAGE_LOADING && sithMulti_IsCoop()) || !sithNet_isMulti || sithNet_isServer || (v13 & 0x40) != 0 )
+        || (messageType == SITH_MESSAGE_LOADING && sithMulti_IsCoop()) || !sithNet_isMulti || sithNet_isServer || (v13 & 0x40) != 0
+        || sithCog_IsCoopLoadoutTimer(pCog, messageType, linkId) )
     {
 execute:
         pCog->senderId = linkId;

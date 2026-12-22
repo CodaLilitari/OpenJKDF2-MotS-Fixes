@@ -956,9 +956,9 @@ void sithCogFunctionThing_SetInventory(sithCog *pCog)
          && pLocalPlayer->actorParams.pPlayer 
          && binIdx < SITHBIN_NUMBINS )
     {
-        // A late joiner's prison reset must not remove shared keys already
+        // A late joiner's own loadout must not remove shared keys already
         // collected by the party or send those clears back to the host.
-        if (jkCoop_IsSharedQuestBin((int)binIdx) && sithCog_IsCoopPrisonReset(pCog, pCog->trigId))
+        if (jkCoop_IsSharedQuestBin((int)binIdx) && sithCog_IsCoopLoadoutTimer(pCog, pCog->trigId, pCog->senderId))
             return;
         sithInventory_SetInventory(pLocalPlayer, binIdx, amt);
         if ( sithMulti_IsCoop() )
