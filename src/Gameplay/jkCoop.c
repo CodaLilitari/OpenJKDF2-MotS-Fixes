@@ -1000,6 +1000,15 @@ static void jkCoop_ForgetLevel(void)
     s_numKeptThings = 0;
 }
 
+// Whether this script, which every game runs as the level starts, has waited since and goes on by
+// itself now. Jedi Knight's eighth level has three lifts that go up and down that way, as fast as
+// chance has it each time, and they were somewhere else in every game.
+int jkCoop_GoesOnFromStart(const sithCog* cog)
+{
+    return sithMulti_IsCoop() && !s_keptSurfaces && cog->trigId == SITH_MESSAGE_STARTUP &&
+        !(cog->flags & (SITH_COG_LOCAL | SITHCOG_NOSYNC));
+}
+
 // Before the scripts start the level.
 void jkCoop_KeepLevel(void)
 {

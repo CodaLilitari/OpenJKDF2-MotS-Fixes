@@ -23,6 +23,7 @@ cut_out() {
     cut_out Dss/sithDSSThing.c 'int sithDSSThing_ProcessFullDescription('
     cut_out Dss/sithDSSThing.c 'void sithDSSThing_PathMove('
     cut_out Dss/sithDSSThing.c 'int sithDSSThing_ProcessPathMove('
+    cut_out Gameplay/jkCoop.c 'int jkCoop_GoesOnFromStart('
     cut_out Cog/sithCogFunctionThing.c 'static void sithCogFunctionThing_PathMove('
     for verb in MoveToFrame SkipToFrame RotatePivot StopThing; do cut_out Cog/sithCogFunctionThing.c "void sithCogFunctionThing_$verb("; done
 } > "$out/movers.inc"
