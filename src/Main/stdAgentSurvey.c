@@ -134,22 +134,36 @@ static int fits(const SithSector* s, const rdVector3* p, float wall)
 
 static unsigned hash_key(int ix, int iy) { return ((unsigned)(ix * 73856093) ^ (unsigned)(iy * 19349663)) & (HASH - 1); }
 
-static int find_kind(int ix, int iy, float z, int mover, int frame, float tol, int water)
+/* Rooms may overlap in space without being connected there. A spot is the same
+   as a known one only in the same room or right at the opening between two. */
+static int same_place(int sec, const rdVector3* p, const PilotNode* n)
 {
+    if (sec < 0 || sec == n->sec) return 1;
+    const SithSector* s = &W->aSectors[sec];
+    for (uint32_t i = 0; i < s->numSurfaces; ++i) {
+        const SithSurfaceAdjoin* a = s->surfaces[i].pAdjoin;
+        if (a && a->sector == &W->aSectors[n->sec]) return fits(&W->aSectors[n->sec], p, -0.02f);
+    }
+    return 0;
+}
+
+static int find_kind(int ix, int iy, float z, int mover, int frame, float tol, int water, int sec)
+{
+    const rdVector3 p = {ix * G + OX, iy * G + OY, z};
     int best = -1; float bd = tol;
     for (int i = hashHead[hash_key(ix, iy)]; i >= 0; i = hashNext[i]) {
         const PilotNode* n = &nodes[i];
         if (n->ix != ix || n->iy != iy || n->mover != mover || n->frame != frame || (n->flags & PILOT_NODE_WATER) != water) continue;
         float d = fabsf(n->p.z - z);
-        if (d < bd) { bd = d; best = i; }
+        if (d < bd && same_place(sec, &p, n)) { bd = d; best = i; }
     }
     return best;
 }
-static int find_node(int ix, int iy, float z, int mover, int frame, float tol) { return find_kind(ix, iy, z, mover, frame, tol, 0); }
+static int find_node(int ix, int iy, float z, int mover, int frame, float tol, int sec) { return find_kind(ix, iy, z, mover, frame, tol, 0, sec); }
 
 static int add_node(int ix, int iy, float z, int sec, int mover, int frame, int flags)
 {
-    int k = find_kind(ix, iy, z, mover, frame, 0.045f, flags & PILOT_NODE_WATER);
+    int k = find_kind(ix, iy, z, mover, frame, 0.045f, flags & PILOT_NODE_WATER, mover >= 0 ? -1 : sec);
     if (k >= 0) return k;
     if (numNodes == capNodes) {
         if (capNodes >= 1500000) return -1;
@@ -735,6 +749,7 @@ static void press_forward(float forward)
    take-off point, hold forward (1 walk, 2 run), optionally jump on crossing it,
    and keep holding until the feet are down again. */
 enum { HOP_NONE, HOP_ONCE, HOP_REPEAT };
+static float hopShift; /* leaving this much later than planned */
 static Trial trial(const rdVector3* p, SithSector* s, float yaw, float runway, float forward, int hop, float maxT)
 {
     Trial r = {0};
@@ -753,7 +768,7 @@ static Trial trial(const rdVector3* p, SithSector* s, float yaw, float runway, f
     for (int k = 0; k * SIM_DT < maxT; ++k) {
         press_forward(forward);
         if (hop == HOP_REPEAT ? k % again == 0
-            : hop == HOP_ONCE && !hopped && (me->position.x - p->x) * dx + (me->position.y - p->y) * dy >= -0.012f) {
+            : hop == HOP_ONCE && !hopped && (me->position.x - p->x) * dx + (me->position.y - p->y) * dy >= -0.012f + hopShift) {
             sithPlayerActions_JumpWithVel(me, 1.0);
             hopped = 1;
         }
@@ -781,11 +796,11 @@ static Trial trial(const rdVector3* p, SithSector* s, float yaw, float runway, f
     return r;
 }
 
-static int node_near(const rdVector3* p, float zt)
+static int node_near(const rdVector3* p, float zt, const SithSector* s)
 {
     int cx = (int)lroundf((p->x - OX) / G), cy = (int)lroundf((p->y - OY) / G), best = -1; float bd = 0.16f;
     for (int ax = -2; ax <= 2; ++ax) for (int ay = -2; ay <= 2; ++ay) {
-        int k = find_node(cx + ax, cy + ay, p->z, -1, 0, zt);
+        int k = find_node(cx + ax, cy + ay, p->z, -1, 0, zt, s ? sec_index(s) : -1);
         if (k < 0) continue;
         float d = hypotf(nodes[k].p.x - p->x, nodes[k].p.y - p->y);
         if (d < bd) { bd = d; best = k; }
@@ -823,13 +838,15 @@ static float runSpeed;
 /* The same motion from slightly different starts: how often does it miss? */
 static float motion_risk(const rdVector3* p, SithSector* s, float yaw, float runway, float forward, int hop, const rdVector3* land)
 {
-    static const float OFF[4][3] = {{0.02f, 0, 0.6f}, {-0.02f, 0, -0.6f}, {0, 0.022f, 1.0f}, {0, -0.022f, -1.0f}};
+    static const float OFF[4][4] = {{0.02f, 0, 0.6f, 0.02f}, {-0.02f, 0, -0.6f, -0.025f}, {0, 0.022f, 1.0f, -0.035f}, {0, -0.022f, -1.0f, 0.01f}};
     const float a = yaw * 0.0174532925f, dx = -sinf(a), dy = cosf(a);
     int tested = 0, missed = 0;
     for (int k = 0; k < 4; ++k) {
         rdVector3 q; SithSector* qs;
         if (walk_step(p, s, dx * OFF[k][0] + dy * OFF[k][1], dy * OFF[k][0] - dx * OFF[k][1], standH, &q, &qs, NULL) != STEP_OK) continue;
+        hopShift = hop == HOP_ONCE ? OFF[k][3] : 0;
         Trial t = trial(&q, qs, yaw + OFF[k][2], runway, forward, hop, 2.6f);
+        hopShift = 0;
         ++tested;
         if (!t.landed || hypotf(t.p.x - land->x, t.p.y - land->y) > 0.2f || fabsf(t.p.z - land->z) > 0.1f) ++missed;
     }
@@ -849,7 +866,7 @@ static int keep_trial(int i, int type, float yaw, float runway, float forward, i
         rdVector3 q = r.p; float z;
         if (!probe_floor(r.s, &q, standH * 2.2f, &z, NULL, NULL)) return 0;
         q.z = z + standH;
-        to = node_near(&q, 0.08f);
+        to = node_near(&q, 0.08f, r.s);
         if (to < 0) to = seed_at(&r.p, r.s);
     }
     if (to < 0 || to == i) return 0;
@@ -920,7 +937,7 @@ static int keep_push(int i, float yaw, float forward)
     rdVector3 q = r.p; float z;
     if (!probe_floor(r.s, &q, standH * 2.2f, &z, NULL, NULL)) return 0;
     q.z = z + standH;
-    int to = node_near(&q, 0.08f);
+    int to = node_near(&q, 0.08f, r.s);
     if (to < 0) to = seed_at(&q, r.s);
     if (to < 0 || to == i || walk_near(i, to, 0.5f)) return 0;
     float risk = push_risk(&p, s, yaw, forward, &r.p);
@@ -1037,7 +1054,7 @@ static void water_exits(int sideways)
             rdVector3 q = r.p; float z;
             if (!probe_floor(r.s, &q, standH * 2.2f, &z, NULL, NULL)) continue;
             q.z = z + standH;
-            int to = node_near(&q, 0.08f);
+            int to = node_near(&q, 0.08f, r.s);
             if (to < 0) { to = seed_at(&r.p, r.s); drain(); }
             if (to >= 0) add_link(i, to, PILOT_LINK_EXITWATER, r.t + 0.6f, -a * 45.0f, 0, 2, r.harm, &r.p);
         }
@@ -1084,7 +1101,7 @@ static void squeezes(void)
             s1 = sector_at(s0, &p0, &p1);
             if (!s1 || s1->flags & SITH_SECTOR_UNDERWATER || !probe_floor(s1, &p1, 0.5f, &z, NULL, NULL)) break;
             rdVector3 a0 = {p0.x, p0.y, p0.z - h + standH}, b0 = {p1.x, p1.y, z + standH};
-            int a = node_near(&a0, 0.06f), b = node_near(&b0, 0.06f);
+            int a = node_near(&a0, 0.06f, sector_at(s0, &p0, &a0)), b = node_near(&b0, 0.06f, sector_at(s1, &p1, &b0));
             if (a < 0) { a = seed_at(&a0, sector_at(s0, &p0, &a0)); drain(); }
             if (b < 0) { b = seed_at(&b0, sector_at(s1, &p1, &b0)); drain(); }
             if (a < 0 || b < 0 || a == b || walk_near(a, b, 0.8f)) break;
@@ -1155,7 +1172,7 @@ static void survey_platform(SithThing* t)
         }
         int last = numNodes;
         for (int i = first; i < last; ++i) for (int d = 0; d < 8; ++d) {
-            int k = find_node(nodes[i].ix + DX[d], nodes[i].iy + DY[d], nodes[i].p.z, id, f, 0.12f);
+            int k = find_node(nodes[i].ix + DX[d], nodes[i].iy + DY[d], nodes[i].p.z, id, f, 0.12f, -1);
             if (k >= 0) { nodes[i].nbr[d] = k; continue; }
             for (int m = 1; m <= 3; ++m) {
                 rdVector3 p = nodes[i].p, q; SithSector* qs; SithThing* ft = NULL;
@@ -1164,7 +1181,7 @@ static void survey_platform(SithThing* t)
                 if (r == STEP_BLOCKED) { nodes[i].wall |= 1 << d; break; }
                 if (r == STEP_OK && ft != t) {
                     int before = numNodes;
-                    int to = find_node(nodes[i].ix + DX[d] * m, nodes[i].iy + DY[d] * m, q.z, -1, 0, 0.05f);
+                    int to = find_node(nodes[i].ix + DX[d] * m, nodes[i].iy + DY[d] * m, q.z, -1, 0, 0.05f, sec_index(qs));
                     if (to < 0) { to = add_node(nodes[i].ix + DX[d] * m, nodes[i].iy + DY[d] * m, q.z, sec_index(qs), -1, 0, 0); }
                     if (to >= 0 && numNodes > before) push_queue(to);
                     if (to >= 0) {
@@ -1191,7 +1208,7 @@ static void survey_platform(SithThing* t)
                     rdVector3 q = r.p; float z; SithThing* ft = NULL;
                     if (!probe_floor(r.s, &q, standH * 2.2f, &z, &ft, NULL) || ft == t) continue;
                     q.z = z + standH;
-                    int to = node_near(&q, 0.08f);
+                    int to = node_near(&q, 0.08f, r.s);
                     if (to < 0) to = seed_at(&r.p, r.s);
                     if (to < 0) continue;
                     rdVector3 p0 = nodes[i].p;

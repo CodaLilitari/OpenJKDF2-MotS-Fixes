@@ -562,7 +562,7 @@ static void load_gates(const char* level)
 static int gate_shut(int g) { return g && !surface_open(gateSurf[g - 1]); }
 
 /* Closest node to a point: same height first, then anything near. */
-static int nearest_node(const rdVector3* p, int moverId, int frame, float maxd)
+static int nearest_node(const rdVector3* p, int moverId, int frame, float maxd, const SithSector* from)
 {
     const float gx = nodes[0].p.x - nodes[0].ix * PILOT_GRID, gy = nodes[0].p.y - nodes[0].iy * PILOT_GRID;
     int cx = (int)lroundf((p->x - gx) / PILOT_GRID), cy = (int)lroundf((p->y - gy) / PILOT_GRID), best = -1;
@@ -576,7 +576,15 @@ static int nearest_node(const rdVector3* p, int moverId, int frame, float maxd)
             float dz = fabsf(n->p.z - p->z);
             if (moverId < 0 && dz > 0.35f) continue;
             float d = hypotf(n->p.x - p->x, n->p.y - p->y) + (moverId >= 0 ? 0 : dz * 3) + (speck[i] ? 0.6f : 0);
-            if (d < bd) { bd = d; best = i; }
+            if (d >= bd) continue;
+            if (from && n->sec != (int)(from - W->aSectors)) {
+                /* Rooms can overlap in space: is it really this one? */
+                rdVector3 q = n->p;
+                const SithSector* s = sithCollision_FindSectorInRadius((SithSector*)from, p, &q, 0.0);
+                if (!s || (int)(s - W->aSectors) != n->sec) d += 0.5f;
+                if (d >= bd) continue;
+            }
+            bd = d; best = i;
         }
     return best;
 }
@@ -584,11 +592,11 @@ static int nearest_node(const rdVector3* p, int moverId, int frame, float maxd)
 static int here(void)
 {
     if (standing && can_move(standing)) {
-        int n = nearest_node(&me->position, thing_id(standing), standing->curframe, 0.25f);
+        int n = nearest_node(&me->position, thing_id(standing), standing->curframe, 0.25f, NULL);
         if (n >= 0 && !mover_moving(standing)) return n;
     }
     int span = -1;
-    for (float r = 0.1f; r <= 0.41f && span < 0; r *= 2) span = nearest_node(&me->position, -1, 0, r);
+    for (float r = 0.1f; r <= 0.41f && span < 0; r *= 2) span = nearest_node(&me->position, -1, 0, r, me->sector);
     return span;
 }
 
@@ -1131,9 +1139,21 @@ static int stamp_step(const Step* s)
         return c;
     }
     case V_SECTOR: {
-        int c = 0; goalSlack = 0;
+        /* Well inside it, where there is such a place. */
+        const SithSector* t = &W->aSectors[s->a];
+        int c = 0;
         rdVector_Zero3(&goalPoint);
-        for (int i = 0; i < nav.numNodes; ++i) if (nodes[i].sec == s->a && in_season(i) && (nodes[i].mover < 0 || mover_at(nodes[i].mover, nodes[i].frame))) { stamp_goal(i); if (!c++) goalPoint = nodes[i].p; }
+        for (float in = 0.1f; !c && in > -0.05f; in -= 0.05f)
+            for (int i = 0; i < nav.numNodes; ++i) if (nodes[i].sec == s->a && in_season(i) && (nodes[i].mover < 0 || mover_at(nodes[i].mover, nodes[i].frame))) {
+                int deep = 1;
+                for (uint32_t k = 0; k < t->numSurfaces && deep && in > 0.01f; ++k) {
+                    const rdFace* f = &t->surfaces[k].surfaceInfo.face;
+                    if (fabsf(f->normal.z) > 0.7f) continue;
+                    rdVector3 d; rdVector_Sub3(&d, &nodes[i].p, &W->aVertices[f->vertexPosIdx[0]]);
+                    if (rdVector_Dot3(&d, &f->normal) < in) deep = 0;
+                }
+                if (deep) { stamp_goal(i); if (!c++) goalPoint = nodes[i].p; }
+            }
         goalSlack = 3;
         return c;
     }
@@ -1197,7 +1217,7 @@ static int reachable(const Step* s, int from)
 
 static int pathAt;            /* last path node passed */
 static uint32_t pathSince, progressAt; static float progressBest;
-static int linkState; static float linkTol; static uint32_t linkSince, linkTouch; static int linkAir, linkHopped;
+static int linkState; static float linkTol; static uint32_t linkSince, linkTouch; static int linkAir, linkHopped, linkLoose;
 static uint32_t doorUse[4096]; static int doorTries[4096]; static int blockedDoor = -1; static uint32_t doorSince; static uint8_t locks[4096];
 static uint32_t replanAt;
 static const char* moveNote = "";
@@ -1247,11 +1267,16 @@ static int settle(float x, float y, float tol)
 {
     float d = dist2(x, y);
     if (d <= tol) return speed2d < 0.06f;
+    /* A lip or the round bottom of a pipe can be too much for creeping. */
+    static float forX, forY, best; static uint32_t bestAt, lastAt;
+    if (forX != x || forY != y || d < best - 0.008f || now - lastAt > 200) { forX = x; forY = y; best = d; bestAt = now; }
+    lastAt = now;
+    const uint32_t held = now - bestAt;
     float brake = speed2d * 0.11f;
     if (d > brake + tol * 0.5f) {
         if (!fighting && look(yaw_to(x, y), 0) > 25) return 0;
-        walk_toward(yaw_to(x, y), d > 0.45f);
-        if (d < 0.12f && !on_slope()) key(K_CAPS);
+        walk_toward(yaw_to(x, y), d > 0.45f || (held > 1000 && held < 1500));
+        if (d < 0.12f && !on_slope() && held < 500) key(K_CAPS);
     }
     return 0;
 }
@@ -1593,6 +1618,12 @@ static int follow(void)
                     return 0;
                 }
             }
+            linkLoose = 0;
+            if (onGround && l->type == PILOT_LINK_DROP && l->runway < 0.01f && spent > 1200 && dist2(a->p.x, a->p.y) < 0.17f && fabsf(me->position.z - a->p.z) < 0.12f) {
+                /* On the brink already, and the exact spot cannot be had: over the edge from here. */
+                linkState = 3; linkSince = now; linkAir = linkHopped = 0; linkTouch = 0; linkLoose = 1;
+                return 0;
+            }
             if (!onGround || !settle(sx, sy, linkTol)) return 0;
             linkState = 2; linkSince = now;
         }
@@ -1602,7 +1633,7 @@ static int follow(void)
             linkState = 3; linkSince = now; linkAir = linkHopped = 0; linkTouch = 0;
             if (getenv("OPENJKDF2_PILOT_TRACE")) logline("go %s from %.3f %.3f %.3f (at %.3f %.3f %.3f) yaw %.1f (%.1f) runway %.2f keys %.0f to %.3f %.3f %.3f risk %.2f", moveNote, a->p.x, a->p.y, a->p.z, me->position.x, me->position.y, me->position.z, l->yaw, yaw, l->runway, l->forward, l->land.x, l->land.y, l->land.z, l->risk);
         }
-        look(l->yaw, 0);
+        look(linkLoose && dist2(l->touch.x, l->touch.y) > 0.03f ? yaw_to(l->touch.x, l->touch.y) : l->yaw, 0);
         /* The same keys as when the map was measured, until the feet are down. */
         if (!linkTouch) {
             key(K_W);
@@ -2400,7 +2431,11 @@ static void run_plan(void)
     if (step_done(s)) { advance(); return; }
     const uint32_t age = now - stepSince;
     switch (s->verb) {
-    case V_GO: case V_SECTOR:
+    case V_SECTOR:
+        if (me->sector && (int)(me->sector - W->aSectors) == s->a) advance();
+        else if (walk_to_step(s) == 1) forget_path();
+        break;
+    case V_GO:
         if (walk_to_step(s) == 1) advance();
         break;
     case V_ITEM: {

@@ -65,6 +65,7 @@ static void jkCoop_SleepMs(uint32_t ms)
 
 #define JK_COOP_WIPE_DELAY_MS       (2500u)
 #define JK_COOP_CHECKPOINT_MIN_MS   (5000u)
+#define JK_COOP_CHECKPOINT_PROOF_MS (2500u)
 
 typedef struct jkCoopSharedBinEntry
 {
@@ -91,6 +92,17 @@ static char s_selectedSkinSnd[32] = "ky.snd";
 
 static jkCoopCheckpoint s_checkpoint;
 static uint32_t s_lastAutoCheckpointMs = 0;
+// The place that becomes the next checkpoint once it has proved safe
+static struct
+{
+    int valid;
+    int32_t thingIdx;
+    int32_t sectorIdx;
+    rdVector3 pos;
+    rdVector3 pyr;
+    flex_t health;
+    uint32_t startedMs;
+} s_checkpointTrial;
 static uint32_t s_wipeDetectedAtMs = 0;
 static int s_wipeReloadSent = 0;
 
@@ -184,6 +196,7 @@ void jkCoop_ResetLevelState(void)
     _memset(&s_checkpoint, 0, sizeof(s_checkpoint));
     s_checkpoint.sectorIdx = -1;
     s_lastAutoCheckpointMs = 0;
+    s_checkpointTrial.valid = 0;
     s_wipeDetectedAtMs = 0;
     s_wipeReloadSent = 0;
     s_endLevelAccepted = 0;
@@ -1716,6 +1729,46 @@ void jkCoop_CheckPartyWipe(void)
     }
 }
 
+// Refresh the checkpoint as the party explores. Whether a spot is safe only
+// shows with time: a script may hurt whoever stands there once a second, and a
+// player who fell into such a pit looks fine until it does. A respawn there
+// would kill the party over and over, so a new spot counts only after its
+// player has lived through the next few seconds unhurt.
+static void jkCoop_TickCheckpoint(void)
+{
+    const uint32_t nowMs = sithTime_g_msecGameTime;
+    SithThing* pLead = jkCoop_GetAnyLivingPlayerThing();
+
+    if (s_checkpointTrial.valid)
+    {
+        if (!pLead || pLead->idx != s_checkpointTrial.thingIdx || pLead->actorParams.health < s_checkpointTrial.health - (flex_t)0.5)
+            s_checkpointTrial.valid = 0;
+        else if (nowMs - s_checkpointTrial.startedMs >= JK_COOP_CHECKPOINT_PROOF_MS)
+        {
+            s_checkpointTrial.valid = 0;
+            s_lastAutoCheckpointMs = nowMs;
+            jkCoop_RecordCheckpoint(sithSector_GetPtrFromIdx(s_checkpointTrial.sectorIdx), &s_checkpointTrial.pos, &s_checkpointTrial.pyr);
+        }
+        else if (pLead->actorParams.health > s_checkpointTrial.health)
+            s_checkpointTrial.health = pLead->actorParams.health;
+        return;
+    }
+
+    if (nowMs < s_lastAutoCheckpointMs + JK_COOP_CHECKPOINT_MIN_MS - JK_COOP_CHECKPOINT_PROOF_MS)
+        return;
+    if (!pLead || !jkCoop_IsGroundedSafeThing(pLead) || !jkCoop_HasLastingFooting(pLead))
+        return;
+    if (s_checkpoint.valid && s_checkpoint.sectorIdx == (int32_t)pLead->sector->id)
+        return;
+    s_checkpointTrial.valid = 1;
+    s_checkpointTrial.thingIdx = pLead->idx;
+    s_checkpointTrial.sectorIdx = (int32_t)pLead->sector->id;
+    s_checkpointTrial.pos = pLead->position;
+    rdMatrix_ExtractAngles34(&pLead->orient, &s_checkpointTrial.pyr);
+    s_checkpointTrial.health = pLead->actorParams.health;
+    s_checkpointTrial.startedMs = nowMs;
+}
+
 void jkCoop_Tick(void)
 {
     if (!jkCoop_IsActive() || !sithWorld_g_pCurrentWorld)
@@ -1723,19 +1776,7 @@ void jkCoop_Tick(void)
 
     if (sithNet_isServer)
     {
-        // Periodically refresh grounded checkpoint as party explores sectors.
-        if (sithTime_g_msecGameTime >= s_lastAutoCheckpointMs + JK_COOP_CHECKPOINT_MIN_MS)
-        {
-            SithThing* pLead = jkCoop_GetAnyLivingPlayerThing();
-            if (pLead && jkCoop_IsGroundedSafeThing(pLead))
-            {
-                if (!s_checkpoint.valid || s_checkpoint.sectorIdx != (int32_t)pLead->sector->id)
-                {
-                    s_lastAutoCheckpointMs = sithTime_g_msecGameTime;
-                    jkCoop_RecordCheckpointFromThing(pLead);
-                }
-            }
-        }
+        jkCoop_TickCheckpoint();
         jkCoop_CheckPartyWipe();
     }
 }
