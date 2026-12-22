@@ -43,13 +43,15 @@ static int sithMulti_aRemovedStaticThingsExt[SITHMULTI_MAX_REMOVED_STATIC];
 
 // Added: co-op late join. The sync to a joining player sends one surface,
 // sector or thing per interval, which takes many seconds on a campaign level.
-// The joiner only gets broadcasts once that is done, so an enemy killed or a
-// lift moved after its turn stayed as it was in the joiner's game: alive but
-// impossible to hurt, or in the wrong place. Remember what was sent, and send
-// whatever differs again as the join completes.
+// The joiner only gets broadcasts once it has answered the welcome that ends
+// it, so an enemy killed or a lift moved after its turn stayed as it was in the
+// joiner's game: alive but impossible to hurt, or in the wrong place. Remember
+// what was sent, and send whatever differs with the welcome and once more when
+// the answer arrives.
 static uint32_t* sithMulti_aSentState;
 static int* sithMulti_aSentGuid;
 static int sithMulti_numSentThings, sithMulti_numSentSurfaces, sithMulti_numSentSectors, sithMulti_capSent;
+static int sithMulti_sentStateId; // the player those states went to
 
 static uint32_t sithMulti_MixState(uint32_t hash, const void* pData, size_t size)
 {
@@ -112,8 +114,9 @@ static uint32_t sithMulti_GetSectorState(const SithSector* pSector)
     return hash ? hash : 1;
 }
 
-static void sithMulti_BeginSentState(const SithWorld* pWorld)
+static void sithMulti_BeginSentState(const SithWorld* pWorld, int idTo)
 {
+    sithMulti_sentStateId = idTo;
     const int things = (int)pWorld->numThingsLoaded, surfaces = (int)pWorld->numSurfaces, sectors = (int)pWorld->numSectors;
     const int needed = things + surfaces + sectors;
     sithMulti_numSentThings = sithMulti_numSentSurfaces = sithMulti_numSentSectors = 0;
@@ -175,11 +178,15 @@ static void sithMulti_SendThingTo(SithThing* pThing, int idx, int idTo)
 static void sithMulti_SendChangedSince(SithWorld* pWorld, int idTo)
 {
     int numSent = 0;
+    if (!pWorld || !idTo || idTo != sithMulti_sentStateId)
+        return;
     for (int i = 0; i < sithMulti_numSentSurfaces && i < (int)pWorld->numSurfaces; ++i)
     {
         SithSurface* pSurf = &pWorld->surfaces[i];
-        if ((pSurf->flags & SITH_SURFACE_CHANGED) && *sithMulti_SentSurface(i) != sithMulti_GetSurfaceState(pSurf))
+        const uint32_t state = sithMulti_GetSurfaceState(pSurf);
+        if ((pSurf->flags & SITH_SURFACE_CHANGED) && *sithMulti_SentSurface(i) != state)
         {
+            *sithMulti_SentSurface(i) = state;
             sithDSS_SurfaceStatus(pSurf, idTo, 1);
             ++numSent;
         }
@@ -187,8 +194,10 @@ static void sithMulti_SendChangedSince(SithWorld* pWorld, int idTo)
     for (int i = 0; i < sithMulti_numSentSectors && i < (int)pWorld->numSectors; ++i)
     {
         SithSector* pSector = &pWorld->aSectors[i];
-        if (!(pSector->flags & (SITH_SECTOR_SYNC | SITH_SECTOR_ADJOINSOFF)) || *sithMulti_SentSector(i) == sithMulti_GetSectorState(pSector))
+        const uint32_t state = sithMulti_GetSectorState(pSector);
+        if (!(pSector->flags & (SITH_SECTOR_SYNC | SITH_SECTOR_ADJOINSOFF)) || *sithMulti_SentSector(i) == state)
             continue;
+        *sithMulti_SentSector(i) = state;
         if (pSector->flags & SITH_SECTOR_SYNC)
             sithDSS_SectorStatus(pSector, idTo, 1);
         else
@@ -199,10 +208,11 @@ static void sithMulti_SendChangedSince(SithWorld* pWorld, int idTo)
     {
         SithThing* pThing = &pWorld->aThings[i];
         const int sentGuid = sithMulti_aSentGuid[i], bWasSent = *sithMulti_SentThing(i) != 0;
-        // Level things that are gone are on the removed list already.
-        if (bWasSent && (sentGuid & 0xFFFF0000) != 0 && (!pThing->type || pThing->guid != sentGuid))
+        if (bWasSent && (!pThing->type || pThing->guid != sentGuid))
         {
             sithDSSThing_DestroyThing(sentGuid, idTo);
+            *sithMulti_SentThing(i) = 0;
+            sithMulti_aSentGuid[i] = 0;
             ++numSent;
         }
         if (!sithThing_CanSync(pThing) || pThing->type == SITH_THING_WEAPON || pThing->type == SITH_THING_EXPLOSION)
@@ -866,6 +876,8 @@ int sithMulti_ProcessWelcome(SithMessage *pMsg)
             {
                 sithNet_bSyncScores = 1;
                 jkCoop_NotifyPlayerCountChanged();
+                if ( sithMulti_IsCoop() )
+                    sithMulti_SendChangedSince(sithWorld_g_pCurrentWorld, v2);
             }
         }
         return 1;
@@ -1688,7 +1700,7 @@ void sithMulti_Update(int msecDeltaTime)
                         continue;
                     case 2:
                         if ( stdComm_dword_832208 == 0 )
-                            sithMulti_BeginSentState(sithWorld_g_pCurrentWorld);
+                            sithMulti_BeginSentState(sithWorld_g_pCurrentWorld, sithMulti_newPlayerId);
                         while (stdComm_dword_832208 < sithWorld_g_pCurrentWorld->numSurfaces)
                         {
                             uint32_t* pSent = sithMulti_SentSurface(stdComm_dword_832208);

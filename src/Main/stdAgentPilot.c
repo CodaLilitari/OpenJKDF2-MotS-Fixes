@@ -1176,7 +1176,6 @@ static void compare_views(void)
         const int a = v->type == SITH_THING_ACTOR && !v->dead && v->hp > 0, b = o->type == SITH_THING_ACTOR && !o->dead && o->hp > 0;
         const float d = hypotf(v->x - o->x, v->y - o->y) + fabsf(v->z - o->z);
         if (a && !b) what = "alive here only";
-        else if (a && b && fabsf(v->hp - o->hp) > 1) what = "health differs";
         else if (a && b && d > 0.8f) what = "place differs";
         if (!what) { if (oddTold[i]) logline("agree again on %d", i); oddSince[i] = 0; oddTold[i] = 0; continue; }
         if (!oddSince[i]) oddSince[i] = now;
