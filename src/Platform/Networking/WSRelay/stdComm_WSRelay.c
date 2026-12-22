@@ -1123,9 +1123,11 @@ EM_JS(void, wsrelay_js_connect, (int netcode), {
                        when it goes nowhere. */
                     if (waiting > 65536 && ws.bufferedAmount < waiting) return net.checkLobby();
                     net.event('no answer from the lobby for ' + LOBBY_DEAD_MS / 1000 + ' s, opening a new connection');
+                    // Closed once: its own word for it may come right away, or much later.
                     var closed = ws.onclose;
+                    ws.onclose = null;
                     try { ws.close(); } catch (e) {}
-                    if (net.ws === ws && net.state === 1 && closed) closed({ code: 4000, reason: 'no answer' });
+                    if (closed) closed({ code: 4000, reason: 'no answer' });
                 }, 1000);
             }, LOBBY_DEAD_MS - 1000);
         };
