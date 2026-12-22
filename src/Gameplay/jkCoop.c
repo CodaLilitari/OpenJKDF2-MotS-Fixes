@@ -1504,9 +1504,26 @@ void jkCoop_RecordCheckpoint(SithSector* pSector, const rdVector3* pPos, const r
     }
 }
 
+// A checkpoint outlives the moment it is taken. A lift that has moved on, or
+// the top of a jump, would drop the next respawn into an open shaft.
+static int jkCoop_HasLastingFooting(const SithThing* pThing)
+{
+    if ((pThing->sector->flags & SITH_SECTOR_UNDERWATER) != 0 || pThing->moveType != SITH_MT_PHYSICS)
+        return 1;
+    if (!pThing->attach_flags)
+        return 0;
+    if ((pThing->attach_flags & (SITH_ATTACH_THING | SITH_ATTACH_THINGFACE)) != 0)
+    {
+        const SithThing* pBase = pThing->attachedThing;
+        if (pBase && pBase->moveType == SITH_MT_PATH && pBase->trackParams.loadedFrames > 0)
+            return 0;
+    }
+    return 1;
+}
+
 void jkCoop_RecordCheckpointFromThing(SithThing* pThing)
 {
-    if (!jkCoop_IsGroundedSafeThing(pThing))
+    if (!jkCoop_IsGroundedSafeThing(pThing) || !jkCoop_HasLastingFooting(pThing))
         return;
     rdVector3 pyr;
     rdMatrix_ExtractAngles34(&pThing->orient, &pyr);
