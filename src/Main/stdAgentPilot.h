@@ -11,6 +11,7 @@ enum {
 };
 enum {
     PILOT_LINK_DROP = 1, PILOT_LINK_JUMP, PILOT_LINK_CLIMB, PILOT_LINK_DOCK, PILOT_LINK_ENTERWATER, PILOT_LINK_EXITWATER,
+    PILOT_LINK_RIDE, /* added while playing, from the lift scripts */
 };
 
 typedef struct PilotVec { float x, y, z; } PilotVec;
