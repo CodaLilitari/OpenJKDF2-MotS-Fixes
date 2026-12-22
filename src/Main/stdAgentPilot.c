@@ -226,6 +226,25 @@ static const rdVector3* speed_of(const SithThing* t);
 static uint32_t stoppedAt[4096], stayedAt[4096][8]; static uint8_t wasMoving[4096], runsAlone[4096];
 #define stayed(id, frame) stayedAt[(id) & 4095][(frame) & 7]
 /* OPENJKDF2_PILOT_WATCH="16 17 18": report every start, stop and turn of these movers. */
+/* OPENJKDF2_PILOT_COGS="13 14": report every change of these scripts' variables. */
+static void watch_cogs(void)
+{
+    static int ids[8], num = -1; static int64_t was[8][96]; static uint8_t seen[8];
+    if (num < 0) { num = 0; const char* e = getenv("OPENJKDF2_PILOT_COGS"); for (int k, used; e && num < 8 && sscanf(e, "%d%n", &k, &used) == 1; e += used) ids[num++] = k; }
+    for (int i = 0; i < num; ++i) {
+        if (ids[i] >= W->numCogs) continue;
+        const sithCog* c = &W->aCogs[ids[i]];
+        if (!c->pSymbolTable || !c->pScript || !c->pScript->pSymbolTable) continue;
+        const int n = (int)c->pSymbolTable->numUsedSymbols < 95 ? (int)c->pSymbolTable->numUsedSymbols : 95;
+        for (int k = 0; k <= n; ++k) {
+            const int64_t v = k == n ? (int64_t)c->script_running : (int64_t)c->pSymbolTable->aSymbols[k].val.data[0];
+            const char* name = k == n ? "running" : k < (int)c->pScript->pSymbolTable->numUsedSymbols ? c->pScript->pSymbolTable->aSymbols[k].pName : NULL;
+            if (seen[i] && was[i][k] != v) logline("cog %d %s %lld -> %lld", ids[i], name ? name : "?", (long long)was[i][k], (long long)v);
+            was[i][k] = v;
+        }
+        seen[i] = 1;
+    }
+}
 static void watch_movers(void)
 {
     static int ids[12], num = -1; static int was[12][4];
@@ -242,7 +261,7 @@ static void watch_movers(void)
 
 static void watch_lifts(int n)
 {
-    watch_movers();
+    watch_movers(); watch_cogs();
     for (int i = 0; i < n && i < 4096; ++i) {
         const SithThing* t = &W->aThings[i];
         if (!t->type || t->moveType != SITH_MT_PATH || !t->trackParams.loadedFrames) continue;
@@ -1069,6 +1088,31 @@ static int use_hits(const rdVector3* from, SithSector* s, const rdVector3* at, i
     return hit;
 }
 
+/* The same from where he is, looking this way: 1 if the wanted one takes the Use.
+   What takes it is left in useSurf or useThing. */
+static int useSurf, useThing; static float useDist;
+static int use_meets(float y, float p, int surf, int thing)
+{
+    const float a = y * 0.0174532925f, e = p * 0.0174532925f;
+    rdVector3 eye = me->position, d = {-sinf(a) * cosf(e), cosf(a) * cosf(e), sinf(e)};
+    rdVector_Add3Acc(&eye, &me->actorParams.eyeOffset);
+    useSurf = useThing = -1; useDist = 0;
+    SithSector* es = sithCollision_FindSectorInRadius(me->sector, &me->position, &eye, 0.0);
+    if (!es) return 0;
+    sithCollision_SearchForCollisions(es, me, &eye, &d, me->moveSize + 0.1f, 0.025f, RAYCAST_2);
+    for (SithCollision* c = sithCollision_PopStack(); c; c = sithCollision_PopStack()) {
+        useDist = c->distance;
+        if (c->type & SITHCOLLISION_WORLD) {
+            if (c->surface->flags & SITH_SURFACE_COG_LINKED) { useSurf = (int)(c->surface - W->surfaces); break; }
+        } else if (c->type & SITHCOLLISION_THING) {
+            const SithThing* t = c->pThingCollided;
+            if (t->type != SITH_THING_ITEM && t->type != SITH_THING_WEAPON && (t->flags & SITH_TF_CAPTURED)) { useThing = thing_id(t); break; }
+        }
+    }
+    sithCollision_DecreaseStackLevel();
+    return surf >= 0 ? useSurf == surf : useThing == thing;
+}
+
 static void surface_middle(int s, rdVector3* c)
 {
     const rdFace* f = &W->surfaces[s].surfaceInfo.face;
@@ -1415,6 +1459,7 @@ static int detour, detourFrame;
 static void start_detour(int mover, int frame);
 
 static int squeezeLink = -1, squeezePhase; static uint32_t squeezeAt;
+static uint32_t afloatUntil;
 static int rideLink = -1, exitLink = -1, exitAt, exitPhase, exitTries, exitDry, exitSide; static float exitTop; static uint32_t exitSince, exitPhaseAt;
 static void forget_path(void) { pathN = 0; pathAt = 0; linkState = 0; rideLink = -1; exitLink = -1; squeezeLink = -1; }
 
@@ -1722,6 +1767,9 @@ static int follow(void)
         const int low = l->runway > 0.5f;
         moveNote = "squeeze"; fighting = 0;
         static float squeezeAlong; static uint32_t squeezeTickAt; static int squeezeHop;
+        static uint32_t doorLookAt; static int doorInWay; /* a shut door in the opening wants a push first */
+        if (now - doorLookAt > 150) { doorLookAt = now; doorInWay = mover_between(&l->land); if (doorInWay >= 0 && spawned(doorInWay)) doorInWay = -1; }
+        if (doorInWay >= 0) { squeezeAt = now; if (low) key(K_C); handle_door(doorInWay, &l->land); return 0; }
         if (now - squeezeAt > (squeezePhase ? 3000 + (uint32_t)(l->cost * 1500) : 4000)) { linkFails[squeezeLink]++; squeezeLink = -1; return -1; }
         if (squeezePhase == 0) {
             /* Already inside the wall there is no choosing where to start from. */
@@ -1745,6 +1793,9 @@ static int follow(void)
     if (exitLink >= 0) { /* hopping out of the water, in it and above it alike */
         const PilotLink* l = &links[exitLink]; const PilotNode* a = &nodes[l->from];
         moveNote = "climb out"; fighting = 0;
+        static rdVector3 wedgedAt; static uint32_t wedgedSince; /* between the surface and the bank, neither up nor on */
+        if (dist3(&wedgedAt, &me->position) > 0.006f) { wedgedAt = me->position; wedgedSince = now; }
+        if (now - wedgedSince > 900 && exitPhase == 2) { linkFails[exitLink] += 3; exitLink = -1; afloatUntil = now + 900; wedgedSince = now; return -1; }
         if (onGround && pilot_feet_down() && !(me->sector->flags & SITH_SECTOR_UNDERWATER)) {
             const int ok = hypotf(me->position.x - l->land.x, me->position.y - l->land.y) < 0.35f && fabsf(me->position.z - l->land.z) < 0.15f;
             if (!ok) { linkFails[exitLink]++; exitLink = -1; return -1; }
@@ -2042,7 +2093,8 @@ static int follow(void)
     /* Drifted off the middle of a narrow stretch: get back on it first. */
     if (narrow && near < to && pathLink[near + 1] < 0 && dist2(nodes[path[near]].p.x, nodes[path[near]].p.y) > 0.035f && to > near + 3) t = &nodes[path[near + 2]];
     int tight = nodes[path[near]].ledge && left < 0.22f;
-    steer(t->p.x, t->p.y, !stopAhead && !tight && !crouch);
+    const int uphill = onGround && on_slope() && speed2d < 0.2f && t->p.z > me->position.z + 0.01f; /* a steep floor takes a run */
+    steer(t->p.x, t->p.y, uphill || (!stopAhead && !tight && !crouch));
     return 0;
 }
 
@@ -2451,6 +2503,16 @@ static int escaping(void);
 static int walk_to_step(const Step* s)
 {
     if (escaping()) return 0;
+    if (!onGround && !(me->sector->flags & SITH_SECTOR_UNDERWATER)) { /* lying on the water, held by something: back into it */
+        static rdVector3 lastAt; static uint32_t lastMoved;
+        if (dist3(&lastAt, &me->position) > 0.006f || now - lastMoved > 5000) { lastAt = me->position; lastMoved = now; }
+        if (now - lastMoved > 900 && now >= afloatUntil) { afloatUntil = now + 900; lastMoved = now; }
+    }
+    if (now < afloatUntil) {
+        moveNote = "back off"; key(K_S); key(K_C); key((now / 300) & 1 ? K_A : K_D);
+        if ((afloatUntil - now) > 450 && !held[K_X] && !(me->sector->flags & SITH_SECTOR_UNDERWATER)) key(K_X);
+        return 0;
+    }
     if (leave_shaft()) return 0;
     if (run_detour()) return 0;
     if (!pathN || now >= replanAt) {
@@ -2855,8 +2917,28 @@ static void run_plan(void)
         if (dist2(nodes[n].p.x, nodes[n].p.y) > 0.045f && now - stepUsedAt > 1200) { settle(nodes[n].p.x, nodes[n].p.y, 0.035f); if (++stepArrived < 150) break; }
         float ez = me->position.z + me->actorParams.eyeOffset.z, h = dist2(a->at.x, a->at.y);
         float p = atan2f(a->at.z - ez, h) * 57.29578f;
-        if (look(yaw_to(a->at.x, a->at.y), p) > 3 || fabsf(p - pitch) > 4) break;
+        /* From where he came to stand something else may be nearer: look around it. */
+        static float offY, offP; static uint32_t offAt; static int offStep;
+        if (offStep != stepIdx || now - offAt > 4000) { offStep = stepIdx; offY = offP = 0; }
+        offAt = now;
+        if (look(yaw_to(a->at.x, a->at.y) + offY, p + offP) > 3 || fabsf(p + offP - pitch) > 4) break;
         if (stepUsedAt && now - stepUsedAt < 1500) break;
+        const int wantS = s->verb == V_USE ? s->a : -1, wantT = s->verb == V_USE ? -1 : s->a;
+        if (!use_meets(yaw, pitch, wantS, wantT)) {
+            const int sS = useSurf, sT = useThing; const float sD = useDist;
+            float best = 1e9f, bY = 0, bP = 0;
+            for (int i = -9; i <= 9; ++i) for (int j = -8; j <= 8; ++j) {
+                const float cost = (float)(i * i + j * j), y = i * 6.0f, q = p + j * 6.0f;
+                if (cost < best && fabsf(q) < 60 && use_meets(yaw_to(a->at.x, a->at.y) + y, q, wantS, wantT)) { best = cost; bY = y; bP = j * 6.0f; }
+            }
+            static uint32_t told, leanAt, leanSince;
+            if (now - told > 1500) { told = now; logline("Use would meet surface %d thing %d at %.3f, not %d; %s", sS, sT, sD, s->a, best < 1e9f ? "looking elsewhere" : "leaning in"); }
+            if (best < 1e9f && (fabsf(bY - offY) > 1 || fabsf(bP - offP) > 1)) { offY = bY; offP = bP; break; }
+            if (now - leanAt > 500) leanSince = now;
+            if (best >= 1e9f && onGround && h > 0.05f && h < 0.35f && now - leanSince < 1800) { /* a hand too short: lean in */
+                leanAt = now; steer(a->at.x, a->at.y, on_slope()); break;
+            }
+        }
         if (s->on >= 0 && (!standing || thing_id(standing) != s->on)) { settle(nodes[n].p.x, nodes[n].p.y, 0.02f); if (now - stepSince > 6000) { stepSince = now; forget_path(); } break; }
         if ((s->until.type == C_MOVER || s->until.type == C_TURNED || s->until.type == C_SHUT) && mover_moving(&W->aThings[s->until.a])) break; /* let it finish */
         press_use();
