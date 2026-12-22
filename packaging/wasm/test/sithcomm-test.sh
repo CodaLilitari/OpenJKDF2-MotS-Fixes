@@ -78,6 +78,7 @@ cut_out() {
     cut_out Devices/sithComm.c 'void sithComm_ClearMsgTmpBuf('
     cut_out Devices/sithComm.c 'int sithComm_cogMsg_Reset('
     cut_out Win95/stdComm.c 'int stdComm_Recv('
+    cut_out Win95/stdComm.c 'int stdComm_DoReceive('
     cut_out Win95/stdComm.c 'int stdComm_SendToPlayer('
     cut_out Gameplay/sithPlayer.c 'uint32_t sithPlayer_GetPlayerNum('
     cut_out Gameplay/sithPlayer.c 'void sithPlayer_Startup('
