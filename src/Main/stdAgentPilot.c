@@ -134,7 +134,7 @@ static void logline(const char* fmt, ...)
 
 /* ---- keyboard and mouse ---- */
 
-enum { K_W = 26, K_A = 4, K_S = 22, K_D = 7, K_X = 27, K_C = 6, K_SPACE = 44, K_SHIFT = 225, K_CTRL = 224, K_ENTER = 40, K_ESC = 41, K_CAPS = 57, K_F = 9 };
+enum { K_W = 26, K_A = 4, K_S = 22, K_D = 7, K_X = 27, K_C = 6, K_SPACE = 44, K_SHIFT = 225, K_CTRL = 224, K_ENTER = 40, K_ESC = 41, K_RBRACKET = 48, K_CAPS = 57, K_F = 9 };
 static uint8_t want[256], held[256];
 static int wantFire, heldFire; /* bit 0 primary, bit 1 secondary */
 static uint32_t lastRefresh;
@@ -1220,7 +1220,7 @@ static void find_shot_spots(int surf, int thing)
         const rdVector3 c = W->aThings[thing].position;
         hits[0] = hits[1] = c; numHits = 0;
         if (W->aThings[thing].type == SITH_THING_ACTOR) { /* a gun in the wall: from wherever there is a line to it, with room to spare if possible */
-            for (float wide = 0.035f; numAims < 6 && wide > 0.004f; wide *= 0.4f) for (int i = role; i < nav.numNodes && numAims < 90; i += 1 + (i & 1)) {
+            for (float wide = 0.035f; numAims < 6 && wide > 0.01f; wide *= 0.4f) for (int i = role; i < nav.numNodes && numAims < 90; i += 1 + (i & 1)) {
                 const PilotNode* q = &nodes[i];
                 const float d = dist3(&q->p, &c);
                 if (d > 4.4f || d < 0.35f || q->mover >= 0 || !in_season(i) || nodeGate[i] || q->ledge || ((q->ix + q->iy) & 1) || deadly[i] || avoidSec[q->sec] || q->flags & PILOT_NODE_WATER) continue;
@@ -1230,6 +1230,7 @@ static void find_shot_spots(int surf, int thing)
                 const float len = rdVector_Normalize3Acc(&a);
                 if (!s || fabsf(a.z) > 0.9f || pilot_sweep(s, &eye, &a, len + 0.1f, wide) < len - W->aThings[thing].moveSize - 0.02f) continue; /* the sweep looks through the living */
                 aims[numAims].node = i; aims[numAims++].at = c;
+                if (getenv("OPENJKDF2_PILOT_TRACE") && numAims <= 40) logline("line to %d, %.3f wide, from %.2f %.2f %.2f, %.2f away", thing, wide, q->p.x, q->p.y, q->p.z, d);
             }
             return;
         }
@@ -2551,6 +2552,11 @@ static int combat(void)
         lastShot = now;
     }
     if (r > 5.5f || rushing) return 0; /* keep moving while trading long shots */
+    if (t->actorParams.maxThrust < 0.01f) { /* a gun behind the edge of its niche: it hits him more easily than he does it */
+        rdVector3 eye = me->position, to; rdVector_Add3Acc(&eye, &me->actorParams.eyeOffset); rdVector_Sub3(&to, &t->position, &eye);
+        const float len = rdVector_Normalize3Acc(&to);
+        if (pilot_sweep(me->sector, &eye, &to, len, 0.02f) < len - t->moveSize - 0.02f) return 0;
+    }
     if (now - foeSince < 250 || fabsf(d.z) > 0.55f) return 0; /* and past what only peeks out or stands on another floor */
     if (standing && can_move(standing)) return 0; /* nobody lingers on a lift */
     /* Sidestep, as long as there is floor to do it on. */
@@ -2888,22 +2894,26 @@ static void follow_mate(float gap)
     if (follow() != 0) forget_path();
 }
 
-/* Hurt and with a health pack close by: fetch it first. */
-static int errand = -1; static uint32_t errandAt, errandSince, errandSkip[4096];
-static int is_health(const SithThing* t)
+/* Hurt and with a health pack close by: fetch it first. On the quiet stretches also
+   what lies near the way: bacta tanks for the pocket, and shields. */
+static int errand = -1, errandKind; static uint32_t errandAt, errandSince, errandSkip[4096];
+static int kind_of_help(const SithThing* t)
 {
 #ifdef SITH_DEBUG_STRUCT_NAMES
-    return strcasestr(t->aName, "health") || strcasestr(t->aName, "bacta");
+    if (strcasestr(t->aName, "bacta")) return 2;
+    if (strcasestr(t->aName, "health")) return 1;
+    if (strcasestr(t->aName, "shield")) return 3;
 #else
-    (void)t; return 0;
+    (void)t;
 #endif
+    return 0;
 }
 static int run_errand(void)
 {
     if (errand >= 0) {
         const SithThing* t = &W->aThings[errand];
-        moveNote = "health";
-        if (t->type != SITH_THING_ITEM || (t->flags & (SITH_TF_DISABLED | SITH_TF_DESTROYED)) || now - errandSince > 9000 || me->actorParams.health > 95) {
+        moveNote = errandKind == 1 ? "health" : "loot";
+        if (t->type != SITH_THING_ITEM || (t->flags & (SITH_TF_DISABLED | SITH_TF_DESTROYED)) || now - errandSince > 9000 || (errandKind == 1 && me->actorParams.health > 95)) {
             errandSkip[errand & 4095] = now + 30000; errand = -1; forget_path(); return 0;
         }
         int f = pathN ? follow() : -1;
@@ -2911,23 +2921,47 @@ static int run_errand(void)
         else if (f < 0) { errandSkip[errand & 4095] = now + 15000; errand = -1; forget_path(); }
         return 1;
     }
-    if (detour >= 0 || me->actorParams.health > 60 || now < errandAt || linkState || !onGround || (standing && can_move(standing)) || (pathN && pathAt < pathN - 1 && nodes[path[pathAt]].mover >= 0)) return 0;
+    const int hurt = me->actorParams.health <= 60; const Step* s = &steps[stepIdx < numSteps ? stepIdx : 0];
+    static uint32_t foeAt; if (foe >= 0) foeAt = now;
+    const int calm = now - foeAt > 1200 && !rushing && !quiet && !s->limit && !s->low && (s->verb == V_GO || s->verb == V_SECTOR || s->verb == V_USE || s->verb == V_BREAK || s->verb == V_ITEM || s->verb == V_SYNC);
+    const int pocket = calm && have(SITHBIN_BACTATANK) < 5, shields = calm && have(SITHBIN_SHIELDS) < 120;
+    if (!hurt && !pocket && !shields) return 0;
+    if (detour >= 0 || now < errandAt || linkState || !onGround || (standing && can_move(standing)) || (pathN && pathAt < pathN - 1 && nodes[path[pathAt]].mover >= 0)) return 0;
     errandAt = now + 1500;
     int tried = 0;
     for (int i = 0; i < W->numThings + 1 && tried < 3; ++i) {
         const SithThing* t = &W->aThings[i];
-        if (t->type != SITH_THING_ITEM || !t->sector || (t->flags & (SITH_TF_DISABLED | SITH_TF_DESTROYED)) || errandSkip[i & 4095] > now || !is_health(t)) continue;
-        if (dist2(t->position.x, t->position.y) > 3.5f || fabsf(t->position.z - me->position.z) > 1.0f) continue;
+        if (t->type != SITH_THING_ITEM || !t->sector || (t->flags & (SITH_TF_DISABLED | SITH_TF_DESTROYED)) || errandSkip[i & 4095] > now) continue;
+        const int kind = kind_of_help(t), need = hurt && kind && kind < 3;
+        if (!need && !(kind == 2 && pocket) && !(kind == 3 && shields)) continue;
+        if (dist2(t->position.x, t->position.y) > (need ? 3.5f : 2.2f) || fabsf(t->position.z - me->position.z) > (need ? 1.0f : 0.5f)) continue;
         ++tried;
-        ready_search();
         rdVector3 q = t->position; q.z += nav.standHeight - 0.03f;
-        if (!stamp_near(&q, 0.09f, 0.22f) || !find_path(here(), &q, 0.3f, 5)) { errandSkip[i & 4095] = now + 20000; continue; }
-        errand = i; errandSince = now; pathAt = 0; linkState = 0;
-        logline("fetching health %d at %.2f %.2f %.2f, hp %.0f", i, t->position.x, t->position.y, t->position.z, me->actorParams.health);
+        ready_search();
+        int ok = stamp_near(&q, 0.09f, 0.22f) && find_path(here(), &q, 0.3f, need ? 5 : 2.6f);
+        if (ok && !need) { /* and back again */
+            const int there = path[pathN - 1];
+            ready_search();
+            ok = stamp_near(&me->position, 0.12f, 0.2f) && find_path(there, &me->position, 0.3f, 4);
+            if (ok) { ready_search(); ok = stamp_near(&q, 0.09f, 0.22f) && find_path(here(), &q, 0.3f, 2.6f); }
+        }
+        if (!ok) { errandSkip[i & 4095] = now + 20000; continue; }
+        errand = i; errandKind = kind; errandSince = now; pathAt = 0; linkState = 0;
+        logline("fetching %s %d at %.2f %.2f %.2f, hp %.0f", kind == 1 ? "health" : kind == 2 ? "bacta" : "shields", i, t->position.x, t->position.y, t->position.z, me->actorParams.health);
         return 1;
     }
     if (tried) { forget_path(); replanAt = now; }
     return 0;
+}
+
+/* A bacta tank does nobody any good in the pocket: through the items until it is up, and use it. */
+static void use_bacta(void)
+{
+    static uint32_t at;
+    if (me->actorParams.health > 60 || me->actorParams.health <= 0 || have(SITHBIN_BACTATANK) < 1 || now - at < 250) return;
+    const int k = sithInventory_GetCurrentItem(me) == SITHBIN_BACTATANK ? K_ENTER : K_RBRACKET;
+    key(k);
+    if (held[k]) { want[k] = 0; at = now; if (k == K_ENTER) logline("uses a bacta tank at hp %.0f, %.0f in the pocket", me->actorParams.health, have(SITHBIN_BACTATANK)); }
 }
 
 /* ---- things that move by themselves: crates on belts and in shafts ---- */
@@ -3498,6 +3532,7 @@ static void play(void)
         track_movers();
         watch_lifts(numThingsAtLoad);
         note_wounds();
+        use_bacta();
         /* Eyes on the landing, not on a target, in the middle of a jump. */
         int hold = 0;
         if (linkState >= 2 || busyMoving) fighting = 0; else hold = combat();
