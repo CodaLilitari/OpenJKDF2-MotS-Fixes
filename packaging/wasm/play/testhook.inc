@@ -208,6 +208,35 @@ EMSCRIPTEN_KEEPALIVE int jkTest_TryAll(int from, int count)
         }
     return all - from - count;
 }
+// And as if it had seen and touched them all, and gone through every opening they watch.
+EMSCRIPTEN_KEEPALIVE int jkTest_TryMore(int from, int count)
+{
+    SithWorld* w = sithWorld_g_pCurrentWorld;
+    SithThing* me = sithPlayer_g_pLocalPlayerThing;
+    if (!w || !me) return -1;
+    int surfaces = (int)w->numSurfaces, sectors = (int)w->numSectors, things = (int)w->numThingsLoaded, all = surfaces + sectors + things;
+    for (int i = from; i < from + count && i < all; i++)
+        if (i < surfaces)
+        {
+            SithSurface* s = &w->surfaces[i];
+            if (!(s->flags & SITH_SURFACE_COG_LINKED)) continue;
+            sithCog_SurfaceSendMessage(s, me, SITH_MESSAGE_TOUCHED);
+            if (s->pAdjoin) sithCog_SurfaceSendMessage(s, me, SITH_MESSAGE_CROSSED);
+        }
+        else if (i < surfaces + sectors)
+        {
+            SithSector* s = &w->aSectors[i - surfaces];
+            if (s->flags & SITH_SECTOR_COGLINKED) sithCog_SectorSendMessage(s, 0, SITH_MESSAGE_SIGHTED);
+        }
+        else
+        {
+            SithThing* t = &w->aThings[i - surfaces - sectors];
+            if (!t->type || t->type == SITH_THING_PLAYER || t->type == SITH_THING_ITEM || !(t->flags & SITH_TF_CAPTURED)) continue;
+            sithCog_ThingSendMessage(t, 0, SITH_MESSAGE_SIGHTED);
+            sithCog_ThingSendMessage(t, me, SITH_MESSAGE_TOUCHED);
+        }
+    return all - from - count;
+}
 // What each surface (kind 0) or sector (kind 1) is like now, a short code each.
 static unsigned jkTest_Mix(unsigned h, int v) { return (h ^ (unsigned)v) * 16777619u; }
 static const char* jkTest_MatName(const rdMaterial* m) { return m ? m->mat_fpath : "-"; }
