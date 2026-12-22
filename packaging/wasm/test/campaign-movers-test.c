@@ -53,6 +53,9 @@ int32_t Main_bMotsCompat;
 int sithMessage_g_outputstream = 1;
 uint32_t jkPlayer_currentTickIdx, sithTime_g_msecGameTime = 7000;
 static void* s_keptSurfaces; // while the level's scripts start it (jkCoop_KeepLevel)
+static SithCamera g_camera;
+SithCamera* sithCamera_g_pCurCamera = &g_camera;
+jkPlayerMpcInfo jkGuiMultiplayer_mpcInfo;
 SithMessage sithComm_netMsgTmp;
 static void* host_alloc(uint32_t n) { return malloc(n); }
 static HostServices g_services = {.alloc = host_alloc, .free = free};
@@ -63,7 +66,7 @@ static void be(int game)
 {
     g_is = game;
     sithWorld_g_pCurrentWorld = &g_games[game].world;
-    sithPlayer_g_pLocalPlayerThing = &g_games[game].things[PLAYER];
+    g_camera.pPrimaryFocusThing = sithPlayer_g_pLocalPlayerThing = &g_games[game].things[PLAYER];
     sithNet_isMulti = g_multi;
     sithNet_isServer = game == HOST;
     jkPlayer_currentTickIdx = g_games[game].tick;
@@ -468,6 +471,21 @@ static void test_goes_on(void)
     cog.flags = 0;
     call_here(&cog, sithCogFunctionThing_MoveToFrame, WATER, 1, 1);
     CHECK(thing_of(GUEST, WATER)->trackParams.flags & 1);
+    // Nor does it wait for the host while a scene plays, with the camera on something else or as
+    // Mysteries of the Sith has it. And the host doesn't send what moves in its own.
+    for (int scene = 0; scene < 3; ++scene)
+        for (int game = 0; game < NUM_GAMES; ++game)
+        {
+            new_level(1, 1);
+            be(game);
+            cog.trigId = SITH_MESSAGE_STARTUP;
+            cog.script_running = 0;
+            if (scene == 1) g_camera.pPrimaryFocusThing = thing_of(game, CRATE);
+            jkGuiMultiplayer_mpcInfo.pCutsceneCog = scene == 2 ? &cog : NULL;
+            call_here(&cog, sithCogFunctionThing_MoveToFrame, WATER, 1, 1);
+            CHECK((thing_of(game, WATER)->trackParams.flags & 1) == (scene || game == HOST) && g_numMail == (!scene && game == HOST) && cog.script_running == (scene || game == HOST ? 0 : 2));
+        }
+    jkGuiMultiplayer_mpcInfo.pCutsceneCog = NULL;
     // A lift that never rests, in both games.
     new_level(1, 1);
     send_things();

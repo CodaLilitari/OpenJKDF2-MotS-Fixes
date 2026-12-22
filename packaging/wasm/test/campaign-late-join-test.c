@@ -68,6 +68,8 @@ SithSector* sithSector_aModifiedSectors[16];
 int sithSector_aSyncFlags[16];
 uint32_t sithSector_numModifiedSectors;
 static int g_movingSounds, g_told;
+SithCamera* sithCamera_g_pCurCamera;
+jkPlayerMpcInfo jkGuiMultiplayer_mpcInfo;
 
 int sithMulti_IsCoop(void) { return sithNet_isMulti && g_campaign; }
 int sithComm_SendMsgToPlayer(SithMessage* msg, int idTo, int outstream, int flags) { (void)outstream; (void)flags; CHECK(g_numSent < 256); g_sent[g_numSent++] = *msg; g_sentTo = idTo; return 1; }
