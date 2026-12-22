@@ -79,14 +79,14 @@ typedef struct ActorView { volatile int32_t type, dead; volatile float hp, x, y,
 #define NVIEW 2048
 typedef struct PairLink { volatile uint32_t magic; SeatLink seat[2]; volatile int32_t spare[64]; ActorView view[2][NVIEW]; } PairLink;
 
-enum { V_GO, V_SECTOR, V_ITEM, V_USE, V_USETHING, V_BOARD, V_RIDE, V_KILL, V_WAIT, V_LOCK, V_UNLOCK, V_SYNC, V_UNTIL, V_END, V_AVOID, V_HOLD, V_FACE, V_SHOOT, V_JUMPTO, V_CLEAR, V_PRESS, V_MOUNT, V_STAY, V_DISMOUNT, V_CROSS, V_BREAK, V_RESPAWN, V_DASH, V_RUSH, V_CALM, V_MANUAL, V_NOFIRE, V_FIRE, V_NEED };
-static const char* const VERBS[] = {"go", "sector", "item", "use", "usething", "board", "ride", "kill", "wait", "lock", "unlock", "sync", "until", "end", "avoid", "hold", "face", "shoot", "jumpto", "clear", "press", "mount", "stay", "dismount", "cross", "break", "respawn", "dash", "rush", "calm", "manual", "nofire", "fire", "need", NULL};
-enum { C_NONE, C_MOVER, C_GOAL, C_DEAD, C_GONE, C_INV, C_CEL, C_INSEC, C_MOVED, C_ABOVE, C_BELOW, C_NEAR, C_OPEN, C_WIND, C_MATEIN, C_MATENEAR, C_GUST, C_TURNED, C_SHUT };
+enum { V_GO, V_SECTOR, V_ITEM, V_USE, V_USETHING, V_BOARD, V_RIDE, V_KILL, V_WAIT, V_LOCK, V_UNLOCK, V_SYNC, V_UNTIL, V_END, V_AVOID, V_HOLD, V_FACE, V_SHOOT, V_JUMPTO, V_CLEAR, V_PRESS, V_MOUNT, V_STAY, V_DISMOUNT, V_CROSS, V_BREAK, V_RESPAWN, V_DASH, V_RUSH, V_CALM, V_MANUAL, V_NOFIRE, V_FIRE, V_NEED, V_LEAP, V_SKIP };
+static const char* const VERBS[] = {"go", "sector", "item", "use", "usething", "board", "ride", "kill", "wait", "lock", "unlock", "sync", "until", "end", "avoid", "hold", "face", "shoot", "jumpto", "clear", "press", "mount", "stay", "dismount", "cross", "break", "respawn", "dash", "rush", "calm", "manual", "nofire", "fire", "need", "leap", "skip", NULL};
+enum { C_NONE, C_MOVER, C_GOAL, C_DEAD, C_GONE, C_INV, C_CEL, C_INSEC, C_MOVED, C_ABOVE, C_BELOW, C_NEAR, C_OPEN, C_WIND, C_MATEIN, C_MATENEAR, C_GUST, C_TURNED, C_SHUT, C_UPRIGHT, C_TILT };
 
 typedef struct Cond { int type, a, b; float f, g, h; } Cond;
 typedef struct Step {
     int who; /* 0 both, 1 host, 2 client */
-    int aside, verb, a, b, once, on, spot, low, push, back, blade; float into;
+    int aside, verb, a, b, once, on, spot, low, push, back, blade; float into, hop;
     float x, y, z, r, limit;
     Cond until;
     int tries;
@@ -331,6 +331,14 @@ static int cond_met(const Cond* c)
         const int back = rdVector_Dot3(&m.lvec, &t->orient.lvec) > 0.998f && rdVector_Dot3(&m.uvec, &t->orient.uvec) > 0.998f;
         return c->type == C_SHUT ? back : !back;
     }
+    case C_TILT: { /* a beam turning about its middle: its near end this many degrees below the other */
+        t = &W->aThings[c->a];
+        rdVector3 u = t->orient.uvec;
+        if (u.x * (me->position.x - t->position.x) + u.y * (me->position.y - t->position.y) < 0) rdVector_Neg3Acc(&u);
+        const float down = -asinf(fmaxf(-1, fminf(1, u.z))) * 57.29578f;
+        return down >= c->g && down <= c->h;
+    }
+    case C_UPRIGHT: return fabsf(W->aThings[c->a].orient.uvec.z) > cosf(c->g * 0.0174532925f); /* tumbles end over end, and is within some degrees of standing on one of them */
     case C_MATENEAR: return !mate || (alive(mate) && hypotf(mate->position.x - c->f, mate->position.y - c->g) < c->h);
     case C_MATEIN: return !mate || (alive(mate) && mate->sector == &W->aSectors[c->a]);
     case C_GUST: { /* the wind has come up this far and is still rising */
@@ -434,6 +442,7 @@ static int lift_runs(int m)
     const SithThing* t = &W->aThings[m];
     return t->type && (mover_moving(t) || (stoppedAt[m & 4095] && now - stoppedAt[m & 4095] < 12000));
 }
+static int starts_itself(int m); /* once somebody stands on it */
 static uint8_t* avoidSec; /* sectors a plan rules out */
 static uint8_t* hurtSec;  /* sectors that cost some health */
 static uint8_t* locked;   /* movers that would not open */
@@ -472,6 +481,21 @@ static void find_cargo(void)
     }
 }
 
+/* A button that starts the lift has to be within reach of somebody on it. */
+static void surface_middle(int s, rdVector3* c);
+static int button_aboard(const LiftGo* g)
+{
+    if (!g->n) return 1;
+    for (int b = 0; b < g->n; ++b) {
+        rdVector3 c; surface_middle(g->surf[b], &c);
+        for (int i = 0; i < nav.numNodes; ++i) if (nodes[i].mover == g->mover && nodes[i].frame == g->from) {
+            rdVector3 eye = nodes[i].p; rdVector_Add3Acc(&eye, &me->actorParams.eyeOffset);
+            if (rdVector_DistSquared3(&eye, &c) < 0.35f * 0.35f) return 1;
+        }
+    }
+    return 0;
+}
+
 /* A ride joins our spot on the deck at one stop to the same spot at another. */
 static void add_rides(void)
 {
@@ -481,7 +505,7 @@ static void add_rides(void)
     int added = 0;
     for (int k = 0; k < numLiftGos; ++k) {
         const LiftGo* g = &liftGos[k]; const SithThing* t = &W->aThings[g->mover];
-        if (g->mover >= numThingsAtLoad || !can_move(t) || g->from >= (int)t->trackParams.loadedFrames || g->to >= (int)t->trackParams.loadedFrames) continue;
+        if (g->mover >= numThingsAtLoad || !can_move(t) || g->from >= (int)t->trackParams.loadedFrames || g->to >= (int)t->trackParams.loadedFrames || !button_aboard(g)) continue;
         float level[4];
         for (int deck = deck_levels(g->mover, g->from, level, 4) - 1; deck >= 0; --deck) {
             int a = deck_spot_at(g->mover, g->from, level[deck]), b = -1; float bd = 0.2f;
@@ -1022,6 +1046,7 @@ static int search_path(int start, const rdVector3* target, float slack, float ma
                 if (l->harm > 0 && me->actorParams.health < l->harm + 15) c += 6;
             }
             if (closed[m] == closedNow) continue;
+            if (li >= 0 && links[li].type == PILOT_LINK_STEPOFF && !lift_runs(a->mover) && !starts_itself(a->mover)) continue; /* off it in passing, but it is not going anywhere */
             const PilotNode* b = &nodes[m];
             if (!in_season(m)) continue;
             if (isWater && W->aSectors[a->sec].flags & SITH_SECTOR_USETHRUST) {
@@ -1252,7 +1277,7 @@ static void watch_wind(void)
         /* One that blows for good, and sideways hard enough to carry off anybody: no way through until something stops it. */
         const rdVector3* t = &W->aSectors[i].thrust;
         if (gust[i].from && now - gust[i].from > 1500 && hypotf(t->x, t->y) > 5.5f && !(W->aSectors[i].flags & SITH_SECTOR_UNDERWATER)) { if (!avoidSec[i]) avoidSec[i] = 4; }
-        else if (avoidSec[i] == 4 && !gust[i].from) { avoidSec[i] = 0; forget_path(); }
+        else if (avoidSec[i] == 4 && (!gust[i].from || hypotf(t->x, t->y) < 4.0f)) { avoidSec[i] = 0; forget_path(); } /* dying down is enough */
     }
 }
 static int gusty(int sec) { return sec >= 0 && sec < 2048 && gust[sec].pulses; }
@@ -1556,7 +1581,7 @@ static int step_needs_walk(const Step* s)
 
 static int step_done(const Step* s)
 {
-    if (s->until.type && s->verb != V_UNTIL && s->verb != V_STAY && s->verb != V_NEED) return cond_met(&s->until);
+    if (s->until.type && s->verb != V_UNTIL && s->verb != V_STAY && s->verb != V_NEED && s->verb != V_SKIP) return cond_met(&s->until);
     if (s->verb == V_ITEM) {
 #ifdef SITH_DEBUG_STRUCT_NAMES /* the party has it already; keys come back after a while */
         static const struct { const char* name; int bin; } KEYS[] = {{"keyred", 46}, {"keyblue", 47}, {"keyyellow", 48}, {"wrchblue", 49}, {"wrchyellow", 50}, {"keygreen", 51}};
@@ -1834,6 +1859,11 @@ static int run_detour(void)
 
 /* On a lift that is part of the path. Same results as follow(). */
 static int rideUses; static uint32_t rideSince, rideUsedAt, rideStillAt;
+static int starts_itself(int m)
+{
+    for (int i = 0; i < numLiftGos; ++i) if (liftGos[i].mover == m && liftGos[i].from == W->aThings[m].curframe && !liftGos[i].n) return 1;
+    return 0;
+}
 static int ride(int li)
 {
     const PilotLink* l = &links[li]; const LiftGo* g = &liftGos[(int)l->runway];
@@ -1921,7 +1951,11 @@ static int handle_door(int m, const rdVector3* beyond)
         return 1;
     }
     moveNote = "door";
-    if (switch_door(m)) { start_detour(m, -1); return 1; }
+    if (switch_door(m)) {
+        if (door_shut(m)) start_detour(m, -1);
+        else if (!mover_moving(t)) steer(beyond->x, beyond->y, 0); /* its open wing sticks out a little: along it */
+        return 1;
+    }
     if (!mover_moving(t) && t->trackParams.loadedFrames > 1 && t->curframe == (int)t->trackParams.loadedFrames - 1 && now - moverStill[m & 4095] > 3500 && !is_locked(m) && climb_over(m, beyond)) return 1; /* an open door shuts again before that */
     if (blockedDoor != m) { blockedDoor = m; doorSince = now; doorTries[m & 4095] = 0; }
     if (mover_moving(t)) {
@@ -2812,7 +2846,7 @@ static void allowance(void)
 
 static int parse_cond(char** tok, int n, int i, Cond* c)
 {
-    static const struct { const char* name; int type, args; } K[] = {{"mover", C_MOVER, 2}, {"goal", C_GOAL, 1}, {"dead", C_DEAD, 1}, {"gone", C_GONE, 1}, {"inv", C_INV, 2}, {"cel", C_CEL, 2}, {"insec", C_INSEC, 1}, {"moved", C_MOVED, 2}, {"above", C_ABOVE, 1}, {"below", C_BELOW, 1}, {"near", C_NEAR, 3}, {"open", C_OPEN, 1}, {"wind", C_WIND, 3}, {"gust", C_GUST, 2}, {"matein", C_MATEIN, 1}, {"matenear", C_MATENEAR, 3}, {"turned", C_TURNED, 1}, {"shut", C_SHUT, 1}};
+    static const struct { const char* name; int type, args; } K[] = {{"mover", C_MOVER, 2}, {"goal", C_GOAL, 1}, {"dead", C_DEAD, 1}, {"gone", C_GONE, 1}, {"inv", C_INV, 2}, {"cel", C_CEL, 2}, {"insec", C_INSEC, 1}, {"moved", C_MOVED, 2}, {"above", C_ABOVE, 1}, {"below", C_BELOW, 1}, {"near", C_NEAR, 3}, {"open", C_OPEN, 1}, {"wind", C_WIND, 3}, {"gust", C_GUST, 2}, {"matein", C_MATEIN, 1}, {"matenear", C_MATENEAR, 3}, {"turned", C_TURNED, 1}, {"shut", C_SHUT, 1}, {"upright", C_UPRIGHT, 2}, {"tilt", C_TILT, 3}};
     if (i >= n) return i;
     for (unsigned k = 0; k < sizeof(K) / sizeof(K[0]); ++k) if (!strcmp(tok[i], K[k].name)) {
         c->type = K[k].type;
@@ -2850,14 +2884,14 @@ static int load_plan(const char* level)
         s->tries = 6; s->limit = 0; s->on = -1;
         switch (s->verb) {
         case V_MOUNT: case V_CROSS: if (i < n) snprintf(s->what, sizeof(s->what), "%s", tok[i++]); /* fall through */
-        case V_GO: case V_HOLD: case V_FACE: case V_SHOOT: case V_JUMPTO: case V_DISMOUNT: case V_DASH:
+        case V_GO: case V_HOLD: case V_FACE: case V_SHOOT: case V_JUMPTO: case V_DISMOUNT: case V_DASH: case V_LEAP:
             if (i + 2 < n) { s->x = atof(tok[i]); s->y = atof(tok[i + 1]); s->z = atof(tok[i + 2]); i += 3; }
             break;
         case V_BOARD: case V_RIDE: s->a = atoi(tok[i]); s->b = i + 1 < n ? atoi(tok[i + 1]) : 0; i += 2;
             if (i + 2 < n && !strcmp(tok[i], "at")) { s->spot = 1; s->x = atof(tok[i + 1]); s->y = atof(tok[i + 2]); i += 3; }
             break;
         case V_WAIT: s->limit = i < n ? atof(tok[i]) : 1; ++i; break;
-        case V_UNTIL: case V_NEED: i = parse_cond(tok, n, i, &s->until); break;
+        case V_UNTIL: case V_NEED: case V_SKIP: i = parse_cond(tok, n, i, &s->until); break;
         case V_SYNC: case V_END: case V_CLEAR: case V_STAY: case V_RESPAWN: case V_RUSH: case V_CALM: case V_NOFIRE: case V_FIRE: break;
         case V_MANUAL: s->a = atoi(tok[i++]); break;
         case V_BREAK: if (i < n && !strcmp(tok[i], "thing")) { s->b = 1; ++i; } /* fall through */
@@ -2872,6 +2906,8 @@ static int load_plan(const char* level)
             else if (!strcmp(tok[i], "once")) { s->once = 1; ++i; }
             else if (!strcmp(tok[i], "low")) { s->low = 1; ++i; }
             else if (!strcmp(tok[i], "saber")) { s->blade = 1; ++i; } /* nothing else breaks it */
+            else if (!strcmp(tok[i], "hop") && i + 1 < n) { s->hop = atof(tok[i + 1]); i += 2; } /* with a jump, this far from there */
+            else if (!strcmp(tok[i], "past") && i + 1 < n) { s->back = atoi(tok[i + 1]); i += 2; }
             else if (!strcmp(tok[i], "back") && i + 1 < n) { s->back = atoi(tok[i + 1]); i += 2; } /* when time is up: this many steps back */
             else if (!strcmp(tok[i], "into") && i + 1 < n) { s->push = 1; s->into = atof(tok[i + 1]); i += 2; } /* off the deck this way the moment there is an opening */
             else ++i;
@@ -3487,6 +3523,9 @@ static void run_plan(void)
         moveNote = "wait";
         if (age > s->limit * 1000) advance();
         break;
+    case V_SKIP: /* the way round, for whoever needs it */
+        set_step(cond_met(&s->until) ? stepIdx + 1 + (s->back ? s->back : 1) : stepIdx + 1);
+        break;
     case V_NEED: /* nobody gets past this without it */
         if (cond_met(&s->until)) advance(); else { logline("not done yet: %s", s->text); set_step(stepIdx > s->back ? stepIdx - (s->back ? s->back : 1) : 0); }
         break;
@@ -3553,6 +3592,18 @@ static void run_plan(void)
         }
         if (age > (s->limit > 0 ? s->limit : 8) * 1000) rebase("held up");
         break;
+    case V_LEAP: { /* off an edge at a measured pace, and steered on the way down */
+        const float pace = s->r > 0 ? s->r : 0.82f, left = dist2(s->x, s->y);
+        moveNote = "leap"; busyMoving = 1; fighting = 0;
+        if (!onGround) stepArrived = 1; /* off the floor since: wherever he comes down around there is fine */
+        if (onGround && fabsf(me->position.z - s->z) < 0.25f && left < (standing && can_move(standing) ? 0.16f : stepArrived ? 0.35f : 0.1f) && (age > 300 || left < 0.1f)) { busyMoving = 0; advance(); break; }
+        if (age > (s->limit > 0 ? s->limit : 8) * 1000) { busyMoving = 0; rebase("held up"); break; }
+        if (look(yaw_to(s->x, s->y), 0) > 4 && onGround && speed2d < 0.2f) break;
+        if (!onGround) { air_steer(s->x, s->y, s->z - nav.standHeight, NULL); break; }
+        key(K_W); if (speed2d < pace) key(K_SHIFT);
+        if (s->hop > 0 && left <= s->hop) key(K_X);
+        break;
+    }
     case V_MOUNT:
         if (mount(s) == 1) { busyMoving = 0; advance(); break; }
         if (hopGo && now - hopAt > 5000) { hopGo = 0; rebase("missed it"); }

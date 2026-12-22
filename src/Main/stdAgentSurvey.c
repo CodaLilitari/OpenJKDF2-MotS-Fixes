@@ -701,6 +701,7 @@ static int seed_at(const rdVector3* p0, SithSector* s)
 
 /* ---- motion trials with the engine's own physics ---- */
 
+static int room_around(SithSector* s, const rdVector3* p), loose_place(const rdVector3* p, SithSector* s, int flags); static void next_place(int a, int b);
 static uint32_t bodyFlags; /* as the living player has them */
 static void place(const rdVector3* p, SithSector* s, float yawDeg, float speed)
 {
@@ -866,6 +867,7 @@ static int walk_near(int a, int b, float lim)
 static float runSpeed;
 
 /* The same motion from slightly different starts: how often does it miss? */
+static int fromPerch; /* there is no floor under his middle to test from */
 static float motion_risk(const rdVector3* p, SithSector* s, float yaw, float runway, float forward, int hop, const rdVector3* land)
 {
     /* As far off as one is now and then, and farther off than one should ever be: that only decides between equals. */
@@ -876,7 +878,8 @@ static float motion_risk(const rdVector3* p, SithSector* s, float yaw, float run
     for (int k = 0; k < 8; ++k) {
         rdVector3 q; SithSector* qs;
         if (k == 4 && missed[0]) break;
-        if (walk_step(p, s, dx * OFF[k][0] + dy * OFF[k][1], dy * OFF[k][0] - dx * OFF[k][1], standH, &q, &qs, NULL) != STEP_OK) continue;
+        if (fromPerch) { q = *p; qs = s; }
+        else if (walk_step(p, s, dx * OFF[k][0] + dy * OFF[k][1], dy * OFF[k][0] - dx * OFF[k][1], standH, &q, &qs, NULL) != STEP_OK) continue;
         hopShift = hop == HOP_ONCE ? OFF[k][3] : 0;
         Trial t = trial(&q, qs, yaw + OFF[k][2], runway, forward, hop, 2.6f);
         hopShift = 0;
@@ -912,7 +915,9 @@ static int keep_trial(int i, int type, float yaw, float runway, float forward, i
     for (int k = numLinks - 1; k >= 0 && links[k].from == i && same < 0; --k)
         if (hypotf(links[k].land.x - r.p.x, links[k].land.y - r.p.y) < 0.12f && fabsf(links[k].land.z - r.p.z) < 0.1f) same = k;
     if (same >= 0 && links[same].risk < 0.01f) return 1;
+    fromPerch = nodes[i].flags & PILOT_NODE_RIM && !runway;
     float risk = motion_risk(&p, s, yaw, runway, forward, hop, &r.p);
+    fromPerch = 0;
     if (same >= 0) {
         /* Of two ways to the same place keep the more forgiving one. */
         if (risk < links[same].risk - 0.01f) links[same] = links[--numLinks]; else return 1;
@@ -921,6 +926,67 @@ static int keep_trial(int i, int type, float yaw, float runway, float forward, i
     set_way(&r.touch, &way);
     links[numLinks - 1].risk = risk;
     return 1;
+}
+
+/* A ledge along a wall that is narrower than a body is round: he stands on it leaning
+   out over its edge. The ordinary search wants floor under the middle of him. */
+static int stands_there(const rdVector3* p, SithSector* s, rdVector3* q, SithSector** qs)
+{
+    place(p, s, 0, 0);
+    for (int k = 0, n = steps_in(0.5f); k < n; ++k) {
+        rdVector_Zero3(&me->physicsParams.acceleration);
+        sithPhysics_UpdateThing(me, SIM_DT); sithThing_UpdateMove(me, SIM_DT);
+        if (!me->sector) return 0;
+    }
+    if (!me->attach_flags || fabsf(me->position.z - p->z) > 0.05f || hypotf(me->position.x - p->x, me->position.y - p->y) > 0.04f) return 0;
+    *q = me->position; *qs = me->sector;
+    return 1;
+}
+static void perch(int sec)
+{
+    const int first = numNodes; const SithSector* home = &W->aSectors[sec];
+    for (uint32_t f = 0; f < home->numSurfaces; ++f) {
+        const rdFace* face = &home->surfaces[f].surfaceInfo.face; const uint32_t n = face->numVertices;
+        if (face->normal.z < 0.97f || home->surfaces[f].pAdjoin) continue;
+        rdVector3 mid = {0, 0, 0};
+        for (uint32_t v = 0; v < n; ++v) rdVector_Add3Acc(&mid, &W->aVertices[face->vertexPosIdx[v]]);
+        rdVector_Scale3Acc(&mid, 1.0f / n);
+        for (uint32_t v = 0; v < n; ++v) {
+            const rdVector3 *a = &W->aVertices[face->vertexPosIdx[v]], *b = &W->aVertices[face->vertexPosIdx[(v + 1) % n]];
+            rdVector3 dir; rdVector_Sub3(&dir, b, a); dir.z = 0;
+            const float len = rdVector_Normalize3Acc(&dir);
+            if (len < 0.15f) continue;
+            float ox = dir.y, oy = -dir.x; /* away from the ledge */
+            if ((mid.x - a->x) * ox + (mid.y - a->y) * oy > 0) { ox = -ox; oy = -oy; }
+            int last = -1;
+            for (float at = 0.03f; at < len; at += 0.05f) {
+                int k = -1;
+                for (float out = 0.004f; out < moveR - 0.01f && k < 0; out += 0.008f) {
+                    rdVector3 p = {a->x + dir.x * at + ox * out, a->y + dir.y * at + oy * out, a->z + standH}, q; SithSector *s = sithSector_FindSectorAtPos(W, &p), *qs;
+                    if (s && room_around(s, &p) && stands_there(&p, s, &q, &qs)) k = loose_place(&q, qs, PILOT_NODE_RIM);
+                }
+                if (last >= 0 && k >= 0 && k != last) { next_place(last, k); next_place(k, last); }
+                last = k;
+            }
+        }
+    }
+    const int until = numNodes; int up = 0, on = 0;
+    if (until > first) for (int i = 0; i < until; ++i) {
+        if (nodes[i].mover >= 0 || nodes[i].flags & (PILOT_NODE_CROUCH | PILOT_NODE_WATER)) continue;
+        SithSector* s = &W->aSectors[nodes[i].sec];
+        const int there = i >= first; float d = 1e9f;
+        if (!there) for (int k = first; k < until; ++k) { const float h = hypotf(nodes[k].p.x - nodes[i].p.x, nodes[k].p.y - nodes[i].p.y), z = nodes[k].p.z - nodes[i].p.z; if (z < 0.3f && z > -0.6f && h < d) d = h; }
+        if (!there && d > 0.8f) continue;
+        for (int h = 0; h < 36; ++h) for (int k = 0; k < 3; ++k) for (int v = 0; v < 4; ++v) {
+            rdVector3 p = nodes[i].p; const int hop = v & 1 ? HOP_ONCE : HOP_NONE; const float forward = v & 2 ? 2 : 1, run = k * 0.1f;
+            if (there && run > 0) continue;
+            const Trial r = trial(&p, s, h * 10.0f, run, forward, hop, 2.6f);
+            if (!r.landed || !r.s || r.water || r.harm > 60) continue;
+            const int to = rim_near(&r.p, 0.045f);
+            if (there ? to < first || to >= until : to >= first && to < until) { const int got = keep_trial(i, hop ? PILOT_LINK_JUMP : PILOT_LINK_DROP, h * 10.0f, run, forward, hop); if (there) on += got; else up += got; }
+        }
+    }
+    printf("survey: %d places on the narrow ledges of room %d, %d ways up to them, %d on from there\n", until - first, sec, up, on);
 }
 
 /* Look harder for a way from one room into another: every heading and run-up, for
@@ -2269,10 +2335,11 @@ int stdAgentSurvey_Run(const char* path)
     snprintf(seedPath, sizeof(seedPath), "%.*s.after", (int)(strlen(path) > 4 ? strlen(path) - 4 : strlen(path)), path);
     if ((seeds = fopen(seedPath, "r"))) {
         char what[16]; int k, before = numNodes;
-        int dried[64], numDried = 0, hard[16][2], numHard = 0;
+        int dried[64], numDried = 0, hard[16][2], numHard = 0, perches[8], numPerches = 0;
         uint8_t* changed = calloc(W->numSectors, 1);
         while (fscanf(seeds, "%15s %d", what, &k) == 2) {
             if (!strcmp(what, "try")) { int to; if (fscanf(seeds, "%d", &to) != 1) break; if (numHard < 16) { hard[numHard][0] = k; hard[numHard++][1] = to; } }
+            else if (!strcmp(what, "perch") && k < (int)W->numSectors) { if (numPerches < 8) perches[numPerches++] = k; }
             else if (!strcmp(what, "wet") && k < (int)W->numSectors) { W->aSectors[k].flags |= SITH_SECTOR_UNDERWATER; if (numDried < 64) dried[numDried++] = k; }
             else if (!strcmp(what, "dry") && k < (int)W->numSectors) { W->aSectors[k].flags &= ~SITH_SECTOR_UNDERWATER; if (numDried < 64) dried[numDried++] = k; }
             else if (!strcmp(what, "calm") && k < (int)W->numSectors) { /* a draught that is switched off */
@@ -2343,13 +2410,11 @@ int stdAgentSurvey_Run(const char* path)
             for (int i = was; i < numNodes; ++i) if (nodes[i].mover < 0) trials_for(i);
             drain();
         }
-        /* Decks that were shut off until then. */
-        for (int i = 0; i < count; ++i) {
-            SithThing* t = &W->aThings[i];
-            if (wasMover[i] != 1 || !(t->flags & SITH_TF_STANDABLE)) continue;
-            t->collide = SITH_COLLIDE_FACE;
-            survey_platform(t);
-            t->collide = 0;
+        for (int i = 0; i < numPerches; ++i) {
+            const int was = numNodes;
+            perch(perches[i]);
+            drain();
+            for (int j = was; j < numNodes; ++j) if (nodes[j].mover < 0) trials_for(j);
             drain();
         }
         for (int i = 0; i < numHard; ++i) {
@@ -2357,6 +2422,15 @@ int stdAgentSurvey_Run(const char* path)
             try_hard(hard[i][0], hard[i][1]);
             drain();
             for (int j = was; j < numNodes; ++j) if (nodes[j].mover < 0) trials_for(j);
+            drain();
+        }
+        /* Decks that were shut off until then, or have new places around them. */
+        for (int i = 0; i < count; ++i) {
+            SithThing* t = &W->aThings[i];
+            if (wasMover[i] != 1 || !(t->flags & SITH_TF_STANDABLE)) continue;
+            t->collide = SITH_COLLIDE_FACE;
+            survey_platform(t);
+            t->collide = 0;
             drain();
         }
         printf("survey: %d more places after the changes in %s\n", numNodes - before, seedPath);
