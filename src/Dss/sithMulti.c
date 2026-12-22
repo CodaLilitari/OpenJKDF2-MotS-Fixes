@@ -219,7 +219,7 @@ static void sithMulti_SendChangedSince(SithWorld* pWorld, int idTo, int bInGame)
     {
         SithSector* pSector = &pWorld->aSectors[i];
         const uint32_t state = sithMulti_GetSectorState(pSector);
-        if (!(pSector->flags & (SITH_SECTOR_SYNC | SITH_SECTOR_ADJOINSOFF)) || *sithMulti_SentSector(i) == state)
+        if (!sithSector_DiffersFromStart(pSector) || *sithMulti_SentSector(i) == state)
             continue;
         *sithMulti_SentSector(i) = state;
         if (pSector->flags & SITH_SECTOR_SYNC)
@@ -1700,14 +1700,14 @@ void sithMulti_Update(int msecDeltaTime)
                         {
                             uint32_t* pSent = sithMulti_SentSector(stdComm_dword_832208);
                             v11 = &sithWorld_g_pCurrentWorld->aSectors[stdComm_dword_832208++];
-                            if (pSent && (v11->flags & (SITH_SECTOR_SYNC | SITH_SECTOR_ADJOINSOFF)))
+                            if (pSent && sithSector_DiffersFromStart(v11))
                                 *pSent = sithMulti_GetSectorState(v11);
                             if (v11->flags & SITH_SECTOR_SYNC )
                             {
                                 sithDSS_SectorStatus(v11, sithMulti_newPlayerId, 1);
                                 break;
                             }
-                            else if (v11->flags & SITH_SECTOR_ADJOINSOFF)
+                            else if (sithSector_DiffersFromStart(v11)) // Altered: also those that were opened
                             {
                                 sithDSS_SectorFlags(v11, sithMulti_newPlayerId, 1);
                                 break;
@@ -1885,7 +1885,7 @@ void sithMulti_FeedKeyframe(int idTo)
         SithSector* pSector = &pWorld->aSectors[i];
         if (pSector->flags & SITH_SECTOR_SYNC)
             sithDSS_SectorStatus(pSector, idTo, 1);
-        else if (pSector->flags & SITH_SECTOR_ADJOINSOFF)
+        else if (sithSector_DiffersFromStart(pSector))
             sithDSS_SectorFlags(pSector, idTo, 1);
     }
 

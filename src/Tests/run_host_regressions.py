@@ -56,6 +56,7 @@ GROUPS = (
     ("coop-menu", "Co-op lobby checks and campaign story choices", []),
     ("coop-core", "Online SP Co-op core metadata, rules, scaling, scoring, respawn, vote and DSS fixes", ["address", "undefined"]),
     ("campaign-pilot", "Campaign pilot tools, plans and what counts as a playthrough", []),
+    ("opened-rooms", "Late joiners hear of rooms that a script has opened", ["address", "undefined"]),
 )
 SOURCE_RECORDS = (
     "SOURCE_COMMIT.txt", "SOURCE_STATUS_BEFORE_BUILD.txt", "SUBMODULES.txt",
@@ -160,6 +161,7 @@ def command_plan(work, cc, cxx):
         ("jkzone-lobby-title", "jkzone_lobby_title", ["--sanitize"]),
         ("coop-menu", "coop_menu", []),
         ("coop-core", "coop", ["--sanitize"]),
+        ("opened-rooms", "opened_rooms", ["--sanitize"]),
     ):
         commands[group] = [python + [f"src/Tests/run_{stem}_test.py", "--cc", cc, *extra]]
     commands["coop-menu"].append(python + ["src/Tests/run_shared_lobby_test.py", "--cxx", cxx])

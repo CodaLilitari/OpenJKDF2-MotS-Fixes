@@ -217,6 +217,39 @@ int sithSector_GetIdxFromPtr(SithSector *pSector)
     return pSector && pSector->id == pSector - sithWorld_g_pCurrentWorld->aSectors && pSector->id < (unsigned int)sithWorld_g_pCurrentWorld->numSectors;
 }
 
+// Added: late join. A level script shuts the openings of the room behind a
+// closed door when the level starts and opens them with the door. Only rooms
+// that are shut carry a flag. The joiner's own copy of the script has shut them
+// all, so unless he is told of the ones that were opened before he came, he
+// stands in front of an open door and cannot get through.
+static uint8_t* sithSector_aWasOpened;
+static const SithSector* sithSector_pWasOpenedBase;
+
+static void sithSector_RememberOpened(const SithSector *pSector)
+{
+    const SithWorld* pWorld = sithWorld_g_pCurrentWorld;
+    if ( !pWorld || pSector < pWorld->aSectors || pSector >= pWorld->aSectors + pWorld->numSectors )
+        return;
+    if ( sithSector_pWasOpenedBase != pWorld->aSectors )
+    {
+        free(sithSector_aWasOpened);
+        sithSector_aWasOpened = (uint8_t*)calloc(pWorld->numSectors, 1);
+        sithSector_pWasOpenedBase = pWorld->aSectors;
+    }
+    if ( sithSector_aWasOpened )
+        sithSector_aWasOpened[pSector - pWorld->aSectors] = 1;
+}
+
+int sithSector_DiffersFromStart(const SithSector *pSector)
+{
+    if ( (pSector->flags & (SITH_SECTOR_SYNC | SITH_SECTOR_ADJOINSOFF)) != 0 )
+        return 1;
+    const SithWorld* pWorld = sithWorld_g_pCurrentWorld;
+    return pWorld && sithSector_aWasOpened && sithSector_pWasOpenedBase == pWorld->aSectors
+        && pSector >= pWorld->aSectors && pSector < pWorld->aSectors + pWorld->numSectors
+        && sithSector_aWasOpened[pSector - pWorld->aSectors];
+}
+
 void sithSector_ShowSectorAdjoins(SithSector *pSector)
 {
     SithSurfaceAdjoin *i; // esi
@@ -224,6 +257,8 @@ void sithSector_ShowSectorAdjoins(SithSector *pSector)
     for ( i = pSector->adjoins; i; i = i->next )
         sithSurface_ShowSectorAdjoin(i);
     pSector->flags &= ~SITH_SECTOR_ADJOINSOFF;
+    if ( sithNet_isMulti ) // Added
+        sithSector_RememberOpened(pSector);
 }
 
 void sithSector_HideSectorAdjoins(SithSector *pSector)
@@ -285,6 +320,12 @@ void sithSector_FreeWorldSectors(SithWorld *pWorld)
     {
         if ( pWorld->aSectors[i].aVertIdxs )
             SITH_FREE(pWorld->aSectors[i].aVertIdxs);
+    }
+    if ( sithSector_pWasOpenedBase == pWorld->aSectors ) // Added
+    {
+        free(sithSector_aWasOpened);
+        sithSector_aWasOpened = NULL;
+        sithSector_pWasOpenedBase = NULL;
     }
     SITH_FREE(pWorld->aSectors);
     pWorld->aSectors = 0;
