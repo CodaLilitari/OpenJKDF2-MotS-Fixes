@@ -40,8 +40,15 @@
 // sent: until their link is up, packets between them go through the host as
 // before; then each switches as above, with its switch going through the host.
 // A link that drops is closed at once and tried again after 5, 15 and 45 s.
+// The lobby hands out the lowest free id, so someone new often gets one that
+// another client had: their hello starts the link over with nothing kept.
 // Two clients on a link learn each other's IP address, as a host and a client
 // do.
+//
+// What was on its way over a link that drops is sent again, where both ends say
+// they can ({"x": {"got": 1}}): each tells the other how many messages came
+// over it, and sends the ones missing at the other end before anything newer
+// (net.linkLost).
 //
 // Text frames are relay control lines, binary frames are game packets:
 //   us -> relay   list <game> | host <entry> | update <entry> | join <room> [<password>]
@@ -349,13 +356,14 @@ EM_JS(void, wsrelay_js_connect, (int netcode), {
             // which a link with the host does once the other end says it can
             // (net.extraChannels).
             var joiner = !net.isHost && id !== 1;
-            p = net.peers[id] = { pc: pc, dc: dc, mc: mc, open: false, joiner: joiner, sw: joiner };
+            p = net.peers[id] = { pc: pc, dc: dc, mc: mc, open: false, joiner: joiner, sw: joiner, got: 0, sent: 0, kept: [] };
             var update = function() {
                 if (net.peers[id] !== p) return;
                 var was = p.open;
                 var cs = pc.connectionState;
                 var why = cs + ', channel ' + dc.readyState;
                 p.open = dc.readyState === 'open' && cs !== 'disconnected' && cs !== 'failed' && cs !== 'closed';
+                if (p.open) p.carried = true;
                 if (p.joiner) {
                     if (p.open && !was) net.linkUp(id, p);
                     else if (!p.open && (was || cs === 'failed' || cs === 'closed')) net.linkDown(id, p, why);
@@ -385,7 +393,11 @@ EM_JS(void, wsrelay_js_connect, (int netcode), {
             dc.onopen = update;
             dc.onclose = update;
             pc.onconnectionstatechange = update;
-            dc.onmessage = function(ev) { if (net.peers[id] === p) net.onPeerPacket(id, ev.data); };
+            dc.onmessage = function(ev) {
+                if (net.peers[id] !== p) return;
+                p.got++;
+                net.onPeerPacket(id, ev.data);
+            };
             mc.onmessage = function(ev) { if (net.peers[id] === p && Module.jkMaps) Module.jkMaps.onFrame(id, ev.data, 'direct'); };
             pc.onicecandidate = function(ev) { if (ev.candidate && net.peers[id] === p) net.signal(id, { c: ev.candidate.toJSON() }); };
             return p;
@@ -399,7 +411,7 @@ EM_JS(void, wsrelay_js_connect, (int netcode), {
         net.extras = function() {
             var x = {};
             if (Module.jkNetStats) x.ns = 1;
-            if (!Module['jkNetOld']) x.pos = x.sw = x.bulk = 1;
+            if (!Module['jkNetOld']) x.pos = x.sw = x.bulk = x.got = 1;
             return x;
         };
 
@@ -434,6 +446,7 @@ EM_JS(void, wsrelay_js_connect, (int netcode), {
             if (x && x.pos) net.posChannel(id, p);
             if (x && x.sw && !Module['jkNetOld']) p.sw = true;
             if (x && x.bulk && !Module['jkNetOld']) p.bulkOk = true;
+            if (x && x.got && !Module['jkNetOld']) p.gotOk = true;
         };
 
         net.nsOpen = function(id) {
@@ -451,11 +464,13 @@ EM_JS(void, wsrelay_js_connect, (int netcode), {
             }
         };
 
-        net.closePeer = function(id) {
+        net.closePeer = function(id, left) {
             var p = net.peers[id];
+            if (left) net.endWait(id, null);
             if (!p) return;
             delete net.peers[id];
             p.open = false;
+            if (!left) net.linkLost(id, p);
             // What came over it and waits for its switch still does (net.hold).
             if (p.held && p.held.length && !p.gotSwitch) {
                 if (net.pending[id]) net.release(id, net.pending[id]);
@@ -472,7 +487,7 @@ EM_JS(void, wsrelay_js_connect, (int netcode), {
         };
 
         net.closeAll = function() {
-            for (var id in net.peers) net.closePeer(id);
+            for (var id in net.peers) net.closePeer(id, true);
             for (var id in net.bulk) net.closeBulk(id);
         };
 
@@ -656,7 +671,7 @@ EM_JS(void, wsrelay_js_connect, (int netcode), {
         };
 
         /* Direct links between joiners (see the top of the file). */
-        var LINK_HELLO = 1, LINK_SWITCH = 2;
+        var LINK_HELLO = 1, LINK_SWITCH = 2, LINK_GOT = 3;
 
         net.myId = function() {
             return net.isHost ? 1 : net.seat ? net.seat.id : 0;
@@ -693,7 +708,7 @@ EM_JS(void, wsrelay_js_connect, (int netcode), {
            (net.linkOffer). */
         net.heardFrom = function(from) {
             var l = net.links[from], now = performance.now();
-            if (l) {
+            if (l && l.said) {
                 l.heardAt = now;
                 if (l.due) {
                     l.due = false;
@@ -702,8 +717,12 @@ EM_JS(void, wsrelay_js_connect, (int netcode), {
                 return;
             }
             if (from === net.myId() || !net.linksOn()) return;
-            net.links[from] = { tries: 0, retryAt: 0, heardAt: now };
+            // hello: theirs came first, or while this game's lobby socket was
+            // being opened again and links were off.
+            var hello = !!l && l.hello;
+            net.links[from] = { tries: 0, retryAt: 0, heardAt: now, said: true, hello: hello };
             net.sendPacket(net.linkFrame(LINK_HELLO, from), 1);
+            if (hello && net.myId() < from) net.linkOffer(from);
         };
 
         net.onLinkFrame = function(from, data) {
@@ -711,15 +730,105 @@ EM_JS(void, wsrelay_js_connect, (int netcode), {
             if (dv.getUint8(13) !== 1) return;
             var type = dv.getUint8(12), key = dv.getUint32(16, true);
             if (type === LINK_HELLO && from > 1) {
+                // A second hello under one number is someone new: the lobby
+                // hands out the lowest free number, so what's kept here is
+                // about the player who had it before. Start over with them.
+                if (net.links[from] && net.links[from].hello) {
+                    net.closePeer(from, true);
+                    delete net.links[from];
+                }
                 // Both have said hello: the lower id offers.
+                var known = net.links[from];
+                if (known) known.hello = true;
+                else net.links[from] = { tries: 0, retryAt: 0, heardAt: performance.now(), said: false, hello: true };
                 net.heardFrom(from);
-                if (net.links[from] && net.myId() < from) net.linkOffer(from);
+                if (known && known.said && net.myId() < from) net.linkOffer(from);
             } else if (type === LINK_SWITCH && key) {
                 // For the link that's up, or one that closed while it waited.
                 var p = net.peers[from];
                 if (!(p && p.sw && p.key === key)) p = net.pending[from];
                 if (p && p.sw && p.key === key) net.release(from, p);
+            } else if (type === LINK_GOT && key && data.byteLength >= 24) {
+                net.onGot(from, key, dv.getUint32(20, true));
             }
+        };
+
+        /* A link that drops takes what was on its way with it: some seconds
+           of it, as the browser takes that long to say so. Nothing sends it
+           again (sithComm keeps only its newest message, so an old one never
+           lands after a newer one). So each end keeps what it sent over the
+           reliable channel lately, and once a link that was up closes, tells
+           the other how many messages came over it (LINK_GOT, the way packets
+           then go). Each sends what's missing again, in order, before
+           anything newer for that player, which waits here meanwhile: a round
+           trip, WAIT_MS at most. Only where both ends say they can ({"x":
+           {"got": 1}}). Position updates neither wait nor go again. */
+        var KEEP_MS = 20000, KEEP_MAX = 2000, WAIT_MS = 10000;
+        net.waits = {};    // player id -> { key, queue, timer }
+        net.lost = {};     // key of a link that dropped -> { id, kept, at }
+
+        net.dcSend = function(p, bytes) {
+            p.dc.send(bytes);
+            p.sent++;
+            if (!p.gotOk || net.isPlayerPos(bytes)) return;
+            var now = performance.now();
+            p.kept.push({ n: p.sent, at: now, bytes: bytes });
+            while (p.kept.length > KEEP_MAX || now - p.kept[0].at > KEEP_MS) p.kept.shift();
+        };
+
+        net.linkLost = function(id, p) {
+            if (!p.gotOk || !p.carried || !p.key || !net.session) return;
+            id = +id;
+            var now = performance.now(), no = net.sessionNo, tries = 0;
+            for (var k in net.lost) if (now - net.lost[k].at > KEEP_MS) delete net.lost[k];
+            net.lost[p.key] = { id: id, kept: p.kept, at: now };
+            net.endWait(id);
+            var w = net.waits[id] = { key: p.key, queue: [], timer: 0 };
+            w.timer = setTimeout(function() { if (net.waits[id] === w) net.endWait(id); }, WAIT_MS);
+            var frame = new Uint8Array(24);
+            frame.set(net.linkFrame(LINK_GOT, id, p.key));
+            new DataView(frame.buffer).setUint32(20, p.got, true);
+            // Again while the lobby's socket is down too.
+            (function say() {
+                if (net.sessionNo !== no || net.sendNow(frame, p.joiner ? 1 : id, undefined, true) || ++tries > WAIT_MS / 500) return;
+                setTimeout(say, 500);
+            })();
+        };
+
+        net.onGot = function(from, key, got) {
+            // The other end gave up on the link first.
+            var p = net.peers[from], why = 'dropped at the other end';
+            if (p && p.key === key) {
+                if (p.joiner) net.linkDown(from, p, why);
+                else if (!net.isHost) net.hostLinkDown(p, why);
+                else net.closePeer(from);
+            }
+            var lost = net.lost[key], w = net.waits[from];
+            if (!lost || lost.id !== from) return;
+            delete net.lost[key];
+            // Too late, once newer ones went.
+            if (!w || w.key !== key) return;
+            var again = lost.kept.filter(function(k) { return k.n > got; }).map(function(k) { return k.bytes; });
+            if (again.length) net.event('sending player ' + from + ' ' + again.length + ' messages again that the link dropped');
+            net.endWait(from, again);
+        };
+
+        /* What waited for player id goes, after first. null: they left. */
+        net.endWait = function(id, first) {
+            var w = net.waits[id];
+            if (!w) return;
+            clearTimeout(w.timer);
+            delete net.waits[id];
+            if (first === null) return;
+            (first || []).concat(w.queue).forEach(function(b) { net.sendNow(b, net.route(+id)); });
+        };
+
+        /* Where a packet has to wait before it goes to id, the next on its
+           way: for that link, or for the player it's meant for. */
+        net.waitFor = function(bytes, id) {
+            if (net.isPlayerPos(bytes)) return null;
+            var to = new DataView(bytes.buffer, bytes.byteOffset).getUint32(4, true);
+            return (!net.isHost && +id === 1 && net.waits[to]) || net.waits[id] || null;
         };
 
         /* A link's own switch, sent over the link because it couldn't go the
@@ -767,7 +876,7 @@ EM_JS(void, wsrelay_js_connect, (int netcode), {
             // goes the same way, after it, and the rest over the link. With
             // no way through the host, nothing is on the way there.
             var frame = net.linkFrame(LINK_SWITCH, id, p.key);
-            if (!net.sendPacket(frame, 1)) try { p.dc.send(frame); } catch (e) {}
+            if (!net.sendPacket(frame, 1)) try { net.dcSend(p, frame); } catch (e) {}
             p.switched = true;
         };
 
@@ -782,7 +891,7 @@ EM_JS(void, wsrelay_js_connect, (int netcode), {
                     return 1;
                 }
                 try {
-                    p.dc.send(b);
+                    net.dcSend(p, b);
                     return 1;
                 } catch (e) {
                     return 0;
@@ -880,8 +989,13 @@ EM_JS(void, wsrelay_js_connect, (int netcode), {
             return net.sendNow(bytes, id, fast ? seq : undefined);
         };
 
-        net.sendNow = function(bytes, id, seq) {
+        net.sendNow = function(bytes, id, seq, ahead) {
             var p = net.peers[id];
+            var w = seq === undefined && !ahead ? net.waitFor(bytes, id) : null;
+            if (w) {
+                if (w.queue.length < KEEP_MAX) w.queue.push(bytes);
+                return 1;
+            }
             if (seq !== undefined && net.posOpen(id)) {
                 // Behind a backlog (a slow or stalled link) it would be out of
                 // date by the time it got there; the next one will do.
@@ -901,7 +1015,7 @@ EM_JS(void, wsrelay_js_connect, (int netcode), {
             }
             if (p && p.open) {
                 try {
-                    p.dc.send(bytes);
+                    net.dcSend(p, bytes);
                     net.stats.dcSent++;
                     return 1;
                 } catch (e) {}
@@ -926,11 +1040,16 @@ EM_JS(void, wsrelay_js_connect, (int netcode), {
            bytes long, which only a player's is (sithDSSThing_Pos adds the
            head pitch for players), or 60 or 72 with its time
            (stdComm_WSRelayMotion.c). Direct links get them all. */
-        net.skipRelayedPos = function(bytes) {
+        net.isPlayerPos = function(bytes) {
             var n = bytes.byteLength, body = n - 8 - 4;
             if (body !== 52 && body !== 64 && body !== 60 && body !== 72) return false;
             var dv = new DataView(bytes.buffer, bytes.byteOffset, n);
-            if (dv.getUint16(8, true) !== 1 || dv.getUint16(10, true) !== 0) return false;
+            return dv.getUint16(8, true) === 1 && dv.getUint16(10, true) === 0;
+        };
+
+        net.skipRelayedPos = function(bytes) {
+            if (!net.isPlayerPos(bytes)) return false;
+            var dv = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
             var key = dv.getUint32(4, true) + ' ' + dv.getInt32(12, true);
             var now = performance.now(), last = net.relayPosAt[key];
             if (last !== undefined && now - last < 200) return true;
@@ -1423,7 +1542,7 @@ EM_JS(void, wsrelay_js_connect, (int netcode), {
                engine decides when they're gone (DirectPlay_Receive). */
             var gone = op === 'peer-left' ? net.peers[parseInt(text.substring(sp + 1), 10)] : net.peers[1];
             if ((op === 'peer-left' || op === 'host-left') && !(gone && gone.open)) {
-                if (op === 'peer-left') net.closePeer(parseInt(text.substring(sp + 1), 10));
+                if (op === 'peer-left') net.closePeer(parseInt(text.substring(sp + 1), 10), true);
                 else net.closeAll();
             }
             /* Map parts waiting for whoever had the id are dropped. */
@@ -2815,6 +2934,8 @@ EM_JS(void, wsrelay_js_rtc_begin, (int isHost), {
     net.seqFrom = {};
     net.links = {};
     net.pending = {};
+    net.waits = {};
+    net.lost = {};
     net.hostTries = 0;
     clearTimeout(net.hostRetry);
     net.hostRetry = null;
@@ -2842,6 +2963,8 @@ EM_JS(void, wsrelay_js_rtc_end, (), {
     net.sessionNo++;
     net.links = {};
     net.pending = {};
+    net.waits = {};
+    net.lost = {};
     clearTimeout(net.hostRetry);
     net.hostRetry = null;
     net.isHost = false;
