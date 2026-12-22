@@ -574,6 +574,15 @@ void jkMain_EndLevelScreenShow(int a1, int a2)
     }
     else 
     { 
+        // Added: a match has shown its scores by now, and goes on from there, as in
+        // JKM.EXE (0x404780) and in Jedi Knight above. The single-player screen has
+        // no countdown, so the next level waited for the host to click it away.
+        if ( jkEpisode_mLoad.type != JK_EPISODE_SINGLEPLAYER && jkSmack_gameMode == 2 )
+        {
+            jkMain_StartNextLevelInEpisode(0, 1);
+            return;
+        }
+
         // MOTS added
         if (jkGuiSingleTally_Show() != -1) {
             if (sithPlayer_GetInvItemAmount(SITHBIN_NEW_STARS) <= 0.0 && sithPlayer_GetInvItemAmount(SITHBIN_SPEND_STARS) <= 0.0) {
