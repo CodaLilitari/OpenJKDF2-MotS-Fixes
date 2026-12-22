@@ -4,6 +4,7 @@
 #include "types.h"
 
 #define PILOT_GRID 0.05f
+#define PILOT_WAY 12
 
 enum {
     PILOT_NODE_WATER = 1, PILOT_NODE_CROUCH = 2, PILOT_NODE_SURFACE = 4, PILOT_NODE_SHORE = 8,
@@ -31,7 +32,9 @@ typedef struct PilotLink {
     float forward; /* 1 walk key, 2 walk and run keys */
     float harm;
     float risk;    /* share of slightly different starts that miss */
-    PilotVec land;
+    PilotVec land;  /* where the body comes to rest */
+    PilotVec touch; /* where the feet first come down */
+    PilotVec way[PILOT_WAY]; /* the body's path up to there, evenly spaced in time */
 } PilotLink;
 
 typedef struct PilotNavHeader {
@@ -46,6 +49,11 @@ void stdAgentPilot_Frame(void);
 int stdAgentPilot_IsActive(void);
 /* The pilot plays without drawing unless a capture is wanted. */
 int stdAgentPilot_SkipDraw(void);
+/* Every few frames the world is still walked through as the player sees it, so
+   that "sighted" scripts run, but nothing is painted. */
+int stdAgentPilot_BeginLook(void);
+void stdAgentPilot_EndLook(void);
+int stdAgentPilot_Looking(void);
 int stdAgentSurvey_Run(const char* path);
 
 int stdAgent_PilotKey(int scancode, int down);
@@ -65,6 +73,9 @@ int pilot_walk_line(const rdVector3* p, SithSector* s, float x, float y, int cro
 static inline void stdAgentPilot_Frame(void) {}
 static inline int stdAgentPilot_IsActive(void) { return 0; }
 static inline int stdAgentPilot_SkipDraw(void) { return 0; }
+static inline int stdAgentPilot_BeginLook(void) { return 0; }
+static inline void stdAgentPilot_EndLook(void) {}
+static inline int stdAgentPilot_Looking(void) { return 0; }
 #endif
 
 #endif

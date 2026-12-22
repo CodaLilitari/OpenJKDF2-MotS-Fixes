@@ -1,3 +1,4 @@
+#include "Main/stdAgentPilot.h"
 #include "Platform/std3D.h"
 
 #include "Raster/rdCache.h"
@@ -3739,6 +3740,7 @@ void std3D_DoTex(rdDDrawSurface* tex, rdTri* tri, int tris_left)
 void std3D_DrawRenderList()
 {
     if (Main_bHeadless) return;
+    if (stdAgentPilot_Looking()) { std3D_ResetRenderList(); return; }
 
     //printf("Draw render list\n");
     glBindFramebuffer(GL_FRAMEBUFFER, std3D_GetActiveSceneFbo());
