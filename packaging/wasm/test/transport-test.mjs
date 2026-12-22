@@ -1999,6 +1999,83 @@ test('a slow page\'s frames as the network code notes them: what a message read 
     })();
 });
 
+test('a lobby socket that stops answering in a match is given up on, and the seat taken back on a new one', async () => {
+    const world = makeWorld();
+    let dead = false;
+    world.oneWay = () => (dead ? 1e9 : 20);
+    const [host, join, stop] = await talking(world);
+    await world.run(2000);
+    const old = join.net.ws, receive = world.lobby.receive;
+    // The connection stalls: nothing more on that socket either way, and the
+    // browser doesn't say so.
+    dead = true;
+    world.lobby.receive = (ws, data) => { if (ws !== old) receive(ws, data); };
+    old.deliver = () => {};
+    // The computer still takes the packet or two that wait at any moment.
+    let asked = 0;
+    Object.defineProperty(old, 'bufferedAmount', { get: () => (asked++ % 2 ? 0 : 84) });
+    await world.run(5000);
+    join.net.peers[1].pc.setState('disconnected');
+    host.net.peers[2].pc.setState('disconnected');
+    dead = false;
+    await world.run(10000);
+    assert.notEqual(join.net.ws, old, 'a new socket');
+    assert.equal(join.net.state, 1);
+    // Its messages get there again, through the lobby until the link with the
+    // host is back (the first offer of one went into the old socket).
+    received(host);
+    await world.run(5000);
+    assert.ok(numbers(host).length > 400, 'its messages get there again');
+    await world.run(10000);
+    assert.ok(join.net.peers[1] && join.net.peers[1].open, 'and a new link with the host');
+    stop();
+    // One whose answer waited while the page was busy is left alone.
+    {
+        const world2 = makeWorld();
+        const [, busy, stop2] = await talking(world2);
+        await world2.run(2000);
+        const ws = busy.net.ws, deliver = ws.deliver, waiting = [];
+        ws.deliver = data => waiting.push(data);
+        busy.net.checkLobby();
+        await world2.run(7005);
+        ws.deliver = deliver;
+        for (const data of waiting) ws.deliver(data);
+        await world2.run(10000);
+        assert.equal(busy.net.ws, ws, 'the page was busy');
+        stop2();
+    }
+    // Nor is one that's slowly getting through what was sent before, until
+    // nothing of that goes out any more either.
+    {
+        const world2 = makeWorld();
+        const [, slow, stop2] = await talking(world2);
+        await world2.run(2000);
+        const ws = slow.net.ws;
+        world2.lobby.pong = false;
+        ws.deliver = () => {};
+        let left = 4e6;
+        Object.defineProperty(ws, 'bufferedAmount', { get: () => left });
+        const timer = world2.every(() => { left = Math.max(1e6, left - 1e5); }, 1000);
+        slow.net.checkLobby();
+        await world2.run(25000);
+        assert.equal(slow.net.ws, ws, 'it still sends');
+        await world2.run(20000);
+        assert.notEqual(slow.net.ws, ws, 'it stopped sending too');
+        world2.cancel(timer);
+        stop2();
+    }
+    // One that answers is left alone, and so is one that never did.
+    for (const pong of [true, false]) {
+        const world2 = makeWorld();
+        world2.lobby.pong = pong;
+        const [, quiet, stop2] = await talking(world2);
+        const ws = quiet.net.ws;
+        await world2.run(120000);
+        assert.equal(quiet.net.ws, ws, pong ? 'it answers' : 'relay.py never answers ping');
+        stop2();
+    }
+});
+
 test('a lobby that never answers ping (relay.py) says nothing about a queue, and is not pinged again', async () => {
     const world = makeWorld();
     world.lobby.pong = false;
