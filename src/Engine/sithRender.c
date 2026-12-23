@@ -35,6 +35,7 @@
 #include "Gameplay/jkSaber.h"
 #include "World/sithSector.h"
 #include "World/sithWorld.h"
+#include "World/sithArchLighting.h"
 #include "World/sithExplosion.h"
 #include "Main/Main.h"
 #include "Dw/dwLaser.h"
@@ -816,7 +817,7 @@ static const uint8_t* sithRender_GetCpuAlbedoRgba(tVBuffer* vbuf,
                 int hasFmt = (rBits > 0u && gBits > 0u && bBits > 0u && rBits <= 8u && gBits <= 8u && bBits <= 8u);
 #else
                 int hasFmt = 0;
-                uint32_t rBits = 5u, gBits = 6u, bBits = 5u, rShift = 0u, gShift = 5u, bShift = 11u;
+                uint32_t rBits = 5u, gBits = 6u, bBits = 5u, rShift = 11u, gShift = 5u, bShift = 0u;
 #endif
                 for (uint32_t y = 0; y < h; ++y) {
                     const uint16_t* row = (const uint16_t*)(srcBase + (size_t)y * pitch);
@@ -833,14 +834,17 @@ static const uint8_t* sithRender_GetCpuAlbedoRgba(tVBuffer* vbuf,
                             b8 = sithRender_ExpandChannelBits(bv, bBits);
                             a8 = (alphaEn && (rBits + gBits + bBits) <= 15u) ? ((px & 0x8000u) ? 255u : 0u) : 255u;
                         } else if (!alphaEn) {
-                            r8 = sithRender_ExpandChannelBits((px >> 0u) & 0x1Fu, 5u);
+                            /* The usual case: rdMaterial passes on only the depth of a MAT, not its
+                             * channel layout. RGB565 keeps red in the high bits. The GL renderer
+                             * uploads it the other way around and swaps in its shader. */
+                            r8 = sithRender_ExpandChannelBits((px >> 11u) & 0x1Fu, 5u);
                             g8 = sithRender_ExpandChannelBits((px >> 5u) & 0x3Fu, 6u);
-                            b8 = sithRender_ExpandChannelBits((px >> 11u) & 0x1Fu, 5u);
+                            b8 = sithRender_ExpandChannelBits((px >> 0u) & 0x1Fu, 5u);
                             a8 = 255u;
                         } else {
-                            r8 = sithRender_ExpandChannelBits((px >> 0u) & 0x1Fu, 5u);
+                            r8 = sithRender_ExpandChannelBits((px >> 10u) & 0x1Fu, 5u);
                             g8 = sithRender_ExpandChannelBits((px >> 5u) & 0x1Fu, 5u);
-                            b8 = sithRender_ExpandChannelBits((px >> 10u) & 0x1Fu, 5u);
+                            b8 = sithRender_ExpandChannelBits((px >> 0u) & 0x1Fu, 5u);
                             a8 = (px & 0x8000u) ? 255u : 0u;
                         }
                         outRow[x * 4u + 0u] = r8;
@@ -1089,8 +1093,13 @@ static uint32_t sithRender_CaptureMaterialToScene(std3D_sceneFrame_t* scene,
     }
     sm.flags |= STD3D_MAT_FLAG_PBR_INFERRED;
 
-    if (outInvW) *outInvW = (texW > 0.0f) ? (1.0f / texW) : (1.0f / 64.0f);
-    if (outInvH) *outInvH = (texH > 0.0f) ? (1.0f / texH) : (1.0f / 64.0f);
+    /* rdCache measures a picture through std3D_GetValidDimension, which caps it at 256, so a larger
+     * MAT still covers one 256-unit tile. The captured scene has to use the same measure, or its
+     * large pictures come out magnified next to the GL renderer's. */
+    unsigned int validW = 0, validH = 0;
+    std3D_GetValidDimension((unsigned int)texW, (unsigned int)texH, &validW, &validH);
+    if (outInvW) *outInvW = validW ? (1.0f / (float)validW) : (1.0f / 64.0f);
+    if (outInvH) *outInvH = validH ? (1.0f / (float)validH) : (1.0f / 64.0f);
     return std3D_sceneRegisterMaterial(scene, &sm);
 }
 
@@ -4286,15 +4295,23 @@ void sithRender_RenderThings()
                 {
                     // Allow aThings to peek their light around corners w/o screwing with frustums
 #ifdef QOL_IMPROVEMENTS
+                    // Added: in a level with baked light on its 3DO architecture, a thing that is not part
+                    // of it (a player, a pickup) takes the baked light of the floor where it stands
+                    // when that is more than its sector's flat ambient light.
+                    flex_t thingAmbient = a2;
+#ifdef JKM_LIGHTING
+                    if (!sithRender_lightingIRMode)
+                        thingAmbient = sithArchLighting_ThingAmbient(thingIter, a2);
+#endif
                     if ( (thingIter->flags & SITH_TF_EMITLIGHT) != 0
                       && thingIter->light > 0.0
-                      && a2 <= stdMath_Clamp(thingIter->light, 0.0, 1.0) )
+                      && thingAmbient <= stdMath_Clamp(thingIter->light, 0.0, 1.0) )
                     {
                         rdCamera_SetAmbientLight(rdCamera_g_pCurCamera, stdMath_Clamp(thingIter->light, 0.0, 1.0));
                     }
                     else
                     {
-                        rdCamera_SetAmbientLight(rdCamera_g_pCurCamera, a2);
+                        rdCamera_SetAmbientLight(rdCamera_g_pCurCamera, thingAmbient);
                     }
 
                     if (!v1->pClipFrustum) {
@@ -4479,6 +4496,15 @@ void sithRender_RenderThings()
                         continue;
                     }
 
+#ifdef JKM_LIGHTING
+                    // Added: in a JK level, a static world model drawn in this pass that the level gave
+                    // its own ARCHLIGHTING record (a JO/JA import drawn as an ordinary Thing) uses that light.
+                    if (!Main_bMotsCompat && thingIter->archlightIdx >= 0 && thingIter->renderData.type == RD_THING_MODEL3) {
+                        if (sithRender_DrawLevelGeometryThing(thingIter))
+                            ++sithRender_nongeoThingsDrawn;
+                    }
+                    else
+#endif
                     if (sithRender_RenderThing(thingIter) ) // MOTS added: flag check
                         ++sithRender_nongeoThingsDrawn;
                 }
