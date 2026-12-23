@@ -1,0 +1,15 @@
+# Katraasii, the port: the hangar is shut before Abron Mar can fly, he is met behind the bar, and the air car goes through the wall
+h+: item 244                              # the wrench
+h+: use 4991 until goal 0                 # it shuts the hangar
+c+: until goal 0
+sync
+sector 63                                 # behind the bar: he is off through the back door
+until mover 60 1 limit 40
+sector 291                                # and once more, in the garage
+sync
+h+: usething 64 until mover 64 1          # the coupling of the air car
+c+: until mover 64 1
+sector 480
+h+: use 4399 until mover 61 1
+h+: use 4401 until moved 61 1
+end

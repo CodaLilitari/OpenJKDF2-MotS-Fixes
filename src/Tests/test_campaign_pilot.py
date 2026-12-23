@@ -129,7 +129,7 @@ class Plans(unittest.TestCase):
                 if words[0] in ("h:", "c:", "h+:", "c+:"):
                     words = words[1:]
                 self.assertIn(words[0], verbs, f"{path.name}: {line}")
-                asked = words.index("until") + 1 if "until" in words else 1 if words[0] in ("need", "skip") else 0
+                asked = words.index("until") + 1 if "until" in words else 1 if words[0] in ("need", "skip", "behind") else 0
                 if asked:
                     self.assertIn(words[asked], conditions, f"{path.name}: {line}")
                     self.assertGreaterEqual(len(words) - asked - 1, conditions[words[asked]], f"{path.name}: {line}")

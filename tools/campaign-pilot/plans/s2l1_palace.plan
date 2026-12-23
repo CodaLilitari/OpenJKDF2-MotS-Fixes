@@ -1,0 +1,45 @@
+# The palace of Ka'Pa the Hutt: over the rocks to the pump and in by the servants' door, past the droid in a Tusken's clothes, up out of the flooded tunnel, the red key, and a bomb for the jewelled dome
+go -4.25 -6.19 -0.13
+vault -3.75 -6.19 0.53                    # the ledge beside the front door
+go 6.18 -14.42 -1.59
+vault 6.45 -13.90 -0.70
+sector 738
+sync
+h+: break thing 217 saber until mover 44 1  # three cuts and the pump gives up; whoever comes to mend it opens the door
+c+: until mover 44 1
+sector 870
+h+: item 95 until inv 52 1                # the clothes of a Tusken
+go 2.70 -5.49 -1.03
+vault 3.00 -5.49 -0.58
+sector 966
+sync
+h+: wear 52
+h+: use 8644 until mover 45 1             # the droid at the door looks him over
+c+: until mover 45 1
+h+: use 5743 until mover 40 0             # the gate of the courtyard, from the gallery over it
+c+: until mover 40 0
+sector 1004
+sync
+sector 153                                # through the flooded tunnel
+go 3.40 0.45 -1.23
+vault 3.75 -0.35 -1.03
+until mover 47 1                          # the servants open their door
+sector 122                                # up with the dishes
+sync
+h+: item 404                              # the red key
+sector 1017
+sync
+c+: go 6.51 4.95 -0.13
+c+: vault 6.40 4.58 0.78
+c+: sector 366
+h+: go 5.95 3.05 -0.13                    # before the door of the throne room
+sync
+c+: use 2946 until matein 384 limit 90    # its switch is up there
+h+: until moved 98 0
+h+: sector 384
+h+: item 283 until inv 53 1               # the bomb
+h+: go 8.30 1.80 -0.13
+h+: vault 8.45 2.75 0.42
+h+: go 9.46 1.70 1.00 r 0.3
+h+: wear 53                               # at the dome, and that is the end of it
+end

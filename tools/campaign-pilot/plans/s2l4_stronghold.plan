@@ -1,0 +1,22 @@
+# The stronghold: a key out of a guard's reach, a crowbar for the sewer, the lightsaber behind bars and what guards it, a droid's arm for the big door, and out through the water
+h: power pull at thing 1 until inv 43 1
+h: usething 153 until mover 153 1
+sector 0
+h+: item 57 until inv 56 1                # the crowbar, in an empty cell
+c+: until inv 56 1
+h+: use 3741 until cel 3741 1             # down in the sewer
+c+: until cel 3741 1
+sector 723
+h+: go 0.80 1.70 -0.30
+h+: power pull at 0.80 1.40 -0.10 until inv 131 1
+sector 106
+kill 7
+until mover 167 1
+h+: item 252 until inv 55 1               # a droid's arm
+c+: until inv 55 1
+h+: use 4728 until cel 4728 1             # the big door
+c+: until cel 4728 1
+h+: item 37                               # his device: the next door opens
+until mover 36 1
+sector 569
+end

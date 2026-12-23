@@ -1,0 +1,22 @@
+# Katraasii, the town: through a hole behind a grate and round over the balconies, up in an air car, over the roofs, and the blue key to Abron Mar's door
+h+: break 1246 saber until open 1246
+c+: until open 1246
+go 16.50 -18.60 -2.53
+dash 16.95 -18.60 -2.53 low
+sector 259                                # over the platforms and the balcony, behind the first gates
+sync
+go 22.11 -15.18 -2.53
+vault 22.11 -15.45 -1.68                  # the balcony beside the next gates
+sector 557
+h+: break 4769 saber until open 4769
+c+: until open 4769
+sync
+sector 677
+go 31.96 -20.62 -2.53
+vault 31.96 -21.60 -2.53
+h+: item 156 until inv 47 1               # the blue key
+c+: until inv 47 1
+sync
+h+: usething 152 until moved 152 0        # and there he is
+c+: until moved 152 0
+end
