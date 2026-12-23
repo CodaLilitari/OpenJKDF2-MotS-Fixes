@@ -51,12 +51,17 @@ sync
 h+: go -2.80 0.60 10.02 r 0.1    # the two switches of the vents want pressing within ten seconds of one another
 c+: sector 510
 sync
-h+: use 4363 until cel 4321 1    # again and again until the other is through
 c+: use 4375 until wind 228 0 0.4
+h+: use 4363 until matein 514    # again and again until the other is through
 c+: sector 514                   # the vents stand still for ten seconds: in there
+c+: until wind 228 5 99 limit 20 # then their clock starts them once more, and a stop before that would not last
 c+: usething 358 until moved 358 0   # the hatch in the floor
 c+: use 4321 until cel 4321 1    # opens the lower half of the last shaft and stops the vents for good
 sync
+until wind 228 0 0.4 limit 8
+h+: sector 514                   # the other one follows the same way
+h+: usething 358 until moved 358 0
+h+: sector 204
 avoid 230                        # the fans in the vent stay shut from now on: round by the other side
 sector 300                       # by lift and stairs to the ledge around it
 use 4227 until cel 4227 1        # full power

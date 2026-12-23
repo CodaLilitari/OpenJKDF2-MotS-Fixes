@@ -7,6 +7,7 @@
  * The one exception is the logged weapon and ammunition allowance. */
 #include "Main/stdAgentPilot.h"
 
+#include <stddef.h>
 #include <fcntl.h>
 #include <math.h>
 #include <stdarg.h>
@@ -228,11 +229,12 @@ static const rdVector3* speed_of(const SithThing* t);
 static uint32_t stoppedAt[4096], stayedAt[4096][8]; static uint8_t wasMoving[4096], runsAlone[4096];
 #define stayed(id, frame) stayedAt[(id) & 4095][(frame) & 7]
 /* OPENJKDF2_PILOT_WATCH="16 17 18": report every start, stop and turn of these movers. */
-/* OPENJKDF2_PILOT_COGS="13 14": report every change of these scripts' variables. */
+/* OPENJKDF2_PILOT_COGS="13 14": report every change of these scripts' variables, and of every wind. */
+static int cogsWatched;
 static void watch_cogs(void)
 {
     static int ids[8], num = -1; static int64_t was[8][96]; static uint8_t seen[8];
-    if (num < 0) { num = 0; const char* e = getenv("OPENJKDF2_PILOT_COGS"); for (int k, used; e && num < 8 && sscanf(e, "%d%n", &k, &used) == 1; e += used) ids[num++] = k; }
+    if (num < 0) { num = 0; const char* e = getenv("OPENJKDF2_PILOT_COGS"); for (int k, used; e && num < 8 && sscanf(e, "%d%n", &k, &used) == 1; e += used) ids[num++] = k; cogsWatched = num; }
     for (int i = 0; i < num; ++i) {
         if (ids[i] >= W->numCogs) continue;
         const sithCog* c = &W->aCogs[ids[i]];
@@ -309,6 +311,15 @@ static int surface_open(int s)
     return a && (a->flags & SITHSURF_ADJOIN_ALLOW_MOVEMENT) && !(a->flags & SITHSURF_ADJOIN_ALLOW_AI_ONLY);
 }
 
+/* What a step does for the other one is done when he stands at the next meeting point, or is past it. */
+static int mate_past(const Cond* c)
+{
+    const char* p = (const char*)c - offsetof(Step, until);
+    if (p < (const char*)steps || p >= (const char*)(steps + numSteps) || other->level != mine->level) return 0;
+    int k = (int)((const Step*)p - steps);
+    while (k < numSteps && steps[k].verb != V_SYNC) ++k;
+    return other->step >= k;
+}
 static int cond_met(const Cond* c)
 {
     const SithThing* t;
@@ -340,8 +351,8 @@ static int cond_met(const Cond* c)
         return down >= c->g && down <= c->h;
     }
     case C_UPRIGHT: return fabsf(W->aThings[c->a].orient.uvec.z) > cosf(c->g * 0.0174532925f); /* tumbles end over end, and is within some degrees of standing on one of them */
-    case C_MATENEAR: return !mate || (alive(mate) && hypotf(mate->position.x - c->f, mate->position.y - c->g) < c->h);
-    case C_MATEIN: return !mate || (alive(mate) && mate->sector == &W->aSectors[c->a]);
+    case C_MATENEAR: return !mate || (alive(mate) && hypotf(mate->position.x - c->f, mate->position.y - c->g) < c->h) || mate_past(c);
+    case C_MATEIN: return !mate || (alive(mate) && mate->sector == &W->aSectors[c->a]) || mate_past(c);
     case C_GUST: { /* the wind has come up this far and is still rising */
         static float last; static uint32_t roseAt;
         const float wind = rdVector_Len3(&W->aSectors[c->a].thrust);
@@ -1358,9 +1369,11 @@ static struct { uint8_t blowing, pulses; uint32_t since, lull, from; } gust[2048
 static void forget_path(void);
 static void watch_wind(void)
 {
+    static float windWas[2048];
     for (int i = 0; i < W->numSectors && i < 2048; ++i) {
         if (!(W->aSectors[i].flags & SITH_SECTOR_USETHRUST)) { if (avoidSec[i] == 4) { avoidSec[i] = 0; forget_path(); } continue; }
         const float v = current(i);
+        if (cogsWatched && fabsf(v - windWas[i]) > 1) { logline("wind in %d %.1f -> %.1f", i, windWas[i], v); windWas[i] = v; }
         if (v > 0.6f && !gust[i].blowing) { if (gust[i].since) gust[i].lull = now - gust[i].since; gust[i].blowing = 1; }
         else if (v < 0.25f && gust[i].blowing) { gust[i].blowing = 0; gust[i].pulses = 1; gust[i].since = now; }
         if (v > 0.6f) { if (!gust[i].from) gust[i].from = now; } else gust[i].from = 0;
@@ -1378,9 +1391,10 @@ static int blows_soon(int sec, uint32_t need)
 {
     if (!gusty(sec)) return 0;
     if (gust[sec].blowing) return 1;
-    const uint32_t calm = now - gust[sec].since;
+    const uint32_t calm = now - gust[sec].since, lull = gust[sec].lull ? gust[sec].lull : 8000; /* the first calm ever: something switched it off, for a while at least */
     if (calm < 350) return 0; /* never a better moment */
-    return calm + need > (gust[sec].lull ? gust[sec].lull : 8000); /* the first calm ever: something switched it off, for a while at least */
+    if (calm > lull + 2500) return 0; /* they are as regular as clocks: this one has been stopped */
+    return calm + need > lull;
 }
 
 /* Places to break a surface from: a clear line to its middle, or to a wall close
@@ -3158,7 +3172,16 @@ static void rebase(const char* why)
         }
         /* What lies between here and the other player took both of them, and he is past it. */
         int needsHim = 0;
-        for (int k = to; together && dist3(&mate->position, &me->position) > 4 && other->step > to + 2 && k < other->step && k < numSteps; ++k) if (steps[k].who && steps[k].who != role + 1) needsHim = 1;
+        for (int k = to; together && other->step > to + 2 && k < other->step && k < numSteps; ++k) if (steps[k].who && steps[k].who != role + 1) needsHim = 1;
+        if (needsHim && dist3(&mate->position, &me->position) < 4) { /* near, but on the other side of a wall or a floor? */
+            Step there; memset(&there, 0, sizeof(there));
+            there.verb = V_GO; there.on = -1; there.x = mate->position.x; there.y = mate->position.y; there.z = mate->position.z; there.r = 0.3f;
+            needsHim = !reachable(&there, from);
+        }
+        /* Round and round between the same two steps, and the other is past both. */
+        static int loopFrom = -1, loopTo, loops; static uint32_t loopSince;
+        if (loopFrom != stepIdx || loopTo != to || now - loopSince > 60000) { loopFrom = stepIdx; loopTo = to; loops = 0; loopSince = now; }
+        else if (++loops >= 8 && together && other->step > stepIdx) { needsHim = 1; loopFrom = -1; }
         logline("rebase (%s) from step %d to %d%s", why, stepIdx, to, needsHim ? ", but the other has gone on: rejoining him" : "");
         detour = -1; leaving = 0;
         set_step(to);
