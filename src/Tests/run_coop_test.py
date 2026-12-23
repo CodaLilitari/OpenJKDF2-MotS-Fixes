@@ -33,6 +33,8 @@ SOURCE_PATHS = (
     "src/Dss/sithMulti.c",
     "src/Dss/sithDSSThing.c",
     "src/Dss/sithDSS.c",
+    "src/Cog/sithCogFunctionThing.c",
+    "src/World/sithThing.c",
 )
 
 JKCOOP_FUNCTIONS = (
@@ -207,7 +209,18 @@ def extract_production(directory: Path) -> dict[str, bytes]:
     aistatus = extract_block(dss_src, r"^int sithDSS_ProcessAIStatus\(", "sithDSS_ProcessAIStatus")
     (directory / "actual_aistatus.inc").write_text(aistatus + "\n", encoding="utf-8")
 
-    # 7. Campaign cursor lookup and the actual end-level send/receive paths.
+    # 7. What a joiner's level COGs may make as a level starts, beside the host's own rule for what it sends.
+    enum_consts = [unique_match(rf"^[ \t]*{name}[ \t]*=[ \t]*(0x[0-9a-fA-F]+|[0-9]+)", enums_src, name) for name in (
+        "SITH_COG_LOCAL", "SITH_MESSAGE_STARTUP", "SITH_THING_WEAPON", "SITH_THING_DEBRIS", "SITH_THING_ITEM",
+        "SITH_THING_EXPLOSION", "SITH_THING_COG", "SITH_THING_GHOST", "SITH_THING_PARTICLE")]
+    startup = ["enum { " + m.group().strip() + " };" for m in enum_consts] + [
+        extract_block(src["src/World/sithThing.c"], r"^int sithThing_CanSync\(", "sithThing_CanSync"),
+        extract_block(src["src/Cog/sithCogFunctionThing.c"], r"^static int sithCogFunctionThing_ShouldSkipCoopClientCreate\(",
+                      "sithCogFunctionThing_ShouldSkipCoopClientCreate"),
+    ]
+    (directory / "actual_startup_things.inc").write_text("\n\n".join(startup) + "\n", encoding="utf-8")
+
+    # 8. Campaign cursor lookup and the actual end-level send/receive paths.
     types_src = src["src/types.h"]
     episode_src = src["src/Main/jkEpisode.c"]
     jkdss_src = src["src/Dss/jkDSS.c"]
