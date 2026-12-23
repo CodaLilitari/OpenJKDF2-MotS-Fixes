@@ -91,8 +91,10 @@ through this room, press that switch, wait for the other, both onto the lift.
 running game, finds a way on the map, steers, jumps, opens doors, calls lifts,
 fights what shoots at it, picks up health. When something fails it tries
 another way, and when it is dead it respawns like anyone else and goes back to
-the step that makes sense from there. The two pilots tell each other how far
-they are through a small shared file. That stands in for two people talking.
+the step that makes sense from there. When neither of the two gets any further
+for some minutes, they go over the last steps once more. The two pilots tell
+each other how far they are through a small shared file. That stands in for two
+people talking.
 
 The pilots do not draw the picture, which would take too long without a
 graphics card. Every fourth frame the world is walked through as the player
@@ -184,10 +186,20 @@ this branch:
 - The host crashed when somebody respawned after one of two bosses was dead,
   because the boss's script dressed a thing that was gone.
 
-One thing is as it was in single player. Level 9 ends with a jump for a ship
-that casts off: the door shuts behind the first of the two, and if both miss,
-nobody gets there any more. The host then has to load a save or host the level
-again.
+Two places let a party through only once, because a script written for one
+player changes them for good:
+
+- **Level 8, the wind tunnel.** The wind stops as soon as somebody has been
+  carried across. The other one can follow with **Warp** in the pause menu, but
+  only while the first is alive on the far side. If he dies and respawns beside
+  the one who was left behind, nobody gets across any more without Force Jump.
+- **Level 9, the last door.** It shuts behind the first who goes through, and
+  the ship at the end of the pipes casts off. If he misses the gangway, the
+  level cannot be finished.
+
+In both cases the host has to load a save or host the level again. The pilots
+cross the tunnel together, wait for each other on the far side, and go through
+the last door side by side.
 
 ## Where its word ends
 

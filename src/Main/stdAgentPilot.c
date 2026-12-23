@@ -3129,7 +3129,11 @@ static void rebase(const char* why)
         const Step* s = &steps[tries[i]];
         if (!step_needs_walk(s) || step_done(s) || (s->who && s->who != role + 1)) continue;
         int short_ = 0; /* not past something that is still to be done */
-        for (int k = stepIdx; k < tries[i] && !short_; ++k) short_ = steps[k].verb == V_NEED && !cond_met(&steps[k].until);
+        for (int k = stepIdx; k < tries[i] && !short_; ++k) {
+            const Step* q = &steps[k];
+            const int deed = q->verb == V_USE || q->verb == V_USETHING || q->verb == V_BREAK || q->verb == V_KILL || q->verb == V_ITEM;
+            short_ = (q->verb == V_NEED || (deed && q->until.type && (q->who == role + 1 || (!q->who && !(together && other->step > k))))) && !cond_met(&q->until);
+        }
         if (short_ || !reachable(s, from)) continue;
         int to = tries[i];
         /* Going back: a switch just before may have been undone since. */
@@ -3151,6 +3155,29 @@ static void rebase(const char* why)
     logline("rebase (%s): nothing reachable from node %d", why, from);
     if (escapes - escapesAtMove >= 6) { logline("trapped, starting over from a respawn"); quitting = now; escapesAtMove = escapes; return; }
     start_escape();
+}
+
+/* Neither of the two has got any further for minutes, or he dies again and again at the
+   same point: something done before has been undone, or was skipped. Over the last steps
+   once more, each time from farther back. */
+static int bestStep, hisBest, bestDeaths, goneBack; static uint32_t bestAt, hisAt;
+static void look_back(void)
+{
+    if (stepIdx > bestStep) { bestStep = stepIdx; bestAt = now; bestDeaths = mine->deaths; goneBack = 0; }
+    if (mate && other->level == mine->level && other->step > hisBest) { hisBest = other->step; hisAt = now; }
+    if (stepIdx >= numSteps || steps[stepIdx].verb == V_END || !onGround || linkState || busyMoving || rideLink >= 0 || squeezeLink >= 0 || exitLink >= 0) return;
+    const Step* s = &steps[stepIdx];
+    const int waits = s->verb == V_SYNC || s->verb == V_UNTIL || s->verb == V_WAIT || (s->who && s->who != role + 1);
+    if (now - (hisAt > bestAt ? hisAt : bestAt) < (waits ? 480000u : 240000u) && (waits || mine->deaths - bestDeaths < 8)) return;
+    bestAt = hisAt = now; bestDeaths = mine->deaths; goneBack += 6;
+    const int from = here();
+    for (int k = bestStep - goneBack; k >= 0; --k) {
+        const Step* q = &steps[k];
+        if (!step_needs_walk(q) || (q->who && q->who != role + 1) || !reachable(q, from)) continue;
+        logline("no headway past step %d: once more from step %d", bestStep, k);
+        set_step(k);
+        return;
+    }
 }
 
 static int escaping(void);
@@ -3971,6 +3998,7 @@ static int begin_level(void)
     int hash = 0;
     for (char* c = levelName; *c; ++c) hash = hash * 31 + *c;
     mine->level = hash; mine->atSync = 0;
+    bestStep = hisBest = goneBack = 0; bestAt = hisAt = now; bestDeaths = mine->deaths;
     set_step(0);
     if (ok) test_start();
     return ok;
@@ -4040,7 +4068,7 @@ static void play(void)
         if (linkState >= 2 || busyMoving || (standing && standing->moveType == SITH_MT_PATH && mover_moving(standing) && !hold)) hold = 0;
         if (hold && !(me->sector->flags & SITH_SECTOR_UNDERWATER)) { stuckAt = me->position; stuckSince = now; moveNote = "fight"; }
         else {
-            const char* note = moveNote; (void)note;
+            look_back();
             run_plan();
             if (strcmp(moveNote, "wait") && strcmp(moveNote, "until") && strcmp(moveNote, "sync") && strcmp(moveNote, "ride") && strcmp(moveNote, "follow") && strcmp(moveNote, "wait lift") && strcmp(moveNote, "after you") && strcmp(moveNote, "end") && strcmp(moveNote, "hop") && strcmp(moveNote, "door") && !stepArrived && !linkState) unstick();
             else { stuckAt = me->position; stuckSince = now; }
