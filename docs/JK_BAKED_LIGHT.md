@@ -47,9 +47,17 @@ on:
 
 With filtering off nothing changes.
 
-## Large pictures in the Vulkan scene
+## 16-bit and large pictures in the Vulkan scene
 
-`std3D_GetValidDimension` caps a picture at 256 units when UVs are normalized
-(see [MAT authoring](mat-authoring.md)). The Vulkan scene capture divided by the
-real size instead, which magnified every MAT over 256 two to eight times. It now
-asks the same function as the GL renderer.
+Checked with Naboo Hills on a software Vulkan driver, next to the GL renderer.
+
+- `rdMaterial` hands on only the depth of a MAT, not its channel layout, so the
+  scene capture has to know that RGB565 keeps red in the high bits. It assumed
+  the opposite, the order the GL renderer uploads before its shader swaps the
+  two, and every 16-bit picture came out with red and blue exchanged.
+- `std3D_GetValidDimension` caps a picture at 256 units when UVs are normalized
+  (see [MAT authoring](mat-authoring.md)). The scene capture divided by the real
+  size instead, which magnified every MAT over 256 two to eight times. It now
+  asks the same function as the GL renderer.
+- Still open: the Vulkan scene draws horizon and ceiling sky surfaces with their
+  plain UVs, as a flat picture. The GL renderer projects them.

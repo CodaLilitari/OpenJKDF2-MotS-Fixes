@@ -12,8 +12,10 @@ the fork-specific delta and the evidence used to justify it.
   author. Stock JK levels carry no records and draw as before.
 - With texture filtering on, ARGB1555 leaves and grilles no longer get a
   colored outline from hidden texels, and distant leaves stay solid.
-- The Vulkan scene measures pictures over 256 like the GL renderer does.
-  They used to come out magnified two to eight times.
+- The Vulkan scene shows 16-bit pictures with red and blue in the right
+  places, and measures pictures over 256 like the GL renderer does. They
+  used to come out magnified two to eight times. It still draws the
+  horizon sky as a flat picture; OpenGL projects it.
 - Describe how a large MAT keeps its scale through its smaller sizes.
 - Written for the 16-bit KOTOR Flight School and Naboo Hills ports, which
   give both engines the same level checksum. [Notes](docs/JK_BAKED_LIGHT.md)
