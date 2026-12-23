@@ -530,8 +530,8 @@ stdFile_t jkRes_FileOpen(const char *fpath, const char *mode)
             if ( v12 )
             {
                 // Added: A loose file here takes the place of what an earlier directory had, and that
-                // one stayed open for good. A GOB has 16 handles: the jk_.cd check of every level change
-                // took one, so from the 17th level of a session the level's own COGs failed to open.
+                // one stayed open for good. A GOB has 16 handles. Without the movie files, every movie
+                // asks for jk_.cd and took one: after 15 of them the level's own COGs failed to open.
                 if ( v6 )
                     jkRes_FileClose((stdFile_t)(resIdx + 1));
 

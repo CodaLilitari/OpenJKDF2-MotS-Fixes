@@ -1,8 +1,9 @@
 /*
  * run_gob_handles_test.py puts the production jkRes_FileOpen and jkRes_FileClose
  * in the place marked below. A GOB has 16 handles, and the game asks for jk_.cd
- * once at every level change; that file is found in the episode's GOB first and
- * then as a loose file in resource/. Neither may stay open.
+ * at every movie whose file is missing. stdGob_FileOpen serves loose files from
+ * resource/ as well, so it is found through the episode's GOB first and then as
+ * the loose file itself. Neither may stay open.
  */
 #include <assert.h>
 #include <stdbool.h>
@@ -114,8 +115,8 @@ int main(void)
     jkRes_gCtx.aGobDirectories[3].numGobs = 1;
     jkRes_gCtx.aGobDirectories[3].gobs[0] = &resource;
 
-    /* Three times as many level changes as a GOB has handles. */
-    for (int level = 0; level < 3 * HANDLES; ++level) {
+    /* Three times as many missing movies as a GOB has handles. */
+    for (int movie = 0; movie < 3 * HANDLES; ++movie) {
         stdFile_t cd = jkRes_FileOpen("jk_.cd", "rb");
         assert(cd && jkRes_aFiles[cd - 1].useLowLevel); /* the loose file is the one that is read, as before */
         assert(!strcmp(jkRes_aFiles[cd - 1].fpath, "resource/jk_.cd"));

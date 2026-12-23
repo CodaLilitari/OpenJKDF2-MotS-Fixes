@@ -16,16 +16,18 @@ the fork-specific delta and the evidence used to justify it.
   [Campaign pilot](docs/CAMPAIGN_PILOT.md). Only Linux builds with
   `OPENJKDF2_AGENT_HOOKS` contain it.
 
-It found one fault that every long session has, co-op or single player:
+It found a fault that is not about co-op at all:
 
-- **Levels without their scripts, from the 17th of a session on.** Every level
-  change looks for the CD's marker file `jk_.cd`. It was found in two places,
-  and the copy opened first was never closed. A game archive can have 16 files
-  open at once, so after enough level changes the next level itself took the
-  last place, and its own scripts could not be opened any more. On *The Valley
-  Tower Ascent* the first lift then never moved, and the campaign ended there
-  for anybody who had played it in one sitting. Loose files in the `resource`
-  folder used up a place each time in the same way.
+- **Levels without their scripts late in a long session.** A file that exists
+  in the `resource` folder was opened twice, and the first copy never closed.
+  A game archive can have 16 files open at once. Where the movies are not
+  installed, the game asks for the CD's marker file `jk_.cd` at each missing
+  movie, and that used up one place each time. After 15 of them the next level
+  took the last place itself, and its own scripts could not be opened any more:
+  the first lift of *The Valley Tower Ascent* never moved, and whoever had come
+  there in one sitting was stuck. Now the replaced copy is closed. By the look
+  of the code, on Windows the same double look also read each installed movie
+  into memory and never gave that back (closed too, not measured there).
 
 And these faults in the co-op mode. All are fixed here. The archive's open
 files, the checkpoints, the lifts and the opened rooms have host regression

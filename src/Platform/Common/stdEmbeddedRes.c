@@ -88,6 +88,9 @@ for (int i = 0; i < strlen(tmp_filepath); i++)
             char errtmp[256];
             snprintf(errtmp, 256, "Failed to read file `%s`!\n", filepath);
             stdEmbeddedRes_errmsg(errtmp);
+            // Added: Windows reads a movie short every time (text mode); its buffer was never given back.
+            free(file_contents);
+            fclose(f);
             return NULL;
         }
         file_contents[len] = 0;
@@ -199,6 +202,9 @@ retry_file:
             char errtmp[256];
             snprintf(errtmp, 256, "Failed to read file `%s`!\n", filepath);
             stdEmbeddedRes_errmsg(errtmp);
+            // Added: Windows reads a movie short every time (text mode); its buffer was never given back.
+            free(file_contents);
+            fclose(f);
             return NULL;
         }
         file_contents[len] = 0;
