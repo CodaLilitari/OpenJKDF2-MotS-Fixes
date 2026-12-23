@@ -3,7 +3,7 @@
 //   before: the joiner closes the tab, and the level ends 0 to 10 s later (six levels, one each)
 //   quit: the joiner quits on the ready screen; tab: the joiner closes the tab on the score screen; host: the host quits on the ready screen
 import { Player, startLobby, stopLobby, sleep, note, MOTS } from './game.mjs'; import { campaign, toLevel, brief, check, joinLive } from './steps.mjs';
-const web = process.argv[2], how = process.argv[3] || 'quit', last = Number(process.argv[4] || 13), host = new Player('host', { fresh: true }); let join = new Player('join', { fresh: true });
+const web = process.argv[2], how = process.argv[3] || 'quit', last = Number(process.argv[4] || (MOTS ? 13 : 21)), host = new Player('host', { fresh: true }); let join = new Player('join', { fresh: true });
 const both = async l => { await host.shot(l); if (!join.gone) await join.shot(l); }, READY = 5;
 // Presses one player through the screens after a level, as far as the stage asked for.
 const walk = async (p, k, to) => { const t = Date.now(); while (Date.now() - t < 30000) { const s = await p.state(), st = s.gui === 9 ? s.stage[k] : 0; if (st >= to) return note(`[${p.name}] at stage ${st}`); if (st === 1) await p.click(565, 440); else if (st === 2) await p.click(555, 445); else if (st === 3) await p.click(470, 297); await sleep(st ? 600 : 150); } throw new Error(`[${p.name}] never got to stage ${to}: ` + brief(await p.state())); };

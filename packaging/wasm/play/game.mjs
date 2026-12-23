@@ -38,8 +38,8 @@ export class Player {
     async shot(label) { const f = join(OUT, `${this.name}-${String(++this.n).padStart(2, '0')}-${label}.jpg`); try { await sleep(250); await this.page.screenshot({ path: f, type: 'jpeg', quality: 70 }); note(`[${this.name}] shot ${label}`); } catch (e) { note(`[${this.name}] shot ${label} failed: ${e.message}`); } }
     // Coordinates of the game's 640x480 menus.
     async at(x, y) { const r = await this.page.evaluate(() => { const c = document.getElementById('canvas').getBoundingClientRect(); return [c.left, c.top, c.width, c.height]; }); const s = Math.min(r[2] / 640, r[3] / 480); return [r[0] + (r[2] - 640 * s) / 2 + x * s, r[1] + (r[3] - 480 * s) / 2 + y * s]; }
-    // A new screen only knows where the mouse is once it moves.
-    async click(x, y) { const [px, py] = await this.at(x, y); await this.page.mouse.move(px + 5, py + 2); await this.page.mouse.move(px, py); await sleep(120); await this.page.mouse.down(); await sleep(90); await this.page.mouse.up(); await sleep(150); }
+    // A new screen only knows where the mouse is once it moves. The page's note that the game runs slowly, which it does here, would lie over the top of a menu.
+    async click(x, y) { await this.page.evaluate(() => document.querySelectorAll('.slow-note .close').forEach(b => b.click())); const [px, py] = await this.at(x, y); await this.page.mouse.move(px + 5, py + 2); await this.page.mouse.move(px, py); await sleep(120); await this.page.mouse.down(); await sleep(90); await this.page.mouse.up(); await sleep(150); }
     async key(k, ms = 80) { await this.page.keyboard.down(k); await sleep(ms); await this.page.keyboard.up(k); await sleep(60); }
     async type(s) { for (const c of s) { await this.page.keyboard.press(c === ' ' ? 'Space' : c, { delay: 40 }); await sleep(30); } }
     async waitLog(re, ms = 60000, from = 0) { const t = Date.now(); while (Date.now() - t < ms) { const l = this.log.slice(from).find(s => re.test(s)); if (l) return l; await sleep(100); } throw new Error(`[${this.name}] no ${re} in ${ms / 1000} s`); }
