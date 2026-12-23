@@ -1,0 +1,86 @@
+# The escort ship: the fighters are called out, a grate under the big lift, up a shaft, the key and the evacuation, a corridor that falls apart, a droid for the door, six levers, and away in a crate
+sector 48                                 # down in the hangar
+go -1.10 10.31 -4.88                      # before the window: the lever behind it comes when it is called
+sync
+h+: power pull thing 220 until moved 221 0
+c+: until moved 221 0
+until gone 5                              # the last fighter is off
+sync
+h+: use 608 until mover 0 0               # the big lift goes up from the grate
+c+: until mover 0 0
+h+: break 1805 saber until open 1805
+c+: until open 1805
+sector 280                                # under the deck, to the foot of the shaft
+sync
+h+: go 0.0 7.19 -5.51
+h+: vault 0.0 6.95 -3.92 saber until open 3225   # the grate at its top is cut in the jump
+c+: until open 3225
+go 0.0 7.19 -5.51
+vault 0.0 6.95 -3.92
+h+: break 1281 saber until open 1281
+c+: until open 1281
+go 0.91 0.36 -3.82                        # round above the ceiling
+vault 0.81 0.41 -3.65
+sector 122
+sync
+h+: item 73 until inv 47 1                # the blue key, on the bridge
+c+: until inv 47 1
+h+: use 3036 until mover 74 1             # evacuation: first the key takes the field away
+c+: until mover 74 1
+sector 22
+sync
+h+: board 21 0
+h+: use 3159 on 21 until mover 21 1       # two lifts side by side
+c+: board 20 0
+c+: use 3172 on 20 until mover 20 1
+go 0.0 12.3 -2.18
+sync
+dash 0.0 17.5 -2.18                       # it gives way behind them; past its far end it is gone for good
+sync
+sector 235
+sync
+h+: use 2741 until mover 32 1             # the lock is burnt out
+c+: until mover 32 1
+h+: sector 430                            # a droid in the closet
+h+: usething r2 until mover 33 1
+c+: until mover 33 1
+sector 453
+sync
+h+: use 5247 until mover 78 1             # both lifts: whoever steps in sends them up, for good
+c+: until mover 78 1
+go -1.45 23.75 -2.68
+sync
+h+: board 78 1
+c+: board 406 1
+until mover 78 2
+sector 335                                # out of there, a mine goes off
+sync
+sector 400                                # up behind the crates
+h+: break 4867 saber until open 4867
+c+: until open 4867
+sector 380
+sector 342
+sync
+h+: break 3931 saber until open 3931
+c+: until open 3931
+h+: use 3605 until cel 3605 1             # six levers for the cooling rods
+h+: use 3603 until cel 3603 1
+h+: use 3601 until cel 3601 1
+c+: use 3545 until cel 3545 1
+c+: use 3547 until cel 3547 1
+c+: use 3549 until cel 3549 1
+until mover 71 1
+sync
+h+: break 2948 saber until open 2948      # along the catwalk
+c+: until open 2948
+sector 290
+sync
+float -1.03 24.95 -2.2                    # no gravity in there: off the edge with a jump, up to the recess under the control room
+float -1.03 24.31 -1.67 saber until open 3410
+float -1.45 24.21 -1.9                    # into the shaft of the lift, and down
+sector 449
+sync
+float -2.02 22.4 -4.85
+float -2.55 22.7 -4.95
+float -3.11 22.75 -5.0                    # into the crate, and the lid shuts
+end

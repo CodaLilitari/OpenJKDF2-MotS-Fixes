@@ -80,14 +80,14 @@ typedef struct ActorView { volatile int32_t type, dead; volatile float hp, x, y,
 #define NVIEW 2048
 typedef struct PairLink { volatile uint32_t magic; SeatLink seat[2]; volatile int32_t spare[64]; ActorView view[2][NVIEW]; } PairLink;
 
-enum { V_GO, V_SECTOR, V_ITEM, V_USE, V_USETHING, V_BOARD, V_RIDE, V_KILL, V_WAIT, V_LOCK, V_UNLOCK, V_SYNC, V_UNTIL, V_END, V_AVOID, V_HOLD, V_FACE, V_SHOOT, V_JUMPTO, V_CLEAR, V_PRESS, V_MOUNT, V_STAY, V_DISMOUNT, V_CROSS, V_BREAK, V_RESPAWN, V_DASH, V_RUSH, V_CALM, V_MANUAL, V_NOFIRE, V_FIRE, V_NEED, V_LEAP, V_SKIP, V_POST, V_POWER, V_VAULT, V_HANDS, V_WEAR, V_BEHIND };
-static const char* const VERBS[] = {"go", "sector", "item", "use", "usething", "board", "ride", "kill", "wait", "lock", "unlock", "sync", "until", "end", "avoid", "hold", "face", "shoot", "jumpto", "clear", "press", "mount", "stay", "dismount", "cross", "break", "respawn", "dash", "rush", "calm", "manual", "nofire", "fire", "need", "leap", "skip", "post", "power", "vault", "hands", "wear", "behind", NULL};
+enum { V_GO, V_SECTOR, V_ITEM, V_USE, V_USETHING, V_BOARD, V_RIDE, V_KILL, V_WAIT, V_LOCK, V_UNLOCK, V_SYNC, V_UNTIL, V_END, V_AVOID, V_HOLD, V_FACE, V_SHOOT, V_JUMPTO, V_CLEAR, V_PRESS, V_MOUNT, V_STAY, V_DISMOUNT, V_CROSS, V_BREAK, V_RESPAWN, V_DASH, V_RUSH, V_CALM, V_MANUAL, V_NOFIRE, V_FIRE, V_NEED, V_LEAP, V_SKIP, V_POST, V_POWER, V_VAULT, V_HANDS, V_WEAR, V_BEHIND, V_FLOAT };
+static const char* const VERBS[] = {"go", "sector", "item", "use", "usething", "board", "ride", "kill", "wait", "lock", "unlock", "sync", "until", "end", "avoid", "hold", "face", "shoot", "jumpto", "clear", "press", "mount", "stay", "dismount", "cross", "break", "respawn", "dash", "rush", "calm", "manual", "nofire", "fire", "need", "leap", "skip", "post", "power", "vault", "hands", "wear", "behind", "float", NULL};
 enum { C_NONE, C_MOVER, C_GOAL, C_DEAD, C_GONE, C_INV, C_CEL, C_INSEC, C_MOVED, C_ABOVE, C_BELOW, C_NEAR, C_OPEN, C_WIND, C_MATEIN, C_MATENEAR, C_GUST, C_TURNED, C_SHUT, C_UPRIGHT, C_TILT };
 
 typedef struct Cond { int type, a, b; float f, g, h; } Cond;
 typedef struct Step {
     int who; /* 0 both, 1 host, 2 client */
-    int aside, verb, a, b, once, on, spot, low, push, back, blade, near, press[2]; float into, hop;
+    int aside, verb, a, b, once, on, spot, low, push, back, blade, knock, near, press[2]; float into, hop;
     float x, y, z, r, limit;
     Cond until;
     int tries;
@@ -1262,6 +1262,7 @@ static int use_hits(const rdVector3* from, SithSector* s, const rdVector3* at, i
             if (c->surface->flags & SITH_SURFACE_COG_LINKED) break;
         } else if (c->type & SITHCOLLISION_THING) {
             if (thing >= 0 && c->pThingCollided == &W->aThings[thing]) { hit = 1; break; }
+            if (c->pThingCollided->type == SITH_THING_ACTOR || c->pThingCollided->type == SITH_THING_PLAYER) continue; /* a guard before the switch will not stand there for ever */
             if (c->pThingCollided->type != SITH_THING_ITEM && c->pThingCollided->type != SITH_THING_WEAPON && (c->pThingCollided->flags & SITH_TF_CAPTURED)) break;
         }
     }
@@ -3197,7 +3198,7 @@ static int load_plan(const char* level)
         s->tries = 6; s->limit = 0; s->on = -1;
         switch (s->verb) {
         case V_MOUNT: case V_CROSS: if (i < n) snprintf(s->what, sizeof(s->what), "%s", tok[i++]); /* fall through */
-        case V_GO: case V_HOLD: case V_FACE: case V_SHOOT: case V_JUMPTO: case V_DISMOUNT: case V_DASH: case V_LEAP: case V_VAULT:
+        case V_GO: case V_HOLD: case V_FACE: case V_SHOOT: case V_JUMPTO: case V_DISMOUNT: case V_DASH: case V_LEAP: case V_VAULT: case V_FLOAT:
             if (i + 2 < n) { s->x = atof(tok[i]); s->y = atof(tok[i + 1]); s->z = atof(tok[i + 2]); i += 3; }
             break;
         case V_BOARD: case V_RIDE: s->a = atoi(tok[i]); s->b = i + 1 < n ? atoi(tok[i + 1]) : 0; i += 2;
@@ -3230,6 +3231,7 @@ static int load_plan(const char* level)
             else if (!strcmp(tok[i], "once")) { s->once = 1; ++i; }
             else if (!strcmp(tok[i], "low")) { s->low = 1; ++i; }
             else if (!strcmp(tok[i], "saber")) { s->blade = 1; ++i; } /* nothing else breaks it */
+            else if (!strcmp(tok[i], "knock")) { s->knock = 1; ++i; } /* with a Force jump: Use on the way past what is up there */
             else if (!strcmp(tok[i], "press") && i + 2 < n) { s->press[0] = atoi(tok[i + 1]); s->press[1] = atoi(tok[i + 2]); i += 3; } /* two switches that end what makes him invincible */
             else if (!strcmp(tok[i], "hop") && i + 1 < n) { s->hop = atof(tok[i + 1]); i += 2; } /* with a jump, this far from there */
             else if (!strcmp(tok[i], "past") && i + 1 < n) { s->back = atoi(tok[i + 1]); i += 2; }
@@ -4053,7 +4055,7 @@ static void run_plan(void)
     case V_VAULT: { /* a Force jump toward a point, from right here or, with "hop", at a run and this far from there */
         moveNote = "hop"; fighting = 0; busyMoving = 1;
         const float h = yaw_to(s->x, s->y), left = dist2(s->x, s->y);
-        if (s->blade && s->until.type && onGround && cond_met(&s->until)) { advance(); break; } /* it was to cut something up there */
+        if ((s->blade || s->knock) && s->until.type && (onGround || s->knock) && cond_met(&s->until)) { advance(); break; } /* it was to cut something up there */
         if (stepArrived < 2) {
             if (s->blade && !use_weapon(SITHBIN_LIGHTSABER)) { look(h, 0); break; }
             if (have(SITHBIN_F_JUMP) < 1) { /* he waits below until the other one is up, and joins him there */
@@ -4071,8 +4073,9 @@ static void run_plan(void)
             if (held[K_F]) { want[K_F] = 0; stepArrived = 2; stepUsedAt = now; logline("a Force jump from %.2f %.2f %.2f", me->position.x, me->position.y, me->position.z); } /* it is the release that lifts him */
             break;
         }
-        look(h, 0);
+        look(h, s->knock ? atan2f(s->z - me->position.z - me->actorParams.eyeOffset.z, left > 0.05f ? left : 0.05f) * 57.29578f : 0);
         if (s->blade) wantFire = 1;
+        if (s->knock && left < 0.45f && fabsf(s->z - me->position.z) < 0.3f) { press_use(); if (held[K_SPACE]) want[K_SPACE] = 0; } /* again and again: it is the pressing that counts */
         if (left > 0.04f) { key(K_W); if (now - stepUsedAt < 300) key(K_SHIFT); }
         else if (speed2d > 0.15f) brake();
         if (now - stepUsedAt > 400 && onGround) {
@@ -4085,6 +4088,25 @@ static void run_plan(void)
             if (++misses >= s->tries) { misses = 0; rebase("missed"); break; }
             forget_path(); set_step(stepIdx > 0 && steps[stepIdx - 1].verb == V_GO ? stepIdx - 1 : stepIdx); /* once more from the same place */
         }
+        break;
+    }
+    case V_FLOAT: { /* through a room without gravity: off the floor with a jump, and on with the keys, which carry him sideways but neither up nor down */
+        moveNote = "float"; fighting = 1; busyMoving = 1; stuckAt = me->position; stuckSince = now;
+        const float dx = s->x - me->position.x, dy = s->y - me->position.y, dz = s->z - me->position.z, h = hypotf(dx, dy);
+        if (!s->until.type && h < (s->r > 0 ? s->r : 0.12f) && fabsf(dz) < 0.25f) { advance(); break; }
+        if (age > (s->limit > 0 ? s->limit * 1000 : 20000)) {
+            logline("does not get there floating: %.2f away, %.2f %s", h, fabsf(dz), dz > 0 ? "too low" : "too high");
+            if (onGround) set_step(stepIdx > 0 && steps[stepIdx - 1].verb == V_GO ? stepIdx - 1 : stepIdx); else quitting = now;
+            break;
+        }
+        rdVector3 q = {s->x, s->y, s->z};
+        if (s->until.type == C_OPEN) surface_middle(s->until.a, &q);
+        if (s->blade) { const float away = dist3(&q, &me->position); if (use_weapon(SITHBIN_LIGHTSABER) && away < 0.55f) wantFire = 1; }
+        if (dist2(q.x, q.y) > 0.05f) look(yaw_to(q.x, q.y), s->blade ? atan2f(q.z - me->position.z - me->actorParams.eyeOffset.z, dist2(q.x, q.y)) * 57.29578f : 0);
+        const float most = 0.9f, k = h > 0.01f ? (h * 1.6f < most ? 1.6f : most / h) : 0; /* the speed he wants, against the one he has */
+        const float ex = dx * k - me->physicsParams.vel.x, ey = dy * k - me->physicsParams.vel.y;
+        if (hypotf(ex, ey) > 0.07f) walk_toward(atan2f(-ex, ey) * 57.29578f, 1);
+        if (onGround && dz > 0.12f && (now / 150) % 2) key(K_X);
         break;
     }
     case V_HANDS: /* the weapon put away */

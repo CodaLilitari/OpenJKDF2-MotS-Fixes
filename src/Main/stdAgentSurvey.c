@@ -132,6 +132,34 @@ static int fits(const SithSector* s, const rdVector3* p, float wall)
     return 1;
 }
 
+/* The same against the walls themselves instead of their planes: an opening in
+   the shaft of a lift lies in one plane with the wall below it. */
+static int clear_of_walls(const SithSector* s, const rdVector3* p, float r)
+{
+    for (uint32_t i = 0; i < s->numSurfaces; ++i) {
+        const SithSurface* f = &s->surfaces[i]; const rdFace* face = &f->surfaceInfo.face; const rdVector3* n = &face->normal;
+        if (f->pAdjoin && (f->pAdjoin->flags & SITHSURF_ADJOIN_ALLOW_MOVEMENT)) continue;
+        const rdVector3* v = &W->aVertices[face->vertexPosIdx[0]];
+        const float d = (p->x - v->x) * n->x + (p->y - v->y) * n->y + (p->z - v->z) * n->z;
+        if (d >= r) continue;
+        rdVector3 mid = {0, 0, 0};
+        for (uint32_t k = 0; k < face->numVertices; ++k) rdVector_Add3Acc(&mid, &W->aVertices[face->vertexPosIdx[k]]);
+        rdVector_Scale3Acc(&mid, 1.0f / face->numVertices);
+        const float reach = d > 0 ? sqrtf(r * r - d * d) : r;
+        int beside = 0;
+        for (uint32_t k = 0; k < face->numVertices && !beside; ++k) {
+            const rdVector3 *a = &W->aVertices[face->vertexPosIdx[k]], *b = &W->aVertices[face->vertexPosIdx[(k + 1) % face->numVertices]];
+            rdVector3 e, in; rdVector_Sub3(&e, b, a); rdVector_Cross3(&in, n, &e);
+            const float len = rdVector_Len3(&in); if (len < 1e-5f) continue;
+            const float m = ((mid.x - a->x) * in.x + (mid.y - a->y) * in.y + (mid.z - a->z) * in.z) / len;
+            const float q = ((p->x - a->x) * in.x + (p->y - a->y) * in.y + (p->z - a->z) * in.z) / len;
+            beside = (m < 0 ? -q : q) < -reach;
+        }
+        if (!beside) return 0;
+    }
+    return 1;
+}
+
 static unsigned hash_key(int ix, int iy) { return ((unsigned)(ix * 73856093) ^ (unsigned)(iy * 19349663)) & (HASH - 1); }
 
 /* Rooms may overlap in space without being connected there. A spot is the same
@@ -1975,7 +2003,7 @@ static void survey_platform(SithThing* t)
                 SithSector* qs = sithSector_FindSectorAtPos(W, &q);
                 if (!qs || (qs->flags & SITH_SECTOR_UNDERWATER)) continue;
                 rdVector3 dn = {0, 0, -1}, a = {q.x, q.y, q.z + 0.01f};
-                if (sweep(qs, &a, &dn, 0.012f, moveR) < 0.0119f || !fits(qs, &q, moveR - 0.012f)) continue;
+                if (sweep(qs, &a, &dn, 0.012f, moveR) < 0.0119f || !clear_of_walls(qs, &q, moveR - 0.012f)) continue;
                 add_node(cx + ax, cy + ay, q.z, sec_index(qs), id, f, PILOT_NODE_PLATFORM);
             }
         }

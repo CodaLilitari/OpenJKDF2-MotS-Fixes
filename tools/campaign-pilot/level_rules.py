@@ -54,7 +54,7 @@ def _lift(level, script, values):
     elif script == "00_elev_switch2.cog":
         calls = given("call0", "call1", "call2", "call3")
         go(0, 1, *([] if crossed else calls)); go(1, 0, *calls); call(0, *calls); call(1, *calls)
-    elif script == "00_elevcall.cog":
+    elif script in ("00_elevcall.cog", "s4l1_elevcall.cog"):
         floor = int(values.get("floorlevel", 0))
         if given("callbutton"):
             call(floor, *given("callbutton"))
@@ -116,6 +116,9 @@ def _lift(level, script, values):
         go(0, 1); go(1, 0, wait=6); call(0)
     elif script == "s1l2_elev_switch2.cog":  # the air car: a switch brings it up, and touching it sends it down
         call(2, *given("button0")); go(2, 0, wait=3)
+    elif script == "s4l1_bridgeelev.cog":  # one stop further each time somebody steps on
+        for stop in (0, 1, 2):
+            call(stop, *given(f"call{stop}")); go(stop, (stop + 1) % 3, wait=3)
     return records
 
 
