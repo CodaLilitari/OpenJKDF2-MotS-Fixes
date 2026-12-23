@@ -79,7 +79,9 @@ def log(levels, *more):
     return "\n".join([*lines, *more]) + "\n"
 
 
-EVERY_LEVEL = [*jk_levels.CAMPAIGN, *jk_levels.DARK.values()]
+PLANS = Path(jk_levels.__file__).parent / "plans"
+# Mysteries of the Sith: the levels that have a plan so far
+EVERY_LEVEL = [*jk_levels.CAMPAIGN, *jk_levels.DARK.values(), *(level for level in jk_levels.MOTS if (PLANS / f"{level}.plan").exists())]
 
 
 class Levels(unittest.TestCase):

@@ -1,0 +1,39 @@
+# The base on Altyr 5, under attack: from the hangar through the vents to the infirmary, past the officers without power, and through the fans to the shuttle
+sector 139                       # the control room over the hangar
+h+: use 1211 until cel 1211 1    # to shut its doors; they blow instead
+sector 189                       # through the room whose wall comes in, to the lift
+sync
+sector 201                       # up on the ledge over the window
+h+: break 1808 saber until open 1808
+c+: until open 1808
+sector 210
+h+: break 6098 saber until open 6098   # the grate in the floor of the vent
+c+: until open 6098
+sector 211
+sync
+h+: item 58                      # the blue key, in the infirmary
+sector 235
+h+: use 2179 until moved 52 0
+sector 243
+sync
+sector 479                       # two lifts up: the officers, who sit in the dark
+h+: use 5972 until cel 5972 1    # the generator
+sync
+usething 64 until mover 64 1     # now their door opens
+sector 699                       # the landing bay
+sector 456                       # the cargo, and what walks between it
+sync
+h+: break 4260 saber until open 4260   # behind the crates
+c+: until open 4260
+sector 495
+h+: break 4544 saber until open 4544
+c+: until open 4544
+sector 503
+sync
+h+: break thing 66 until gone 66 # the fans
+c+: until gone 66
+sector 511
+h+: break thing 68 until gone 68
+c+: until gone 68
+sector 591                       # and out to the shuttle
+end

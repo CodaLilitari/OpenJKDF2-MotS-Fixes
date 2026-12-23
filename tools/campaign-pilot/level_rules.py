@@ -2,6 +2,7 @@
 the short form the pilot reads (one file per level and kind, see
 docs/CAMPAIGN_PILOT.md)."""
 import math
+import re
 
 import jk_levels
 
@@ -108,6 +109,13 @@ def _lift(level, script, values):
             go(k, k + 1, wait=3)
         for k in range(top, 0, -1):
             go(k, k - 1, wait=3)
+    # Mysteries of the Sith
+    elif script == "s1l3_elev_switch.cog":  # both of its switches send it to the other end, and it comes back
+        call(0); call(1, *given("button")); go(0, 1, *given("button")); go(1, 0, wait=3)
+    elif script == "s1l3_auto8x8elevator.cog":
+        go(0, 1); go(1, 0, wait=6); call(0)
+    elif script == "s1l2_elev_switch2.cog":  # the air car: a switch brings it up, and touching it sends it down
+        call(2, *given("button0")); go(2, 0, wait=3)
     return records
 
 
@@ -161,6 +169,8 @@ _SWITCHED = {
     "00_doorswitch.cog": ("door", "switch"), "03_doorkey.cog": ("door", "switch"), "04_oldstdoor.cog": ("door", "switch"),
     "06_controldoor.cog": ("door", "switch"), "06_drawbridge.cog": ("drawbridge", "switch"), "06_thirddoor.cog": ("door", "switch"),
     "09_accessdoor.cog": ("door", "doorswitch"), "19_doortoggle.cog": ("door", "switch"), "19_keydoor.cog": ("door", "switch"),
+    "s1l1_bluedoor.cog": ("door", "switch"), "s1l2_doortoggle.cog": ("door", "switch"), "s2l1_doorswitch.cog": ("door", "switch"),
+    "s2l1_doorswitch2.cog": ("door", "switch"), "s2l1_doorkey.cog": ("door", "switch"),
 }
 
 
@@ -170,11 +180,11 @@ def doors(level):
     placed = [(script, values, pairs) for script, values, pairs in placed if values is not None]
     for script, values, _ in placed:
         found = [values[name] for name in ("door", "door0", "door1", "door2", "door3") if values.get(name, -1) >= 0]
-        if script == "00_doorlocked1side.cog":
+        if script in ("00_doorlocked1side.cog", "s1l2_doorlocked1side.cog", "s2l2_locked1side.cog", "s2l2_doorlocked1side.cog"):
             rules += [("side", door, values["correctside"]) for door in found]
         elif script == "00_1waydoor.cog":
             rules += [("oneway", door, values["inside"]) for door in found]
-        elif script == "00_doorkey.cog":
+        elif script in ("00_doorkey.cog", "s2l2_doorkey.cog", "s2l1_doorkey.cog", "s2l1_doorkeyns.cog", "s2l1_doorkeygoal.cog", "s1l1_bluedoor.cog"):
             rules += [("key", door, 46 + int(values.get("key", 0))) for door in found]
         elif script == "03_doorkey.cog":
             rules += [("key", door, 46) for door in found]
@@ -197,6 +207,18 @@ def doors(level):
             if switches:
                 switched += [(door, *switches) for door in its_doors]
     return [" ".join(map(str, line)) for line in switched + list(dict.fromkeys(rules))]
+
+
+# ---- what will be broken on the way ----
+
+def openings(level):
+    """Every grate for the lightsaber and every pane, for the survey's notes."""
+    lines = []
+    for script, given in level.scripts:
+        if re.search(r"slashgrate|breakingglass", script):
+            values, pairs = jk_levels.settings(script, given)
+            lines += [f"pass {values[name]}" for kind, name, _ in pairs if kind == "surface" and values.get(name, -1) >= 0] if values else []
+    return list(dict.fromkeys(lines))
 
 
 # ---- places to keep out of ----

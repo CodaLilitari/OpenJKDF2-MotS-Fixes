@@ -150,7 +150,8 @@ def prepare(options):
         level = jk_levels.load(name)
         for kind, rules in (("seeds", level_rules.seeds), ("lifts", level_rules.lifts), ("doors", level_rules.doors), ("avoid", level_rules.avoid)):
             write_lines(maps / f"{name}.{kind}", rules(level) + notes(HERE / "maps" / f"{name}.{kind}.add"))
-        write_lines(maps / f"{name}.after", notes(HERE / "maps" / f"{name}.after"))
+        # Jedi Knight's grates are listed by hand, together with what else changes.
+        write_lines(maps / f"{name}.after", (level_rules.openings(level) if episode != "JK1" else []) + notes(HERE / "maps" / f"{name}.after"))
         nav = maps / f"{name}.nav"
         if nav.exists() and not options.again:
             print(name, "is mapped already", flush=True)
