@@ -60,7 +60,6 @@ typedef enum jkCoopCutsceneOp
 typedef enum jkCoopLevelVerbOp
 {
     JK_COOP_VERB_JUMP_TO_FRAME    = 1,
-    JK_COOP_VERB_ROTATE_PIVOT     = 2,
     JK_COOP_VERB_ROTATE           = 3,
     JK_COOP_VERB_PATH_PAUSE       = 4,
     JK_COOP_VERB_PATH_RESUME      = 5,

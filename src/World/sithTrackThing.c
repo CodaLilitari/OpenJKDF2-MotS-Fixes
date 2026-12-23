@@ -7,6 +7,7 @@
 #include "Engine/sithCollision.h"
 #include "World/jkPlayer.h"
 #include "Cog/sithCog.h"
+#include "Dss/sithMulti.h"
 #include "jk.h"
 
 void sithTrackThing_MoveToFrame(SithThing *thing, int goalFrame, flex_t a3)
@@ -47,6 +48,10 @@ void sithTrackThing_Arrivedidk(SithThing *thing)
             return;
         }
         goalFrame = thing->goalframe;
+        // Added: back to the stop it is at, so that's the next one. At rest there is no next one, and
+        // it took itself to be at the first stop afterwards and went past all the others again.
+        if ( sithMulti_IsCoop() )
+            thing->field_258 = goalFrame;
     }
     else
     {

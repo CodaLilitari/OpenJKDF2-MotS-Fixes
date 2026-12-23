@@ -51,6 +51,15 @@ SUITES = {
         ("Gameplay/jkCoop.c", "typedef struct jkCoopKeptSurface", "void jkCoop_SettleLevel("),
         ("Main/sithMain.c", "void sithOpenPostProcess("),
     ]),
+    "coop_movers_test": (("src/World/sithTrackThing.c", *MATH), "movers.inc", [
+        ("World/sithThing.c", "SithThing* sithThing_GetGuidThing("),
+        *(("Dss/sithDSSThing.c", start) for start in (
+            "static void sithDSSThing_ExtractSentAngles(", "void sithDSSThing_FullDescription(",
+            "int sithDSSThing_ProcessFullDescription(", "void sithDSSThing_PathMove(", "int sithDSSThing_ProcessPathMove(")),
+        ("Cog/sithCogFunctionThing.c", "static void sithCogFunctionThing_PathMove("),
+        *(("Cog/sithCogFunctionThing.c", f"void sithCogFunctionThing_{verb}(") for verb in (
+            "MoveToFrame", "SkipToFrame", "RotatePivot", "StopThing")),
+    ]),
 }
 
 FLAGS = ["-std=gnu11", "-Wall", "-Werror", "-Wno-unused", "-Wno-parentheses", "-Wno-strict-aliasing", "-Wno-array-bounds",
