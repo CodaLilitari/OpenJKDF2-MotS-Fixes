@@ -4,6 +4,7 @@ sync
 h+: item 34                      # the key to the control room, carried for both
 c+: go 2.04 -0.70 -1.28 r 0.15
 sync
+need inv 43 1 back 3             # nobody gets into the control room without it
 c: use 5596 until cel 5596 2     # control room: opens the first hatch for the payload
 h+: go 0.10 -0.65 -3.03 r 0.08
 h: use 7485 until cel 7485 2     # and the second one, once it hangs there

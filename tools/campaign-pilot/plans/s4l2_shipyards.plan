@@ -1,0 +1,54 @@
+# The shipyards: two switches cool a floor for ten seconds, a droid has the blue wrench, two shafts with a fan in them, a droid with the yellow one, and down under it all to the way out
+h+: use 757 until mover 47 1              # the door to the pit stays open
+c+: until mover 47 1
+sector 55
+sync
+board 109 0
+h+: use 740 on 109 until mover 109 1      # the forklift leaves two seconds after its switch
+c+: until mover 109 1
+sector 30
+sync
+h+: sector 41
+h+: use 563 until cel 563 1
+c+: sector 42
+c+: use 572 until cel 572 1
+until cel 538 1                           # for ten seconds the floor does not burn, and the air carries
+h+: dash 17.75 1.0 -1.0 limit 12
+c+: dash 17.75 -1.0 -1.0 limit 12
+sector 65
+sync
+kill 162                                  # it has the blue wrench
+h+: item 294 until inv 49 1
+c+: until inv 49 1
+sync
+h+: sector 43
+h+: use 582 until cel 582 1
+c+: sector 44
+c+: use 592 until cel 592 1
+until cel 538 1
+h+: dash 14.05 1.0 -1.0 limit 12
+c+: dash 14.05 -1.0 -1.0 limit 12
+sector 30
+sync
+board 109 1
+h+: use 368 on 109 until mover 109 0
+c+: until mover 109 0
+sector 242
+h+: use 2543 until mover 90 1             # a hatch, and behind it a shaft
+c+: until mover 90 1
+sync
+h+: go 12.10 0.15 -0.1
+h+: vault 12.64 1.50 1.8 hop 0.9 knock until moved 159 0    # into the niche of the upper hatch, which opens for eight seconds. Six after the first one is in the shaft the fan comes up
+c+: until moved 159 0
+go 12.10 0.15 -0.1
+vault 12.64 1.52 1.8 hop 0.9
+sector 211
+sync
+sector 67
+sync
+vault 18.5 2.6 0.2
+sector 271
+h+: use 2790 until mover 218 1
+c+: until mover 218 1
+sync
+end

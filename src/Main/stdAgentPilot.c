@@ -2129,7 +2129,14 @@ static int handle_door(int m, const rdVector3* beyond)
     float h = yaw_to(at.x, at.y);
     if (look(h, 0) > 6) return 1;
     if (doorTries[m & 4095] >= 4) {
+        static int crowd; static uint32_t crowdAt;
         use_meets(yaw, pitch, -1, m);
+        if (now - crowdAt > 20000) crowd = 0;
+        if (useThing >= 0 && useThing != m && (W->aThings[useThing].type == SITH_THING_ACTOR || W->aThings[useThing].type == SITH_THING_PLAYER) && ++crowd < 10) { /* somebody stands before it, which is no fault of the door */
+            if (crowd == 1) logline("thing %d stands before door %d", useThing, m);
+            crowdAt = now; doorTries[m & 4095] = 2; doorUse[m & 4095] = now;
+            return 1;
+        }
         logline("door %d will not open: frame %d%s, at %.2f %.2f %.2f, a Use would meet surface %d thing %d at %.3f", m, t->curframe, mover_moving(t) ? ", moving" : "", me->position.x, me->position.y, me->position.z, useSurf, useThing, useDist);
         block_floor(beyond, 0.06f, 20000u + 20000u * (locks[m & 4095] < 5 ? locks[m & 4095] : 5)); ++locks[m & 4095];
         locked[m] = 1; lockedAt[m] = now;
@@ -3347,7 +3354,9 @@ static void rebase(const char* why)
         return;
     }
     /* Beyond everything that is left for him to do, since he came back to life at the other one's side: whatever it was, the other got past it. */
-    if (together && other->step > stepIdx && other->step < numSteps && dist3(&mate->position, &me->position) < 6) {
+    int owed = 0; /* unless it is his own part that is still undone: the other one did not need to get past that */
+    for (int k = stepIdx; k < other->step && k < numSteps; ++k) if (steps[k].who == role + 1 && is_deed(&steps[k]) && !(steps[k].until.type && cond_met(&steps[k].until))) owed = 1;
+    if (together && !owed && other->step > stepIdx && other->step < numSteps && dist3(&mate->position, &me->position) < 6) {
         logline("rebase (%s): no way back to step %d from here, on with the other from step %d", why, stepIdx, other->step);
         detour = -1; leaving = 0;
         set_step(other->step);
@@ -3386,7 +3395,7 @@ static void look_back(void)
     if (now - (hisAt > bestAt ? hisAt : bestAt) < (waits ? 480000u : 240000u) && (waits || mine->deaths - bestDeaths < 8)) return;
     bestAt = hisAt = now; bestDeaths = mine->deaths; goneBack += 6;
     const int from = here();
-    for (int k = bestStep - goneBack; k >= 0 && k > bestStep - goneBack - 8; --k) { /* not the whole level over again */
+    for (int k = bestStep > goneBack ? bestStep - goneBack : 0; k >= 0 && k > bestStep - goneBack - 8; --k) { /* not the whole level over again */
         const Step* q = &steps[k];
         if (!step_needs_walk(q) || (q->who && q->who != role + 1) || !reachable(q, from)) continue;
         logline("no headway past step %d: once more from step %d", bestStep, k);
