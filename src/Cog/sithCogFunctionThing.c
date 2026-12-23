@@ -1313,6 +1313,16 @@ void sithCogFunctionThing_PlayKey(sithCog *pCog)
         ClearPreviousPlayerBlocks(puppet);
     }
     
+    // Added: a scene as a campaign's level starts is each game's own. A guest who came while the
+    // host's was playing has what the host's moves where that has it by now (sithDSS_PuppetStatus).
+    // Its own scene begins at the beginning, from where the host's did.
+    int bWasHosts = 0;
+    for ( int i = 0; i < RDPUPPET_MAX_TRACKS && pThing->moveType == SITH_MT_PATH && sithMulti_IsCoop() && !sithNet_isServer; ++i )
+    {
+        if ( puppet->aTracks[i].status && (puppet->aTracks[i].field_130 >> 16) != playerThingIdx + 1 && sithPuppet_StopKey(puppet, i, 0.0) )
+            bWasHosts = 1;
+    }
+
     track = sithPuppet_PlayKey(puppet, keyframe, popInt, popInt + 2, trackNum, 0);
 
     // Added: Fix saber block transitions
@@ -1344,7 +1354,8 @@ void sithCogFunctionThing_PlayKey(sithCog *pCog)
         {
             if ( pThing->trackParams.flags )
                 sithTrackThing_Stop(pThing);
-            rdVector_Copy3(&pThing->trackParams.curOrient.scale, &pThing->position);
+            if ( !bWasHosts )
+                rdVector_Copy3(&pThing->trackParams.curOrient.scale, &pThing->position);
         }
         if (COG_SHOULD_SYNC(pCog))
         {

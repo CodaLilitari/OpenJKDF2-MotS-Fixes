@@ -1597,6 +1597,8 @@ void sithMulti_Update(int msecDeltaTime)
                                 }
                                 sithSurface_SyncFullTo(sithMulti_newPlayerId, 1);
                                 jkCoop_SyncAllSharedStateTo(sithMulti_newPlayerId);
+                                // Last, for the joiner's game stands still until it's in.
+                                jkCoop_SendRunningKeysTo(sithMulti_newPlayerId);
                             }
                             if ( (sithNet_MultiModeFlags & MULTIMODEFLAG_TEAMS) != 0 && (sithNet_MultiModeFlags & MULTIMODEFLAG_100) != 0 )
                                 jkPlayer_playerInfos[sithMulti_curWelcomePlayerNum].teamNum = (sithMulti_curWelcomePlayerNum & 1) + 1;

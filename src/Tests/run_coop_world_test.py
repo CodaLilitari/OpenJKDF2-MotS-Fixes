@@ -62,8 +62,11 @@ SUITES = {
             "MoveToFrame", "SkipToFrame", "RotatePivot", "StopThing")),
     ]),
     "coop_key_on_mover_test": (("src/World/sithTrackThing.c", *MATH), "keys.inc", [
-        ("Dss/sithDSSThing.c", "void sithDSSThing_PlayKey("),
-        ("Dss/sithDSSThing.c", "int sithDSSThing_ProcessPlayKey("),
+        *(("Dss/sithDSSThing.c", start) for message in ("PlayKey", "StopKey") for start in (
+            f"void sithDSSThing_{message}(", f"int sithDSSThing_Process{message}(")),
+        ("Dss/sithDSS.c", "void sithDSS_PuppetStatus("),
+        ("Dss/sithDSS.c", "int sithDSS_ProcessPuppetStatus("),
+        ("Gameplay/jkCoop.c", "void jkCoop_SendRunningKeysTo("),
         ("Cog/sithCogFunctionThing.c", "void sithCogFunctionThing_PlayKey("),
         ("Engine/sithPuppet.c", "void sithPuppet_UpdatePuppet("),
     ]),

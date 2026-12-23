@@ -196,6 +196,7 @@ void jkCoop_BroadcastMotsCutscene(int bBegin, int bStartup);
 void jkCoop_SendLevelVerbThing(int op, SithThing* pThing, int i0, int i1, flex_t f0, flex_t f1, const rdVector3* pVec);
 void jkCoop_SendLevelVerbParseArg(SithThing* pThing, const char* pArgs);
 void jkCoop_SendLevelVerbGravity(flex_t gravity);
+void jkCoop_SendRunningKeysTo(int idTo);
 void jkCoop_SendSkillTarget(SithThing* pTarget, SithThing* pSender, int skillId, flex_t param);
 
 // Checkpoints, teammate-safe respawn, Classic Wipe & /warp unstuck
