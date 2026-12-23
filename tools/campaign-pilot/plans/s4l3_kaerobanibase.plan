@@ -1,0 +1,100 @@
+# Ka'erob's base: over the roofs of the market to a pillar in the wind, between the gusts to a room that floods, through the aquarium into the museum, the holocron out from below, and away on the conveyor belt
+sector 262                                # the market
+go 11.75 13.35 1.07 r 0.05
+vault 11.75 12.10 1.97 hop 2 soft 0.7     # onto the roofs in two jumps
+go 11.85 12.05 1.97 r 0.05
+vault 13.40 12.05 2.52 hop 2 soft 0.5
+go 14.86 13.95 2.52 r 0.05
+float 16.08 13.95 0.37 drift land limit 12 # off the edge: the wind from below lets him down gently on the pillar
+sector 681
+h+: use 6749 until cel 6749 0             # the force fields
+c+: until cel 6749 0
+sector 299
+sync
+go 16.30 22.49 -1.58 r 0.06               # three times past the vents, always at the start of a calm
+until wind 312 2 99 limit 14
+until wind 312 0 0.4 limit 8
+sector 338
+go 19.55 22.49 -1.58 r 0.06
+until wind 342 2 99 limit 14
+until wind 342 0 0.4 limit 8
+sector 366
+go 22.62 22.49 -1.58 r 0.06
+until wind 370 2 99 limit 14
+until wind 370 0 0.4 limit 8
+sector 372
+sync
+sector 432                                # a pool with a strong current, and three rows of pillars in it: the next one comes up only while he stands on the one before, and its lever is out of reach but for the Force
+sync
+h: go 25.62 22.59 -1.58 r 0.04
+h: use 4235 until moved 72 0
+h: go 25.46 22.59 -1.58 r 0.04
+h: until mover 72 1 limit 6 back 3
+h: leap 26.82 22.59 -1.58 r 1.3 hop 0.84 on 78
+h: power pull thing 249 until moved 73 0
+h: wait 1.3
+h: leap 27.57 22.59 -1.58 r 1.3 hop 0.58 on 79
+h: power pull thing 250 until moved 74 0
+h: wait 1.3
+h: leap 28.32 22.59 -1.58 r 1.3 hop 0.58 on 80
+h: leap 29.25 22.62 -1.58 r 1.3 hop 0.78
+h+: sector 906
+c: until matein 906
+c: go 25.62 22.59 -1.58 r 0.04
+c: use 4235 until moved 72 0
+c: go 25.46 22.59 -1.58 r 0.04
+c: until mover 72 1 limit 6 back 3
+c: leap 26.82 22.59 -1.58 r 1.3 hop 0.84 on 78
+c: power pull thing 249 until moved 73 0
+c: wait 1.3
+c: leap 27.57 22.59 -1.58 r 1.3 hop 0.58 on 79
+c: power pull thing 250 until moved 74 0
+c: wait 1.3
+c: leap 28.32 22.59 -1.58 r 1.3 hop 0.58 on 80
+c: leap 29.25 22.62 -1.58 r 1.3 hop 0.78
+sector 1087
+sync
+h+: break 10366 saber until open 10366    # the door locks and the room floods with the second one
+h+: break 4722 saber until open 4722
+sector 481
+h+: break 4637 saber until open 4637      # the lid of the tunnel beside the aquarium, two grates thick
+h+: break 4642 saber until open 4642
+c+: until open 4642
+sync
+sector 485
+sector 690
+h+: break 6997 saber until open 6997      # at the bottom of the little pool
+sector 701
+sector 717
+sector 975
+h+: go 11.70 36.20 0.47 r 0.05
+c+: go 12.05 36.25 0.47 r 0.05
+sync
+h: use 6804 until mover 136 1             # the doors stay open for eight seconds, and the tunnel is dry as long
+h+: dash 11.80 32.45 0.47 limit 5
+c+: dash 12.05 32.45 0.47 limit 5
+sector 764
+sync
+h+: go 11.93 31.15 0.47 r 0.03            # it is light here: straight up beside the disc, and onto it from above
+h+: vault 11.93 31.60 1.55 soft 0.15 until goal 1
+c+: until moved 103 0
+sector 526
+sync
+sector 605
+sector 820
+sector 842                                # the big lift
+sector 69
+sync
+sector 915                                # onto the belt
+sector 634
+sync
+h: go 16.03 7.80 0.68 r 0.04              # on the crates in the last corner, under the hole in the catwalk
+h: vault 16.03 7.46 1.27 soft 0.4
+h+: sector 745
+c: go 16.03 7.80 0.68 r 0.04
+c: vault 16.03 7.46 1.27 soft 0.4
+sector 757
+sync
+h+: use 7414 until mover 173 1
+sector 969
+end

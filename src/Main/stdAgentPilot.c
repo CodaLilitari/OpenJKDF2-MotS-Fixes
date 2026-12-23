@@ -510,6 +510,7 @@ static int laden(int m)
 static float own_wait(int m, int frame, float need)
 {
     const SithThing* t = &W->aThings[m];
+    if (t->moveType != SITH_MT_PATH || frame < 0 || frame >= (int)t->trackParams.loadedFrames) return 1000; /* gone, and something else has its number */
     const float v = 0.62f; float way = 0;
     for (uint32_t k = 1; k < t->trackParams.loadedFrames; ++k) way += dist3(&t->trackParams.aFrames[k].pos, &t->trackParams.aFrames[k - 1].pos);
     const float far = dist3(&t->position, &t->trackParams.aFrames[frame].pos), turn = 2 * way / v + 6;

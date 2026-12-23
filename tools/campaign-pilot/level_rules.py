@@ -122,6 +122,10 @@ def _lift(level, script, values):
     elif script == "s4l1_bridgeelev.cog":  # one stop further each time somebody steps on
         for stop in (0, 1, 2):
             call(stop, *given(f"call{stop}")); go(stop, (stop + 1) % 3, wait=3)
+    elif script == "s4l3_elev_switch.cog":  # it leaves with whoever steps in, and comes back
+        call(0); call(1, *given("button")); go(0, 1); go(1, 0, wait=5)
+    elif script == "s4l3_nichelev.cog":
+        call(0); go(0, 1, *given("switch0")); go(1, 0, wait=3)
     return records
 
 
@@ -176,7 +180,8 @@ _SWITCHED = {
     "06_controldoor.cog": ("door", "switch"), "06_drawbridge.cog": ("drawbridge", "switch"), "06_thirddoor.cog": ("door", "switch"),
     "09_accessdoor.cog": ("door", "doorswitch"), "19_doortoggle.cog": ("door", "switch"), "19_keydoor.cog": ("door", "switch"),
     "s1l1_bluedoor.cog": ("door", "switch"), "s1l2_doortoggle.cog": ("door", "switch"), "s2l1_doorswitch.cog": ("door", "switch"),
-    "s2l1_doorswitch2.cog": ("door", "switch"), "s2l1_doorkey.cog": ("door", "switch"),
+    "s2l1_doorswitch2.cog": ("door", "switch"), "s2l1_doorkey.cog": ("door", "switch"), "s4l3_forcebridgedoor.cog": ("door", "switch"),
+    "s4l3_doorsound.cog": ("door", "switch"),
 }
 
 
