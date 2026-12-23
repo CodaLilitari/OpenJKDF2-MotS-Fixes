@@ -193,7 +193,7 @@ static int bind_class(SithThing *pThing, CogArgument *arg)
     return result;
 }
 
-static SithCogScript kyle, mara, prison;
+static SithCogScript kyle, mara, prison, kylesFirst, marasFirst, forceWell;
 static void* sithCog_g_pHashtable;
 static int multi_value;
 
@@ -203,6 +203,9 @@ static void* stdHashtbl_Find(void* table, const char* name)
     if (strcmp(name, "kyle_m.cog") == 0) return &kyle;
     if (strcmp(name, "mara_m.cog") == 0) return &mara;
     if (strcmp(name, "s2l4_endlevel.cog") == 0) return &prison;
+    if (strcmp(name, "s1l1_endlevel.cog") == 0) return &kylesFirst;
+    if (strcmp(name, "s2l1_endlevel.cog") == 0) return &marasFirst;
+    if (strcmp(name, "force_well.cog") == 0) return &forceWell;
     return NULL;
 }
 
@@ -213,7 +216,8 @@ static void sithCogExec_PushInt(sithCog* cog, int value)
 }
 
 #include "sithCog_IsCoopPlayerInit.inc"
-#include "sithCog_IsCoopPrisonReset.inc"
+#include "sithCog_IsCoopLoadoutTimer.inc"
+#include "sithCog_IsCoopForceWell.inc"
 #include "sithCog_IsCoopEcho.inc"
 #include "sithCogFunction_IsMulti.inc"
 #include "sithCog_SendMessage.inc"
@@ -816,20 +820,40 @@ static void test_campaign_spawn(void)
         }
     }
     sithPlayer_g_pLocalPlayerThing = NULL;
-    current_case = "Stronghold disarm timer stays local on a co-op client";
+    current_case = "what a MotS level hands its hero on a timer, a co-op client's game hands its own player";
     sithNet_isMulti = Main_bMotsCompat = 1;
     sithNet_isServer = 0;
     sithMulti_multiModeFlags = MULTIMODEFLAG_COOP;
-    prison.numHandlers = 1;
-    prison.aHandlers[0].trigId = SITH_MESSAGE_TIMER;
-    sithCog master = { .pScript = &prison };
-    sithCog_g_pMasterCog = &master;
-    memset(&observation, 0, sizeof(observation));
-    sithCog_SendMessage(&master, SITH_MESSAGE_TIMER, 0, 0, 0, 0, 0);
-    CHECK(observation.execution_count == 1 && !observation.forward_count);
-    CHECK(!sithCog_IsCoopPrisonReset(&master, SITH_MESSAGE_PULSE));
-    sithCog_g_pMasterCog = NULL;
-    CHECK(!sithCog_IsCoopPrisonReset(&master, SITH_MESSAGE_TIMER));
+    SithCogScript other = {0};
+    SithCogScript* const scripts[] = {&prison, &kylesFirst, &marasFirst, &other};
+    for (int which = 0; which < 4; ++which)
+    for (int timer = 7; timer < 10; ++timer) {
+        const int own = which == 2 ? timer == 8 : which < 2; /* Mara's first level has a second timer, for a goal */
+        scripts[which]->numHandlers = 1;
+        scripts[which]->aHandlers[0].trigId = SITH_MESSAGE_TIMER;
+        sithCog master = { .pScript = scripts[which] };
+        sithCog_g_pMasterCog = &master;
+        memset(&observation, 0, sizeof(observation));
+        sithCog_SendMessage(&master, SITH_MESSAGE_TIMER, 0, 0, 0, 0, timer);
+        CHECK(observation.execution_count == (unsigned)own && !observation.forward_count);
+        CHECK(!sithCog_IsCoopLoadoutTimer(&master, SITH_MESSAGE_PULSE, timer));
+        sithNet_isServer = 1;
+        CHECK(!sithCog_IsCoopLoadoutTimer(&master, SITH_MESSAGE_TIMER, timer));
+        sithNet_isServer = 0;
+        sithCog_g_pMasterCog = NULL;
+        CHECK(!sithCog_IsCoopLoadoutTimer(&master, SITH_MESSAGE_TIMER, timer));
+    }
+    current_case = "the Force well counts as in single player in a MotS campaign alone";
+    sithCog well = { .pScript = &forceWell }, power = { .pScript = &other };
+    for (int coop = 0; coop < 2; ++coop)
+    for (int mots = 0; mots < 2; ++mots) {
+        sithMulti_multiModeFlags = coop ? MULTIMODEFLAG_COOP : 0;
+        Main_bMotsCompat = mots;
+        sithCogFunction_IsMulti(&well);
+        CHECK(multi_value == !(coop && mots));
+        sithCogFunction_IsMulti(&power);
+        CHECK(multi_value == 1);
+    }
 }
 
 int main(void)

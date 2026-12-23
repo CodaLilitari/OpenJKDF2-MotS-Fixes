@@ -89,7 +89,8 @@ cog_flex_t sithCog_SurfaceSendMessageEx(SithSurface *pSurf, SithThing *pSrcThing
 void sithCog_SectorSendMessage(SithSector *pSector, SithThing *pThing, int32_t msgType);
 cog_flex_t sithCog_SectorSendMessageEx(SithSector *pSector, SithThing *pThing, SITH_MESSAGE messageType, cog_flex_t param0, cog_flex_t param1, cog_flex_t param2, cog_flex_t param3);
 int sithCog_IsCoopPlayerInit(const sithCog* cog, int32_t messageType);
-int sithCog_IsCoopPrisonReset(const sithCog* cog, int32_t messageType);
+int sithCog_IsCoopLoadoutTimer(const sithCog* cog, int32_t messageType, int32_t timerId);
+int sithCog_IsCoopForceWell(const sithCog* cog);
 int sithCog_IsCoopEcho(const sithCog* cog, int32_t messageType, int32_t senderType, int32_t senderIdx);
 void sithCog_BroadcastMessage(int32_t msgType, int32_t senderType, int32_t senderIdx, int32_t srcType, int32_t srcIdx);
 void sithCog_BroadcastMessageEx(int32_t msgType, int32_t senderType, int32_t senderIdx, int32_t srcType, int32_t srcIdx, cog_flex_t param0, cog_flex_t param1, cog_flex_t param2, cog_flex_t param3);
