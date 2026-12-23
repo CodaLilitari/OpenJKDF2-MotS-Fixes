@@ -3065,6 +3065,22 @@ static int soft_landing(const rdVector3* d, float room)
     return 1;
 }
 
+/* Some creatures of Mysteries of the Sith take no harm from this weapon or that, a rancor none from
+   energy. Who has fired it at one from near by, again and again for nothing, tries another. */
+static uint16_t inVain[4096];
+static int useless(int bin) { return Main_bMotsCompat && foe >= 0 && inVain[foe & 4095] >> bin & 1; }
+static void note_vain(int bin, float r)
+{
+    static int forLevel, of = -1, with = -1, shots; static uint32_t shotAt;
+    if (forLevel != levelsSeen) { forLevel = levelsSeen; memset(inVain, 0, sizeof(inVain)); of = -1; }
+    if (of != foe || with != bin || foeHpAt > shotAt) { of = foe; with = bin; shots = 0; }
+    if (r > 2.4f || now - shotAt < 600) return;
+    shotAt = now;
+    if (++shots < 6 || now - foeHpAt < 3000) return;
+    inVain[foe & 4095] |= 1u << bin; shots = 0; foeHpAt = now;
+    logline("%d (%s) takes no harm from weapon %d", foe, foe_name(foe), bin);
+}
+
 static int sought(int i) { return stepIdx < numSteps && steps[stepIdx].verb == V_KILL && steps[stepIdx].a == i; }
 
 /* Aim and shoot. Returns 1 while a fight should hold us in place. */
@@ -3114,14 +3130,15 @@ static int combat(void)
     static int bin; static uint32_t binAt, footAt;
     if (footing) footAt = now; /* a bad step or two is no reason to put the rifle away */
     if (now - binAt > 1500 || now < binAt || have(bin) <= 0) { /* a choice is kept for a moment: every change costs half a second */
-        const int heavy = now - footAt < 1200 && have(SITHBIN_CONCUSSION_RIFLE) > 0 && have(SITHBIN_POWER) >= 8;
-        const int now_ = heavy ? SITHBIN_CONCUSSION_RIFLE : have(SITHBIN_STORMTROOPER_RIFLE) > 0 && have(SITHBIN_ENERGY) >= 1 ? SITHBIN_STORMTROOPER_RIFLE : have(SITHBIN_ENERGY) >= 1 ? SITHBIN_BRYARPISTOL : SITHBIN_FISTS;
+        const int heavy = now - footAt < 1200 && have(SITHBIN_CONCUSSION_RIFLE) > 0 && have(SITHBIN_POWER) >= 8 && !useless(SITHBIN_CONCUSSION_RIFLE);
+        const int rail = useless(SITHBIN_CONCUSSION_RIFLE) && !useless(SITHBIN_RAIL_DETONATOR) && have(SITHBIN_RAIL_DETONATOR) > 0 && have(SITHBIN_RAILCHARGES) >= 1;
+        const int now_ = heavy ? SITHBIN_CONCUSSION_RIFLE : rail ? SITHBIN_RAIL_DETONATOR : have(SITHBIN_STORMTROOPER_RIFLE) > 0 && have(SITHBIN_ENERGY) >= 1 ? SITHBIN_STORMTROOPER_RIFLE : have(SITHBIN_ENERGY) >= 1 ? SITHBIN_BRYARPISTOL : SITHBIN_FISTS;
         if (now_ != bin) binAt = now;
         bin = now_;
     }
     int armed = use_weapon(bin);
     /* Lead by flight time. */
-    float v = bin == SITHBIN_CONCUSSION_RIFLE ? 7.0f : 6.0f, lead = bin == SITHBIN_CONCUSSION_RIFLE && r < 4.8f ? 0.03f : r / v; /* its second mode is there at once */
+    float v = bin == SITHBIN_CONCUSSION_RIFLE ? 7.0f : bin == SITHBIN_RAIL_DETONATOR ? 2.5f : 6.0f, lead = bin == SITHBIN_CONCUSSION_RIFLE && r < 4.8f ? 0.03f : r / v; /* its second mode is there at once */
     rdVector3 at = t->position, vel = {0, 0, 0};
     if (t->moveType == SITH_MT_PHYSICS) vel = t->physicsParams.vel;
     rdVector_ScaleAdd3Acc(&at, &vel, lead);
@@ -3142,7 +3159,9 @@ static int combat(void)
             rdVector_Add3Acc(&eye, &me->actorParams.eyeOffset);
             if (me->sector->flags & SITH_SECTOR_UNDERWATER || pilot_sweep(me->sector, &eye, &to, 1.3f, 0.02f) < 1.29f) mode = 0;
         }
+        if (bin == SITHBIN_RAIL_DETONATOR && r < 0.75f) mode = 0; /* the blast would take him along */
         wantFire = mode;
+        if (mode) note_vain(bin, r);
         static uint32_t firedAt;
         if (mode && getenv("OPENJKDF2_PILOT_TRACE") && now - firedAt > 700) { firedAt = now; logline("fires %d of weapon %d at %d (%s), %.1f away", mode, weapon_now(), foe, foe_name(foe), r); }
         lastShot = now;
@@ -3159,6 +3178,7 @@ static int combat(void)
         const Step* now_ = stepIdx < numSteps ? &steps[stepIdx] : NULL;
         if (now_ && (now_->verb == V_MOUNT || now_->verb == V_CROSS || (now_->verb == V_UNTIL && stepIdx + 1 < numSteps && now_[1].verb == V_JUMPTO))) return 0;
     }
+    if (bin == SITHBIN_RAIL_DETONATOR && r < 1.0f && room > 0.1f && pilot_walk_line(&me->position, me->sector, me->position.x + away.x * room, me->position.y + away.y * room, 0, NULL)) key(K_S);
     /* Sidestep, as long as there is floor to do it on. */
     static int side = 1; static uint32_t sideAt;
     if (now - sideAt > 700u + (now >> 4) % 500) { side = -side; sideAt = now; }
@@ -3315,6 +3335,7 @@ static int load_plan(const char* level)
             else if (!strcmp(tok[i], "on") && i + 1 < n) { s->on = atoi(tok[i + 1]); i += 2; }
             else if (!strcmp(tok[i], "once")) { s->once = 1; ++i; }
             else if (!strcmp(tok[i], "low")) { s->low = 1; ++i; }
+            else if (!strcmp(tok[i], "bob")) { s->low = 2; ++i; }
             else if (!strcmp(tok[i], "saber")) { s->blade = 1; ++i; } /* nothing else breaks it */
             else if (!strcmp(tok[i], "knock")) { s->knock = 1; ++i; } /* with a Force jump: Use on the way past what is up there */
             else if (!strcmp(tok[i], "press") && i + 2 < n) { s->press[0] = atoi(tok[i + 1]); s->press[1] = atoi(tok[i + 2]); i += 3; } /* two switches that end what makes him invincible */
@@ -3833,6 +3854,7 @@ static int run_errand(void)
         if (t->type != SITH_THING_ITEM || !t->sector || (t->flags & (SITH_TF_DISABLED | SITH_TF_DESTROYED)) || errandSkip[i & 4095] > now) continue;
         const int kind = kind_of_help(t), need = hurt && kind && kind < 3;
         if (!need && !(kind == 2 && pocket) && !(kind == 3 && shields)) continue;
+        if (Main_bMotsCompat && t->sector->flags & SITH_SECTOR_UNDERWATER && !(me->sector->flags & SITH_SECTOR_UNDERWATER)) continue; /* not worth a swim */
         if (dist2(t->position.x, t->position.y) > (need ? 3.5f : 2.2f) || fabsf(t->position.z - me->position.z) > (need ? 1.0f : 0.5f)) continue;
         ++tried;
         rdVector3 q = t->position; q.z += nav.standHeight - 0.03f;
@@ -4344,7 +4366,8 @@ static void run_plan(void)
         look(h, s->knock ? atan2f(s->z - me->position.z - me->actorParams.eyeOffset.z, left > 0.05f ? left : 0.05f) * 57.29578f : 0);
         if (s->blade) wantFire = 1;
         if (s->knock && left < 0.45f && fabsf(s->z - me->position.z) < 0.3f) { press_use(); if (held[K_SPACE]) want[K_SPACE] = 0; } /* again and again: it is the pressing that counts */
-        if (left > 0.04f) { key(K_W); if (now - stepUsedAt < 300) key(K_SHIFT); }
+        if (s->r > 0 && !onGround && !(me->sector->flags & SITH_SECTOR_UNDERWATER)) air_steer(s->x, s->y, s->z - nav.standHeight, NULL); /* to be there when he comes down, and no sooner */
+        else if (left > 0.04f) { key(K_W); if (now - stepUsedAt < 300) key(K_SHIFT); }
         else if (speed2d > 0.15f) brake();
         if (now - stepUsedAt > 400 && (onGround || (me->sector->flags & SITH_SECTOR_UNDERWATER))) {
             const float dz = me->position.z - s->z;
@@ -4411,8 +4434,8 @@ static void run_plan(void)
         if (s->low) { /* crawling along walls: as far as it goes */
             static uint32_t heldAt;
             if (!stepArrived || speed2d > 0.05f) { stepArrived = 1; heldAt = now; }
-            key(K_C);
-            if (dist2(s->x, s->y) < 0.04f || (now - heldAt > 300 && age > 500)) { advance(); break; }
+            if (s->low < 2 || now / 450 % 2) key(K_C); /* a hole too low to stand in and too high to crawl through: down and up again until he slips in */
+            if (dist2(s->x, s->y) < 0.04f || (now - heldAt > (s->low < 2 ? 300u : 6000u) && age > 500)) { advance(); break; }
             if (look(yaw_to(s->x, s->y), 0) < 12) key(K_W);
             break;
         }
@@ -4692,6 +4715,15 @@ static void play(void)
         return;
     }
     if (dead) { dead = 0; quitting = 0; escapesAtMove = escapes; stuckAt = me->position; stuckSince = now; logline("respawned at %.2f %.2f %.2f sector %d", me->position.x, me->position.y, me->position.z, (int)(me->sector - W->aSectors)); if (ready) rebase("respawn"); }
+    { /* A scene, or something that has hold of him: nothing he presses does anything until it lets go. */
+        static uint32_t heldSince, toldAt; static int was;
+        const int grip = me->actorParams.flags & (SITH_AF_CONTROLSDISABLED | SITH_AF_COMBO_FREEZE);
+        if (grip && !was) { heldSince = toldAt = now; logline("held in place at %.2f %.2f %.2f sector %d, flags %x", me->position.x, me->position.y, me->position.z, (int)(me->sector - W->aSectors), me->actorParams.flags); }
+        else if (!grip && was) logline("free again after %.1f s", (now - heldSince) * 0.001f);
+        else if (grip && now - toldAt > 30000) { toldAt = now; logline("still held after %.0f s, flags %x", (now - heldSince) * 0.001f, me->actorParams.flags); }
+        was = grip;
+        if (grip) { stuckAt = me->position; stuckSince = now; }
+    }
     if (ready) {
         allowance();
         if (test_switches()) { push_inputs(); return; }
@@ -4724,7 +4756,7 @@ static void play(void)
             }
             { /* Whatever holds him, and whatever he has tried: on the same spot for long though he wants to be elsewhere. */
                 static const char* const WAITS[] = {"wait", "until", "sync", "ride", "follow", "wait lift", "after you", "end", "hop", "swim", "aside", "air", NULL};
-                static rdVector3 longAt; static uint32_t longSince; int waits = stepArrived || foe >= 0 || quitting != 0;
+                static rdVector3 longAt; static uint32_t longSince; int waits = stepArrived || foe >= 0 || quitting != 0 || (me->actorParams.flags & (SITH_AF_CONTROLSDISABLED | SITH_AF_COMBO_FREEZE)) != 0;
                 for (int i = 0; WAITS[i]; ++i) waits |= !strcmp(moveNote, WAITS[i]);
                 if (waits || dist3(&longAt, &me->position) > 0.15f) { longAt = me->position; longSince = now; }
                 else if (now - longSince > 40000) { longSince = now; quitting = now; logline("nothing helps at %.2f %.2f %.2f sector %d (%s): starting over from a respawn", me->position.x, me->position.y, me->position.z, (int)(me->sector - W->aSectors), moveNote); }

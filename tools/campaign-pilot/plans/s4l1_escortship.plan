@@ -1,4 +1,14 @@
 # The escort ship: the fighters are called out, a grate under the big lift, up a shaft, the key and the evacuation, a corridor that falls apart, a droid for the door, six levers, and away in a crate
+sector 21
+h+: go -0.61 9.52 -3.03
+c+: go -0.46 9.38 -3.03
+sync
+h+: use 271 until cel 271 1               # the lift to the hangar comes up once and never again, and its door stays open for a second and a half
+h+: go -0.60 9.44 -3.03 r 0.05
+until mover 3 1
+h+: dash -1.12 9.50 -3.00 limit 3
+c+: dash -1.12 9.36 -3.00 limit 3
+until mover 2 1
 sector 48                                 # down in the hangar
 go -1.10 10.31 -4.88                      # before the window: the lever behind it comes when it is called
 sync

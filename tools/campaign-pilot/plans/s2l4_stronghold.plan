@@ -7,8 +7,14 @@ c+: until inv 56 1
 h+: use 3741 until cel 3741 1             # down in the sewer
 c+: until cel 3741 1
 sector 723
-h+: go 0.80 1.70 -0.30
+go 0.85 2.10 -0.13                        # past what lives there and up the little stream, out of its reach
+sync
+h+: go 0.80 1.70 -0.10
 h+: power pull at 0.80 1.40 -0.10 until inv 131 1
+h+: go 0.80 2.40 -0.15
+sync
+c+: go 0.80 1.70 -0.10
+c+: power pull at 0.80 1.40 -0.10 until inv 131 1 limit 150   # it comes back after a while for the other one
 sector 106
 kill 7
 until mover 167 1
@@ -16,7 +22,25 @@ h+: item 252 until inv 55 1               # a droid's arm
 c+: until inv 55 1
 h+: use 4728 until cel 4728 1             # the big door
 c+: until cel 4728 1
+h+: sector 610                            # out there and up into the little canyon: what they are after is behind a locked door, and there is a way in from the roof
+h+: go -5.40 7.95 1.52
+h+: vault -4.55 7.72 2.02 hop 0.75 soft 0.15
+h+: break 1993 saber until open 1993
+h+: sector 287
+h+: break 2740 saber until open 2740
 h+: item 37                               # his device: the next door opens
 until mover 36 1
+avoid 393                                 # there is a current in the water behind it
+avoid 388
+h+: go -7.60 1.00 0.72
+h+: leap -7.88 1.00 -0.28 r 0.4           # down to its edge
+h+: go -7.00 0.98 -0.28
+h+: vault -7.10 -1.35 0.72 hop 1.65       # and over it
+h+: use 2655 until cel 2655 0             # the middle switch, then the right one
+h+: use 2647 until cel 2647 0
+c+: until cel 2647 0
+clear 393
+clear 388
+sector 246                                # now they can swim through
 sector 569
 end
