@@ -10,10 +10,13 @@ until open 4202 limit 60
 break 4116                       # the grate over the crate lift
 sector 359                       # over the roofs of two lifts
 sector 427                       # past the trap door and down
-go 46.95 69.53 26.5              # the mouth of the wind tunnel
+sync                             # up here, out of the wind
+until wind 248 0 0.3 limit 40    # in a lull
+go 46.95 69.53 26.5              # down into the mouth of the wind tunnel
 sync
-until gust 248 2.0 limit 60      # wait for the gust
+until gust 248 2.0 limit 40      # wait for the gust
 jumpto 44.8 69.45 26.1 limit 0.25
+sync                             # the wind stops for good once somebody is across: he waits, and the other rejoins him if need be
 sector 295
 sector 279                       # the fast lift
 sector 404                       # up at the landing bay

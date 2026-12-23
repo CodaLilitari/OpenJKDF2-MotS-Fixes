@@ -4,6 +4,41 @@ This file records behavior, compatibility, build, and validation changes made
 for this fork.  Upstream history remains available in Git; this log describes
 the fork-specific delta and the evidence used to justify it.
 
+## Unreleased · The campaign in co-op, played through by two pilots
+
+- Two pilots inside the engine now play Jedi Knight's light side campaign as
+  an ordinary two-player co-op game: from Nar Shaddaa to the credits on one
+  connection, with key presses and mouse movement only. @RESULT@
+  How it works, how to run it and what it does not prove:
+  [Campaign pilot](docs/CAMPAIGN_PILOT.md). Only Linux builds with
+  `OPENJKDF2_AGENT_HOOKS` contain it.
+
+It found these faults in the co-op mode, all fixed here and all covered by
+host regression tests:
+
+- **Late arrivals.** The state of a level goes to a joining player piece by
+  piece, which takes several seconds. Whatever changed after its turn stayed
+  as it had been in his game: an enemy killed in the meantime stood there
+  alive and could not be hurt, a lift was in the wrong place. The host now
+  sends everything that changed along with the welcome, and once more when it
+  is answered.
+- **Doors opened before he came.** Many scripts shut the openings of a room
+  behind a closed door when a level starts and open them with the door. A
+  joiner was never told that they were open again, and stood before a hatch
+  that everybody else could walk through (8t88's cargo ship).
+- **Lifts with two doors.** Every client's own copy of a lift also reported
+  its arrival to the host. The host's script then lost its place, and the
+  upper door never opened (the garage lift on the way out of Kyle's home).
+- **Respawn points.** The party's checkpoint could lie on a moving lift, on a
+  belt or in a pit that kills by script, and everybody died there again and
+  again. A place now counts only after a few unhurt seconds on lasting ground.
+- **Leaning players.** Joining, respawning and being placed cleared the flag
+  that keeps a player upright. Where the start position leans, as on the
+  falling ship, he stayed tilted by 45 degrees and slid off slopes he can
+  stand on in single player.
+- **Host crash after a boss.** When somebody respawned after one of two dark
+  Jedi had died, the boss's script dressed a thing that was gone.
+
 ## 2026-12-20 · Co-op door respawns (`mots-fixes-2026.12.20.2`)
 
 - When respawning beside a teammate, check for solid doors and crates

@@ -64,10 +64,13 @@ takes one processor core per engine and the `faketime` package. On a slower
 machine use `--speed 1`.
 
 A run leaves `host.log`, `client.log`, the two key journals, the plans it used
-and `result.json` (engine hash, commit, levels, deaths, allowance). Maps,
-unpacked scripts and logs stay in the work folder
-(`~/.cache/openjkdf2-campaign-pilot`). They are made from the game's files and
-do not belong in the repository.
+and `result.json` (engine hash, commit, levels, deaths, allowance). `campaign`
+also keeps pictures of what each player sees at the start and the end of every
+level and at the credits.
+
+Maps, unpacked scripts and runs stay in the work folder
+(`~/.cache/openjkdf2-campaign-pilot`, or `--work`). They are made from the
+game's files and do not belong in the repository.
 
 ## How it works
 
@@ -165,8 +168,11 @@ seconds.
 These stopped two players for good, or at least now and then. All are fixed on
 this branch:
 
-- A player who joins or changes levels late got the level as it was at the
-  start: doors open, lifts elsewhere, enemies alive that were dead.
+- A player who finished loading after the other had parts of the level as they
+  were while he was loading: enemies alive that were dead and could not be
+  hurt, lifts elsewhere.
+- He could not walk through doors that had been opened before he came. A script
+  had shut the room behind them at the start, and nobody told him it was open.
 - A lift with doors at both ends opened the wrong one, because every player's
   copy of the lift reported its arrival to the host's script.
 - The party's checkpoint could be a place that kills: a moving lift, a
@@ -177,6 +183,11 @@ this branch:
   ship, slid off slopes and pushed half his strength into the floor.
 - The host crashed when somebody respawned after one of two bosses was dead,
   because the boss's script dressed a thing that was gone.
+
+One thing is as it was in single player. Level 9 ends with a jump for a ship
+that casts off: the door shuts behind the first of the two, and if both miss,
+nobody gets there any more. The host then has to load a save or host the level
+again.
 
 ## Where its word ends
 

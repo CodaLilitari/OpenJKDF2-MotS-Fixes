@@ -102,7 +102,8 @@ static int role; /* 0 host, 1 client */
 static FILE *logFile, *keyFile;
 static SithWorld* W;
 static SithThing *me, *mate;
-static uint32_t now;      /* game milliseconds */
+static uint32_t now;      /* game milliseconds; the level's clock starts again with every level, this one never runs back */
+static uint32_t clockBase; /* what it is ahead of the level's clock */
 static float yaw, pitch;  /* degrees, as JKL things write them */
 static float speed2d;
 static int onGround;
@@ -125,7 +126,7 @@ static void logline(const char* fmt, ...)
     if (!logFile) return;
     va_list ap;
     va_start(ap, fmt);
-    fprintf(logFile, "%.3f ", now / 1000.0);
+    fprintf(logFile, "%.3f ", (now - clockBase) / 1000.0);
     vfprintf(logFile, fmt, ap);
     va_end(ap);
     fputc('\n', logFile);
@@ -142,7 +143,7 @@ static uint32_t lastRefresh;
 static void key(int k) { want[k] = 1; }
 static void journal(const char* what, int a, int b)
 {
-    if (keyFile) fprintf(keyFile, "%u %s %d %d\n", now, what, a, b);
+    if (keyFile) fprintf(keyFile, "%u %s %d %d\n", now - clockBase, what, a, b);
 }
 static void push_inputs(void)
 {
@@ -3559,7 +3560,7 @@ static void run_plan(void)
     if (s->verb == V_KILL && s->press[0]) { /* the switches come out while he heals: one for each of us */
         static Step aux; static int auxFor = -1, of;
         int take = -1;
-        if (now > 5000) for (int k = 0; k < 2 && take < 0; ++k) {
+        if (now - clockBase > 5000) for (int k = 0; k < 2 && take < 0; ++k) {
             const int b = s->press[role ^ k]; const SithThing* t = &W->aThings[b];
             if (!mover_at(b, 0) || mover_moving(t)) continue;
             if (k && mate && alive(mate) && dist3(&mate->position, &t->position) < dist3(&me->position, &t->position) + 1) continue; /* the other has it nearly done */
@@ -3986,7 +3987,9 @@ static void play(void)
         run_menus();
         return;
     }
-    W = sithWorld_g_pCurrentWorld; me = sithPlayer_g_pLocalPlayerThing; now = sithTime_g_msecGameTime;
+    W = sithWorld_g_pCurrentWorld; me = sithPlayer_g_pLocalPlayerThing;
+    if (W != lastWorld || strcmp(lastName, W->map_jkl_fname) || sithTime_g_msecGameTime + clockBase < now) clockBase = now + 1000 - sithTime_g_msecGameTime; /* or "until" times from the last level would hold for minutes */
+    now = sithTime_g_msecGameTime + clockBase;
     if (W != lastWorld || strcmp(lastName, W->map_jkl_fname)) {
         lastWorld = W; snprintf(lastName, sizeof(lastName), "%s", W->map_jkl_fname);
         ready = begin_level(); dead = 0;

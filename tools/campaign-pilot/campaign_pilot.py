@@ -250,7 +250,7 @@ def png(ppm):
 
 def play(options, first, count):
     """count levels from there; None: up to the credits."""
-    maps, run = options.work / "maps", options.run or options.work / "runs" / time.strftime("%Y%m%d-%H%M%S")
+    maps, run = options.work / "maps", (options.run or options.work / "runs" / time.strftime("%Y%m%d-%H%M%S")).resolve()
     wanted = jk_levels.CAMPAIGN[jk_levels.CAMPAIGN.index(first):] if first in jk_levels.CAMPAIGN else [first]
     for name in wanted[:count]:
         if not (maps / f"{name}.nav").exists():
@@ -270,7 +270,9 @@ def play(options, first, count):
     engine_hash = hashlib.sha256(options.engine.read_bytes()).hexdigest()
     processes, passed, why, began = [], False, "", time.time()
     logs = {seat: Log(run / f"{seat}.log") for seat in seats}
-    signal.signal(signal.SIGTERM, lambda *_: sys.exit("told to stop"))
+    def told_to_stop(*_):
+        raise KeyboardInterrupt
+    signal.signal(signal.SIGTERM, told_to_stop)
     try:
         for seat in seats:
             if starts[seat]:
@@ -307,6 +309,8 @@ def play(options, first, count):
                     best, best_at = state, time.time()
                 elif (time.time() - best_at) * options.speed > options.stall:
                     why = f"no progress past step {state[1]} of {max((log.levels for log in both), key=len)[-1]}"
+    except KeyboardInterrupt:
+        why = "told to stop"
     finally:
         stop(processes)
     result = summary(run)
@@ -397,18 +401,22 @@ def check(options):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--engine", type=Path, default=REPO / "build" / "openjkdf2", help="a build with OPENJKDF2_AGENT_HOOKS")
-    parser.add_argument("--game", type=Path, default=os.environ.get("JKDF2_GAME"), help="a Jedi Knight installation")
-    parser.add_argument("--work", type=Path, default=os.environ.get("OPENJKDF2_PILOT_WORK", Path.home() / ".cache" / "openjkdf2-campaign-pilot"))
+    where = argparse.ArgumentParser(add_help=False)  # before the command or after it
+    for name, kind, default, told in (
+            ("--engine", Path, REPO / "build" / "openjkdf2", "a build with OPENJKDF2_AGENT_HOOKS"),
+            ("--game", Path, os.environ.get("JKDF2_GAME"), "a Jedi Knight installation (or JKDF2_GAME)"),
+            ("--work", Path, os.environ.get("OPENJKDF2_PILOT_WORK", Path.home() / ".cache" / "openjkdf2-campaign-pilot"), "where maps and runs are kept")):
+        parser.add_argument(name, type=kind, default=default, help=told)
+        where.add_argument(name, type=kind, default=argparse.SUPPRESS, help=told)
     commands = parser.add_subparsers(dest="command", required=True)
-    mapping = commands.add_parser("prepare", help="map levels")
+    mapping = commands.add_parser("prepare", parents=[where], help="map levels")
     mapping.add_argument("level", nargs="*")
     mapping.add_argument("--again", action="store_true", help="also those that have a map")
     mapping.add_argument("--limit", type=float, default=7200, help="seconds for one level")
     checking = commands.add_parser("check", help="what a finished run proves")
     checking.add_argument("run_folder", type=Path)
     for name in ("play", "campaign"):
-        playing = commands.add_parser(name)
+        playing = commands.add_parser(name, parents=[where], help="one level, both players" if name == "play" else "level 1 to the credits")
         if name == "play":
             playing.add_argument("level")
             playing.add_argument("--levels", type=int, default=1, help="how many levels in a row")
@@ -425,12 +433,12 @@ def main():
     options = parser.parse_args()
     if options.command == "check":
         return check(options)
-    options.engine, options.work = options.engine.resolve(), Path(options.work)
+    options.engine, options.work = options.engine.resolve(), Path(options.work).resolve()  # the engines run in folders of their own
     if not options.engine.exists():
         parser.error(f"no engine at {options.engine}")
     if not options.game:
         parser.error("--game or JKDF2_GAME must name a Jedi Knight installation")
-    options.game = Path(options.game)
+    options.game = Path(options.game).resolve()
     if options.command == "prepare":
         return prepare(options)
     if options.command == "campaign":
