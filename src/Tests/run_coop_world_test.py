@@ -89,6 +89,8 @@ SUITES = {
         ("Dss/sithMulti.c", "void sithMulti_RemoveStaticThing("),
         # The notes, their variables and the second look, as they stand.
         ("Dss/sithMulti.c", "#define JOINER_NOTES", "static void sithMulti_JoinerCatchUp("),
+        ("Dss/sithMulti.c", "int sithMulti_IsComingIn("),
+        ("Win95/stdComm.c", "int stdComm_SendToPlayer("),
         ("Dss/sithMulti.c", "int sithMulti_ProcessJoinRequest("),
         ("Dss/sithMulti.c", "void sithMulti_Update("),
         ("Dss/sithMulti.c", "static void sithMulti_SendLevel("),

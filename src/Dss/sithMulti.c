@@ -1286,6 +1286,16 @@ static void sithMulti_JoinerCatchUp(void)
     sithMulti_verbosePrintf("Joiner %x: %d messages, then %d for what changed meanwhile\n", idTo, numNotes, sithMulti_numJoinerNotes - numNotes);
 }
 
+// Added: whether the player of a slot has had the welcome and is on their way in. Their game leaves the
+// waiting screen, starts the level, and only then says that it's there (sithMulti_ProcessWelcome). What the
+// host told everybody in that moment passed them by: a crate made then never was in their game, and one that
+// was destroyed stayed there for good. Now it's sent to them as well (stdComm_SendToPlayer), and waits
+// behind the welcome until their game goes on.
+int sithMulti_IsComingIn(uint32_t slot)
+{
+    return sithNet_isServer && jkPlayer_playerInfos[slot].playerNetId && (jkPlayer_playerInfos[slot].flags & 1) == 0;
+}
+
 int sithMulti_ProcessJoinRequest(SithMessage *pMsg)
 {
     int v1; // esi

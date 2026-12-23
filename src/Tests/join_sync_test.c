@@ -9,6 +9,8 @@
 //   4. The pace: a thing each 8 ms over a direct link, 30 ms otherwise.
 //   5. In Co-op: lifts go with where they're going, both times, and with who
 //      stands on them. How the enemies move goes with the enemies.
+//   6. What the host tells everybody after the welcome reaches the joiner, too,
+//      whose own game says a moment later that they're there.
 #define PLATFORM_GNS
 
 #include "Dss/sithMulti.h"
@@ -95,21 +97,31 @@ static SithMessage g_mail[1024];
 static int g_numMail, g_numLeftOut;
 int sithMulti_JoinerHas(int idTo, const void* pData, uint32_t len);
 
-// As sithComm and stdComm pass one on.
-int sithComm_SendMsgToPlayer(SithMessage* pMsg, int idTo, int outstream, int dpFlags)
+// As sithComm passes one on. Whom it goes to is stdComm's own code.
+static SithMessage* g_sending;
+static int g_numToNobody;
+int stdComm_dplayIdSelf = 1, stdComm_dword_8321F0, stdComm_dword_8321F4;
+int stdComm_SendToPlayer(SithMessage* msg, int sendto_id);
+int DirectPlay_Send(DPID from, DPID to, void* data, DWORD size)
 {
-    (void)outstream; (void)dpFlags;
-    pMsg->netMsg.msgId = (uint16_t)(g_numMail + 1); // a number of its own, which isn't part of what it says
-    if (sithMulti_JoinerHas(idTo, &pMsg->netMsg.cogMsgId, pMsg->netMsg.msg_size + 4))
+    (void)data; (void)size;
+    CHECK((int)from == stdComm_dplayIdSelf, "from %d", (int)from);
+    g_numToNobody += !to;
+    if ((int)to == JOINER && g_sending->netMsg.cogMsgId != DSS_JOINING && g_numMail < 1024)
     {
-        g_numLeftOut++;
-        return 1;
-    }
-    if (idTo == JOINER && pMsg->netMsg.cogMsgId != DSS_JOINING && g_numMail < 1024)
-    {
-        g_mail[g_numMail] = *pMsg;
+        g_mail[g_numMail] = *g_sending;
         g_mail[g_numMail++].netMsg.idx = 1;
     }
+    return 1;
+}
+int sithComm_SendMsgToPlayer(SithMessage* pMsg, int idTo, int outstream, int dpFlags)
+{
+    const int before = g_numMail;
+    (void)outstream; (void)dpFlags;
+    pMsg->netMsg.msgId = (uint16_t)(g_numMail + 1); // a number of its own, which isn't part of what it says
+    g_sending = pMsg;
+    stdComm_SendToPlayer(pMsg, idTo);
+    g_numLeftOut += idTo == JOINER && pMsg->netMsg.cogMsgId != DSS_JOINING && g_numMail == before;
     return 1;
 }
 
@@ -358,6 +370,7 @@ static void read_mail(void)
 
 typedef struct Join { int frames, sent, leftOut, thingsSent; } Join;
 // changes: called once, when the host has sent this many of the level's things.
+static void (*g_afterWelcome)(void);
 static Join join(int ms, int after, void (*changes)(void))
 {
     Join r = {0};
@@ -385,6 +398,7 @@ static Join join(int ms, int after, void (*changes)(void))
     CHECK(!changes, "the changes never came");
     CHECK(!sithNet_bNeedsFullThingSyncForLeaveJoin, "still sending");
     CHECK(g_keysAfter == g_numMail, "the running keys aren't last");
+    if (g_afterWelcome) g_afterWelcome();
     jkPlayer_playerInfos[1].playerNetId = 0; // and gone again
     for (int i = 0; i < g_numMail; i++)
         r.thingsSent += g_mail[i].netMsg.cogMsgId == DSS_THINGPOS;
@@ -610,6 +624,64 @@ static void test_moves(void)
     g_campaign = 0;
 }
 
+// Between the welcome and the joiner's own word that they're there, the host's game goes on, and tells
+// everybody. The list of players waits until they are: it would say that they aren't.
+static void tell_list(int count)
+{
+    const int before = g_numMail;
+    sithComm_netMsgTmp.netMsg.cogMsgId = DSS_LEAVEJOIN;
+    sithComm_netMsgTmp.netMsg.msg_size = 12;
+    sithComm_SendMsgToPlayer(&sithComm_netMsgTmp, -1, 1, 0);
+    CHECK(g_numMail == before + count, "%d lists of players, not %d", g_numMail - before, count);
+    g_numMail = before;
+}
+static void tell_everybody(void)
+{
+    const int gone = g_host.things[15].guid;
+    remove_thing(15);
+    sithDSSThing_DestroyThing(gone, -1);
+    drop_gun(16, 5);
+    sithDSSThing_FullDescription(&g_host.things[16], -1, 1);
+    g_host.surfaces[3].flags |= SITH_SURFACE_CHANGED;
+    g_host.surfaces[3].surfaceInfo.face.extraLight = 0.5;
+    sithDSS_SurfaceStatus(&g_host.surfaces[3], -1, 1);
+}
+static void on_the_way(void)
+{
+    tell_list(0);
+    tell_everybody();
+}
+static void arrived(void)
+{
+    jkPlayer_playerInfos[1].flags |= 5;
+    tell_list(1);
+    tell_everybody();
+    jkPlayer_playerInfos[1].flags &= ~5;
+}
+static void test_on_the_way(void)
+{
+    for (int i = 0; i < 2; ++i)
+    {
+        new_level();
+        g_afterWelcome = i ? arrived : on_the_way;
+        join(8, 0, NULL);
+        CHECK(!differences(i ? "arrived" : "on the way"), "what everybody was told is missing");
+    }
+    // Nobody is in the slot by now (the first one hears it all), and another player's game doesn't decide who's there.
+    g_afterWelcome = NULL;
+    g_numMail = g_numToNobody = 0;
+    tell_everybody();
+    CHECK(!g_numMail && g_numToNobody == 3, "%d messages to who has left, %d to nobody", g_numMail, g_numToNobody);
+    jkPlayer_playerInfos[1].playerNetId = JOINER;
+    sithNet_isServer = 0;
+    tell_everybody();
+    CHECK(!g_numMail, "%d messages from another player", g_numMail);
+    sithNet_isServer = 1;
+    tell_everybody();
+    CHECK(g_numMail == 3, "%d messages, not 3", g_numMail);
+    jkPlayer_playerInfos[1].playerNetId = 0;
+}
+
 // What was on a player's own screen is their game's to know. In a campaign, the host's word on a thing leaves that as it is.
 static void test_own_screen(void)
 {
@@ -693,6 +765,7 @@ int main(void)
     test_lift_in_a_campaign();
     test_on_a_lift();
     test_moves();
+    test_on_the_way();
     test_own_screen();
     test_long_list();
     test_pace();
