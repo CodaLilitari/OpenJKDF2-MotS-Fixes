@@ -56,6 +56,7 @@ SUITES = {
         *(("Dss/sithDSSThing.c", start) for start in (
             "static void sithDSSThing_ExtractSentAngles(", "void sithDSSThing_FullDescription(",
             "int sithDSSThing_ProcessFullDescription(", "void sithDSSThing_PathMove(", "int sithDSSThing_ProcessPathMove(")),
+        ("Gameplay/jkCoop.c", "int jkCoop_GoesOnFromStart("),
         ("Cog/sithCogFunctionThing.c", "static void sithCogFunctionThing_PathMove("),
         *(("Cog/sithCogFunctionThing.c", f"void sithCogFunctionThing_{verb}(") for verb in (
             "MoveToFrame", "SkipToFrame", "RotatePivot", "StopThing")),

@@ -982,6 +982,7 @@ static SithSector* s_keptSectors;
 static jkCoopKeptThing* s_keptThings;
 static int s_numKeptThings;
 static const SithWorld* s_keptWorld;
+static int s_bLevelStarts; // its scripts are starting it just now
 
 // Not the guest's own player, nor what the host doesn't send: things in no sector.
 static int jkCoop_IsHostsThing(SithThing* thing)
@@ -1001,6 +1002,15 @@ static void jkCoop_ForgetLevel(void)
     s_keptWorld = NULL;
 }
 
+// Whether this script, which every game runs as the level starts, has waited since and goes on by
+// itself now. Jedi Knight's eighth level has three lifts that go up and down that way, as fast as
+// chance has it each time, and they were somewhere else in every game.
+int jkCoop_GoesOnFromStart(const sithCog* cog)
+{
+    return sithMulti_IsCoop() && !s_bLevelStarts && cog->trigId == SITH_MESSAGE_STARTUP &&
+        !(cog->flags & (SITH_COG_LOCAL | SITHCOG_NOSYNC));
+}
+
 // Before the scripts start the level.
 void jkCoop_KeepLevel(void)
 {
@@ -1008,6 +1018,7 @@ void jkCoop_KeepLevel(void)
     int things = 0;
 
     jkCoop_ForgetLevel();
+    s_bLevelStarts = 1;
     if (!sithMulti_IsCoop() || !world)
         return;
 
@@ -1074,6 +1085,7 @@ void jkCoop_SettleRestoredLevel(void)
 void jkCoop_SettleLevel(void)
 {
     SithWorld* world = sithWorld_g_pCurrentWorld;
+    s_bLevelStarts = 0;
     if (!s_keptSurfaces)
         return;
     if (sithNet_isServer)

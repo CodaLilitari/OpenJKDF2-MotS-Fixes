@@ -418,25 +418,52 @@ void sithCogFunctionThing_JumpToFrame(sithCog *pCog)
     }
 }
 
-// Sends a thing on to one of its stops (0) or straight there (1), or halts it (2), as
-// sithDSSThing_PathMove numbers them. The other games are told after that, as always. But if it
-// has nowhere to go it arrives at once, and whatever the level's script makes of that is sent
-// before this is. So a campaign's guests are told first.
+// Sends a thing on to one of its stops (0) or straight there (1), halts it (2) or turns it about
+// one of them (3), as sithDSSThing_PathMove numbers them. The other games are told after that, as
+// always, but for the turn. If it has nowhere to go, though, it arrives at once, and whatever the
+// level's script makes of that is sent before this is. So a campaign's guests are told first.
 static void sithCogFunctionThing_PathMove(sithCog *pCog, SithThing *pThing, int frame, cog_flex_t speed, int moveType)
 {
-    const int bTellFirst = sithMulti_IsCoop();
+    const int bCoop = sithMulti_IsCoop();
 
-    if ( bTellFirst && COG_SHOULD_SYNC(pCog) )
+    if ( jkCoop_GoesOnFromStart(pCog) )
+    {
+        // The host's game does this for everyone. The script waits a little as in Sleep, or one
+        // that only waits for the thing to stop might go round and round.
+        if ( !sithNet_isServer )
+        {
+            pCog->script_running = 2;
+            pCog->msecTimerTimeout = sithTime_g_msecGameTime + 100;
+            return;
+        }
+        sithDSSThing_PathMove(pThing, frame, speed, moveType, -1, 255);
+    }
+    else if ( bCoop && COG_SHOULD_SYNC(pCog) && (moveType != 3 || sithNet_isServer) )
         sithDSSThing_PathMove(pThing, frame, speed, moveType, -1, 255);
 
-    if ( moveType == 0 )
-        sithTrackThing_MoveToFrame(pThing, frame, speed);
-    else if ( moveType == 1 )
-        sithTrackThing_SkipToFrame(pThing, frame, speed);
-    else
-        sithTrackThing_Stop(pThing);
+    switch ( moveType )
+    {
+        case 0:
+            sithTrackThing_MoveToFrame(pThing, frame, speed);
+            break;
+        case 1:
+            sithTrackThing_SkipToFrame(pThing, frame, speed);
+            break;
+        case 2:
+            sithTrackThing_Stop(pThing);
+            break;
+        case 3:
+        {
+            SithPathFrame* pFrame = &pThing->trackParams.aFrames[frame];
+            rdVector3 rot = pFrame->rot;
+            if ( speed <= 0.0 )
+                rdVector_Neg3Acc(&rot);
+            sithTrackThing_RotatePivot(pThing, &pFrame->pos, &rot, speed <= 0.0 ? -speed : speed);
+            break;
+        }
+    }
 
-    if ( !bTellFirst && COG_SHOULD_SYNC(pCog) )
+    if ( !bCoop && moveType != 3 && COG_SHOULD_SYNC(pCog) )
         sithDSSThing_PathMove(pThing, frame, speed, moveType, -1, 255);
 }
 
@@ -478,26 +505,7 @@ void sithCogFunctionThing_RotatePivot(sithCog *pCog)
         speed = 1.0;
 
     if ( pThing && pThing->moveType == SITH_MT_PATH && pThing->trackParams.loadedFrames > frame )
-    {
-        // With where it is by now: its own turn starts from there, and an error would stay.
-        if ( COG_SHOULD_SYNC(pCog) && sithMulti_IsCoop() && sithNet_isServer )
-            sithDSSThing_PathMove(pThing, frame, speed, 3, -1, 255);
-
-        rdVector3* pos = &pThing->trackParams.aFrames[frame].pos;
-        rdVector3* rot = &pThing->trackParams.aFrames[frame].rot;
-        if ( speed <= 0.0 )
-        {
-            rdVector3 negRot;
-
-            rdVector_Neg3(&negRot, rot);
-            cog_flex_t negSpeed = -speed;
-            sithTrackThing_RotatePivot(pThing, pos, &negRot, negSpeed);
-        }
-        else
-        {
-            sithTrackThing_RotatePivot(pThing, pos, rot, speed);
-        }
-    }
+        sithCogFunctionThing_PathMove(pCog, pThing, frame, speed, 3);
 }
 
 void sithCogFunctionThing_Rotate(sithCog *pCog)

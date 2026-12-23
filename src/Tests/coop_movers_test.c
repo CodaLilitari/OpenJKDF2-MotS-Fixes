@@ -51,7 +51,8 @@ SithPlayer jkPlayer_playerInfos[32];
 int sithNet_isMulti, sithNet_isServer, sithComm_version = 6, g_submodeFlags = 8, playerThingIdx;
 int32_t Main_bMotsCompat;
 int sithMessage_g_outputstream = 1;
-uint32_t jkPlayer_currentTickIdx;
+uint32_t jkPlayer_currentTickIdx, sithTime_g_msecGameTime = 7000;
+static int s_bLevelStarts; // while the level's scripts start it (jkCoop_KeepLevel)
 SithMessage sithComm_netMsgTmp;
 static void* host_alloc(uint32_t n) { return malloc(n); }
 static HostServices g_services = {.alloc = host_alloc, .free = free};
@@ -106,7 +107,8 @@ flex_t sithCogExec_PopFlex(sithCog* cog) { (void)cog; return g_cogFlex; }
 int sithCogExec_PopInt(sithCog* cog) { (void)cog; return g_cogInt; }
 SithThing* sithCogExec_PopThing(sithCog* cog) { (void)cog; return g_cogThing; }
 static SithThing* thing_of(int game, int i) { return &g_games[game].things[i]; }
-static void call(void (*verb)(sithCog*), int thing, int frame, flex_t speed) { CHECK(g_is == HOST); g_cogThing = thing_of(HOST, thing); g_cogInt = frame; g_cogFlex = speed; verb(&g_cog); }
+static void call_here(sithCog* cog, void (*verb)(sithCog*), int thing, int frame, flex_t speed) { g_cogThing = thing_of(g_is, thing); g_cogInt = frame; g_cogFlex = speed; verb(cog); }
+static void call(void (*verb)(sithCog*), int thing, int frame, flex_t speed) { CHECK(g_is == HOST); call_here(&g_cog, verb, thing, frame, speed); }
 
 // The rest of what the engine's code asks for.
 #define stdPlatform_Printf(...) ((void)0)
@@ -428,6 +430,64 @@ static void test_swinging(void)
     puts("PASS a gate that swings to and fro stays the same in both games");
 }
 
+// A script that every game runs from the level's start goes on by itself after its first wait, such
+// as that of a lift that never rests. In a campaign only the host's moves anything from then on.
+static void test_goes_on(void)
+{
+    static void (*const verbs[])(sithCog*) = {sithCogFunctionThing_MoveToFrame, sithCogFunctionThing_SkipToFrame, sithCogFunctionThing_StopThing, sithCogFunctionThing_RotatePivot};
+    static sithCog cog, cogs[NUM_GAMES]; // each has a large stack of its own
+    g_who = "from the level's start on";
+    for (int kind = 0; kind < 4; ++kind) // campaign, single player, an ordinary match, and a campaign's script that is each game's own
+        for (int own = SITH_COG_LOCAL; own <= SITHCOG_NOSYNC; own += SITHCOG_NOSYNC - SITH_COG_LOCAL)
+            for (int v = 0; v < 4; ++v)
+            {
+                const int thing = v == 3 ? GATE : WATER, campaign = kind == 0;
+                cog.trigId = SITH_MESSAGE_STARTUP;
+                cog.flags = kind == 3 ? own : 0;
+                new_level(kind == 0 || kind == 3, kind != 1);
+                for (int starting = 1; starting >= 0; --starting)
+                    for (int game = 0; game < (kind == 1 ? 1 : NUM_GAMES); ++game)
+                    {
+                        be(game);
+                        s_bLevelStarts = starting;
+                        if (v == 2) thing_of(game, thing)->trackParams.flags = 5;
+                        const SithThing was = *thing_of(game, thing);
+                        g_numMail = cog.script_running = cog.msecTimerTimeout = 0;
+                        call_here(&cog, verbs[v], thing, v < 2, starting + 1);
+                        const int left = campaign && !starting && game == GUEST;
+                        CHECK((memcmp(&was, thing_of(game, thing), sizeof(was)) == 0) == left);
+                        CHECK(g_numMail == (campaign && !starting && game == HOST));
+                        CHECK(cog.script_running == (left ? 2 : 0) && cog.msecTimerTimeout == (left ? 7100 : 0));
+                    }
+            }
+    s_bLevelStarts = 0;
+    // What else a guest's own script is told, it still does.
+    new_level(1, 1);
+    be(GUEST);
+    cog.trigId = SITH_MESSAGE_LOADING;
+    cog.flags = 0;
+    call_here(&cog, sithCogFunctionThing_MoveToFrame, WATER, 1, 1);
+    CHECK(thing_of(GUEST, WATER)->trackParams.flags & 1);
+    // A lift that never rests, in both games.
+    new_level(1, 1);
+    send_things();
+    cogs[HOST].trigId = cogs[GUEST].trigId = SITH_MESSAGE_STARTUP;
+    int ways = 0;
+    for (int n = 0; n < 600; ++n)
+    {
+        for (int game = 0; game < NUM_GAMES; ++game)
+        {
+            be(game);
+            if ((n + 13 * game) % 25 == 0) call_here(&cogs[game], sithCogFunctionThing_MoveToFrame, LIFT, (n / 25 + game) & 1, 5);
+        }
+        run(1);
+        if (thing_of(GUEST, LIFT)->position.z != lift_at(0).z && thing_of(GUEST, LIFT)->position.z != lift_at(1).z) ++ways;
+    }
+    settle(LIFT);
+    CHECK(ways > 200 && same_stops(LIFT) && apart(LIFT) < (flex_t)0.001 && g_told == 0);
+    puts("PASS what goes on by itself from the level's start goes by the host's game");
+}
+
 // A door that stands on end, turned to either side, slides without turning. In every kind of game.
 static void test_on_end(void)
 {
@@ -589,6 +649,7 @@ int main(void)
     test_there_already();
     test_straight();
     test_swinging();
+    test_goes_on();
     test_on_end();
     test_angles();
     test_joiner();

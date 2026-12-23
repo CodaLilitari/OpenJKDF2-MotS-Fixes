@@ -187,11 +187,18 @@ static void level_scripts_start(void)
     g_things[BOX].position.z = 9; // JumpToFrame
     g_things[BOX].sector = &g_sectors[HALL];
 }
+// What such a script moves goes by the host's game, but not while the scripts start the level.
+static int goes_on_by_the_hosts_game(void)
+{
+    static sithCog cog = {.trigId = SITH_MESSAGE_STARTUP};
+    return jkCoop_GoesOnFromStart(&cog);
+}
 void sithCog_BroadcastMessage(int32_t msg, int32_t a, int32_t b, int32_t c, int32_t d)
 {
     (void)a; (void)b; (void)c; (void)d;
     CHECK(msg == SITH_MESSAGE_STARTUP);
     level_scripts_start();
+    CHECK(!goes_on_by_the_hosts_game());
 }
 
 #include "late-join.inc"
@@ -359,6 +366,7 @@ static void test_guest(void)
     for (int i = 0; i < NUM_SURFACES; ++i) CHECK(same_wall(i, &file) == (i == SWITCH || i == WATERFALL || i == PASSAGE_SIDE));
     for (int i = 0; i < NUM_SECTORS; ++i) CHECK(same_room(i, &file) == (i == FLOODED || i == ROOM || i == PASSAGE));
     CHECK(s_keptWorld == &g_world && !s_numKeptThings); // for a saved game
+    CHECK(goes_on_by_the_hosts_game());
     play_level();
     sithTime_g_msecGameTime = 600000; // ten minutes later
     run_for(3);
@@ -399,7 +407,7 @@ static void test_guest(void)
     for (int i = 0; i <= sithSurface_numSurfaces; ++i)
         if (sithSurface_aSurfaces[i].flags & 0x200000) CHECK(sithSurface_aSurfaces[i].field_30 <= sithTime_g_msecGameTime + 100);
     CHECK(g_surfaces[CONVEYOR].flags & SITH_SURFACE_SCROLLING);
-    CHECK(!s_keptSurfaces && !s_keptSectors && !s_keptThings);
+    CHECK(!s_keptSurfaces && !s_keptSectors && !s_keptThings && goes_on_by_the_hosts_game());
     // And when the host stops the conveyor, the guest's lets go as well.
     CHECK(sithDSS_ProcessAnimStatus(&stop) == 1);
     CHECK(anims_of(CONVEYOR, HOST_SLOT) == 0 && anims_of(WATERFALL, HOST_SLOT) == 1 && !(g_surfaces[CONVEYOR].flags & SITH_SURFACE_SCROLLING));
@@ -447,6 +455,7 @@ static void test_saved_game(void)
         jkCoop_SettleRestoredLevel();
         for (int i = 0; i < NUM_SURFACES; ++i) CHECK(same_wall(i, &was) && (same_wall(i, &file) || (g_surfaces[i].flags & SITH_SURFACE_CHANGED)));
         for (int i = 0; i < NUM_SECTORS; ++i) CHECK(same_room(i, &was) && (same_room(i, &file) || (g_sectors[i].flags & SITH_SECTOR_SYNC)));
+        CHECK(goes_on_by_the_hosts_game());
         // The lamp is the one it was, by its place and its signature: a save has no use for guids.
         int lamps = 0;
         for (int i = 0; i <= sithSurface_numSurfaces; ++i)
@@ -474,6 +483,7 @@ static void test_saved_game(void)
     new_level();
     jkCoop_SettleRestoredLevel();
     for (int i = 0; i < NUM_SURFACES; ++i) CHECK(!(g_surfaces[i].flags & SITH_SURFACE_CHANGED));
+    CHECK(!goes_on_by_the_hosts_game());
     puts("PASS a guest gets the level of a host who goes on from a saved game, single player's too");
 }
 
