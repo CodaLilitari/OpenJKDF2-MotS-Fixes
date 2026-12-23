@@ -74,23 +74,39 @@ parts = [
     cut(multi, "void sithMulti_Update("),
     cut(multi, "void sithMulti_FeedKeyframe("),
 ]
+# In a campaign: who stands on a lift, or is held to it.
+coop = src / "Gameplay/jkCoop.c"
+if coop.exists() and "\nvoid jkCoop_SendAttachedTo(" in coop.read_text(encoding="utf-8"):
+    parts += [
+        cut(thing, "void sithThing_AttachThingToThingFace("),
+        cut(thing, "void sithThing_AttachThingToThing("),
+        cut(thing, "int sithThing_DetachThing("),
+        cut(thing, "void sithThing_DetachAttachedThings("),
+        cut(dssthing, "void sithDSSThing_Attachment("),
+        cut(dssthing, "int sithDSSThing_ProcessAttachment("),
+        cut(coop.read_text(encoding="utf-8"), "void jkCoop_SendAttachedTo("),
+    ]
 (out / "join-sync-code.inc").write_text("\n\n".join(parts) + "\n", encoding="utf-8")
 PY
 
 flags="-std=gnu11 -Wall -Werror -Wno-unused-variable -Wno-unused-function -Wno-unused-value -Wno-parentheses
-    -Wno-strict-aliasing -fno-strict-aliasing -DPLATFORM_WSRELAY -DQOL_IMPROVEMENTS -DNO_JK_MMAP -DLINUX
+    -Wno-strict-aliasing -Wno-array-bounds -fno-strict-aliasing -DPLATFORM_WSRELAY -DQOL_IMPROVEMENTS -DNO_JK_MMAP -DLINUX
     -DSTDSOUND_OPENAL -I$top/src -I$out"
 
 # With campaign co-op in the tree, both ends of a campaign are tried as well.
 if grep -q '^int sithMulti_IsCoop(' "$top/src/Dss/sithMulti.c"; then
     flags="$flags -DWITH_CAMPAIGN"
 fi
+if grep -q '^void jkCoop_SendAttachedTo(' "$top/src/Gameplay/jkCoop.c" 2>/dev/null; then
+    flags="$flags -DWITH_RIDERS"
+fi
+math="$top/src/Primitives/rdMatrix.c $top/src/Primitives/rdVector.c $top/src/Primitives/rdMath.c $top/src/General/stdMath.c"
 
 echo "== host (cc)"
-cc -O2 $flags "$top/packaging/wasm/test/join-sync-test.c" -lm -o "$out/join-sync-test"
+cc -O2 $flags "$top/packaging/wasm/test/join-sync-test.c" $math -lm -o "$out/join-sync-test"
 "$out/join-sync-test"
 
 echo "== host ASan+UBSan"
 cc -O1 -g -fsanitize=address,undefined -fno-sanitize=alignment -fno-sanitize-recover=all -fno-omit-frame-pointer \
-   $flags "$top/packaging/wasm/test/join-sync-test.c" -lm -o "$out/join-sync-test-asan"
+   $flags "$top/packaging/wasm/test/join-sync-test.c" $math -lm -o "$out/join-sync-test-asan"
 ASAN_OPTIONS=detect_leaks=1:halt_on_error=1 "$out/join-sync-test-asan"
