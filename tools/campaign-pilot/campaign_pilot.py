@@ -5,6 +5,7 @@ agent hooks. See docs/CAMPAIGN_PILOT.md.
     campaign_pilot.py prepare [LEVEL...]   map the levels (once; hours for all)
     campaign_pilot.py play LEVEL           one level with both players
     campaign_pilot.py campaign             level 1 to the credits without a break
+                                           (Jedi Knight: --side dark for the other end)
     campaign_pilot.py check RUN            what a finished run proves
 
 The game's own files are read from --game (or JKDF2_GAME) and copied only into
@@ -32,7 +33,10 @@ import agent_workspace
 import jk_levels
 import level_rules
 
-GAME_FILES = {"resource": ("Res1hi.gob", "Res2.gob", "jk_.cd"), "episode": ("JK1.gob",)}
+GAMES = {  # by the file that holds the campaign: its name for the engine, what to copy, what to read levels and scripts from
+    "JK1.gob": ("JK1", {"resource": ("Res1hi.gob", "Res2.gob", "jk_.cd"), "episode": ("JK1.gob",)}, ("Res2.gob", "JK1.gob")),
+    "JKM.goo": ("JKM", {"resource": ("JKMRES.goo", "JKMsndLO.goo", "jk_.cd"), "episode": ("JKM.goo",)}, ("JKMRES.goo", "JKM.goo")),
+}
 FAKETIME = ("/usr/lib/x86_64-linux-gnu/faketime/libfaketimeMT.so.1", "/usr/lib/aarch64-linux-gnu/faketime/libfaketimeMT.so.1",
             "/usr/lib64/faketime/libfaketimeMT.so.1", "/usr/lib/faketime/libfaketimeMT.so.1")
 CREDITS = "screen gui 13"
@@ -46,11 +50,19 @@ def find(folder, name):
     return None
 
 
+def which_game(game):
+    episodes = find(game, "episode")
+    for name, about in GAMES.items():
+        if episodes and find(episodes, name):
+            return about
+    sys.exit(f"no Jedi Knight and no Mysteries of the Sith in {game}")
+
+
 def game_file(game, folder, name):
     where = find(game, folder)
     found = find(where, name) if where else None
     if not found:
-        sys.exit(f"{folder}/{name} not found in {game}; --game must be a Jedi Knight installation")
+        sys.exit(f"{folder}/{name} not found in {game}; --game must be an installation of Jedi Knight or Mysteries of the Sith")
     return found
 
 
@@ -59,7 +71,7 @@ def stage(options, target):
     shutil.rmtree(target, ignore_errors=True)
     target.mkdir(parents=True, mode=0o700)
     (target / "agent").mkdir(mode=0o700)
-    for folder, names in GAME_FILES.items():
+    for folder, names in which_game(options.game)[1].items():
         (target / folder).mkdir()
         for name in names:
             source, copy = game_file(options.game, folder, name), target / folder / name
@@ -93,7 +105,10 @@ def launch(options, session, level, network, pilot, speed=1.0, extra=None):
             sys.exit("a faster clock needs libfaketime (package faketime); or use --speed 1")
         env.update(LD_PRELOAD=library, FAKETIME=f"+0 x{speed:g}", FAKETIME_DONT_FAKE_MONOTONIC="0", FAKETIME_NO_CACHE="1")
     env.update(extra or {})
-    command = [str(options.engine), "-agent", "-autostart", "-mp", "-episode", "JK1", "-map", level + ".jkl", "-windowGUI", "-debug", "log", "-verbose", "0"]
+    episode = which_game(options.game)[0]
+    command = [str(options.engine), "-agent", "-autostart", "-mp", "-episode", episode, "-map", level + ".jkl", "-windowGUI", "-debug", "log", "-verbose", "0"]
+    if episode == "JKM":
+        command.append("-motsCompat")
     with open(session / "engine.out", "wb") as out, open(session / "engine.err", "wb") as err:
         return subprocess.Popen(command, cwd=session, env=env, stdin=subprocess.DEVNULL, stdout=out, stderr=err, start_new_session=True)
 
@@ -126,11 +141,12 @@ def notes(path):
 def prepare(options):
     maps = options.work / "maps"
     maps.mkdir(parents=True, exist_ok=True)
-    jk_levels.files = options.work / "files"
+    episode, files, sources = which_game(options.game)
+    jk_levels.files = options.work / ("files" if episode == "JK1" else "files-" + episode.lower())
     if not jk_levels.files.exists():
-        archives = [game_file(options.game, "resource", "Res2.gob"), game_file(options.game, "episode", "JK1.gob")]
+        archives = [game_file(options.game, folder, name) for name in sources for folder in files if name in files[folder]]
         print("unpacked", jk_levels.unpack(archives, jk_levels.files), "levels, scripts and models", flush=True)
-    for name in options.level or jk_levels.CAMPAIGN:
+    for name in options.level or ([*jk_levels.CAMPAIGN, *jk_levels.DARK.values()] if episode == "JK1" else jk_levels.MOTS):
         level = jk_levels.load(name)
         for kind, rules in (("seeds", level_rules.seeds), ("lifts", level_rules.lifts), ("doors", level_rules.doors), ("avoid", level_rules.avoid)):
             write_lines(maps / f"{name}.{kind}", rules(level) + notes(HERE / "maps" / f"{name}.{kind}.add"))
@@ -251,7 +267,9 @@ def png(ppm):
 def play(options, first, count):
     """count levels from there; None: up to the credits."""
     maps, run = options.work / "maps", (options.run or options.work / "runs" / time.strftime("%Y%m%d-%H%M%S")).resolve()
-    wanted = jk_levels.CAMPAIGN[jk_levels.CAMPAIGN.index(first):] if first in jk_levels.CAMPAIGN else [first]
+    side = options.side or next((way for way, order in jk_levels.WAYS.items() if first in order), "light")
+    order = jk_levels.WAYS[side]
+    wanted = order[order.index(first):] if first in order else [first]
     for name in wanted[:count]:
         if not (maps / f"{name}.nav").exists():
             sys.exit(f"no map of {name}; run: campaign_pilot.py prepare {name}")
@@ -266,10 +284,13 @@ def play(options, first, count):
         extra["OPENJKDF2_PILOT_TRACE"] = str(options.trace)
     if options.lag:
         extra["OPENJKDF2_AGENT_NETWORK_LAG"] = str(options.lag)
+    if side != "mots":
+        extra["OPENJKDF2_PILOT_SIDE"] = side + (" light" if side == "dark" else " dark") * options.split_vote
     port, seats = free_port(), ["host"] if options.solo else ["host", "client"]
     starts = {"host": options.start, "client": options.start2 or options.start}
     sessions = {seat: stage(options, run / seat) for seat in seats}
     engine_hash = hashlib.sha256(options.engine.read_bytes()).hexdigest()
+    commit, changed = git("rev-parse", "HEAD"), git("status", "--porcelain", "--untracked-files=no", "src", "tools").split("\n")
     processes, passed, why, began = [], False, "", time.time()
     logs = {seat: Log(run / f"{seat}.log") for seat in seats}
     def told_to_stop(*_):
@@ -317,7 +338,7 @@ def play(options, first, count):
         stop(processes)
     result = summary(run)
     result.update(passed=passed, ending=why, wall_seconds=round(time.time() - began), speed=options.speed, lag=options.lag,
-                  engine_sha256=engine_hash, commit=git("rev-parse", "HEAD"), changed_files=git("status", "--porcelain", "--untracked-files=no", "src", "tools").split("\n"),
+                  side=side, split_vote=options.split_vote, engine_sha256=engine_hash, commit=commit, changed_files=changed,
                   plans_sha256=folder_hash(run / "plans"), arguments=sys.argv[1:])
     (run / "result.json").write_text(json.dumps(result, indent=1) + "\n")
     print("PASS" if passed else "FAIL", first, why, f"in {result['wall_seconds']} s;", tell(result))
@@ -383,13 +404,13 @@ def tell(result):
 
 def check(options):
     result = summary(options.run_folder)
-    whole = [name.lower() for name in jk_levels.CAMPAIGN] + ["credits"]
+    seen = {tuple(name.lower() for name in names) for names in result["levels"].values()}
+    side = next((way for way, order in jk_levels.WAYS.items() if seen == {(*order, "credits")}), None)
     problems = []
     if set(result["levels"]) != {"host", "client"}:
         problems.append("not a run with two players")
-    for seat, names in result["levels"].items():
-        if [name.lower() for name in names] != whole:
-            problems.append(f"{seat} did not see every level once and in order: {names}")
+    if not side:
+        problems.append(f"they did not see every level once and in order: {result['levels']}")
     if result["test_starts"]:
         problems.append("a player was put somewhere for a test")
     if set(result["allowance"]) - {"7", "9", "11", "12", "15"}:
@@ -397,7 +418,8 @@ def check(options):
     if result["lightsaber_given"]:
         problems.append("the lightsaber was given, not found")
     print(tell(result))
-    print("\n".join(problems) if problems else "one unbroken two-player run from the first level to the credits")
+    print("\n".join(problems) if problems else "one unbroken two-player run from the first level to the credits, "
+          + ("Mysteries of the Sith" if side == "mots" else f"Jedi Knight on the {side} side"))
     return 1 if problems else 0
 
 
@@ -406,7 +428,7 @@ def main():
     where = argparse.ArgumentParser(add_help=False)  # before the command or after it
     for name, kind, default, told in (
             ("--engine", Path, REPO / "build" / "openjkdf2", "a build with OPENJKDF2_AGENT_HOOKS"),
-            ("--game", Path, os.environ.get("JKDF2_GAME"), "a Jedi Knight installation (or JKDF2_GAME)"),
+            ("--game", Path, os.environ.get("JKDF2_GAME"), "an installation of Jedi Knight or Mysteries of the Sith (or JKDF2_GAME)"),
             ("--work", Path, os.environ.get("OPENJKDF2_PILOT_WORK", Path.home() / ".cache" / "openjkdf2-campaign-pilot"), "where maps and runs are kept")):
         parser.add_argument(name, type=kind, default=default, help=told)
         where.add_argument(name, type=kind, default=argparse.SUPPRESS, help=told)
@@ -422,6 +444,8 @@ def main():
         if name == "play":
             playing.add_argument("level")
             playing.add_argument("--levels", type=int, default=1, help="how many levels in a row")
+        playing.add_argument("--side", choices=("light", "dark"), help="what they vote for after 15maw (light)")
+        playing.add_argument("--split-vote", action="store_true", help="the client votes for the other side; the host's vote decides")
         playing.add_argument("--speed", type=float, default=3, help="how fast the game's clock runs")
         playing.add_argument("--lag", type=int, default=0, help="milliseconds each packet is held back, both ways")
         playing.add_argument("--stall", type=float, default=1200 if name == "campaign" else 900, help="game seconds without a new step before giving up")
@@ -440,12 +464,12 @@ def main():
     if not options.engine.exists():
         parser.error(f"no engine at {options.engine}")
     if not options.game:
-        parser.error("--game or JKDF2_GAME must name a Jedi Knight installation")
+        parser.error("--game or JKDF2_GAME must name an installation of Jedi Knight or Mysteries of the Sith")
     options.game = Path(options.game).resolve()
     if options.command == "prepare":
         return prepare(options)
     if options.command == "campaign":
-        return play(options, jk_levels.CAMPAIGN[0], None)
+        return play(options, jk_levels.WAYS["mots" if which_game(options.game)[0] == "JKM" else "light"][0], None)
     return play(options, options.level, options.levels)
 
 

@@ -58,7 +58,7 @@ extern int jkGuiNetHost_bIsDedicated;
 #define JKGUICOOP_BTN_READY    (301)
 #define JKGUICOOP_BTN_FORCE    (302)
 #define JKGUICOOP_BTN_LAUNCH   (303)
-#define JKGUICOOP_BTN_VOTE_A   (45) // the campaign pilot looks for this one
+#define JKGUICOOP_BTN_VOTE_A   (45) // the campaign pilot looks for these two
 #define JKGUICOOP_BTN_VOTE_B   (46)
 
 #define JKGUICOOP_DEFAULT_MAX_PLAYERS (4)

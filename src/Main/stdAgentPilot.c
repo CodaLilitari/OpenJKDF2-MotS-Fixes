@@ -2796,17 +2796,24 @@ static void note_wounds(void)
     last = hp;
 }
 
-static int weapon_now(void) { return sithInventory_GetCurrentWeapon(me); }
+/* Mysteries of the Sith keeps its weapons in places of their own, the lightsaber last. Here they go by Jedi Knight's numbers. */
+static int bin_of(int bin) { return !Main_bMotsCompat || bin < SITHBIN_FISTS || bin > SITHBIN_LIGHTSABER ? bin : bin == SITHBIN_LIGHTSABER ? 131 : bin + 120; }
+static int weapon_now(void)
+{
+    const int bin = sithInventory_GetCurrentWeapon(me);
+    return !Main_bMotsCompat || bin < 121 ? bin : bin == 131 ? SITHBIN_LIGHTSABER : bin < 130 ? bin - 120 : bin;
+}
 static uint32_t switchAt;
 static int use_weapon(int bin)
 {
     static const int KEYS[] = {39, 30, 31, 32, 33, 34, 35, 36, 37, 38}; /* digits 0-9 */
     if (weapon_now() == bin) return now - switchAt > 450;
-    if (now - switchAt > 900) { key(KEYS[bin % 10]); if (held[KEYS[bin % 10]]) { want[KEYS[bin % 10]] = 0; switchAt = now; } }
+    const int k = KEYS[Main_bMotsCompat && bin == SITHBIN_LIGHTSABER ? 1 : bin % 10]; /* there the fists and the lightsaber share a key, and it goes from one to the other */
+    if (now - switchAt > 900) { key(k); if (held[k]) { want[k] = 0; switchAt = now; } }
     return 0;
 }
 
-static float have(int bin) { return sithInventory_GetInventory(me, bin); }
+static float have(int bin) { return sithInventory_GetInventory(me, bin_of(bin)); }
 
 /* On the ground a body's momentum turns with it. Swinging round to a target at
    a run throws a player off a walkway unless there is floor that way too. */
@@ -3007,7 +3014,7 @@ static void allowance(void)
     for (unsigned i = 0; i < sizeof(G) / sizeof(G[0]); ++i) {
         float a = have(G[i].bin);
         if (a >= G[i].floor) continue;
-        sithInventory_SetInventory(me, G[i].bin, G[i].to);
+        sithInventory_SetInventory(me, bin_of(G[i].bin), G[i].to);
         logline("allowance bin %d %.0f -> %.0f", G[i].bin, a, have(G[i].bin));
     }
     /* A mission started by itself: everyone has the lightsaber from the fourth level on,
@@ -3940,11 +3947,14 @@ static void run_menus(void)
     int k = menu ? K_ENTER : K_ESC;
     if (gui == 5 && !menu) return;
     jkCoopVoteState vote; jkCoop_GetVoteState(&vote);
-    if (menu && vote.active && !vote.resolved) { /* the light side or the dark: the pointer onto the button for the light one, and a click */
+    if (menu && vote.active && !vote.resolved) { /* the light side or the dark: the pointer onto the button for it, and a click */
         static int looked;
-        if (vote.localVote == JK_COOP_VOTE_LIGHT) return;
-        if (jkGuiRend_GetHoveredId() == 45) { logline("votes for the light side"); stdAgent_PilotButton(1, 1); journal("button", 1, 1); phase = 2; at = t; return; }
-        stdAgent_PilotPoint(looked ? (looked % 9 + 1) / 10.0f : 0.734f, looked ? (looked / 9 % 9 + 1) / 10.0f : 0.62f);
+        const char* side = getenv("OPENJKDF2_PILOT_SIDE"); /* "dark", or "dark light": the host's vote and the client's */
+        if (side && role && strchr(side, ' ')) side = strchr(side, ' ') + 1;
+        const int dark = side && !strncmp(side, "dark", 4);
+        if (vote.localVote == (dark ? JK_COOP_VOTE_DARK : JK_COOP_VOTE_LIGHT)) return;
+        if (jkGuiRend_GetHoveredId() == (dark ? 46 : 45)) { logline("votes for the %s side", dark ? "dark" : "light"); stdAgent_PilotButton(1, 1); journal("button", 1, 1); phase = 2; at = t; return; }
+        stdAgent_PilotPoint(looked ? (looked % 9 + 1) / 10.0f : dark ? 0.266f : 0.734f, looked ? (looked / 9 % 9 + 1) / 10.0f : 0.62f);
         journal("point", looked, 0); ++looked; at = t - 1000;
         return;
     }

@@ -11,6 +11,12 @@ from pathlib import Path
 CAMPAIGN = """01narshadda 02narshadda 03katarn 04escapehouse 06abarons 06bbarons 07yun
 08escape88 09fuelstation 10cargo 11gorc 12escape 14tower 15maw 16aescapeship 17asarris
 18ascend 19a 19b 20aboc 21ajerec""".split()
+DARK = {"16aescapeship": "16bescapeship", "17asarris": "17bsarris", "20aboc": "20bboc", "21ajerec": "21bjerec"}
+MOTS = """s1l1_rebelbase s1l2_astcrust s1l3_astcore s1l4_astdestruct s2l1_palace s2l2a_katraasii
+s2l2b_katraasii s2l4_stronghold s4l1_escortship s4l2_shipyards s4l3_kaerobanibase s5l2_darkswamp
+s5l3_uppersith s5l4_lowersith""".split()
+# The two sides of Jedi Knight part after 15maw. Mysteries of the Sith has one way through.
+WAYS = {"light": CAMPAIGN, "dark": [DARK.get(name, name) for name in CAMPAIGN], "mots": MOTS}
 
 files = None  # the folder with the unpacked jkl, cog and 3do files
 
