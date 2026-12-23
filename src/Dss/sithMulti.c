@@ -1640,7 +1640,9 @@ LABEL_11:
 // lets receivers trust a single source without depending on those echoes.
 static void sithMulti_CompleteJoin(int slot, int id)
 {
-    jkCoop_SendRunningKeysTo(id); // Added: last of a campaign's level, for the joiner's game stands still until it's in
+    // Added: last of a campaign's level, for the joiner's game stands still until it's in
+    jkCoop_SendAttachedTo(id);
+    jkCoop_SendRunningKeysTo(id);
     jkPlayer_playerInfos[slot].playerNetId = id;
     sithMulti_SyncPlayers(id, 1);
 #ifdef PLATFORM_WSRELAY

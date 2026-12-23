@@ -23,6 +23,8 @@
 #include "World/sithWeapon.h"
 #include "World/sithTrackThing.h"
 #include "Engine/sithCollision.h"
+#include "Engine/sithPhysics.h"
+#include "Gameplay/jkCoop.h"
 #include "Devices/sithComm.h"
 #include "stdPlatform.h"
 #include "jk.h"
@@ -356,7 +358,23 @@ int sithDSSThing_ProcessPos(SithMessage *pMsg)
         {
             pThing->physicsParams.angularVelocity = NETMSG_POPVEC3();
         }
-        sithDSSThing_MoveToPos(pThing, &pos, pSector);
+        // Added: a body or an item that lies still in a campaign host's game is put where it lies there, and on
+        // what's under it there. Sent on its way like somebody who walks, it would stop short of that. One that
+        // has only just come with the level lies on nothing yet, and would find itself a floor of its own.
+        if ( sithMulti_IsCoop() && !sithNet_isServer && jkCoop_IsLeftToFall(pThing) && rdVector_IsZero3(&pThing->physicsParams.vel) )
+        {
+            if ( rdVector_Dist3(&pThing->position, &pos) > 0.0001 || (attach_flags && !pThing->attach_flags) )
+            {
+                rdVector_Copy3(&pThing->position, &pos);
+                sithThing_SetSector(pThing, pSector, 0);
+                if ( (pThing->attach_flags & SITH_ATTACH_NOMOVE) == 0 )
+                    sithPhysics_FindFloor(pThing, 1);
+                rdVector_Zero3(&pThing->physicsParams.vel);
+                sithInterp_Snap(pThing);
+            }
+        }
+        else
+            sithDSSThing_MoveToPos(pThing, &pos, pSector);
     }
     else
     {
@@ -537,6 +555,11 @@ int sithDSSThing_ProcessStateUpdate(SithMessage *pMsg)
         flags |= SITH_TF_INVULN;
     else
         flags &= ~SITH_TF_INVULN;
+
+    // Added: what was on this game's own screen stays marked so. Without that, a campaign's guest
+    // would tell the host of an enemy again after each of these (jkCoop_ThingSeen).
+    if ( sithMulti_IsCoop() )
+        flags |= pThing->flags & SITH_TF_INCAMFOV;
 
     // MoTS added
     if (Main_bMotsCompat)
@@ -1558,7 +1581,13 @@ int sithDSSThing_ProcessFullDescription(SithMessage *pMsg)
 #endif
 
     if ( sithWorld_g_pCurrentWorld->aThings[idx].type )
+    {
+        // Added: what stands on a thing went on pointing at it, and the one that took its place knew
+        // nothing of them. So a lift left for a campaign's guest without whoever and whatever stood on it.
+        if ( sithNet_isMulti && !sithNet_isServer )
+            sithThing_DetachAttachedThings(&sithWorld_g_pCurrentWorld->aThings[idx]);
         sithThing_RemoveThing(&sithWorld_g_pCurrentWorld->aThings[idx]);
+    }
 
     // Only bump the high-water mark; do NOT clobber the destination slot.
     // The original game (JK.EXE @ 0x004F46F0) keeps these as two separate locals:
@@ -1896,7 +1925,8 @@ void sithDSSThing_Attachment(SithThing *pThing, int idTo, int outstream, int sen
         NETMSG_PUSHS32(v7->guid)
         if ( (pThing->attach_flags & SITH_ATTACH_THINGFACE) != 0 )
         {
-            NETMSG_PUSHS16(((intptr_t)pThing->attachedSufaceInfo - (intptr_t)v7->renderData.model3->aGeos[0].aMeshes->faces) / sizeof(sithSurfaceInfo));
+            // Fixed: a model's faces are rdFaces. Counted in the larger sithSurfaceInfos, all but the first went out as another one.
+            NETMSG_PUSHS16((rdFace*)pThing->attachedSufaceInfo - v7->renderData.model3->aGeos[0].aMeshes->faces);
         }
         else
         {

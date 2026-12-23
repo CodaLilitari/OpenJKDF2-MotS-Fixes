@@ -115,6 +115,10 @@ static jkCoopReadyState s_ready;
 static jkCoopVoteState s_vote;
 static uint32_t s_lastPumpKeepaliveMs = 0;
 
+// The body or item in each slot, and when the host last told where it's falling: 0 for one at rest.
+typedef struct jkCoopFalling { int32_t guid; uint32_t toldMs; } jkCoopFalling;
+static jkCoopFalling s_aFalling[SITH_MAX_THINGS];
+
 static void (*s_fnRescaleActors)(int numPlayers) = NULL;
 static int (*s_fnUiIntermissionReady)(int bIsHost) = NULL;
 static int (*s_fnUiStoryVote)(void) = NULL;
@@ -245,6 +249,7 @@ void jkCoop_ResetLevelState(void)
     _memset(&s_baselineLoadout, 0, sizeof(s_baselineLoadout));
     _memset(&s_newPlayerGuard, 0, sizeof(s_newPlayerGuard));
     s_newPlayerGuardActive = 0;
+    _memset(s_aFalling, 0xFF, sizeof(s_aFalling));
 }
 
 void jkCoop_ResetSession(void)
@@ -915,6 +920,24 @@ void jkCoop_SendSessionConfig(int idTo)
         NETMSG_PUSHU8(meta[i]);
     NETMSG_END(DSS_COOP_CONFIG);
     sithComm_SendMsgToPlayer(&sithComm_netMsgTmp, idTo, 5, 1);
+}
+
+// A campaign's lifts go to a joiner whole, as new things, and nothing stands on a new one. So once they're all
+// there: who and what stands on each, or is held to it by a script. How fast it goes by itself comes after that.
+void jkCoop_SendAttachedTo(int idTo)
+{
+    SithWorld* world = sithWorld_g_pCurrentWorld;
+    if (!jkCoop_IsActive() || !sithNet_isServer || !world)
+        return;
+
+    for (int i = 0; i <= world->numThings; ++i)
+    {
+        SithThing* thing = &world->aThings[i];
+        if (!sithThing_CanSync(thing) || !(thing->attach_flags & (SITH_ATTACH_THING | SITH_ATTACH_THINGFACE)))
+            continue;
+        sithDSSThing_Attachment(thing, idTo, 1, 1);
+        sithDSSThing_Pos(thing, idTo, 0);
+    }
 }
 
 // What a key is moving as somebody joins, such as the Moldy Crow taking off, and where in the key it is.
@@ -1940,6 +1963,51 @@ void jkCoop_CheckPartyWipe(void)
     }
 }
 
+// Bodies, from the moment somebody dies, and items: only the game's physics move them.
+int jkCoop_IsLeftToFall(const SithThing* pThing)
+{
+    return pThing->moveType == SITH_MT_PHYSICS && (pThing->type == SITH_THING_CORPSE || pThing->type == SITH_THING_ITEM
+        || (pThing->type == SITH_THING_ACTOR && pThing->actorParams.health <= 0.0));
+}
+
+// They fall and roll in each game by itself, and came to rest somewhere else in each: a soldier thrown by a
+// grenade lay 1.7 units from where the host had him. The host says where one is as it sets off and four times a
+// second on its way, and once for sure where it has come to rest (sithDSSThing_ProcessPos).
+static void jkCoop_SyncFallingThings(void)
+{
+    SithWorld* world = sithWorld_g_pCurrentWorld;
+    const uint32_t nowMs = sithTime_g_msecGameTime;
+
+    for (int i = 0; i <= world->numThings && i < SITH_MAX_THINGS; ++i)
+    {
+        SithThing* thing = &world->aThings[i];
+        jkCoopFalling* falling = &s_aFalling[i];
+        if (!jkCoop_IsLeftToFall(thing) || !thing->sector)
+            continue;
+        if (falling->guid != (int32_t)thing->guid)
+        {
+            // Whoever has just died, or what was just made, can fall and land before the next look at it. Where it
+            // lies is told in any case. The level's own items have lain there in every game from the start.
+            falling->guid = (int32_t)thing->guid;
+            falling->toldMs = thing->type != SITH_THING_ITEM || (thing->guid & 0xFFFF0000) != 0;
+        }
+        if (!rdVector_IsZero3(&thing->physicsParams.vel))
+        {
+            if (!falling->toldMs || nowMs - falling->toldMs >= 250)
+            {
+                falling->toldMs = nowMs ? nowMs : 1;
+                sithDSSThing_Pos(thing, -1, 0);
+            }
+        }
+        // One that's in the air and stands still only starts to fall.
+        else if (falling->toldMs && (thing->attach_flags || (thing->sector->flags & SITH_SECTOR_UNDERWATER) || !(thing->physicsParams.flags & SITH_PF_USEGRAVITY)))
+        {
+            falling->toldMs = 0;
+            sithDSSThing_Pos(thing, -1, 1);
+        }
+    }
+}
+
 void jkCoop_Tick(void)
 {
     if (!jkCoop_IsActive() || !sithWorld_g_pCurrentWorld)
@@ -1947,6 +2015,8 @@ void jkCoop_Tick(void)
 
     if (sithNet_isServer)
     {
+        jkCoop_SyncFallingThings();
+
         // Periodically refresh grounded checkpoint as party explores sectors.
         if (sithTime_g_msecGameTime >= s_lastAutoCheckpointMs + JK_COOP_CHECKPOINT_MIN_MS)
         {
@@ -2902,9 +2972,37 @@ static int jkCoop_ProcessSkillTarget(SithMessage* pMsg)
     return 1;
 }
 
+// An enemy sleeps until it's on the screen for the first time (sithRender_RenderThing). Only the
+// host's game has their minds, so the ones that a guest met alone stood there asleep until somebody
+// hurt them. A guest's game says whom it has seen, and the host's wakes them.
+void jkCoop_ThingSeen(const SithThing* pThing)
+{
+    if (!jkCoop_IsActive() || sithNet_isServer || !pThing || pThing->type != SITH_THING_ACTOR || pThing->controlType != SITH_CT_AI)
+        return;
+
+    NETMSG_START;
+    NETMSG_PUSHS32((int32_t)pThing->guid);
+    NETMSG_END(DSS_COOP_SEEN);
+    sithComm_SendMsgToPlayer(&sithComm_netMsgTmp, sithNet_serverNetId, 1, 1);
+}
+
+static int jkCoop_ProcessSeen(SithMessage* pMsg)
+{
+    NETMSG_IN_START(pMsg);
+    if (NETMSG_IN_LEFT(pMsg) < 4 || !sithWorld_g_pCurrentWorld)
+        return 0;
+
+    SithThing* pThing = sithThing_GetGuidThing(NETMSG_POPS32());
+    if (!pThing || pThing->type != SITH_THING_ACTOR || pThing->controlType != SITH_CT_AI || !pThing->actor)
+        return 0;
+    pThing->actor->flags &= ~SITHAI_MODE_SLEEPING;
+    return 1;
+}
+
 // Who may send what. The host owns the campaign's state: a joiner takes it from
 // the host alone, and the host from nobody. Only quest items, warp requests
-// (CHECKPOINT) and Force powers on enemies also go from a joiner to the host.
+// (CHECKPOINT), Force powers on enemies and which enemies they see (SEEN) go
+// from a joiner to the host.
 // READY and VOTE check their senders themselves.
 static int jkCoop_SenderAllowed(const SithMessage* pMsg)
 {
@@ -2920,6 +3018,8 @@ static int jkCoop_SenderAllowed(const SithMessage* pMsg)
         case DSS_COOP_SHARED_INV:
         case DSS_COOP_CHECKPOINT:
             return sithNet_isServer || isFromHost;
+        case DSS_COOP_SEEN:
+            return sithNet_isServer;
         default:
             return 1;
     }
@@ -2941,6 +3041,7 @@ int jkCoop_ProcessMessage(SithMessage* pMsg)
         case DSS_COOP_READY:        return jkCoop_ProcessReady(pMsg);
         case DSS_COOP_VOTE:         return jkCoop_ProcessVote(pMsg);
         case DSS_COOP_SKILL_TARGET: return jkCoop_ProcessSkillTarget(pMsg);
+        case DSS_COOP_SEEN:         return jkCoop_ProcessSeen(pMsg);
         default:                    return 0;
     }
 }

@@ -1195,8 +1195,9 @@ int sithDSS_ProcessPuppetStatus(SithMessage *pMsg)
                 continue;
             }
 
-            // Added: the number that the host's game stops this key by (sithPuppet_PlayKey).
-            if ( thing->moveType == SITH_MT_PATH && sithMulti_IsCoop() )
+            // Added: the number that the host's game stops this key by (sithPuppet_PlayKey). Without it
+            // Jerec would go on meditating for a guest who comes while he does.
+            if ( thing->type != SITH_THING_PLAYER && sithMulti_IsCoop() )
                 rdpuppet->aTracks[i].field_130 = (1 << 16) | (i + 1);
 
             // Added: Fix lingering animations?

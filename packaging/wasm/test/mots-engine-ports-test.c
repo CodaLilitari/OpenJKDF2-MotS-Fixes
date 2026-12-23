@@ -776,6 +776,7 @@ void sithThing_RemoveThing(SithThing *t)
     if (t)
         t->type = SITH_THING_FREE;
 }
+void sithThing_DetachAttachedThings(SithThing *t) { (void)t; }
 int sithThing_Reset(SithThing *t)
 {
     int savedIdx = t->idx;

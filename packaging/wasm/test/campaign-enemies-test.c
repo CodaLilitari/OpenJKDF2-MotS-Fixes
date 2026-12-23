@@ -81,6 +81,10 @@ SithThing* sithThing_CreateThingAtPos(SithThing* tmpl, const rdVector3* pos, con
 SithThing* sithThing_CreateThing(SithThing* tmpl, SithThing* at) { return sithThing_CreateThingAtPos(tmpl, &at->position, &at->orient, at->sector, 0); }
 static void sithDSSThing_ApplyPendingTake(SithThing* thing) { (void)thing; }
 
+int playerThingIdx;
+static int g_destroyed;
+void sithThing_DestroyThing(SithThing* thing) { (void)thing; ++g_destroyed; }
+void sithDSSThing_DestroyThing(int32_t guid, int idTo) { (void)guid; (void)idTo; }
 static SithMessage g_mail[8];
 static int g_numMail;
 int sithComm_SendMsgToPlayer(SithMessage* msg, int idTo, int outstream, int flags) { (void)outstream; (void)flags; CHECK(g_is == HOST && idTo == -1 && g_numMail < 8); g_mail[g_numMail++] = *msg; return 1; }
@@ -204,6 +208,36 @@ static void making(void)
     make(1, SPARK, 0);
 }
 
+// As a scene ends, each game's own script clears its camera away, by its slot. The camera may be long gone for a guest
+// who came later, and something of the host's in that slot.
+static int gone(int game, int slot, int guid, int message, int campaign, int multi)
+{
+    new_level(campaign, multi);
+    be(game);
+    playerThingIdx = game == GUEST;
+    g_cog.trigId = message;
+    g_cogThing = thing_of(game, slot);
+    g_cogThing->guid = guid;
+    g_destroyed = 0;
+    sithCogFunctionThing_DestroyThing(&g_cog);
+    g_cog.trigId = SITH_MESSAGE_ENTERED;
+    playerThingIdx = 0;
+    be(HOST);
+    return g_destroyed;
+}
+static void clearing_away(void)
+{
+    enum { HOSTS = 0x10000 | 5, OWN = 0x20000 | 5 };
+    CHECK(gone(GUEST, MARKER, MARKER, SITH_MESSAGE_STARTUP, 1, 1)); // the camera itself
+    CHECK(gone(GUEST, SPARK, OWN, SITH_MESSAGE_STARTUP, 1, 1));
+    CHECK(!gone(GUEST, SPARK, HOSTS, SITH_MESSAGE_STARTUP, 1, 1));
+    CHECK(gone(GUEST, SPARK, HOSTS, SITH_MESSAGE_ENTERED, 1, 1)); // what a guest's player does
+    CHECK(gone(HOST, SPARK, HOSTS, SITH_MESSAGE_STARTUP, 1, 1));
+    CHECK(gone(HOST, SPARK, OWN, SITH_MESSAGE_STARTUP, 1, 1));
+    CHECK(gone(GUEST, SPARK, HOSTS, SITH_MESSAGE_STARTUP, 0, 1)); // other games as ever
+    CHECK(gone(HOST, SPARK, HOSTS, SITH_MESSAGE_STARTUP, 0, 0));
+}
+
 // An enemy walks for two seconds and then stands for three. How often does the host say where it is, and where was it last?
 static void walk(int mode, int thinks)
 {
@@ -262,6 +296,7 @@ int main(void)
     {
         g_who = Main_bMotsCompat ? "Mysteries of the Sith" : "Jedi Knight";
         making();
+        clearing_away();
         walking();
     }
     printf("campaign enemies: %d checks passed\n", g_checks);
