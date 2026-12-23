@@ -70,6 +70,25 @@ SUITES = {
         ("Cog/sithCogFunctionThing.c", "void sithCogFunctionThing_PlayKey("),
         ("Engine/sithPuppet.c", "void sithPuppet_UpdatePuppet("),
     ]),
+    # What changes in any game's level while somebody is being sent it.
+    "join_sync_test": ((), "join-sync.inc", [
+        ("World/sithSector.c", "SithSector* sithSector_GetPtrFromIdx("),
+        ("World/sithThing.c", "SithThing* sithThing_GetGuidThing("),
+        ("World/sithThing.c", "int sithThing_CanSync("),
+        *(("Dss/sithDSSThing.c", start) for start in (
+            "static int sithDSSThing_RemovedGuidOp(", "static void sithDSSThing_ExtractSentAngles(",
+            "void sithDSSThing_Pos(", "int sithDSSThing_ProcessPos(", "void sithDSSThing_UpdateState(", "int sithDSSThing_ProcessStateUpdate(",
+            "void sithDSSThing_FullDescription(", "int sithDSSThing_ProcessFullDescription(",
+            "void sithDSSThing_DestroyThing(", "int sithDSSThing_ProcessDestroyThing(")),
+        *(("Dss/sithDSS.c", start) for message in ("SurfaceStatus", "SectorStatus", "SectorFlags") for start in (
+            f"void sithDSS_{message}(", f"int sithDSS_Process{message}(")),
+        ("Dss/sithMulti.c", "void sithMulti_RemoveStaticThing("),
+        # The notes, their variables and the second look, as they stand.
+        ("Dss/sithMulti.c", "#define JOINER_NOTES", "static void sithMulti_JoinerCatchUp("),
+        ("Dss/sithMulti.c", "int sithMulti_ProcessJoinRequest("),
+        ("Dss/sithMulti.c", "void sithMulti_Update("),
+        ("Dss/sithMulti.c", "static void sithMulti_SendLevel("),
+    ]),
     "coop_enemies_test": (MATH, "enemies.inc", [
         *(("World/sithThing.c", start) for start in (
             "SithThing* sithThing_GetGuidThing(", "int sithThing_CanSync(", "void sithThing_SyncThing(", "void sithThing_SyncThings(")),

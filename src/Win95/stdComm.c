@@ -185,6 +185,10 @@ int stdComm_SendToPlayer(SithMessage *msg, int sendto_id)
     uint32_t v2 = msg->netMsg.msg_size + 4;
     if ( sendto_id != -1 )
     {
+        // Added: the second look at the level for a joiner only sends them what
+        // they haven't been told (sithMulti_JoinerCatchUp).
+        if ( sithMulti_JoinerHas(sendto_id, &msg->netMsg.cogMsgId, v2) )
+            return 1;
         int ret = DirectPlay_Send(stdComm_dplayIdSelf, sendto_id, &msg->netMsg.cogMsgId, v2);
         if ( !ret )
             return 0;
