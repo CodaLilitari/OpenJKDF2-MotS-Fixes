@@ -506,6 +506,7 @@ static int s_newPlayerGuardActive = 0;
 static jkCoopReadyState s_ready;
 static jkCoopVoteState s_vote;
 static uint32_t s_lastPumpKeepaliveMs = 0;
+static struct { int32_t guid; uint32_t toldMs; } s_aFalling[8]; /* campaign-bodies-test */
 
 /* The handlers that move cameras and level geometry only count here. */
 static int g_handled;
@@ -1417,8 +1418,9 @@ static void test_checkpoint_respawn_and_living_fallback(void)
     /* 4. Double-trigger jkEndLevel debounce */
     CHECK(jkCoop_ShouldAcceptEndLevel(1) == 1);
     CHECK(jkCoop_ShouldAcceptEndLevel(1) == 0);
+    s_aFalling[7].guid = 5;
     jkCoop_ResetLevelState();
-    CHECK(jkCoop_ShouldAcceptEndLevel(1) == 1);
+    CHECK(jkCoop_ShouldAcceptEndLevel(1) == 1 && s_aFalling[7].guid == -1);
     puts("PASS checkpoint/teammate respawn selection, living-party fallback, and end-level debounce");
 }
 

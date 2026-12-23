@@ -199,6 +199,7 @@ void jkCoop_SendAttachedTo(int idTo);
 void jkCoop_SendRunningKeysTo(int idTo);
 void jkCoop_SendSkillTarget(SithThing* pTarget, SithThing* pSender, int skillId, flex_t param);
 void jkCoop_ThingSeen(const SithThing* pThing);
+int jkCoop_IsLeftToFall(const SithThing* pThing);
 
 // Checkpoints, teammate-safe respawn, Classic Wipe & /warp unstuck
 void jkCoop_RecordCheckpoint(SithSector* pSector, const rdVector3* pPos, const rdVector3* pPyr);

@@ -115,6 +115,10 @@ static jkCoopReadyState s_ready;
 static jkCoopVoteState s_vote;
 static uint32_t s_lastPumpKeepaliveMs = 0;
 
+// The body or item in each slot, and when the host last told where it's falling: 0 for one at rest.
+typedef struct jkCoopFalling { int32_t guid; uint32_t toldMs; } jkCoopFalling;
+static jkCoopFalling s_aFalling[SITH_MAX_THINGS];
+
 static void (*s_fnRescaleActors)(int numPlayers) = NULL;
 static int (*s_fnUiIntermissionReady)(int bIsHost) = NULL;
 static int (*s_fnUiStoryVote)(void) = NULL;
@@ -245,6 +249,7 @@ void jkCoop_ResetLevelState(void)
     _memset(&s_baselineLoadout, 0, sizeof(s_baselineLoadout));
     _memset(&s_newPlayerGuard, 0, sizeof(s_newPlayerGuard));
     s_newPlayerGuardActive = 0;
+    _memset(s_aFalling, 0xFF, sizeof(s_aFalling));
 }
 
 void jkCoop_ResetSession(void)
@@ -1958,6 +1963,51 @@ void jkCoop_CheckPartyWipe(void)
     }
 }
 
+// Bodies, from the moment somebody dies, and items: only the game's physics move them.
+int jkCoop_IsLeftToFall(const SithThing* pThing)
+{
+    return pThing->moveType == SITH_MT_PHYSICS && (pThing->type == SITH_THING_CORPSE || pThing->type == SITH_THING_ITEM
+        || (pThing->type == SITH_THING_ACTOR && pThing->actorParams.health <= 0.0));
+}
+
+// They fall and roll in each game by itself, and came to rest somewhere else in each: a soldier thrown by a
+// grenade lay 1.7 units from where the host had him. The host says where one is as it sets off and four times a
+// second on its way, and once for sure where it has come to rest (sithDSSThing_ProcessPos).
+static void jkCoop_SyncFallingThings(void)
+{
+    SithWorld* world = sithWorld_g_pCurrentWorld;
+    const uint32_t nowMs = sithTime_g_msecGameTime;
+
+    for (int i = 0; i <= world->numThings && i < SITH_MAX_THINGS; ++i)
+    {
+        SithThing* thing = &world->aThings[i];
+        jkCoopFalling* falling = &s_aFalling[i];
+        if (!jkCoop_IsLeftToFall(thing) || !thing->sector)
+            continue;
+        if (falling->guid != (int32_t)thing->guid)
+        {
+            // Whoever has just died, or what was just made, can fall and land before the next look at it. Where it
+            // lies is told in any case. The level's own items have lain there in every game from the start.
+            falling->guid = (int32_t)thing->guid;
+            falling->toldMs = thing->type != SITH_THING_ITEM || (thing->guid & 0xFFFF0000) != 0;
+        }
+        if (!rdVector_IsZero3(&thing->physicsParams.vel))
+        {
+            if (!falling->toldMs || nowMs - falling->toldMs >= 250)
+            {
+                falling->toldMs = nowMs ? nowMs : 1;
+                sithDSSThing_Pos(thing, -1, 0);
+            }
+        }
+        // One that's in the air and stands still only starts to fall.
+        else if (falling->toldMs && (thing->attach_flags || (thing->sector->flags & SITH_SECTOR_UNDERWATER) || !(thing->physicsParams.flags & SITH_PF_USEGRAVITY)))
+        {
+            falling->toldMs = 0;
+            sithDSSThing_Pos(thing, -1, 1);
+        }
+    }
+}
+
 void jkCoop_Tick(void)
 {
     if (!jkCoop_IsActive() || !sithWorld_g_pCurrentWorld)
@@ -1965,6 +2015,8 @@ void jkCoop_Tick(void)
 
     if (sithNet_isServer)
     {
+        jkCoop_SyncFallingThings();
+
         // Periodically refresh grounded checkpoint as party explores sectors.
         if (sithTime_g_msecGameTime >= s_lastAutoCheckpointMs + JK_COOP_CHECKPOINT_MIN_MS)
         {

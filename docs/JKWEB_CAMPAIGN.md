@@ -35,6 +35,7 @@ python3 packaging/wasm/test/campaign-core-test.py --cc gcc --sanitize
 sh packaging/wasm/test/campaign-late-join-test.sh
 sh packaging/wasm/test/campaign-movers-test.sh
 sh packaging/wasm/test/campaign-enemies-test.sh
+sh packaging/wasm/test/campaign-bodies-test.sh
 sh packaging/wasm/test/key-on-a-mover-test.sh
 ```
 

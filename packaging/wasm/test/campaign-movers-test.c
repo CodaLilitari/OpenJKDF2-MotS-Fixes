@@ -154,6 +154,8 @@ int stdComm_WSRelay_TakeMotion(SithThing* thing, SithMessage* msg) { (void)thing
 void stdComm_WSRelay_NotePos(SithThing* thing, int from) { (void)thing; (void)from; }
 void sithActor_SetHeadPYR(SithThing* thing, const rdVector3* angles) { (void)thing; (void)angles; }
 void sithPuppet_SetNetVelocity(SithThing* thing, const rdVector3* vel) { (void)thing; (void)vel; }
+void sithPhysics_FindFloor(SithThing* thing, int bQuiet) { (void)thing; CHECK(bQuiet); } // campaign-bodies-test
+int jkCoop_IsLeftToFall(const SithThing* thing) { return thing->type == SITH_THING_ITEM; }
 #undef SITHINTERP_COOP
 int sithThing_Reset(SithThing* thing) { int i = thing->idx; memset(thing, 0, sizeof(*thing)); thing->idx = i; return 1; }
 SithThing* sithTemplate_GetTemplateByIndex(int i) { (void)i; return &g_template; }

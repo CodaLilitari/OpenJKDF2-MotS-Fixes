@@ -18,6 +18,8 @@ int sithNet_isMulti = 1, sithNet_isServer = 1, Main_bMotsCompat;
 static int g_submodeFlags;
 int stdComm_WSRelay_bViewer;
 int sithMulti_IsCoop(void) { return 0; } // a campaign has no duels
+int jkCoop_IsLeftToFall(const SithThing* thing) { (void)thing; return 0; }
+void sithPhysics_FindFloor(SithThing* thing, int quiet) { (void)thing; (void)quiet; }
 static SithMessage sithComm_netMsgTmp, packet;
 static int sithDuelCombat_Phase(const SithThing *p) { return p == &body ? phase : 0; }
 static int sithDuelCombat_AllowsCollision(const SithThing *a, const SithThing *b)
