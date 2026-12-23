@@ -1404,13 +1404,22 @@ void jkCoop_SendSkillTarget(SithThing* pTarget, SithThing* pSender, int skillId,
 // ---------------------------------------------------------------------------
 // Checkpoints, teammate-safe respawn, Classic Wipe & /warp
 
+// A sinkhole: water that pulls whoever is in it down to the bottom and holds him
+// there. Whoever came back beside him would drown as well, and then the other
+// one beside him, and so on for ever.
+static int jkCoop_IsSinkhole(const SithSector* pSector)
+{
+    const uint32_t pulls = SITH_SECTOR_UNDERWATER | SITH_SECTOR_USETHRUST;
+    return (pSector->flags & pulls) == pulls && pSector->thrust.z < (flex_t)-0.05;
+}
+
 static int jkCoop_IsGroundedSafeThing(const SithThing* pThing)
 {
     if (!jkCoop_IsThingAlivePlayer(pThing))
         return 0;
     if (!pThing->sector)
         return 0;
-    if ((pThing->sector->flags & SITH_SECTOR_FALLDEATH) != 0)
+    if ((pThing->sector->flags & SITH_SECTOR_FALLDEATH) != 0 || jkCoop_IsSinkhole(pThing->sector))
         return 0;
     if (pThing->moveType == SITH_MT_PHYSICS)
     {

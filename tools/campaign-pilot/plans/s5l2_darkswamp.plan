@@ -1,0 +1,51 @@
+# The swamp: past the guardian unseen, a face in the rock that only the Force shows, Dark Mara, and through a wall that is not there
+go 52.45 4.75 -0.28 r 0.1
+sync
+h+: power persuasion until open 3744      # the way is open as long as he cannot be seen
+c+: until open 3744
+sector 195                                # well away from it: he would slide back
+sync
+h: break 1773 saber until open 1773       # vines, five times. The first one is beyond a pond that swallows whoever stays in it, so one waits ashore
+sector 213
+sync
+h+: break 1823 saber until open 1823
+c+: until open 1823
+sector 220
+sync
+h+: break 2236 saber until open 2236
+c+: until open 2236
+sector 284
+sync
+h+: break 2024 saber until open 2024
+c+: until open 2024
+sector 250
+sync
+h+: break 2376 saber until open 2376
+c+: until open 2376
+sector 302
+sync
+sector 137
+sync
+h+: power seeing until cel 1497 1
+h+: use 1497 until mover 188 1            # it opens under water
+c+: until mover 188 1
+done
+sector 415
+sync
+sector 507
+kill 190                                  # Dark Mara. What she stood on slides away
+until mover 60 1
+h+: break 3335 saber until open 3335
+c+: until open 3335
+sector 446
+sync
+h+: break 1463 saber until open 1463
+c+: until open 1463
+sector 171
+sync
+sector 28
+sync
+h+: power seeing until open 244
+c+: until open 244
+sector 3
+end

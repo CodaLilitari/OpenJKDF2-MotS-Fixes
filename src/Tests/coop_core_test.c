@@ -97,6 +97,7 @@ enum {
     SITH_AF_FREEZE_MOVEMENT = 0x8000000,
     SITH_SECTOR_FALLDEATH = 0x400,
     SITH_SECTOR_UNDERWATER = 0x2,
+    SITH_SECTOR_USETHRUST = 0x8,
     SITH_ATTACH_SURFACE = 0x1,
     SITH_ATTACH_THINGFACE = 0x2,
     SITH_ATTACH_THING = 0x4,
@@ -125,6 +126,7 @@ typedef struct SithSector {
     int32_t id;
     uint32_t flags;
     rdVector3 center;
+    rdVector3 thrust;
 } SithSector;
 
 typedef struct SithAIClass {
@@ -1085,9 +1087,29 @@ static void test_checkpoint_respawn_and_living_fallback(void)
     CHECK(jkCoop_FindSafeRespawnSpot(&peer, &outSec, &outPos, &outPyr) == 1);
     CHECK(outSec == &sectors[1]);
 
-    /* 2. At a simultaneous respawn the host keeps the checkpoint center. */
+    /* A living teammate at the bottom of a sinkhole drags nobody down with him,
+     * and makes no checkpoint of it. Still water and a rising current are fine. */
     host.attach_flags = 1;
     host.physicsParams.vel.z = 0.0;
+    const uint32_t dryFlags = sectors[0].flags;
+    const uint32_t checkpoints = s_checkpoint.seq;
+    sectors[0].flags = SITH_SECTOR_UNDERWATER | SITH_SECTOR_USETHRUST;
+    sectors[0].thrust.z = -2.0;
+    CHECK(jkCoop_FindSafeRespawnSpot(&peer, &outSec, &outPos, &outPyr) == 1);
+    CHECK(outSec == &sectors[1] && outPos.x == cpPos.x);
+    jkCoop_RecordCheckpointFromThing(&host);
+    CHECK(s_checkpoint.seq == checkpoints);
+    sectors[0].thrust.z = 2.0;
+    CHECK(jkCoop_FindSafeRespawnSpot(&peer, &outSec, &outPos, &outPyr) == 1);
+    CHECK(outSec == &sectors[0]);
+    sectors[0].thrust.z = -2.0;
+    sectors[0].flags = SITH_SECTOR_UNDERWATER;
+    CHECK(jkCoop_FindSafeRespawnSpot(&peer, &outSec, &outPos, &outPyr) == 1);
+    CHECK(outSec == &sectors[0]);
+    sectors[0].flags = dryFlags;
+    sectors[0].thrust.z = 0.0;
+
+    /* 2. At a simultaneous respawn the host keeps the checkpoint center. */
     CHECK(jkCoop_FindSafeRespawnSpot(&host, &outSec, &outPos, &outPyr) == 1);
     CHECK(outSec == &sectors[1]);
     CHECK_NEAR(outPos.x, 10.0, 1e-6);
@@ -1522,7 +1544,7 @@ static void test_intermission_roster(void)
 static void test_movetopos_334_fix(void)
 {
     reset_env();
-    SithSector sec0 = {0, 0, {0.0, 0.0, 0.0}}, sec1 = {1, 0, {0.0, 0.0, 0.0}};
+    SithSector sec0 = {0, 0, {0.0, 0.0, 0.0}, {0.0, 0.0, 0.0}}, sec1 = {1, 0, {0.0, 0.0, 0.0}, {0.0, 0.0, 0.0}};
 
     /* 1. SITH_MT_PATH (door/elevator): small delta must reliably snap to pPos without corrupting trackParams */
     SithThing door = {0};

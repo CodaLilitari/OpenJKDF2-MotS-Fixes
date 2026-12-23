@@ -3098,7 +3098,10 @@ static int combat(void)
     if (foe < 0) return 0;
     SithThing* t = &W->aThings[foe];
     if (!hostile(t)) { foe = -1; return 0; }
-    if (t->actorParams.health < foeHp - 0.01f) { foeHp = t->actorParams.health; foeHpAt = now; }
+    if (t->actorParams.health < foeHp - 0.01f) {
+        if (t->actorParams.maxHealth > 900) logline("%d (%s) %.0f -> %.0f", foe, foe_name(foe), foeHp, t->actorParams.health);
+        foeHp = t->actorParams.health; foeHpAt = now;
+    }
     else if (now - foeHpAt > (sought(foe) ? 9000 : 4500)) { ignoreUntil[foe & 4095] = now + (sought(foe) ? 700 : 5000); foe = -1; return 0; }
     rdVector3 d; rdVector_Sub3(&d, &t->position, &me->position);
     float r = rdVector_Len3(&d);
@@ -3124,6 +3127,11 @@ static int combat(void)
         if (h > 2.0f || fabsf(d.z) > 0.4f || (h > reach && !pilot_walk_line(&me->position, me->sector, t->position.x, t->position.y, 0, NULL))) return 0;
         fighting = 1;
         const float off = look(yaw_to(t->position.x, t->position.y), atan2f(d.z - me->actorParams.eyeOffset.z, h) * 57.29578f);
+        if (arm == SITHBIN_LIGHTSABER) { /* right up to him, and blow after blow while pressing on: forty, forty, sixty */
+            if (off < 40 && h > 0.13f) { key(K_W); if (h > 0.5f) key(K_SHIFT); }
+            if (use_weapon(arm) && off < 30 && h < 0.4f) { wantFire = 1; lastShot = now; }
+            return 1;
+        }
         if (off < 40 && h > reach * 0.6f) { key(K_W); if (h > 0.8f) key(K_SHIFT); }
         if (use_weapon(arm) && off < 30 && h < reach + 0.1f && now - lastShot > 500) { wantFire = 1; lastShot = now; }
         return 1;
@@ -3441,7 +3449,7 @@ static void rebase(const char* why)
     /* Back at his side: go on from the last thing he has done rather than from where this one was. */
     if (together && other->step > stepIdx && dist3(&mate->position, &me->position) < 4) for (int k = other->step - 1; k > stepIdx && n < 24; --k) tries[n++] = k;
     for (int k = stepIdx; k < numSteps && k < stepIdx + 6 && n < 60; ++k) tries[n++] = k;
-    for (int k = stepIdx - 1; k >= 0 && n < 60; --k) tries[n++] = k;
+    for (int k = stepIdx - 1; k >= 0 && n < 60 && steps[k].verb != V_DONE; --k) tries[n++] = k;
     for (int i = 0; i < n; ++i) {
         const Step* s = &steps[tries[i]];
         if (!step_needs_walk(s) || step_done(s) || (s->who && s->who != role + 1)) continue;
@@ -4060,7 +4068,9 @@ static void run_plan(void)
             return;
         }
         if (onGround || (me->sector->flags & SITH_SECTOR_UNDERWATER)) last = me->position;
-        if (postFor == stepIdx && postLevel == levelsSeen && waits && now - leftAt < 20000 && !(v == V_UNTIL && cond_met(&steps[stepIdx].until))) { if (!back_to(&post, 0.12f)) return; }
+        const int over = (v == V_UNTIL && cond_met(&steps[stepIdx].until)) || (v == V_SYNC && other->beat && other->level == mine->level && (other->step > stepIdx || other->atSync == stepIdx + 1));
+        const uint32_t patience = me->sector->flags & SITH_SECTOR_UNDERWATER ? 4000 : 20000; /* a current may not let him */
+        if (postFor == stepIdx && postLevel == levelsSeen && waits && now - leftAt < patience && !over) { if (!back_to(&post, 0.12f)) return; }
         postFor = -1;
     }
     if (stepIdx >= numSteps) { follow_mate(0.6f); return; }
@@ -4358,6 +4368,9 @@ static void run_plan(void)
         moveNote = "switch"; fighting = 1;
         if (s->until.type && cond_met(&s->until)) { fighting = 0; advance(); break; }
         if (s->limit > 0 && age > s->limit * 1000) { logline("gave up: %s", s->text); fighting = 0; advance(); break; }
+        static rdVector3 stood; /* on a slope he would slide away from here while he waits for the strength */
+        if (age < 100) stood = me->position;
+        else if (onGround && !s->spot && dist2(stood.x, stood.y) > 0.07f && dist2(stood.x, stood.y) < 0.6f) settle(stood.x, stood.y, 0.04f);
         rdVector3 at = {s->x, s->y, s->z}; int aimed = 1;
         /* A fight may have carried him off. */
         if (s->spot == 1 && dist2(s->x, s->y) > 1.3f && stepIdx > 0 && steps[stepIdx - 1].verb == V_GO && dist2(steps[stepIdx - 1].x, steps[stepIdx - 1].y) > 0.4f) { fighting = 0; set_step(stepIdx - 1); break; }
@@ -4577,7 +4590,8 @@ static void run_plan(void)
    between two levels. Jump comes first: a higher jump is another way round. */
 static const struct { int bin, upto; float x, y; } POWERS_TO_BUY[] = { /* and where its button is */
     {SITHBIN_F_JUMP, 3, 0.25f, 0.275f}, {SITHBIN_F_PULL, 2, 0.484f, 0.275f}, {SITHBIN_F_JUMP, 4, 0.25f, 0.275f},
-    {SITHBIN_F_PULL, 4, 0.484f, 0.275f}, {SITHBIN_F_HEALING, 4, 0.72f, 0.3375f}, {SITHBIN_F_SEEING, 4, 0.25f, 0.4f},
+    {SITHBIN_F_PULL, 4, 0.484f, 0.275f}, {SITHBIN_F_PERSUASION, 1, 0.72f, 0.275f}, /* the guardian of the swamp asks for that one */
+    {SITHBIN_F_HEALING, 4, 0.72f, 0.3375f}, {SITHBIN_F_SEEING, 4, 0.25f, 0.4f},
 };
 static int power_to_buy(void)
 {

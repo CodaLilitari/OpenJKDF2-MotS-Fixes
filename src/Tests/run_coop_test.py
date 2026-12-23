@@ -80,6 +80,7 @@ JKCOOP_FUNCTIONS = (
     ("jkCoop_GetAnyLivingPlayerThing", r"^SithThing\* jkCoop_GetAnyLivingPlayerThing\("),
     ("jkCoop_HasAnyLivingPlayer", r"^int jkCoop_HasAnyLivingPlayer\("),
     ("jkCoop_GetPartyAliveHealthFallback", r"^flex_t jkCoop_GetPartyAliveHealthFallback\("),
+    ("jkCoop_IsSinkhole", r"^static int jkCoop_IsSinkhole\("),
     ("jkCoop_IsGroundedSafeThing", r"^static int jkCoop_IsGroundedSafeThing\("),
     ("jkCoop_FindOffsetAroundSpot", r"^static int jkCoop_FindOffsetAroundSpot\("),
     ("jkCoop_RecordCheckpoint", r"^void jkCoop_RecordCheckpoint\("),
