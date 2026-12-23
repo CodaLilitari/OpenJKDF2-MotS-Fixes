@@ -19,6 +19,7 @@ ROOT = Path(__file__).resolve().parents[2]
 GROUPS = (
     ("fork-helpers", "Fork helper regressions", []),
     ("cog-locality", "COG locality", ["undefined"]),
+    ("surface-adjoin", "GetSurfaceAdjoin on solid walls", ["address", "undefined"]),
     ("backpack", "Backpacks", ["undefined"]),
     ("team-model", "Team models", ["undefined"]),
     ("bitmap", "Bitmap conversion", ["undefined"]),
@@ -138,6 +139,7 @@ def command_plan(work, cc, cxx):
     }
     for group, stem, extra in (
         ("cog-locality", "cog_locality", ["--ubsan"]),
+        ("surface-adjoin", "surface_adjoin", ["--sanitize"]),
         ("backpack", "backpack", ["--ubsan"]),
         ("team-model", "team_model", ["--ubsan"]),
         ("bitmap", "bitmap", []),

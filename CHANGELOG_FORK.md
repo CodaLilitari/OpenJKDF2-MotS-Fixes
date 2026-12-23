@@ -4,6 +4,21 @@ This file records behavior, compatibility, build, and validation changes made
 for this fork.  Upstream history remains available in Git; this log describes
 the fork-specific delta and the evidence used to justify it.
 
+## 2026-12-23 · GetSurfaceAdjoin on a solid wall (`fix/get-surface-adjoin-solid-wall`)
+
+- `GetSurfaceAdjoin` answers -1 for a surface that has no adjoin, as it
+  already did for an adjoin that leads nowhere. It used to read through the
+  missing adjoin, and the game crashed. Swoop scripts run into this on levels
+  with solid faces that lack the collision flag `0x4`. The original JK 1.01
+  has the same fault (`0x500110`), so a script for the original game must
+  still check first.
+- Evidence: the new `surface-adjoin` host group builds the function from
+  `sithCogFunctionSurface.c` under ASan and UBSan. It asks about a doorway
+  from both sides, a solid wall, no surface, and an adjoin that leads
+  nowhere. With the old condition it stops at the wall. All 39 host groups
+  pass. In a Linux build, a level script that asked about a doorway and a
+  wall got 12 and -1. The build before the change crashed at the wall.
+
 ## 2026-12-20 · Co-op door respawns (`mots-fixes-2026.12.20.2`)
 
 - When respawning beside a teammate, check for solid doors and crates

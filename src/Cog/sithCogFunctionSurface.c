@@ -17,7 +17,8 @@ void sithCogFunctionSurface_GetSurfaceAdjoin(sithCog *pCog)
 
     // TODO was this borked in JKDF2 and fixed in MoTS?
     // Previously: (v2 = &pSurface->pAdjoin->mirror->surface->index) != 0
-    if ( pSurface && pSurface->pAdjoin->mirror->surface) 
+    // Added: a solid wall has no adjoin. JK 1.01 looks through it all the same, and crashes.
+    if (pSurface && pSurface->pAdjoin && pSurface->pAdjoin->mirror->surface)
         sithCogExec_PushInt(pCog, pSurface->pAdjoin->mirror->surface->index);
     else
         sithCogExec_PushInt(pCog, -1);
