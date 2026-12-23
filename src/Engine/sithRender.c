@@ -817,7 +817,7 @@ static const uint8_t* sithRender_GetCpuAlbedoRgba(tVBuffer* vbuf,
                 int hasFmt = (rBits > 0u && gBits > 0u && bBits > 0u && rBits <= 8u && gBits <= 8u && bBits <= 8u);
 #else
                 int hasFmt = 0;
-                uint32_t rBits = 5u, gBits = 6u, bBits = 5u, rShift = 0u, gShift = 5u, bShift = 11u;
+                uint32_t rBits = 5u, gBits = 6u, bBits = 5u, rShift = 11u, gShift = 5u, bShift = 0u;
 #endif
                 for (uint32_t y = 0; y < h; ++y) {
                     const uint16_t* row = (const uint16_t*)(srcBase + (size_t)y * pitch);
@@ -834,14 +834,17 @@ static const uint8_t* sithRender_GetCpuAlbedoRgba(tVBuffer* vbuf,
                             b8 = sithRender_ExpandChannelBits(bv, bBits);
                             a8 = (alphaEn && (rBits + gBits + bBits) <= 15u) ? ((px & 0x8000u) ? 255u : 0u) : 255u;
                         } else if (!alphaEn) {
-                            r8 = sithRender_ExpandChannelBits((px >> 0u) & 0x1Fu, 5u);
+                            /* The usual case: rdMaterial passes on only the depth of a MAT, not its
+                             * channel layout. RGB565 keeps red in the high bits. The GL renderer
+                             * uploads it the other way around and swaps in its shader. */
+                            r8 = sithRender_ExpandChannelBits((px >> 11u) & 0x1Fu, 5u);
                             g8 = sithRender_ExpandChannelBits((px >> 5u) & 0x3Fu, 6u);
-                            b8 = sithRender_ExpandChannelBits((px >> 11u) & 0x1Fu, 5u);
+                            b8 = sithRender_ExpandChannelBits((px >> 0u) & 0x1Fu, 5u);
                             a8 = 255u;
                         } else {
-                            r8 = sithRender_ExpandChannelBits((px >> 0u) & 0x1Fu, 5u);
+                            r8 = sithRender_ExpandChannelBits((px >> 10u) & 0x1Fu, 5u);
                             g8 = sithRender_ExpandChannelBits((px >> 5u) & 0x1Fu, 5u);
-                            b8 = sithRender_ExpandChannelBits((px >> 10u) & 0x1Fu, 5u);
+                            b8 = sithRender_ExpandChannelBits((px >> 0u) & 0x1Fu, 5u);
                             a8 = (px & 0x8000u) ? 255u : 0u;
                         }
                         outRow[x * 4u + 0u] = r8;
