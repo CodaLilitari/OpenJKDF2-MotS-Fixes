@@ -16,8 +16,10 @@ vault 22.11 -15.45 -1.68                  # the balcony beside the next gates
 sector 557
 go 28.45 -20.85 -2.53
 vault 28.50 -20.33 -1.73                  # the ledge over the archway
-go 28.60 -20.40 -1.73 r 0.05
+go 28.69 -20.42 -1.73 r 0.03              # into the corner by the wall
 vault 28.86 -20.75 -0.53                  # and from there the one along the wall: no need for the air car
+h+: go 28.86 -21.00 -0.53 r 0.06            # and along it, out of the other one's way
+c+: go 28.86 -21.35 -0.53 r 0.06
 h+: break 4769 saber until open 4769
 c+: until open 4769
 sync

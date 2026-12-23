@@ -5,7 +5,10 @@ c+: until goal 0
 sync
 sector 63                                 # behind the bar: he is off through the back door
 until mover 60 1 limit 40
-sector 291                                # and once more, in the garage
+nofire                                    # and once more, in the garage, between his guards: a shot too many kills him, and the level is lost
+sector 291
+until gone 360 limit 20
+fire
 sync
 h+: usething 64 until mover 64 1          # the coupling of the air car
 c+: until mover 64 1

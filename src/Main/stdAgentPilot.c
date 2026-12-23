@@ -2873,14 +2873,36 @@ static int follow(void)
     return 0;
 }
 
+static const char* foe_name(int i)
+{
+#ifdef SITH_DEBUG_STRUCT_NAMES
+    return W->aThings[i].aName;
+#else
+    (void)i; return "actor";
+#endif
+}
+
 /* Watch for no progress and shake loose. */
 static rdVector3 stuckAt; static uint32_t stuckSince;
+static int inTheWay = -1; static uint32_t inTheWayTill; /* one of the Hutt's guests who fills a narrow doorway and will not budge */
 static int unstick(void)
 {
     rdVector3 d; rdVector_Sub3(&d, &me->position, &stuckAt);
     if (rdVector_Len3(&d) > 0.12f) { stuckAt = me->position; stuckSince = now; stuckLevel = 0; return 0; }
     uint32_t t = now - stuckSince;
     if (t < 1400) return 0;
+    static uint32_t toldAt, heldAt; static int heldBy = -1;
+    if (now - toldAt > 3000) { /* who stands in the way? */
+        toldAt = now;
+        for (int i = 0; i < W->numThings + 1; ++i) {
+            const SithThing* o = &W->aThings[i];
+            if (o == me || !o->type || !o->sector || !(o->collide || o->type == SITH_THING_ACTOR) || dist3(&o->position, &me->position) > o->moveSize + 0.2f) continue;
+            logline("held up beside %d (%s, type %d) at %.2f %.2f %.2f", i, foe_name(i), o->type, o->position.x, o->position.y, o->position.z);
+            if (o->type != SITH_THING_ACTOR || !alive(o) || strncasecmp(levelName, "s2l", 3)) continue; /* nobody else's guests, and no friends */
+            if (heldBy != i || now - heldAt > 20000) { heldBy = i; heldAt = now; } /* he gets a moment */
+            else { inTheWay = i; inTheWayTill = now + 8000; logline("%d will not make way", i); }
+        }
+    }
     if (t > 5200) { stuckSince = now; ++stuckLevel; logline("stuck at %.3f %.3f %.3f sector %d (%s)", me->position.x, me->position.y, me->position.z, (int)(me->sector - W->aSectors), moveNote);
         if (pathN && pathAt + 1 < pathN && pathLink[pathAt + 1] < 0 && nodes[path[pathAt + 1]].mover < 0) block_floor(&nodes[path[pathAt + 1]].p, 0.06f, 20000);
         forget_path(); return 1; }
@@ -2899,7 +2921,9 @@ static uint32_t scanAt; static int foeSeen; static uint32_t foeSeenAt;
 
 static int hostile(const SithThing* t)
 {
-    if (t->type != SITH_THING_ACTOR || !alive(t) || !t->actorParams.pWeaponTemplate) return 0;
+    if (t->type != SITH_THING_ACTOR || !alive(t)) return 0;
+    if (inTheWay >= 0 && now < inTheWayTill && thing_id(t) == inTheWay) return 1;
+    if (!t->actorParams.pWeaponTemplate) return 0;
 #ifdef SITH_DEBUG_STRUCT_NAMES
     if (!strncasecmp(t->aName, "max", 3) || !strncasecmp(t->aName, "jan", 3) || !strncasecmp(t->aName, "8t88", 4)) return 0;
 #endif
@@ -2919,14 +2943,6 @@ static int clear_shot(const SithThing* t)
     return in && fabsf(d.z) < 0.95f && pilot_sweep(in, &eye, &d, len, 0.01f) > len - t->moveSize;
 }
 
-static const char* foe_name(int i)
-{
-#ifdef SITH_DEBUG_STRUCT_NAMES
-    return W->aThings[i].aName;
-#else
-    (void)i; return "actor";
-#endif
-}
 
 static void pick_foe(void)
 {
@@ -3469,7 +3485,9 @@ static void rebase(const char* why)
     const int together = mate && other->alive && other->level == mine->level;
     if (together && other->step < numSteps) tries[n++] = other->step;
     /* Back at his side: go on from the last thing he has done rather than from where this one was. */
-    if (together && other->step > stepIdx && dist3(&mate->position, &me->position) < 4) for (int k = other->step - 1; k > stepIdx && n < 24; --k) tries[n++] = k;
+    int own = other->step; /* but not past a stretch that is his alone: the other never went there */
+    for (int k = stepIdx; k < other->step && k < numSteps; ++k) if (steps[k].aside && steps[k].who == role + 1 && !step_done(&steps[k]) && !seen_done(k)) { own = k; break; }
+    if (together && own > stepIdx && dist3(&mate->position, &me->position) < 4) for (int k = own - 1; k > stepIdx && n < 24; --k) tries[n++] = k;
     for (int k = stepIdx; k < numSteps && k < stepIdx + 6 && n < 60; ++k) tries[n++] = k;
     for (int k = stepIdx - 1; k >= 0 && n < 60 && steps[k].verb != V_DONE; --k) tries[n++] = k;
     for (int i = 0; i < n; ++i) {
@@ -4774,7 +4792,7 @@ static int begin_level(void)
     memset(oddSince, 0, sizeof(oddSince)); memset(oddTold, 0, sizeof(oddTold));
     memset(callDead, 0, sizeof(callDead)); rideLink = -1; memset(manualLift, 0, sizeof(manualLift)); rushing = quiet = 0;
     detour = -1; leaving = 0; escapes = escapesAtMove = 0; quitting = 0; escapeUntil = 0;
-    foe = -1; grantAt = 0; stuckSince = now;
+    foe = -1; grantAt = 0; stuckSince = now; inTheWay = -1;
     int ok = load_nav(levelName);
     if (ok) { free(linkFails); linkFails = calloc(nav.numLinks + 1, 1); free(belt); belt = calloc(nav.numNodes + 1, 1); beltAt = 0; free(linkShut); linkShut = calloc(nav.numLinks + 1, sizeof(*linkShut)); free(blockUntil); blockUntil = calloc(nav.numNodes + 1, sizeof(*blockUntil)); }
     memset(locks, 0, sizeof(locks)); memset(stoppedAt, 0, sizeof(stoppedAt)); memset(stayedAt, 0, sizeof(stayedAt)); memset(runsAlone, 0, sizeof(runsAlone)); memset(wasMoving, 0, sizeof(wasMoving));
