@@ -574,15 +574,12 @@ private:
             {
                 // Ignore if they were not previously connected.  (If they disconnected
                 // before we accepted the connection.)
-                if ( pInfo->m_eOldState == k_ESteamNetworkingConnectionState_Connected )
+                // Fixed: nor are they there if they were in the last game and left just as it was closed. That's
+                // told only once the next game looks. Only an assert stood against it, which a release build
+                // doesn't have: the host then took out a client who isn't there, and hung as the new level loaded.
+                auto itClient = m_mapClients.find( pInfo->m_hConn );
+                if ( itClient != m_mapClients.end() )
                 {
-
-                    // Locate the client.  Note that it should have been found, because this
-                    // is the only codepath where we remove clients (except on shutdown),
-                    // and connection change callbacks are dispatched in queue order.
-                    auto itClient = m_mapClients.find( pInfo->m_hConn );
-                    assert( itClient != m_mapClients.end() );
-
                     // Select appropriate log messages
                     const char *pszDebugLogAction;
                     if ( pInfo->m_info.m_eState == k_ESteamNetworkingConnectionState_ProblemDetectedLocally )
@@ -621,10 +618,6 @@ private:
 
                     availableIds &= ~(1ULL << (itClient->second.m_id-1));
                     m_mapClients.erase( itClient );
-                }
-                else
-                {
-                    assert( pInfo->m_eOldState == k_ESteamNetworkingConnectionState_Connecting );
                 }
 
                 // Clean up the connection.  This is important!
@@ -1080,7 +1073,8 @@ private:
 
     void OnSteamNetConnectionStatusChanged( SteamNetConnectionStatusChangedCallback_t *pInfo )
     {
-        if (m_hConnection == k_HSteamNetConnection_Invalid )
+        // Fixed: or if it's about the last game's connection, whose host closed it just as we left. That ended the new one.
+        if ( m_hConnection == k_HSteamNetConnection_Invalid || pInfo->m_hConn != m_hConnection )
             return;
 
         // What's the state of the connection?
