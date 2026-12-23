@@ -61,6 +61,12 @@ SUITES = {
         *(("Cog/sithCogFunctionThing.c", f"void sithCogFunctionThing_{verb}(") for verb in (
             "MoveToFrame", "SkipToFrame", "RotatePivot", "StopThing")),
     ]),
+    "coop_key_on_mover_test": (("src/World/sithTrackThing.c", *MATH), "keys.inc", [
+        ("Dss/sithDSSThing.c", "void sithDSSThing_PlayKey("),
+        ("Dss/sithDSSThing.c", "int sithDSSThing_ProcessPlayKey("),
+        ("Cog/sithCogFunctionThing.c", "void sithCogFunctionThing_PlayKey("),
+        ("Engine/sithPuppet.c", "void sithPuppet_UpdatePuppet("),
+    ]),
 }
 
 FLAGS = ["-std=gnu11", "-Wall", "-Werror", "-Wno-unused", "-Wno-parentheses", "-Wno-strict-aliasing", "-Wno-array-bounds",
