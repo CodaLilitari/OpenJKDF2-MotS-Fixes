@@ -5,7 +5,7 @@ const apart = (t, u) => Math.hypot(...t.pos.map((v, i) => v - u.pos[i]));
 try {
     await startLobby(web); await campaign(host, join); let bad = 0;
     for (const n of levels) {
-        if (n > 1) await toLevel(host, join, n); await sleep(1500); for (const p of [host, join]) await p.hook('Invul', 1);
+        await host.hook('NoEnd', 0); if (n > 1) await toLevel(host, join, n); await sleep(1500); for (const p of [host, join]) await p.hook('Invul', 1); await host.hook('NoEnd', 1);
         const foes = [...(await host.things()).values()].filter(t => t.type === 2 && t.hp > 0 && !(t.flags & 0x80200)), was = new Map(foes.map(t => [t.guid, t])), dead = new Set();
         for (const [k, foe] of foes.entries()) { if (dead.size >= 16) break; const a = k * 2.4; if (await host.hook('Throw', foe.i, 3 * Math.cos(a), 3 * Math.sin(a), 1 + k % 3)) dead.add(foe.guid); await sleep(40); }
         await sleep(7000); const [a, b] = (await Promise.all([host.things(), join.things()])).map(m => new Map([...m.values()].map(t => [t.guid, t]))), lines = []; let same = 0, thrown = 0, gone = 0;

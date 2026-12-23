@@ -6,7 +6,7 @@ const SEEN = 0x100000; // what was on a player's own screen
 try {
     await startLobby(web); await campaign(host, join); let missed = 0;
     for (const n of levels) {
-        if (n > 1) await toLevel(host, join, n); await sleep(1500); for (const p of [host, join]) await p.hook('Invul', 1);
+        await host.hook('NoEnd', 0); if (n > 1) await toLevel(host, join, n); await sleep(1500); for (const p of [host, join]) await p.hook('Invul', 1); await host.hook('NoEnd', 1);
         const s = await host.state(), me = s.players.find(p => p.name === 'JoinTest'), at = s.players.find(p => p.name === 'HostTest').pos, minds = await host.minds(), far = t => Math.hypot(...t.pos.map((v, i) => v - at[i]));
         const guid = [...(await host.things()).values()].find(t => t.i === me.idx).guid, foes = [...(await join.things()).values()].filter(t => t.type === 2 && t.hp > 0 && !(t.flags & (0x80200 | SEEN)) && minds.get(t.guid)?.awake === 0).sort((a, b) => far(b) - far(a)), after = new Set(); let places = 0;
         const target = async () => { for (const [g, m] of await host.minds()) if (m.target === guid) after.add(g); };
