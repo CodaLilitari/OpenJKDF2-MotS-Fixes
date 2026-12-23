@@ -61,9 +61,11 @@ Checked with the 41 groups of host regressions (new: `coop-world`,
 without windows over direct IP on one Linux machine and compares every
 thing, wall and room. All 25 Jedi Knight and all 14 Mysteries of the Sith
 levels passed for a guest who comes late, for one who is there from the
-start, and from level to level as each campaign goes. Unverified: JK
-Zone's public lobby, two computers over the Internet, Windows and macOS,
-the picture on the screen, and a campaign played through by people.
+start, and from level to level as each campaign goes
+([all results](docs/COOP_LEVEL_COMPARISON.md)). Unverified: JK Zone's
+public lobby, two computers over the Internet, Windows and macOS beyond
+compiling, the picture on the screen, and a campaign played through by
+people.
 
 ## 2026-12-20 · Co-op door respawns (`mots-fixes-2026.12.20.2`)
 
