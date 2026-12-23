@@ -267,6 +267,22 @@ static void come_late(void)
     CHECK(sithDSSThing_ProcessStopKey(&g_mail[0]) == 1);
     for (int n = 0; n < 10; ++n) { tick(HOST); tick(GUEST); CHECK(apart(&thing_of(GUEST, SHIP)->position, &thing_of(HOST, SHIP)->position) < (flex_t)0.001); }
 
+    // An enemy's key came with the enemy, and the host's script stops it by its number as well.
+    be(HOST);
+    g_numMail = 0;
+    g_to = 7;
+    sithDSS_PuppetStatus(thing_of(HOST, ENEMY), 7, 1);
+    g_to = -1;
+    be(GUEST);
+    CHECK(sithDSS_ProcessPuppetStatus(&g_mail[0]) == 1);
+    const rdPuppetTrack* track = &thing_of(GUEST, ENEMY)->renderData.puppet->aTracks[0];
+    CHECK(track->status && track->keyframe == &g_key);
+    be(HOST);
+    g_numMail = 0;
+    sithDSSThing_StopKey(thing_of(HOST, ENEMY), thing_of(HOST, ENEMY)->renderData.puppet->aTracks[0].field_130, 0, -1, 1);
+    be(GUEST);
+    CHECK(sithDSSThing_ProcessStopKey(&g_mail[0]) == 1 && !track->status);
+
     // A scene that every game plays for itself: the guest's own, from its beginning and where that was, and not the host's along with it.
     new_level();
     play(HOST, SHIP);
