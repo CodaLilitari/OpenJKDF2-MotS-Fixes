@@ -2152,6 +2152,25 @@ static int after_you(void)
     if (dist2(t->position.x, t->position.y) > 0.5f) { if (speed2d > 0.2f) brake(); return 1; }
     /* Back along the way he came, or wherever there is room. */
     for (int i = at; i >= 0; --i) if (nodes[path[i]].mover < 0 && hypotf(nodes[path[i]].p.x - t->position.x, nodes[path[i]].p.y - t->position.y) > 0.55f) { steer(nodes[path[i]].p.x, nodes[path[i]].p.y, 0); return 1; }
+    { /* the nearest place by foot that is clear of the lift, its shaft and the other one */
+        static int q[700], from[700]; int head = 0, tail = 0; const int start = here();
+        if (start >= 0) { q[tail] = start; from[tail++] = -1; }
+        for (; head < tail; ++head) {
+            const PilotNode* n = &nodes[q[head]];
+            if (n->mover < 0 && !shaft[q[head]] && hypotf(n->p.x - t->position.x, n->p.y - t->position.y) > 0.55f && dist3(&n->p, &mate->position) > 0.25f) {
+                int way[256], c = 0; /* back from there to here */
+                for (int k = head; k >= 0 && c < 256; k = from[k]) way[c++] = q[k];
+                if (c == 1) { if (speed2d > 0.15f) brake(); }
+                else { const rdVector3* to = &nodes[way[c > 3 ? c - 4 : 0]].p; steer(to->x, to->y, 0); }
+                return 1;
+            }
+            for (int k = 0; k < 8; ++k) {
+                const int m = n->nbr[k]; int seen = m < 0 || tail >= 700;
+                for (int i = 0; !seen && i < tail; ++i) seen = q[i] == m;
+                if (!seen) { q[tail] = m; from[tail++] = head; }
+            }
+        }
+    }
     float best = 0, bx = 0, by = 0;
     for (int k = 0; k < 16; ++k) {
         const float a = k * 0.3927f, x = me->position.x + cosf(a) * 0.4f, y = me->position.y + sinf(a) * 0.4f, d = hypotf(x - t->position.x, y - t->position.y);
@@ -3252,13 +3271,14 @@ static void look_back(void)
     if (now - (hisAt > bestAt ? hisAt : bestAt) < (waits ? 480000u : 240000u) && (waits || mine->deaths - bestDeaths < 8)) return;
     bestAt = hisAt = now; bestDeaths = mine->deaths; goneBack += 6;
     const int from = here();
-    for (int k = bestStep - goneBack; k >= 0; --k) {
+    for (int k = bestStep - goneBack; k >= 0 && k > bestStep - goneBack - 8; --k) { /* not the whole level over again */
         const Step* q = &steps[k];
         if (!step_needs_walk(q) || (q->who && q->who != role + 1) || !reachable(q, from)) continue;
         logline("no headway past step %d: once more from step %d", bestStep, k);
         set_step(k);
         return;
     }
+    if (mate && other->alive && other->level == mine->level && dist3(&mate->position, &me->position) > 4) { logline("no headway past step %d: rejoining the other", bestStep); quitting = now; }
 }
 
 static int escaping(void);
