@@ -5,10 +5,11 @@ sectors, with the original map's light baked into those models. This note
 covers what the fork does with such levels in **JK mode**. MotS keeps its own
 path, described in [the MotS lighting audit](MOTS_LIGHTING_AUDIT.md).
 
-Most of it comes from tristamus' browser build (`web-mp`, commit `ec0f0401`,
-"Baked ARCHLIGHTING in JK levels", author Antonio Aiello), cherry-picked with
-its authorship kept. The desktop game and JKWeb therefore treat the same level
-the same way.
+The fork has drawn solid baked models in their own color since 10 December 2026
+(`67cbb1cb`). The light on players and the see-through models come from
+tristamus' browser build (`web-mp`, commit `ec0f0401`, "Baked ARCHLIGHTING in JK
+levels", author Antonio Aiello), cherry-picked with its authorship kept. The
+desktop game and JKWeb therefore treat the same level the same way.
 
 ## What a level can carry
 
@@ -61,3 +62,30 @@ Checked with Naboo Hills on a software Vulkan driver, next to the GL renderer.
   asks the same function as the GL renderer.
 - Still open: the Vulkan scene draws horizon and ceiling sky surfaces with their
   plain UVs, as a flat picture. The GL renderer projects them.
+
+## Status and handoff, 23 December 2026
+
+On main, not in a release yet. `mots-fixes-2026.12.20.2` draws the baked light in
+color but leaves players, weapons and pickups nearly black where the floor is
+bright.
+
+Checked before the merge:
+
+- the host regression gate, the ARCH scope test with sanitizers, the cache tests
+  and `ctest`;
+- full Linux and Windows x64 builds;
+- 51 views of 11 stock JK levels against the previous main, with filtering off and
+  on ([how](OFFSCREEN_CAPTURE.md#compare-two-builds));
+- the KOTOR Flight School and Naboo Hills ports, on a software GL driver.
+
+Not checked: a physical graphics card, macOS, and MotS levels in pictures. The
+light on players returns early in MotS mode, and the gate's MotS lighting tests
+pass.
+
+For whoever picks this up:
+
+- The 16-bit half of the cut-out fix is only here. JKWeb has the 8-bit half.
+- When `web-mp` is merged again, `ec0f0401` is already in. The places to watch are
+  the two cut-out blocks in `default_f.glsl` and `std3D_AddToTextureCache`.
+- The ports are private copies and are not in this repository. Their own README
+  and change list travel with them.

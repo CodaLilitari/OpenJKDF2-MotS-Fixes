@@ -4,11 +4,13 @@ This file records behavior, compatibility, build, and validation changes made
 for this fork.  Upstream history remains available in Git; this log describes
 the fork-specific delta and the evidence used to justify it.
 
-## 2026-12-23 · Baked colored light in JK levels, 16-bit cut-outs
+## 2026-12-23 · Players lit by the floor in JK levels with baked light, 16-bit cut-outs
 
-- Draw a JK level's `ARCHLIGHTING` records in color, as JKWeb does, and
-  light players, weapons and pickups from the lit floor below them. This
-  is tristamus' `ec0f0401` from the browser build, cherry-picked with its
+- In a JK level with `ARCHLIGHTING` records, light players, weapons and
+  pickups from the lit floor below them. They took one value for the whole
+  sector before and stood nearly black in the sun. See-through world models
+  take their record too. Solid ones already did, in color. This is
+  tristamus' `ec0f0401` from the browser build, cherry-picked with its
   author. Stock JK levels carry no records and draw as before.
 - With texture filtering on, ARGB1555 leaves and grilles no longer get a
   colored outline from hidden texels, and distant leaves stay solid.
@@ -18,7 +20,12 @@ the fork-specific delta and the evidence used to justify it.
   horizon sky as a flat picture; OpenGL projects it.
 - Describe how a large MAT keeps its scale through its smaller sizes.
 - Written for the 16-bit KOTOR Flight School and Naboo Hills ports, which
-  give both engines the same level checksum. [Notes](docs/JK_BAKED_LIGHT.md)
+  give both engines the same level checksum. [Notes and handoff](docs/JK_BAKED_LIGHT.md)
+- Add `scripts/compare_captures.py`, which draws the same Jedi Knight views
+  with two builds and reports what changed. [Guide](docs/OFFSCREEN_CAPTURE.md#compare-two-builds)
+- Evidence: 51 views of 11 stock JK levels are identical to the previous main
+  with filtering off. With filtering on 50 are, and the other differs along
+  one cut-out edge.
 
 ## 2026-12-20 · Co-op door respawns (`mots-fixes-2026.12.20.2`)
 
