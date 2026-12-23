@@ -37,7 +37,8 @@ try {
         const marks = (await host.state()).marks;
         note(`level ${n} (${level}), ${took}${marks ? `, ${marks[0]} walls and ${marks[1]} rooms marked by the end` : ''}: ${t.same} things, ${t.out.length} differ; ${s.all} surfaces, ${[...s.groups.values()].reduce((x, y) => x + y.length, 0)} differ (and ${s.moving} that change by themselves in both); ${c.all} sectors, ${[...c.groups.values()].reduce((x, y) => x + y.length, 0)} differ`);
         for (const l of t.out.slice(0, 12)) note('      ' + l); for (const g of [s.groups, c.groups]) for (const [k, l] of g) note(`      ${l.length} by ${k}: ` + l.slice(0, 4).join(' | '));
-        { const [x, y] = (await Promise.all([host, join].map(p => p.hook('Anims')))).map(s => { const m = new Map(); for (const l of s.split('\n').filter(Boolean)) { const k = l.replace(/ by .*/, ''); m.set(k, (m.get(k) || 0) + 1); } return m; }), d = [...new Set([...x.keys(), ...y.keys()])].filter(k => (x.get(k) || 0) !== (y.get(k) || 0));
+        { const own = [last.x, last.y].map(m => new Set([...m.values()].filter(t => ![3, 4, 6, 11, 12].includes(t.type)).map(t => t.guid))); // not each game's own shots and sparks
+          const [x, y] = (await Promise.all([host, join].map(p => p.hook('Anims')))).map((s, i) => { const m = new Map(); for (const l of s.split('\n').filter(l => l && !(l.startsWith('thing ') && !own[i].has(Number(l.split(' ')[1]))))) { const k = l.replace(/ by .*/, ''); m.set(k, (m.get(k) || 0) + 1); } return m; }), d = [...new Set([...x.keys(), ...y.keys()])].filter(k => (x.get(k) || 0) !== (y.get(k) || 0));
           note(`      moving walls and skies: ${[...x.values()].reduce((a, b) => a + b, 0)} on the host, ${[...y.values()].reduce((a, b) => a + b, 0)} here${d.length ? ': ' + d.slice(0, 6).map(k => `${k} ${x.get(k) || 0} / ${y.get(k) || 0}`).join(' | ') : ''}`); }
         await join.close(); await sleep(1500);
     }
