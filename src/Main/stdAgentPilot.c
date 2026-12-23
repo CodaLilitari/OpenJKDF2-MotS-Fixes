@@ -2891,7 +2891,7 @@ static int unstick(void)
     if (rdVector_Len3(&d) > 0.12f) { stuckAt = me->position; stuckSince = now; stuckLevel = 0; return 0; }
     uint32_t t = now - stuckSince;
     if (t < 1400) return 0;
-    static uint32_t toldAt, heldAt; static int heldBy = -1;
+    static uint32_t toldAt, heldFirst[4096], heldLast[4096];
     if (now - toldAt > 3000) { /* who stands in the way? */
         toldAt = now;
         for (int i = 0; i < W->numThings + 1; ++i) {
@@ -2899,8 +2899,10 @@ static int unstick(void)
             if (o == me || !o->type || !o->sector || !(o->collide || o->type == SITH_THING_ACTOR) || dist3(&o->position, &me->position) > o->moveSize + 0.2f) continue;
             logline("held up beside %d (%s, type %d) at %.2f %.2f %.2f", i, foe_name(i), o->type, o->position.x, o->position.y, o->position.z);
             if (o->type != SITH_THING_ACTOR || !alive(o) || strncasecmp(levelName, "s2l", 3)) continue; /* nobody else's guests, and no friends */
-            if (heldBy != i || now - heldAt > 20000) { heldBy = i; heldAt = now; } /* he gets a moment */
-            else { inTheWay = i; inTheWayTill = now + 8000; logline("%d will not make way", i); }
+            uint32_t* first = &heldFirst[i & 4095], *last = &heldLast[i & 4095]; /* each of them for himself: two can fill a doorway together */
+            if (now - *last > 20000 || *last > now) *first = now;
+            *last = now;
+            if (now - *first > 2500) { inTheWay = i; inTheWayTill = now + 8000; logline("%d will not make way", i); } /* he has had his moment */
         }
     }
     if (t > 5200) { stuckSince = now; ++stuckLevel; logline("stuck at %.3f %.3f %.3f sector %d (%s)", me->position.x, me->position.y, me->position.z, (int)(me->sector - W->aSectors), moveNote);
@@ -3116,7 +3118,9 @@ static void note_vain(int bin, float r)
     if (r > 2.4f || now - shotAt < 600) return;
     shotAt = now;
     if (++shots < 6 || now - foeHpAt < 3000) return;
-    inVain[foe & 4095] |= 1u << bin; shots = 0; foeHpAt = now;
+    shots = 0;
+    if (inVain[foe & 4095] >> bin & 1) { inVain[foe & 4095] |= 0x8000; return; } /* the last of them, and no use either: he will be left alone */
+    inVain[foe & 4095] |= 1u << bin; foeHpAt = now;
     logline("%d (%s) takes no harm from weapon %d", foe, foe_name(foe), bin);
 }
 
@@ -3134,7 +3138,7 @@ static int combat(void)
         if (t->actorParams.maxHealth > 900) logline("%d (%s) %.0f -> %.0f", foe, foe_name(foe), foeHp, t->actorParams.health);
         foeHp = t->actorParams.health; foeHpAt = now;
     }
-    else if (now - foeHpAt > (sought(foe) ? 9000 : 4500)) { ignoreUntil[foe & 4095] = now + (sought(foe) ? 700 : 5000); foe = -1; return 0; }
+    else if (now - foeHpAt > (sought(foe) ? 9000 : 4500)) { ignoreUntil[foe & 4095] = now + (sought(foe) ? 700 : inVain[foe & 4095] & 0x8000 ? 30000 : 5000); foe = -1; return 0; }
     rdVector3 d; rdVector_Sub3(&d, &t->position, &me->position);
     float r = rdVector_Len3(&d);
     /* On a beam or a narrow ledge keep going. A fight there ends below. */
@@ -4173,9 +4177,9 @@ static void run_plan(void)
     const uint32_t age = now - stepSince;
     switch (s->verb) {
     case V_SECTOR: {
-        static rdVector3 inside; static uint32_t lastStep; static int stepsIn; /* a room no deeper than a hand: he may be at its place on the map, and yet not in it */
+        static rdVector3 inside; static uint32_t lastStep, ofStep; static int stepsIn; /* a room no deeper than a hand: he may be at its place on the map, and yet not in it */
         if (me->sector && (int)(me->sector - W->aSectors) == s->a) { lastStep = 0; advance(); break; }
-        if (!stepArrived) { stepArrived = 1; lastStep = 0; stepsIn = 0; }
+        if (ofStep != stepSince) { ofStep = stepSince; lastStep = 0; stepsIn = 0; }
         if (now < lastStep) { moveNote = "walk"; if (!settle(inside.x, inside.y, 0.01f)) break; lastStep = 0; }
         if (walk_to_step(s) == 1) {
             if (pathN && ++stepsIn < 6) { inside = nodes[path[pathN - 1]].p; lastStep = now + 1200; }
