@@ -164,6 +164,7 @@ def command_plan(work, cc, cxx):
         ("coop-core", "coop", ["--sanitize"]),
         ("opened-rooms", "opened_rooms", ["--sanitize"]),
         ("gob-handles", "gob_handles", ["--sanitize"]),
+        ("face-clip", "face_clip", ["--sanitize"]),
     ):
         commands[group] = [python + [f"src/Tests/run_{stem}_test.py", "--cc", cc, *extra]]
     commands["coop-menu"].append(python + ["src/Tests/run_shared_lobby_test.py", "--cxx", cxx])
