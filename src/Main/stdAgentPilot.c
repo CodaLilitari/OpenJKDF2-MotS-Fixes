@@ -4445,8 +4445,14 @@ static void run_plan(void)
         if (s->until.type && cond_met(&s->until)) { fighting = 0; advance(); break; }
         if (s->limit > 0 && age > s->limit * 1000) { logline("gave up: %s", s->text); fighting = 0; advance(); break; }
         static rdVector3 stood; /* on a slope he would slide away from here while he waits for the strength */
+        stuckAt = me->position; stuckSince = now; /* he stands still on purpose, maybe on a pillar: no fidgeting */
         if (age < 100) stood = me->position;
-        else if (onGround && !s->spot && dist2(stood.x, stood.y) > 0.07f && dist2(stood.x, stood.y) < 0.6f) settle(stood.x, stood.y, 0.04f);
+        else if (s->spot && onGround && (fabsf(stood.z - me->position.z) > 0.35f || dist2(stood.x, stood.y) > 1.0f)) { /* fallen or driven off: up there again, from where that began */
+            int k = stepIdx - 1;
+            while (k >= 0 && k > stepIdx - 9 && !(steps[k].verb == V_GO && (!steps[k].who || steps[k].who == role + 1))) --k;
+            if (k >= 0 && steps[k].verb == V_GO && (!steps[k].who || steps[k].who == role + 1)) { logline("no longer in his place for: %s", s->text); fighting = 0; set_step(k); break; }
+        }
+        if (onGround && !s->spot && dist2(stood.x, stood.y) > 0.07f && dist2(stood.x, stood.y) < 0.6f) settle(stood.x, stood.y, 0.04f);
         rdVector3 at = {s->x, s->y, s->z}; int aimed = 1;
         /* A fight may have carried him off. */
         if (s->spot == 1 && dist2(s->x, s->y) > 1.3f && stepIdx > 0 && steps[stepIdx - 1].verb == V_GO && dist2(steps[stepIdx - 1].x, steps[stepIdx - 1].y) > 0.4f) { fighting = 0; set_step(stepIdx - 1); break; }
