@@ -57,6 +57,7 @@ enum {
     SITHBIN_ENERGY = 11,
     SITHBIN_RAILCHARGES = 15,
     SITHBIN_F_JUMP = 21,
+    SITHBIN_F_PULL = 24,
     SITHBIN_BACTATANK = 40,
     SITHBIN_FIELDLIGHT = 42,
     SITHBIN_SHIELDS = 60,
@@ -69,6 +70,7 @@ enum {
     SITHINVENTORY_TYPE_NOT_CARRIED_BETWEEN_LEVELS = 0x40,
     SITHBIN_MOTS_NONE = 120,
     SITHBIN_MOTS_CARBO_GUN = 140,
+    SITHINVENTORY_ITEM_ACTIVATED = 2,
     SITHINVENTORY_ITEM_AVAILABLE = 4,
     RAYCAST_80 = 0x80,
     SITHBIN_KEYIMPERIAL = 43,
@@ -121,6 +123,7 @@ typedef struct SithInventoryItem {
     int32_t binNum;
     flex_t amount;
     int32_t state;
+    flex_t binWait;
 } SithInventoryItem;
 
 typedef struct SithSector {
@@ -341,6 +344,7 @@ static inline rdVector3 _pop_vec3(const uint8_t** p) { rdVector3 v = {0,0,0}; me
 
 /* Global state and minimal deterministic stubs for extracted production code. */
 #define _memset memset
+#define _memcpy memcpy
 #define SITH_ALLOC(sz) malloc(sz)
 #define SITH_FREE(ptr) free(ptr)
 #define stdPlatform_Printf(...) ((void)0)
@@ -1476,6 +1480,31 @@ static void test_join_before_welcome(void)
     puts("PASS pre-welcome grants, assigned slot, personal ammo and MotS unlocks");
 }
 
+/* A power used seven minutes into one level refused to work for the first seven
+   minutes of the next, and one still in use when a level ended never again. */
+static void test_powers_are_rested_in_the_next_level(void)
+{
+    reset_env();
+    sithNet_isMulti = 1;
+    sithMulti_SetCoopMode(1);
+    SithThing thing = {0};
+    SithPlayer* slot = &jkPlayer_playerInfos[1];
+    thing.actorParams.pPlayer = slot;
+    sithPlayer_g_pLocalPlayer = slot;
+
+    slot->aItems[SITHBIN_F_PULL].amount = 4;
+    slot->aItems[SITHBIN_F_PULL].state = SITHINVENTORY_ITEM_AVAILABLE | SITHINVENTORY_ITEM_ACTIVATED;
+    slot->aItems[SITHBIN_F_PULL].binWait = 417;
+    jkCoop_SnapshotCarryoverLoadout();
+    _memset(slot->aItems, 0, sizeof(slot->aItems));
+
+    jkCoop_RestoreCarryoverLoadout(&thing);
+    CHECK(slot->aItems[SITHBIN_F_PULL].amount == 4);
+    CHECK(slot->aItems[SITHBIN_F_PULL].state == SITHINVENTORY_ITEM_AVAILABLE);
+    CHECK(slot->aItems[SITHBIN_F_PULL].binWait < 0);
+    puts("PASS powers are rested, and none is in use, when the next level begins");
+}
+
 static void test_story_vote_and_unlocked_force(void)
 {
     reset_env();
@@ -1923,6 +1952,7 @@ int main(void)
     test_rooms_that_kill_the_returned();
     test_one_man_lift();
     test_join_before_welcome();
+    test_powers_are_rested_in_the_next_level();
     test_story_vote_and_unlocked_force();
     test_shared_bin_partials();
     test_intermission_roster();

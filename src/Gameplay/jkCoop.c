@@ -1026,6 +1026,11 @@ void jkCoop_RestoreCarryoverLoadout(SithThing* pPlayerThing)
             if (i == SITHBIN_PLAYER_SEX)
                 continue;
             pPlr->aItems[i] = s_carryoverLoadout.items[i];
+            // As sithInventory_ResetInventory does at any change of level: nothing is
+            // in use any more, and the time until which a power has to rest was
+            // one on the old level's clock. The new one starts at zero again.
+            pPlr->aItems[i].state &= ~SITHINVENTORY_ITEM_ACTIVATED;
+            pPlr->aItems[i].binWait = -1.0;
         }
         pPlr->curWeaponID = s_carryoverLoadout.curWeaponID;
         pPlr->curItemID = s_carryoverLoadout.curItemID;

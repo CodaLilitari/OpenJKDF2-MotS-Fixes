@@ -98,6 +98,7 @@ JKCOOP_FUNCTIONS = (
     ("jkCoop_MoveToFrame", r"^static void jkCoop_MoveToFrame\("),
     ("jkCoop_TickOneManLift", r"^static void jkCoop_TickOneManLift\("),
     ("jkCoop_ApplyBaselineGrant", r"^static void jkCoop_ApplyBaselineGrant\("),
+    ("jkCoop_SnapshotCarryoverLoadout", r"^void jkCoop_SnapshotCarryoverLoadout\("),
     ("jkCoop_RestoreCarryoverLoadout", r"^void jkCoop_RestoreCarryoverLoadout\("),
     ("jkCoop_IsBaselineRelevantBin", r"^static int jkCoop_IsBaselineRelevantBin\("),
     ("jkCoop_SyncSharedInv", r"^void jkCoop_SyncSharedInv\("),
