@@ -7,6 +7,8 @@ go 16.45 -18.72 -2.53
 dash 16.95 -18.74 -2.53 bob               # lower on one side than on the other
 sector 140                                # up from ledge to ledge
 leap 18.60 -18.12 -0.33 r 0.3             # out of the window, onto the balcony and no further
+go 19.66 -18.12 -0.33
+vault 19.86 -17.85 -0.13 r 0.1 soft 0.15  # round the corner, onto a ledge no wider than a foot
 sector 259                                # along it and down behind the first gates
 sync
 go 22.11 -15.18 -2.53

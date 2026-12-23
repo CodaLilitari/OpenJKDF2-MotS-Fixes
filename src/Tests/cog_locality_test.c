@@ -193,7 +193,7 @@ static int bind_class(SithThing *pThing, CogArgument *arg)
     return result;
 }
 
-static SithCogScript kyle, mara, prison, kylesFirst, marasFirst, forceWell;
+static SithCogScript kyle, mara, prison, kylesFirst, marasFirst, forceWell, shaft;
 static void* sithCog_g_pHashtable;
 static int multi_value;
 
@@ -206,6 +206,7 @@ static void* stdHashtbl_Find(void* table, const char* name)
     if (strcmp(name, "s1l1_endlevel.cog") == 0) return &kylesFirst;
     if (strcmp(name, "s2l1_endlevel.cog") == 0) return &marasFirst;
     if (strcmp(name, "force_well.cog") == 0) return &forceWell;
+    if (strcmp(name, "s4l1_fly.cog") == 0) return &shaft;
     return NULL;
 }
 
@@ -218,6 +219,7 @@ static void sithCogExec_PushInt(sithCog* cog, int value)
 #include "sithCog_IsCoopPlayerInit.inc"
 #include "sithCog_IsCoopLoadoutTimer.inc"
 #include "sithCog_IsCoopForceWell.inc"
+#include "sithCog_IsCoopOwnWeight.inc"
 #include "sithCog_IsCoopEcho.inc"
 #include "sithCogFunction_IsMulti.inc"
 #include "sithCog_SendMessage.inc"
@@ -854,6 +856,33 @@ static void test_campaign_spawn(void)
         sithCogFunction_IsMulti(&power);
         CHECK(multi_value == 1);
     }
+    current_case = "in the shafts of the escort ship everyone's own script minds his own weight";
+    SithThing self = { .idx = 10 };
+    sithPlayer_g_pLocalPlayerThing = &self;
+    Main_bMotsCompat = 1;
+    for (int coop = 0; coop < 2; ++coop)
+    for (int role = 0; role < 2; ++role)
+    for (int which = 0; which < 2; ++which)
+    for (int thing = 10; thing < 12; ++thing)
+    for (int msg = 0; msg < 2; ++msg)
+    for (int extended = 0; extended < 2; ++extended) {
+        const int message = msg ? SITH_MESSAGE_ENTERED : SITH_MESSAGE_CROSSED;
+        SithCogScript* script = which ? &other : &shaft;
+        script->numHandlers = 1;
+        script->aHandlers[0].trigId = message;
+        sithCog line = { .pScript = script };
+        sithMulti_multiModeFlags = coop ? MULTIMODEFLAG_COOP : 0;
+        sithNet_isServer = role;
+        const int own = coop && !which && !msg;
+        memset(&observation, 0, sizeof(observation));
+        if (extended)
+            sithCog_SendMessageEx(&line, message, SENDERTYPE_SURFACE, 3, SENDERTYPE_THING, thing, 0, 0, 0, 0, 0);
+        else
+            sithCog_SendMessage(&line, message, SENDERTYPE_SURFACE, 3, SENDERTYPE_THING, thing, 0);
+        CHECK(observation.execution_count == (unsigned)(own ? thing == self.idx : role));
+        CHECK(observation.forward_count == (unsigned)(own ? 0 : !role));
+    }
+    sithPlayer_g_pLocalPlayerThing = NULL;
 }
 
 int main(void)

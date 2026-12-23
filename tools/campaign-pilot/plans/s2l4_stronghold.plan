@@ -34,6 +34,7 @@ avoid 393                                 # there is a current in the water behi
 avoid 388
 h+: go -7.60 1.00 0.72
 h+: leap -7.88 1.00 -0.28 r 0.4           # down to its edge
+h+: need below 0.2 back 2
 h+: go -7.00 0.98 -0.28
 h+: vault -7.10 -1.35 0.72 hop 1.65       # and over it
 h+: use 2655 until cel 2655 0             # the middle switch, then the right one

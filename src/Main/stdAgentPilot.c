@@ -244,16 +244,17 @@ static const rdVector3* speed_of(const SithThing* t);
 static uint32_t stoppedAt[4096], stayedAt[4096][8]; static uint8_t wasMoving[4096], runsAlone[4096];
 #define stayed(id, frame) stayedAt[(id) & 4095][(frame) & 7]
 /* OPENJKDF2_PILOT_WATCH="16 17 18": report every start, stop and turn of these movers. */
-/* OPENJKDF2_PILOT_COGS="13 14": report every change of these scripts' variables, and of every wind. */
+/* OPENJKDF2_PILOT_COGS="13 14": report every change of these scripts' variables, and of every wind. 10024 is what
+   works Force power 24, or whatever else is in that place of the inventory. */
 static int cogsWatched;
 static void watch_cogs(void)
 {
     static int ids[8], num = -1; static int64_t was[8][96]; static uint8_t seen[8];
     if (num < 0) { num = 0; const char* e = getenv("OPENJKDF2_PILOT_COGS"); for (int k, used; e && num < 8 && sscanf(e, "%d%n", &k, &used) == 1; e += used) ids[num++] = k; cogsWatched = num; }
     for (int i = 0; i < num; ++i) {
-        if (ids[i] >= W->numCogs) continue;
-        const sithCog* c = &W->aCogs[ids[i]];
-        if (!c->pSymbolTable || !c->pScript || !c->pScript->pSymbolTable) continue;
+        if (ids[i] >= W->numCogs && (ids[i] < 10000 || ids[i] >= 10000 + SITHBIN_NUMBINS)) continue;
+        const sithCog* c = ids[i] >= 10000 ? sithInventory_g_aTypes[ids[i] - 10000].cog : &W->aCogs[ids[i]];
+        if (!c || !c->pSymbolTable || !c->pScript || !c->pScript->pSymbolTable) continue;
         const int n = (int)c->pSymbolTable->numUsedSymbols < 95 ? (int)c->pSymbolTable->numUsedSymbols : 95;
         for (int k = 0; k <= n; ++k) {
             const int64_t v = k == n ? (int64_t)c->script_running : (int64_t)c->pSymbolTable->aSymbols[k].val.data[0];
@@ -2176,6 +2177,8 @@ static int handle_door(int m, const rdVector3* beyond)
         blockedDoor = -1; forget_path();
         return 1;
     }
+    /* Whoever leans on a door may be what holds it. */
+    if (doorTries[m & 4095] >= 2 && now - doorUse[m & 4095] < 1500 && pilot_sweep(me->sector, &me->position, &me->orient.lvec, 0.04f, me->moveSize * 0.9f) < 0.039f) { key(K_S); return 1; }
     /* Get close enough to touch it. */
     const int room = pilot_sweep(me->sector, &me->position, &me->orient.lvec, 0.09f, me->moveSize * 0.9f) >= 0.089f;
     if (room) key(K_W);
@@ -2314,6 +2317,8 @@ static float bend_ahead(int near, int last)
     }
     return 1e9f;
 }
+
+static int stuckLevel; /* how often he has got stuck here */
 
 /* Follow path[]. Returns 1 on arrival, 0 on the way, -1 to plan again. */
 static int follow(void)
@@ -2827,6 +2832,7 @@ static int follow(void)
     const PilotNode* t = &nodes[path[to]];
     float left = dist2(t->p.x, t->p.y);
     int stopAhead = to == segEnd && left < 0.3f;
+    if (crouch && stuckLevel & 1) crouch = 0; /* where he sticks on his knees he may still slip through at a run */
     if (crouch) key(K_C);
     if (stopAhead && segEnd < last && pathLink[segEnd + 1] >= 0) {
         const PilotLink* l = &links[pathLink[segEnd + 1]];
@@ -2855,7 +2861,7 @@ static int follow(void)
 }
 
 /* Watch for no progress and shake loose. */
-static int stuckLevel; static rdVector3 stuckAt; static uint32_t stuckSince;
+static rdVector3 stuckAt; static uint32_t stuckSince;
 static int unstick(void)
 {
     rdVector3 d; rdVector_Sub3(&d, &me->position, &stuckAt);
@@ -4100,7 +4106,13 @@ static void run_plan(void)
         break;
     case V_GO:
         if (s->back && s->limit > 0 && age > s->limit * 1000) { logline("not getting there, %d steps back", s->back); set_step(stepIdx - s->back); break; }
-        if (walk_to_step(s) == 1) advance();
+        if (stepArrived || walk_to_step(s) == 1) {
+            if (s->r > 0 && s->r < 0.05f && onGround) { /* to the inch, and at rest */
+                if (!stepArrived) { stepArrived = 1; stepUsedAt = now; }
+                if (now - stepUsedAt < 3000 && !settle(s->x, s->y, s->r)) { moveNote = "walk"; break; }
+            }
+            advance();
+        }
         break;
     case V_ITEM: {
         if (walk_to_step(s) == 1) {
@@ -4171,8 +4183,10 @@ static void run_plan(void)
             if (h > 0.03f) look(yaw_to(a->at.x, a->at.y), p);
             if (h > 0.1f) key(K_W);
             if (wet) { if (dz < -0.06f) key(K_C); else if (dz > 0.06f) key(K_X); }
+            static uint32_t hopTill;
+            if ((int32_t)(hopTill - now) > 0 && onGround) key(K_X);
             if (use_weapon(SITHBIN_LIGHTSABER) && now - stepUsedAt > 900) {
-                wantFire = 1; stepUsedAt = now;
+                wantFire = 1; stepUsedAt = now; hopTill = !wet && dz > 0.16f ? now + 120 : now; /* what is above his head takes a hop */
                 logline("cut %d at %d from %.2f %.2f %.2f", ++stepUses, s->a, me->position.x, me->position.y, me->position.z);
                 if (stepUses % 5 == 0 && cutReach > 0.2f) { cutReach *= 0.7f; shotFor = -1; forget_path(); } /* closer */
             }
@@ -4195,6 +4209,10 @@ static void run_plan(void)
             moveNote = "use"; fighting = 1;
             if (away > 0.17f) key(K_W);
             if (look(yaw_to(q->x, q->y), atan2f(q->z - me->position.z - me->actorParams.eyeOffset.z, away) * 57.29578f) > 4) break;
+            static uint32_t metAt, metSince;
+            if (now - metAt > 1000) metSince = now;
+            metAt = now;
+            if (now - metSince < 2500 && !use_meets(yaw, pitch, -1, s->a)) { key(K_W); break; } /* not within his reach yet */
             press_use();
             if (held[K_SPACE]) { want[K_SPACE] = 0; stepUsedAt = now; logline("pressed Use %d for: %s", ++stepUses, s->text); if (!s->until.type) advance(); }
             break;
@@ -4300,7 +4318,14 @@ static void run_plan(void)
     case V_FACE: {
         if (!stepArrived) { stepArrived = 1; stepUsedAt = now; }
         float h = dist2(s->x, s->y);
-        look(yaw_to(s->x, s->y), atan2f(s->z - me->position.z - me->actorParams.eyeOffset.z, h) * 57.29578f);
+        const float off = look(yaw_to(s->x, s->y), atan2f(s->z - me->position.z - me->actorParams.eyeOffset.z, h) * 57.29578f);
+        if (s->knock && s->until.type) { /* and press what is there, from where no map has a place for him to stand */
+            moveNote = "use"; fighting = 1;
+            if (cond_met(&s->until)) { advance(); break; }
+            if (off < 3 && now - stepUsedAt > 1200) { press_use(); if (held[K_SPACE]) { want[K_SPACE] = 0; stepUsedAt = now; logline("pressed Use for: %s", s->text); } }
+            if (age > (s->limit > 0 ? s->limit : 12) * 1000) rebase("held up");
+            break;
+        }
         if (now - stepUsedAt > (s->limit > 0 ? s->limit : 1) * 1000) advance();
         break;
     }
@@ -4329,13 +4354,25 @@ static void run_plan(void)
     case V_POWER: { /* a Force power, if need be again and again, with eyes on what it is meant for */
         moveNote = "switch"; fighting = 1;
         if (s->until.type && cond_met(&s->until)) { fighting = 0; advance(); break; }
+        if (s->limit > 0 && age > s->limit * 1000) { logline("gave up: %s", s->text); fighting = 0; advance(); break; }
         rdVector3 at = {s->x, s->y, s->z}; int aimed = 1;
+        /* A fight may have carried him off. */
+        if (s->spot == 1 && dist2(s->x, s->y) > 1.3f && stepIdx > 0 && steps[stepIdx - 1].verb == V_GO && dist2(steps[stepIdx - 1].x, steps[stepIdx - 1].y) > 0.4f) { fighting = 0; set_step(stepIdx - 1); break; }
         if (s->spot == 2 && s->b >= 0 && s->b < (int)W->numThings) at = W->aThings[s->b].position;
         if (s->spot) {
             const float h = dist2(at.x, at.y), p = atan2f(at.z - me->position.z - me->actorParams.eyeOffset.z, h) * 57.29578f;
             aimed = look(yaw_to(at.x, at.y), p) < 2 && fabsf(p - pitch) < 3;
         }
-        if (use_power(s->a, aimed, 1500)) { ++stepUses; logline("Force power %d, time %d, for: %s", s->a, stepUses, s->text); if (!s->until.type) { fighting = 0; advance(); } }
+        if (use_power(s->a, aimed, 1500)) {
+            ++stepUses; logline("Force power %d, time %d, for: %s", s->a, stepUses, s->text);
+            if (!s->until.type) { fighting = 0; advance(); }
+            else if (s->spot == 1 && stepUses % 6 == 5) /* what is there, if anything? */
+                for (int i = 0; i < W->numThings + 1; ++i) {
+                    const SithThing* t = &W->aThings[i];
+                    if (t->type != SITH_THING_ITEM || dist3(&t->position, &at) > 0.6f) continue;
+                    logline("  item %d (%s) at %.2f %.2f %.2f, flags %x, %.1f s left, sector %d", i, foe_name(i), t->position.x, t->position.y, t->position.z, t->flags, t->msecLifeLeft * 0.001f, t->sector ? (int)(t->sector - W->aSectors) : -1);
+                }
+        }
         break;
     }
     case V_VAULT: { /* a Force jump toward a point, from right here or, with "hop", at a run and this far from there */
@@ -4381,13 +4418,21 @@ static void run_plan(void)
         }
         break;
     }
-    case V_FLOAT: { /* through a room without gravity: off the floor with a jump, and on with the keys, which carry him sideways but neither up nor down */
+    case V_FLOAT: { /* through a room without gravity: off the floor with a jump, and on with the keys. Where a script has made him weightless, the jump and crouch keys carry him up and down as well */
         moveNote = "float"; fighting = 1; busyMoving = 1; stuckAt = me->position; stuckSince = now;
         const float dx = s->x - me->position.x, dy = s->y - me->position.y, dz = s->z - me->position.z, h = hypotf(dx, dy);
         if (!s->until.type && h < (s->r > 0 ? s->r : 0.12f) && fabsf(dz) < 0.25f) { advance(); break; }
         if (age > (s->limit > 0 ? s->limit * 1000 : 20000)) {
-            logline("does not get there floating: %.2f away, %.2f %s", h, fabsf(dz), dz > 0 ? "too low" : "too high");
-            if (onGround) set_step(stepIdx > 0 && steps[stepIdx - 1].verb == V_GO ? stepIdx - 1 : stepIdx); else quitting = now;
+            static uint32_t toldAt;
+            if (now - toldAt > 5000) { toldAt = now; logline("does not get there floating: %.2f away, %.2f %s", h, fabsf(dz), dz > 0 ? "too low" : "too high"); }
+            if (onGround) set_step(stepIdx > 0 && steps[stepIdx - 1].verb == V_GO ? stepIdx - 1 : stepIdx); else if (!quitting) quitting = now;
+            break;
+        }
+        static rdVector3 heldAt; static uint32_t heldSince;
+        if (dist3(&heldAt, &me->position) > 0.01f || age < 300) { heldAt = me->position; heldSince = now; }
+        else if (now - heldSince > 1500) { /* jammed, against a wall or somebody: any way out */
+            static const int WAYS[] = {K_S, K_A, K_D, K_X, K_C};
+            key(WAYS[now / 400 % 5]);
             break;
         }
         rdVector3 q = {s->x, s->y, s->z};
@@ -4398,6 +4443,7 @@ static void run_plan(void)
         const float ex = dx * k - me->physicsParams.vel.x, ey = dy * k - me->physicsParams.vel.y;
         if (hypotf(ex, ey) > 0.07f) walk_toward(atan2f(-ex, ey) * 57.29578f, 1);
         if (onGround && dz > 0.12f && (now / 150) % 2) key(K_X);
+        if (!onGround && me->physicsParams.flags & SITH_PF_FLY) { const float vz = me->physicsParams.vel.z; if (dz > 0.03f + (vz > 0 ? vz * 0.2f : 0)) key(K_X); else if (dz < -0.03f + (vz < 0 ? vz * 0.2f : 0)) key(K_C); }
         break;
     }
     case V_HANDS: /* the weapon put away */
@@ -4467,11 +4513,12 @@ static void run_plan(void)
             while (k > 0 && steps[k].verb == V_LEAP && !((me->attach_flags & (SITH_ATTACH_THING | SITH_ATTACH_THINGFACE)) && steps[k].on >= 0 && me->attachedThing == &W->aThings[steps[k].on])) --k;
             set_step(steps[k].verb == V_LEAP ? k + 1 : k); break; /* from where he still stands, or from the ground */
         }
-        if (onGround && fabsf(me->position.z - s->z) < (s->hop > 0 && Main_bMotsCompat ? 0.07f : 0.25f) && left < (standing && can_move(standing) ? 0.16f : stepArrived ? 0.35f : 0.1f) && (age > 300 || left < 0.1f)) { busyMoving = 0; advance(); break; }
+        if (onGround && fabsf(me->position.z - s->z) < (Main_bMotsCompat && (s->hop > 0 || !stepArrived) ? 0.07f : 0.25f) && left < (standing && can_move(standing) ? 0.16f : stepArrived ? 0.35f : 0.1f) && (age > 300 || left < 0.1f)) { busyMoving = 0; advance(); break; }
         if (age > (s->limit > 0 ? s->limit : 8) * 1000) { busyMoving = 0; rebase("held up"); break; }
         if (look(yaw_to(s->x, s->y), 0) > 4 && onGround && speed2d < 0.2f) break;
         if (!onGround) { air_steer(s->x, s->y, s->z - nav.standHeight, NULL); break; }
-        key(K_W); if (speed2d < pace) key(K_SHIFT);
+        if (pace > 0.55f || speed2d < pace) key(K_W); /* slower than a walk: in little pushes */
+        if (speed2d < pace && pace > 0.55f) key(K_SHIFT);
         if (s->hop > 0 && left <= s->hop) key(K_X);
         break;
     }

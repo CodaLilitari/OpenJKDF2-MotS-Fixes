@@ -1,13 +1,13 @@
 # The escort ship: the fighters are called out, a grate under the big lift, up a shaft, the key and the evacuation, a corridor that falls apart, a droid for the door, six levers, and away in a crate
 sector 21
 h+: go -0.61 9.52 -3.03
-c+: go -0.46 9.38 -3.03
+c+: go -0.44 9.425 -3.03 r 0.03
 sync
 h+: use 271 until cel 271 1               # the lift to the hangar comes up once and never again, and its door stays open for a second and a half
-h+: go -0.60 9.44 -3.03 r 0.05
+h+: go -0.60 9.425 -3.03 r 0.02           # it is no wider than one of them, so in single file
 until mover 3 1
-h+: dash -1.12 9.50 -3.00 limit 3
-c+: dash -1.12 9.36 -3.00 limit 3
+h+: dash -1.14 9.425 -3.00 limit 3
+c+: dash -1.04 9.425 -3.00 limit 3
 until mover 2 1
 sector 48                                 # down in the hangar
 go -1.10 10.31 -4.88                      # before the window: the lever behind it comes when it is called
@@ -16,24 +16,42 @@ h+: power pull thing 220 until moved 221 0
 c+: until moved 221 0
 until gone 5                              # the last fighter is off
 sync
-h+: use 608 until mover 0 0               # the big lift goes up from the grate
-c+: until mover 0 0
-h+: break 1805 saber until open 1805
-c+: until open 1805
-sector 280                                # under the deck, to the foot of the shaft
+c+: go -0.40 9.60 -4.88                   # off the big lift, which lies over a grate
 sync
-h+: go 0.0 7.19 -5.51
-h+: vault 0.0 6.95 -3.92 saber until open 3225   # the grate at its top is cut in the jump
-c+: until open 3225
-go 0.0 7.19 -5.51
-vault 0.0 6.95 -3.92
+h+: go 1.10 9.36 -4.88
+h+: dash 1.64 9.35 -4.89 limit 3          # its switch is at its far end, and up it goes with him
+h+: face 1.697 9.345 -4.855 knock until moved 0 1
+h+: dash 1.05 9.70 -4.50 limit 6          # away from the wall, or it gets stuck on him
+until mover 0 0
+h+: dash 0.10 9.70 -3.73 limit 4          # and off it, and down again with the small one
+h+: board 2 1
+h+: use 847 on 2 until mover 2 2
+h+: sector 48
+c+: break 1805 saber until open 1805
+h+: until open 1805
+h+: sector 280                            # under the deck, to the foot of the shaft
+c+: go 0.0 8.0 -5.49
+sync
+h+: float 0.0 7.24 -4.20                  # there is no weight in there: up, past a side passage
+h+: float 0.0 7.12 -3.93 saber until open 3225
+h+: float 0.0 6.80 -3.93
 h+: break 1281 saber until open 1281
-c+: until open 1281
+c+: until open 1281                       # one at a time: they cannot pass each other in the duct
+c+: sector 280
+c+: float 0.0 7.24 -4.20
+c+: float 0.0 7.10 -3.93
+c+: float 0.0 6.80 -3.93
 go 0.91 0.36 -3.82                        # round above the ceiling
 vault 0.81 0.41 -3.65
 sector 122
 sync
-h+: item 73 until inv 47 1                # the blue key, on the bridge
+h+: go 0.0 -0.22 -2.58                    # up to the bridge. The lift is off at the first touch, so on to it at a run
+h+: use 369 until mover 163 0
+h+: dash 0.0 0.16 -2.58 limit 3
+h+: until mover 163 1 limit 8
+h+: sector 0
+h+: break 11 saber until open 11
+h+: item 73 until inv 47 1                # the blue key, behind the glass
 c+: until inv 47 1
 h+: use 3036 until mover 74 1             # evacuation: first the key takes the field away
 c+: until mover 74 1
@@ -43,29 +61,55 @@ h+: board 21 0
 h+: use 3159 on 21 until mover 21 1       # two lifts side by side
 c+: board 20 0
 c+: use 3172 on 20 until mover 20 1
-go 0.0 12.3 -2.18
+go 0.0 12.6 -2.18                         # the first length of the corridor comes down at the first step into it
 sync
-dash 0.0 17.5 -2.18                       # it gives way behind them; past its far end it is gone for good
-sync
+h+: go 0.0 13.6 -2.18 r 0.03
+h+: dash 0.0 15.05 -1.92                  # over its roof to the rods that hold the next one
+h+: break thing 237 saber until mover 235 1
+h+: dash 0.11 15.15 -1.90                 # past them
+h+: dash 0.11 15.50 -1.90
+h+: dash 0.0 16.95 -1.82
+h+: break thing 275 saber until mover 236 2 # with the third all of it sinks, until the roof is level with both ends
+c+: until mover 236 2
+h+: dash 0.11 17.10 -2.09
+h+: dash 0.11 17.30 -2.09
+h+: dash -0.09 17.53 -2.18
+c+: go 0.11 13.6 -2.18 r 0.03
+c+: dash 0.11 17.30 -2.09
+c+: dash 0.10 17.47 -2.18
+sync                                      # beyond the next few steps it is gone for good
 sector 235
 sync
 h+: use 2741 until mover 32 1             # the lock is burnt out
 c+: until mover 32 1
-h+: sector 430                            # a droid in the closet
-h+: usething r2 until mover 33 1
-c+: until mover 33 1
+c+: go 0.85 21.20 -2.18                   # out of the droid's way
+h+: go 0.35 21.20 -2.18
+h+: wait 7                                # it comes out of its closet
+h+: usething r2
+h+: go 0.65 21.20 -2.18
+until mover 33 1 limit 40 back 3
 sector 453
 sync
 h+: use 5247 until mover 78 1             # both lifts: whoever steps in sends them up, for good
 c+: until mover 78 1
-go -1.45 23.75 -2.68
+h+: go -1.44 23.86 -2.68 r 0.015
+c+: go 1.44 23.86 -2.68 r 0.015
+h+: face -1.44 24.30 -2.60
+c+: face 1.44 24.30 -2.60
 sync
-h+: board 78 1
-c+: board 406 1
+behind mover 78 2
+h+: dash -1.44 24.22 -2.62 limit 4        # one each, and in at the same moment
+c+: dash 1.44 24.22 -2.62 limit 4
 until mover 78 2
 sector 335                                # out of there, a mine goes off
+h+: go 3.0 22.55 -1.38                    # crates everywhere, but they are being taken away: the ones up here at once,
 sync
-sector 400                                # up behind the crates
+h+: until moved 38 0
+h+: vault 3.0 21.80 -0.76                 # the rest when somebody gets on one of them
+h+: dash 3.0 22.70 -1.38
+until moved 203 0                         # it stood before the lift
+wait 9
+sector 400
 h+: break 4867 saber until open 4867
 c+: until open 4867
 sector 380
@@ -83,14 +127,22 @@ until mover 71 1
 sync
 h+: break 2948 saber until open 2948      # along the catwalk
 c+: until open 2948
-sector 290
+h+: go 0.0 20.50 -3.79                    # whoever gets into the duct is blown out at its far end, where there is no weight again
+h+: dash 0.0 20.95 -3.79 limit 4
+c+: wait 3
+c+: go 0.0 20.50 -3.79
+c+: dash 0.0 20.95 -3.79 limit 4
+float 0.0 24.95 -4.25
+float -0.72 24.95 -3.85                   # outside, up along the hull
+float -1.45 24.95 -3.15
+float -1.45 24.95 -2.05
+float -1.03 24.80 -2.05
+float -1.03 24.31 -1.70 saber until open 3410
+float -1.45 24.21 -1.75                   # into the shaft of the lift, and down
+float -1.45 24.21 -3.90
 sync
-float -1.03 24.95 -2.2                    # no gravity in there: off the edge with a jump, up to the recess under the control room
-float -1.03 24.31 -1.67 saber until open 3410
-float -1.45 24.21 -1.9                    # into the shaft of the lift, and down
-sector 449
-sync
-float -2.02 22.4 -4.85
-float -2.55 22.7 -4.95
-float -3.11 22.75 -5.0                    # into the crate, and the lid shuts
+float -1.45 22.40 -4.50
+float -2.02 22.40 -4.85
+float -2.55 22.70 -4.95
+float -3.11 22.75 -5.00                   # into the crate, and the lid shuts
 end
