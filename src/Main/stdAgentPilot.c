@@ -3156,6 +3156,7 @@ static void set_step(int k)
 /* After a respawn or a dead end, pick up wherever this spot allows. */
 static void start_escape(void);
 static int escapes, escapesAtMove; static uint32_t quitting;
+static int is_deed(const Step* s) { return s->verb == V_USE || s->verb == V_USETHING || s->verb == V_BREAK || s->verb == V_KILL || s->verb == V_ITEM; }
 static void rebase(const char* why)
 {
     int from = here();
@@ -3172,7 +3173,7 @@ static void rebase(const char* why)
         int short_ = 0; /* not past something that is still to be done */
         for (int k = stepIdx; k < tries[i] && !short_; ++k) {
             const Step* q = &steps[k];
-            const int deed = q->verb == V_USE || q->verb == V_USETHING || q->verb == V_BREAK || q->verb == V_KILL || q->verb == V_ITEM;
+            const int deed = is_deed(q);
             short_ = (q->verb == V_NEED || (deed && q->until.type && (q->who == role + 1 || (!q->who && !(together && other->step > k))))) && !cond_met(&q->until);
         }
         if (short_ || !reachable(s, from)) continue;
@@ -3186,7 +3187,7 @@ static void rebase(const char* why)
         }
         /* What lies between here and the other player took both of them, and he is past it. */
         int needsHim = 0;
-        for (int k = to; together && other->step > to + 2 && k < other->step && k < numSteps; ++k) if (steps[k].who && steps[k].who != role + 1) needsHim = 1;
+        for (int k = to; together && other->step > to + 2 && k < other->step && k < numSteps; ++k) if (steps[k].who && steps[k].who != role + 1 && (is_deed(&steps[k]) || steps[k].verb == V_BOARD || steps[k].verb == V_RIDE)) needsHim = 1;
         if (needsHim && dist3(&mate->position, &me->position) < 4) { /* near, but on the other side of a wall or a floor? */
             Step there; memset(&there, 0, sizeof(there));
             there.verb = V_GO; there.on = -1; there.x = mate->position.x; there.y = mate->position.y; there.z = mate->position.z; there.r = 0.3f;
