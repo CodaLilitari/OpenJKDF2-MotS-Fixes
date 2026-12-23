@@ -27,6 +27,15 @@ export class Player {
         else this.browser = await puppeteer.launch({ executablePath: CHROME, headless: 'shell', dumpio: false, userDataDir: this.dir, protocolTimeout: 120000, defaultViewport: { width: this.w, height: this.h }, args: ['--no-sandbox', '--disable-breakpad', '--disable-crash-reporter', '--enable-logging=stderr', '--v=0', ...(process.env.FLAGS ? process.env.FLAGS.split(' ') : []), '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist', '--disable-features=WebRtcHideLocalIpsWithMdns', '--allow-loopback-in-peer-connection', '--autoplay-policy=no-user-gesture-required', '--mute-audio', '--disable-dev-shm-usage', '--no-proxy-server', '--disable-background-timer-throttling', '--disable-renderer-backgrounding', '--disable-backgrounding-occluded-windows'] });
         if (!this.page) { const f = join(OUT, this.name + '.chrome'); writeFileSync(f, ''); for (const io of [this.browser.process().stderr, this.browser.process().stdout]) if (io) io.on('data', d => appendFileSync(f, d)); }
         if (!this.page) { this.page = (await this.browser.pages())[0]; if (process.env.SHARED) shared = this.browser; }
+        // A Chrome without a screen can't put the mouse back in the middle while a page holds it. It takes that for another move, and makes moves up
+        // without end, tens of thousands a second, until a frame takes seconds and the memory is full. An empty page that takes the mouse does it too.
+        // So a page here is only told that it holds the mouse.
+        await this.page.evaluateOnNewDocument(() => {
+            let held = null; const tell = () => setTimeout(() => document.dispatchEvent(new Event('pointerlockchange')));
+            Object.defineProperty(Document.prototype, 'pointerLockElement', { configurable: true, get: () => held });
+            Element.prototype.requestPointerLock = function (how) { if (how && how.unadjustedMovement) return Promise.reject(new DOMException('no raw input here', 'NotSupportedError')); held = this; tell(); return Promise.resolve(); };
+            Document.prototype.exitPointerLock = function () { if (held) { held = null; tell(); } };
+        });
         // NORTC=1: no direct links, everything through the lobby.
         if (process.env.NORTC) await this.page.evaluateOnNewDocument(() => { window.RTCPeerConnection = window.webkitRTCPeerConnection = undefined; });
         this.page.on('console', m => this.say(m.type() === 'log' ? '' : m.type() + ': ', m.text())); this.page.on('pageerror', e => this.say('PAGE ERROR ', String(e))); this.page.on('error', e => { this.crashed = true; this.say('CRASH ', String(e)); });
