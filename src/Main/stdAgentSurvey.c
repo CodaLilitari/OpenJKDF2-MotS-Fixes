@@ -2170,6 +2170,21 @@ void pilot_bind(void)
 float pilot_sweep(SithSector* s, const rdVector3* p, const rdVector3* dir, float dist, float radius) { return sweep(s, p, dir, dist, radius); }
 int pilot_floor(SithSector* s, const rdVector3* p, float range, float* z, SithThing** thing) { return probe_floor(s, p, range, z, thing, NULL); }
 /* 1 if a straight walk from p to q stays on the floor. End height goes to *z. */
+/* Straight on from here the floor ends before a wall does. */
+int pilot_walk_drops(const rdVector3* p, SithSector* s, float x, float y)
+{
+    rdVector3 q; SithSector* qs; SithThing* ft = NULL;
+    const float dx = x - p->x, dy = y - p->y;
+    const int n = (int)ceilf(sqrtf(dx * dx + dy * dy) / 0.05f);
+    rdVector3 a = *p; SithSector* as = s;
+    for (int k = 0; k < n; ++k) {
+        const int r = walk_unit(&a, as, dx / n, dy / n, standH, &q, &qs, &ft);
+        if (r != STEP_OK) return r == STEP_LEDGE || r == STEP_DEATH;
+        a = q; as = qs;
+    }
+    return 0;
+}
+
 int pilot_walk_line(const rdVector3* p, SithSector* s, float x, float y, int crouch, float* z)
 {
     rdVector3 q; SithSector* qs; SithThing* ft = NULL;

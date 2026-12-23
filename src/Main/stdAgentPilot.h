@@ -74,6 +74,7 @@ int pilot_feet_down(void);
 float pilot_sweep(SithSector* s, const rdVector3* p, const rdVector3* dir, float dist, float radius);
 int pilot_floor(SithSector* s, const rdVector3* p, float range, float* z, SithThing** thing);
 int pilot_walk_line(const rdVector3* p, SithSector* s, float x, float y, int crouch, float* z);
+int pilot_walk_drops(const rdVector3* p, SithSector* s, float x, float y);
 #else
 static inline void stdAgentPilot_Frame(void) {}
 static inline int stdAgentPilot_IsActive(void) { return 0; }

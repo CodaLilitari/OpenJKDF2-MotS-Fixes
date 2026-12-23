@@ -1632,6 +1632,12 @@ static int stamp_step(const Step* s)
         return c;
     }
     case V_USE: case V_USETHING:
+        if (s->what[0]) { /* one that walks about: close to wherever it is */
+            goalPoint = W->aThings[s->a].position; goalSlack = 0.8f;
+            int c = 0;
+            for (float r = 0.16f; !c && r < 0.7f; r += 0.09f) c = stamp_near(&goalPoint, r, 0.3f);
+            return c;
+        }
         find_use_spots(s->verb == V_USE ? s->a : -1, s->verb == V_USETHING ? s->a : -1, s->on);
         for (int i = 0; i < numAims; ++i) stamp_goal(aims[i].node);
         if (s->verb == V_USE) surface_middle(s->a, &goalPoint); else goalPoint = W->aThings[s->a].position;
@@ -1698,11 +1704,11 @@ static uint32_t stepSince;
 static int resolve(const Step* c)
 {
     Step* s = (Step*)c;
-    if (!s->what[0] || (s->verb != V_KILL && s->verb != V_ITEM)) return 1;
+    if (!s->what[0] || (s->verb != V_KILL && s->verb != V_ITEM && s->verb != V_USETHING)) return 1;
     float bd = 1e9f; int best = -1;
     for (int i = 0; i < W->numThings + 1; ++i) {
         const SithThing* t = &W->aThings[i];
-        if (!t->type || !t->sector || !named(t, s->what) || (s->verb == V_KILL ? t->type != SITH_THING_ACTOR || !alive(t) : t->type != SITH_THING_ITEM || (t->flags & (SITH_TF_DISABLED | SITH_TF_DESTROYED)))) continue;
+        if (!t->type || !t->sector || !named(t, s->what) || (s->verb == V_USETHING ? 0 : s->verb == V_KILL ? t->type != SITH_THING_ACTOR || !alive(t) : t->type != SITH_THING_ITEM || (t->flags & (SITH_TF_DISABLED | SITH_TF_DESTROYED)))) continue;
         const float d = rdVector_DistSquared3(&t->position, &me->position);
         if (d < bd) { bd = d; best = i; }
     }
@@ -2208,6 +2214,28 @@ static float air_over(const rdVector3* p, int sec)
         a = b;
     }
     return 0;
+}
+
+/* A bend in the path beside a drop: whoever takes it at a run is carried straight on
+   and off. Returns how far it is to the next such bend, or something large. */
+static float bend_ahead(int near, int last)
+{
+    static int forBend = -1, bad; static uint32_t askedAt;
+    if (speed2d < 0.35f) return 1e9f;
+    const rdVector3* v = &me->physicsParams.vel; const float vx = v->x / speed2d, vy = v->y / speed2d;
+    float way = dist2(nodes[path[near]].p.x, nodes[path[near]].p.y);
+    for (int i = near; i < last && way < 0.7f; ++i) {
+        const PilotNode *a = &nodes[path[i]], *b = &nodes[path[i + 4 <= last ? i + 4 : last]];
+        if (i > near) { if (pathLink[i] >= 0) return 1e9f; way += hypotf(a->p.x - nodes[path[i - 1]].p.x, a->p.y - nodes[path[i - 1]].p.y); }
+        const float dx = b->p.x - a->p.x, dy = b->p.y - a->p.y, len = hypotf(dx, dy);
+        if (len < 0.1f || (dx * vx + dy * vy) / len > 0.8f) continue;
+        if (forBend != path[i] || now - askedAt > 400) {
+            forBend = path[i]; askedAt = now; bad = 0;
+            for (int k = i; k <= i + 4 && k <= last && !bad; ++k) { const PilotNode* n = &nodes[path[k]]; bad = n->mover < 0 && pilot_walk_drops(&n->p, &W->aSectors[n->sec], n->p.x + vx * 0.3f, n->p.y + vy * 0.3f); }
+        }
+        return bad ? way : 1e9f;
+    }
+    return 1e9f;
 }
 
 /* Follow path[]. Returns 1 on arrival, 0 on the way, -1 to plan again. */
@@ -2733,6 +2761,10 @@ static int follow(void)
     static uint32_t climbAt;
     if (!uphill || crouch || narrow || now - climbAt > 5000) climbAt = now;
     else if (now - climbAt > 350) { key(K_X); if (held[K_X]) { want[K_X] = 0; climbAt = now + 250; } }
+    if (onGround && !uphill) {
+        const float bend = bend_ahead(near, segEnd);
+        if (bend < (speed2d * speed2d - 0.2f) / 8.6f + 0.1f) { if (speed2d > 0.5f) brake(); else steer(t->p.x, t->p.y, 0); return 0; }
+    }
     steer(t->p.x, t->p.y, uphill || hurry || (!stopAhead && !tight && !crouch));
     return 0;
 }
@@ -3186,7 +3218,7 @@ static int load_plan(const char* level)
         case V_HANDS: break;
         case V_BREAK: if (i < n && !strcmp(tok[i], "thing")) { s->b = 1; ++i; } /* fall through */
         default:
-            if (i < n && (s->verb == V_KILL || s->verb == V_ITEM) && !(tok[i][0] >= '0' && tok[i][0] <= '9')) { snprintf(s->what, sizeof(s->what), "%s", tok[i++]); s->a = -1; break; } /* something that is made only later: by its name */
+            if (i < n && (s->verb == V_KILL || s->verb == V_ITEM || s->verb == V_USETHING) && !(tok[i][0] >= '0' && tok[i][0] <= '9')) { snprintf(s->what, sizeof(s->what), "%s", tok[i++]); s->a = -1; break; } /* something that is made only later: by its name */
             s->a = i < n ? atoi(tok[i]) : 0; ++i; break;
         }
         while (i < n) {
@@ -3548,7 +3580,8 @@ static int run_errand(void)
     }
     const int hurt = me->actorParams.health <= 60; const Step* s = &steps[stepIdx < numSteps ? stepIdx : 0];
     static uint32_t foeAt; if (foe >= 0) foeAt = now;
-    const int calm = now - foeAt > 1200 && !rushing && !quiet && !s->limit && !s->low && (s->verb == V_GO || s->verb == V_SECTOR || s->verb == V_USE || s->verb == V_BREAK || s->verb == V_ITEM || s->verb == V_SYNC);
+    static uint32_t liftSeen; if (!strcmp(moveNote, "wait lift") || !strcmp(moveNote, "after you")) liftSeen = now;
+    const int calm = now - foeAt > 1200 && now - liftSeen > 1200 && !rushing && !quiet && !s->limit && !s->low && (s->verb == V_GO || s->verb == V_SECTOR || s->verb == V_USE || s->verb == V_BREAK || s->verb == V_ITEM || s->verb == V_SYNC);
     const int pocket = calm && have(SITHBIN_BACTATANK) < 5, shields = calm && have(SITHBIN_SHIELDS) < 120;
     if (!hurt && !pocket && !shields) return 0;
     if (detour >= 0 || now < errandAt || linkState || !onGround || (standing && can_move(standing)) || (pathN && pathAt < pathN - 1 && nodes[path[pathAt]].mover >= 0)) return 0;
@@ -3881,6 +3914,17 @@ static void run_plan(void)
         break;
     }
     case V_USE: case V_USETHING: {
+        if (s->what[0]) { /* a droid: up to it, a word, and out of its way */
+            const rdVector3* q = &W->aThings[s->a].position; const float away = dist2(q->x, q->y);
+            if (stepUsedAt && now - stepUsedAt < (uint32_t)(s->limit > 0 ? s->limit * 1000 : 15000)) { moveNote = "until"; if (now - stepUsedAt < 1500 && away < 0.4f) key(K_S); break; }
+            if (away > 0.3f || !onGround || !pilot_walk_line(&me->position, me->sector, me->position.x + (q->x - me->position.x) * 0.5f, me->position.y + (q->y - me->position.y) * 0.5f, 0, NULL)) { walk_to_step(s); break; }
+            moveNote = "use"; fighting = 1;
+            if (away > 0.17f) key(K_W);
+            if (look(yaw_to(q->x, q->y), atan2f(q->z - me->position.z - me->actorParams.eyeOffset.z, away) * 57.29578f) > 4) break;
+            press_use();
+            if (held[K_SPACE]) { want[K_SPACE] = 0; stepUsedAt = now; logline("pressed Use %d for: %s", ++stepUses, s->text); if (!s->until.type) advance(); }
+            break;
+        }
         int r = walk_to_step(s);
         if (r != 1) break;
         /* Face the spot this node was chosen for, then press. */
@@ -4009,7 +4053,9 @@ static void run_plan(void)
     case V_VAULT: { /* a Force jump toward a point, from right here or, with "hop", at a run and this far from there */
         moveNote = "hop"; fighting = 0; busyMoving = 1;
         const float h = yaw_to(s->x, s->y), left = dist2(s->x, s->y);
+        if (s->blade && s->until.type && onGround && cond_met(&s->until)) { advance(); break; } /* it was to cut something up there */
         if (stepArrived < 2) {
+            if (s->blade && !use_weapon(SITHBIN_LIGHTSABER)) { look(h, 0); break; }
             if (have(SITHBIN_F_JUMP) < 1) { /* he waits below until the other one is up, and joins him there */
                 moveNote = "until"; busyMoving = 0;
                 static uint32_t toldAt;
@@ -4026,11 +4072,13 @@ static void run_plan(void)
             break;
         }
         look(h, 0);
+        if (s->blade) wantFire = 1;
         if (left > 0.04f) { key(K_W); if (now - stepUsedAt < 300) key(K_SHIFT); }
         else if (speed2d > 0.15f) brake();
         if (now - stepUsedAt > 400 && onGround) {
             const float dz = me->position.z - s->z;
             logline("lands at %.2f %.2f %.2f, %.2f off", me->position.x, me->position.y, me->position.z, left);
+            if (s->blade && s->until.type) { if (cond_met(&s->until)) advance(); else set_step(stepIdx > 0 && steps[stepIdx - 1].verb == V_GO ? stepIdx - 1 : stepIdx); break; }
             if (left < 0.5f && fabsf(dz) < 0.2f) { advance(); break; }
             static int forStep = -1, misses;
             if (forStep != levelsSeen * 1000 + stepIdx) { forStep = levelsSeen * 1000 + stepIdx; misses = 0; }
@@ -4298,7 +4346,7 @@ static int begin_level(void)
 
 static void play(void)
 {
-    static SithWorld* lastWorld; static char lastName[64]; static uint32_t deadAt, lastBeat, lastNow; static int dead, ready;
+    static SithWorld* lastWorld; static char lastName[64]; static uint32_t deadAt, lastBeat, lastNow, beganAt; static int dead, ready;
     if (!logFile) { if (!sithNet_isMulti) return; open_files(); }
     const int inWorld = jkMain_bLevelActive && sithWorld_g_pCurrentWorld && sithWorld_bLoaded && sithPlayer_g_pLocalPlayerThing && sithPlayer_g_pLocalPlayerThing->sector && !(g_submodeFlags & 8u);
     if (!inWorld || jkGuiRend_IsMenuActive() || jkSmack_currentGuiState != 5) {
@@ -4312,7 +4360,7 @@ static void play(void)
     now = sithTime_g_msecGameTime + clockBase;
     if (W != lastWorld || strcmp(lastName, W->map_jkl_fname)) {
         lastWorld = W; snprintf(lastName, sizeof(lastName), "%s", W->map_jkl_fname);
-        ready = begin_level(); dead = 0;
+        ready = begin_level(); dead = 0; beganAt = now;
         jkPlayer_fpslimit = 60;
     }
     if (now == lastNow) return; /* no new game frame since the last look */
@@ -4323,6 +4371,7 @@ static void play(void)
         if (now - since > 10000) { logline("frames %d: <=17 %d <=25 %d <=40 %d <=60 %d <=100 %d <=160 %d <=250 %d more %d; ticks %llu", n, hist[0], hist[1], hist[2], hist[3], hist[4], hist[5], hist[6], hist[7], (unsigned long long)(SDL_GetTicks() - wall0)); wall0 = SDL_GetTicks(); n = 0; memset(hist, 0, sizeof(hist)); since = now; }
     }
     lastNow = now;
+    if (now - beganAt < 600) { memset(want, 0, sizeof(want)); push_inputs(); return; } /* the first frames are long ones: no key held through them */
     pilot_bind();
     find_mate();
     rdVector3 pyr; rdMatrix_ExtractAngles34(&me->orient, &pyr);
@@ -4387,10 +4436,9 @@ static void play(void)
     }
     /* Whatever he was about to do: not over an edge by accident. */
     if (alive(me) && ready && onGround && speed2d > 0.3f && !linkState && exitLink < 0 && squeezeLink < 0 && !busyMoving && (!strcmp(moveNote, "fight") || !strcmp(moveNote, "until") || !strcmp(moveNote, "wait") || !strcmp(moveNote, "sync") || !strcmp(moveNote, "switch") || !strcmp(moveNote, "wait lift") || !strcmp(moveNote, "after you") || (!strcmp(moveNote, "walk") && (rushing || fighting || narrow)))) {
-        const float reach = speed2d * (!strcmp(moveNote, "walk") ? 0.13f : 0.26f) + 0.02f; /* on his way, only at the last moment */
+        const float reach = !strcmp(moveNote, "walk") ? speed2d * speed2d * 0.125f + speed2d * 0.05f + 0.04f : speed2d * 0.26f + 0.02f; /* on his way only at the last moment: as far as he slides with the brakes on */
         const rdVector3* v = &me->physicsParams.vel; const rdVector3 d = {v->x / speed2d, v->y / speed2d, 0};
-        if (!pilot_walk_line(&me->position, me->sector, me->position.x + d.x * reach, me->position.y + d.y * reach, 0, NULL)
-            && pilot_sweep(me->sector, &me->position, &d, reach, me->moveSize) > reach * 0.9f) brake();
+        if (pilot_walk_drops(&me->position, me->sector, me->position.x + d.x * reach, me->position.y + d.y * reach)) brake();
     }
     static int tracing = -1; static uint32_t traceAt;
     if (tracing < 0) tracing = getenv("OPENJKDF2_PILOT_TRACE") ? atoi(getenv("OPENJKDF2_PILOT_TRACE")) : 0;
