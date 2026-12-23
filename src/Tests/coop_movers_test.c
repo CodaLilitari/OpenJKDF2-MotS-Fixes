@@ -130,6 +130,7 @@ flex_t sithCollision_MoveThing(SithThing* thing, rdVector3* dir, flex_t dist, in
 void sithCollision_sub_4E77A0(SithThing* thing, rdMatrix34* orient) { rdVector_Zero3(&orient->scale); thing->orient = *orient; }
 SithSector* sithSector_GetPtrFromIdx(int i) { return i == 0 ? &g_games[g_is].sector : NULL; }
 void sithThing_SetSector(SithThing* thing, SithSector* sector, int bNoNotify) { (void)bNoNotify; thing->sector = sector; }
+void sithThing_DetachAttachedThings(SithThing* thing) { (void)thing; } // nothing stands on these (join_sync_test)
 void sithThing_RemoveThing(SithThing* thing) { if (thing->moveType == SITH_MT_PATH) free(thing->trackParams.aFrames); int i = thing->idx; memset(thing, 0, sizeof(*thing)); thing->idx = i; }
 int sithThing_Reset(SithThing* thing) { int i = thing->idx; memset(thing, 0, sizeof(*thing)); thing->idx = i; return 1; }
 SithThing* sithTemplate_GetTemplateByIndex(int i) { (void)i; return &g_template; }

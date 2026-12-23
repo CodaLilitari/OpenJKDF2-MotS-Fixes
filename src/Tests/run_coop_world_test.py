@@ -71,11 +71,15 @@ SUITES = {
         ("Engine/sithPuppet.c", "void sithPuppet_UpdatePuppet("),
     ]),
     # What changes in any game's level while somebody is being sent it.
-    "join_sync_test": ((), "join-sync.inc", [
+    "join_sync_test": (MATH, "join-sync.inc", [
         ("World/sithSector.c", "SithSector* sithSector_GetPtrFromIdx("),
         ("World/sithThing.c", "SithThing* sithThing_GetGuidThing("),
         ("World/sithThing.c", "int sithThing_CanSync("),
+        *(("World/sithThing.c", start) for start in (
+            "void sithThing_AttachThingToThingFace(", "void sithThing_AttachThingToThing(", "int sithThing_DetachThing(",
+            "void sithThing_DetachAttachedThings(")),
         *(("Dss/sithDSSThing.c", start) for start in (
+            "void sithDSSThing_Attachment(", "int sithDSSThing_ProcessAttachment(",
             "static int sithDSSThing_RemovedGuidOp(", "static void sithDSSThing_ExtractSentAngles(",
             "void sithDSSThing_Pos(", "int sithDSSThing_ProcessPos(", "void sithDSSThing_UpdateState(", "int sithDSSThing_ProcessStateUpdate(",
             "void sithDSSThing_FullDescription(", "int sithDSSThing_ProcessFullDescription(",

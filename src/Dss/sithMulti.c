@@ -1271,6 +1271,18 @@ static void sithMulti_JoinerCatchUp(void)
     sithMulti_bJoinerAgain = 1;
     sithMulti_SendLevel(idTo);
     sithMulti_bJoinerAgain = 0;
+
+    // A campaign's lifts were sent whole, and nothing stands on a new one. So now that they're all there: who and
+    // what stands on each, or is held to it by a script. How fast it goes by itself comes after that.
+    SithWorld* pWorld = sithWorld_g_pCurrentWorld;
+    for ( int i = 0; sithMulti_IsCoop() && i <= pWorld->numThings; i++ )
+    {
+        SithThing* pThing = &pWorld->aThings[i];
+        if ( !sithThing_CanSync(pThing) || !(pThing->attach_flags & (SITH_ATTACH_THING | SITH_ATTACH_THINGFACE)) )
+            continue;
+        sithDSSThing_Attachment(pThing, idTo, 1, 1);
+        sithDSSThing_Pos(pThing, idTo, 0);
+    }
     sithMulti_verbosePrintf("Joiner %x: %d messages, then %d for what changed meanwhile\n", idTo, numNotes, sithMulti_numJoinerNotes - numNotes);
 }
 
