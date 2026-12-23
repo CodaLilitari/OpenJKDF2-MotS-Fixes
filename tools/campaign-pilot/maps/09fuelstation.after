@@ -1,7 +1,9 @@
-# Grates between the shacks, the tank and the station.
+# Grates between the shacks, the tank and the station, and the crawlway out of the gap between the pipes.
 pass 3443
 pass 9661
 pass 9663
 pass 3262
 pass 1534
 pass 1536
+try 854 853
+try 853 858

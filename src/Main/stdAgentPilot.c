@@ -453,6 +453,42 @@ static uint32_t* signAtLoad;
 static int spawned(int m) { return m >= numThingsAtLoad || W->aThings[m].signature != signAtLoad[m]; }
 static int is_locked(int m) { return !spawned(m) && locked[m]; }
 
+/* Something on its deck that takes the room: a crate on a goods lift. */
+static int laden(int m)
+{
+    static uint32_t at[4096]; static uint8_t is[4096];
+    if (m < 0 || m > 4095) return 0;
+    if (at[m] == now) return is[m];
+    at[m] = now; is[m] = 0;
+    const SithThing* t = &W->aThings[m];
+    for (int i = 0; i <= W->numThings && !is[m]; ++i) {
+        const SithThing* c = &W->aThings[i];
+        if (!c->type || c == t || c == me || c->moveType != SITH_MT_PATH || !c->collide) continue;
+        const float dz = c->position.z - t->position.z;
+        if (fabsf(c->position.x - t->position.x) < 0.24f && fabsf(c->position.y - t->position.y) < 0.24f && dz > 0.02f && dz < 0.5f) is[m] = 1;
+    }
+    return is[m];
+}
+/* Seconds until a lift that comes and goes by itself is at this stop with room on it, for
+   somebody who needs so many seconds to get there. */
+static float own_wait(int m, int frame, float need)
+{
+    const SithThing* t = &W->aThings[m];
+    const float v = 0.62f; float way = 0;
+    for (uint32_t k = 1; k < t->trackParams.loadedFrames; ++k) way += dist3(&t->trackParams.aFrames[k].pos, &t->trackParams.aFrames[k - 1].pos);
+    const float far = dist3(&t->position, &t->trackParams.aFrames[frame].pos), turn = 2 * way / v + 6;
+    float s;
+    if (mover_moving(t)) s = t->goalframe == frame ? far / v : (2 * way - far) / v + 3;
+    else {
+        const float left = ((float)stayed(m, t->curframe) - (float)(now - stoppedAt[m & 4095])) / 1000;
+        if (t->curframe == frame) s = left > need || !stayed(m, frame) ? 0 : left + turn;
+        else s = (left > 0 ? left : 0) + far / v;
+    }
+    if (laden(m) && (s < 0.1f || t->goalframe == frame)) s += turn;
+    while (s > 0.1f && s + 0.4f < need) s += turn;
+    return s;
+}
+
 static int deck_spot(int mover, int frame), deck_spot_at(int mover, int frame, float level), deck_levels(int mover, int frame, float* level, int most);
 static int by_from(const void* a, const void* b)
 {
@@ -1097,10 +1133,12 @@ static int search_path(int start, const rdVector3* target, float slack, float ma
                    or comes back by itself. */
                 if (li >= 0 && links[li].type == PILOT_LINK_STEPON) {
                     if (!lift_runs(b->mover)) continue;
-                } else if (!(b->mover == assumeMover && b->frame == assumeFrame) && a->mover != b->mover && !mover_at(b->mover, b->frame)) {
-                    const LiftCall* call = lift_call(b->mover, b->frame);
-                    if (!call && !(relax & RELAX_LIFTS)) continue;
-                    c += call && call->n ? 6 : 4;
+                } else if (a->mover != b->mover && !(b->mover == assumeMover && b->frame == assumeFrame)) {
+                    const int here = mover_at(b->mover, b->frame);
+                    const LiftCall* call = here ? NULL : lift_call(b->mover, b->frame);
+                    if (!here && !call && !(relax & RELAX_LIFTS)) continue;
+                    if (runsAlone[b->mover & 4095] && lift_runs(b->mover)) c += own_wait(b->mover, b->frame, gCost[n] + c) + (role && mate && other->alive && other->lift == b->mover + 1 ? 5 : 0); /* one each, if there are several */
+                    else if (!here) c += call && call->n ? 6 : 4;
                 }
             }
             if (coverStamp[m] == coverNow && post[coverBy[m] & 4095]) { /* whoever is up against it may only step away */
@@ -1415,7 +1453,7 @@ static void find_shot_spots(int surf, int thing)
         int n = 0;
         for (int i = 0; i < nav.numNodes && n < 30000; ++i) {
             const PilotNode* q = &nodes[i];
-            if (fabsf(q->p.x - c.x) > hi || fabsf(q->p.y - c.y) > hi || fabsf(q->p.z - c.z) > hi || q->mover >= 0 || !in_season(i) || (band < 4 && (nodeGate[i] || (current(q->sec) > 1.1f) != (band == 3)))) continue;
+            if (fabsf(q->p.x - c.x) > hi || fabsf(q->p.y - c.y) > hi || fabsf(q->p.z - c.z) > hi || q->mover >= 0 || !in_season(i) || (band < 4 ? nodeGate[i] || (current(q->sec) > 1.1f) != (band == 3) : gate_shut(nodeGate[i]))) continue;
             near[n++] = i;
         }
         if (band == 4) for (int j = 0; j < n && j < 24; ++j) { /* the closest first: a blade is short */
@@ -1429,7 +1467,7 @@ static void find_shot_spots(int surf, int thing)
             SithSector* s = sithCollision_FindSectorInRadius(&W->aSectors[q->sec], &q->p, &eye, 0.0);
             if (!s) continue;
             for (int k = 0; k < (band < 4 ? numHits : 2); ++k) {
-                if (!open[sideOf[k]] || spots[sideOf[k]] >= (band < 4 ? 40 : 8) || (band == 2 && k > 1 && hitFar[k] > 0.42f)) continue;
+                if (!open[sideOf[k]] || spots[sideOf[k]] >= (band < 4 ? 40 : 16) || (band == 2 && k > 1 && hitFar[k] > 0.42f)) continue;
                 rdVector3 d; rdVector_Sub3(&d, &hits[k], &eye);
                 const float len = rdVector_Normalize3Acc(&d);
                 if (len < lo || len > hi || (band < 4 && fabsf(d.z) > 0.97f)) continue;
@@ -2120,7 +2158,8 @@ static int follow(void)
         const float r = l->yaw * 0.0174532925f, dx = -sinf(r), dy = cosf(r), along = (me->position.x - l->way[0].x) * dx + (me->position.y - l->way[0].y) * dy;
         const int low = l->runway > 0.5f;
         moveNote = "squeeze"; fighting = 0;
-        static float squeezeAlong; static uint32_t squeezeTickAt; static int squeezeHop;
+        static float squeezeAlong; static uint32_t squeezeTickAt; static int squeezeHop, squeezeTries, triesFor = -1;
+        if (triesFor != squeezeLink || along > 0.2f) { triesFor = squeezeLink; squeezeTries = 0; }
         static uint32_t doorLookAt; static int doorInWay; /* a shut door in the opening wants a push first */
         if (now - doorLookAt > 150) { doorLookAt = now; doorInWay = mover_between(&l->land); if (doorInWay >= 0 && spawned(doorInWay)) doorInWay = -1; }
         if (doorInWay >= 0) { squeezeAt = now; if (low) key(K_C); handle_door(doorInWay, &l->land); return 0; }
@@ -2136,6 +2175,12 @@ static int follow(void)
         if (low) key(K_C);
         if (low && now - squeezeAt < 300) return 0; /* down first */
         key(K_W);
+        /* Before a window in a slope the ground takes him sideways: hold the line, or line up again. */
+        const float aside = (me->position.x - l->way[0].x) * dy - (me->position.y - l->way[0].y) * dx;
+        if (along < 0.15f && onGround) {
+            if (fabsf(aside) > 0.05f && fabsf(aside) < 0.3f) { squeezePhase = 0; squeezeAt = now; if (++squeezeTries > 3) { linkFails[squeezeLink]++; squeezeLink = -1; return -1; } return 0; }
+            if (fabsf(aside) > 0.008f) key(aside > 0 ? K_A : K_D);
+        }
         if (l->forward > 1.5f && now - squeezeTickAt >= 250) {
             squeezeHop = onGround && along < squeezeAlong + 0.006f;
             squeezeTickAt = now; squeezeAlong = along;
@@ -2456,6 +2501,7 @@ static int follow(void)
         for (int i = near + 1; i <= last && i < near + 14; ++i)
             if ((gate_shut(nodeGate[path[i]]) && !gate_shut(nodeGate[path[near]])) || (pathLink[i] >= 0 && gate_shut(linkGate[pathLink[i]]))) { logline("the way at %.2f %.2f %.2f has closed", nodes[path[i]].p.x, nodes[path[i]].p.y, nodes[path[i]].p.z); return -1; }
     }
+    static uint32_t waitSeen; int hurry = 0;
     if (segEnd < last) {
         /* A lift that is not there yet is waited for a step back from its shaft. */
         const PilotLink* l = &links[pathLink[segEnd + 1]];
@@ -2473,15 +2519,19 @@ static int follow(void)
                 for (int i = near; i >= 0 && !free; --i) if (!shaft[path[i]]) free = 1;
                 if (!free) { forget_path(); leaving = 1; return 0; }
             }
-            if (a->mover < 0) while (k > 0 && pathLink[k] < 0 && (shaft[path[k]] || dist3(&nodes[path[k]].p, &a->p) < 0.2f)) --k;
+            /* One that comes and goes by itself does not wait long: right at the edge for that. */
+            const float back = b->mover >= 0 && runsAlone[b->mover & 4095] && !laden(b->mover) ? 0.06f : 0.2f;
+            if (a->mover < 0) while (k > 0 && pathLink[k] < 0 && (shaft[path[k]] || dist3(&nodes[path[k]].p, &a->p) < back)) --k;
             if (near >= k) {
                 moveNote = "wait lift"; settle(nodes[path[k]].p.x, nodes[path[k]].p.y, 0.07f);
                 /* Another one may be nearer by now. */
                 if (replanAt > now + 1200) replanAt = now + 1200;
+                waitSeen = now;
                 return 0;
             }
             segEnd = k;
-        }
+        } else if (now - waitSeen < 400) { waitSeen = 0; if (replanAt < now + 5000) replanAt = now + 5000; } /* here it is: no second thoughts */
+        hurry = l->type == PILOT_LINK_DOCK && b->mover >= 0 && a->mover < 0 && runsAlone[b->mover & 4095] && dist2(a->p.x, a->p.y) < 1;
     }
     if (near == segEnd && segEnd < last && pathLink[segEnd + 1] >= 0) {
         const PilotLink* l = &links[pathLink[segEnd + 1]];
@@ -2494,6 +2544,18 @@ static int follow(void)
         }
         const PilotNode* b = &nodes[l->to];
         if (l->type == PILOT_LINK_SQUEEZE) { pathAt = segEnd; squeezeLink = pathLink[segEnd + 1]; squeezePhase = 0; squeezeAt = now; return 0; }
+        if (l->type == PILOT_LINK_SWIM || l->type == PILOT_LINK_EXITWATER) {
+            /* On his feet in a corner where the map has him swimming: a hop toward the next dry place. */
+            static uint32_t wadeAt; static int wadeLink = -1;
+            const int li = pathLink[segEnd + 1]; int k = segEnd + 1;
+            if (wadeLink != li || now - wadeAt > 4000) { wadeLink = li; wadeAt = now; }
+            while (k < last && nodes[path[k]].flags & PILOT_NODE_WATER) ++k;
+            const rdVector3* q = dist2(nodes[path[k]].p.x, nodes[path[k]].p.y) < 0.6f ? &nodes[path[k]].p : &b->p;
+            moveNote = "wade"; fighting = 0;
+            if (now - wadeAt > 2500) { linkFails[li] += 2; wadeLink = -1; return -1; }
+            if (look(yaw_to(q->x, q->y), 0) < 12) { key(K_W); if (onGround && now - wadeAt > 200) key(K_X); }
+            return 0;
+        }
         if (l->type == PILOT_LINK_DOCK || l->type == PILOT_LINK_ENTERWATER) {
             if (b->mover >= 0 && !mover_at(b->mover, b->frame)) { moveNote = "wait lift"; return 0; }
             if (nodes[l->from].mover >= 0 && !mover_at(nodes[l->from].mover, nodes[l->from].frame)) { moveNote = "wait lift"; return 0; }
@@ -2507,7 +2569,7 @@ static int follow(void)
                 x = b->p.x; y = b->p.y;
                 if (now - slowAt > 2600) { linkFails[slowLink]++; slowAt = now; return -1; }
             }
-            steer(x, y, l->type == PILOT_LINK_ENTERWATER);
+            steer(x, y, l->type == PILOT_LINK_ENTERWATER || hurry);
             return 0;
         }
         linkState = 1; linkSince = now;
@@ -2585,7 +2647,7 @@ static int follow(void)
     if (crouch) key(K_C);
     if (stopAhead && segEnd < last && pathLink[segEnd + 1] >= 0) {
         const PilotLink* l = &links[pathLink[segEnd + 1]];
-        if (l->type != PILOT_LINK_RIDE && l->type != PILOT_LINK_DOCK && l->type != PILOT_LINK_ENTERWATER && l->type != PILOT_LINK_SQUEEZE) { linkState = 1; linkSince = now; pathAt = segEnd; return 0; }
+        if (l->type != PILOT_LINK_RIDE && l->type != PILOT_LINK_DOCK && l->type != PILOT_LINK_ENTERWATER && l->type != PILOT_LINK_SQUEEZE && l->type != PILOT_LINK_SWIM && l->type != PILOT_LINK_EXITWATER) { linkState = 1; linkSince = now; pathAt = segEnd; return 0; }
     }
     if (to == last && left < 0.12f) { if (settle(t->p.x, t->p.y, 0.05f)) return 1; return left < 0.05f; }
     narrow = 0;
@@ -2601,7 +2663,7 @@ static int follow(void)
     static uint32_t climbAt;
     if (!uphill || crouch || narrow || now - climbAt > 5000) climbAt = now;
     else if (now - climbAt > 350) { key(K_X); if (held[K_X]) { want[K_X] = 0; climbAt = now + 250; } }
-    steer(t->p.x, t->p.y, uphill || (!stopAhead && !tight && !crouch));
+    steer(t->p.x, t->p.y, uphill || hurry || (!stopAhead && !tight && !crouch));
     return 0;
 }
 
@@ -2883,7 +2945,7 @@ static void compare_views(void)
     const int live = other->level == mine->level && now - beatAt < 1000;
     for (int i = 0; i < numThingsAtLoad && i < NVIEW; ++i) {
         const SithThing* t = &W->aThings[i]; ActorView* v = &shared->view[role][i]; const ActorView* o = &shared->view[!role][i];
-        v->type = t->type; v->dead = (t->flags & (SITH_TF_DEAD | SITH_TF_DESTROYED)) != 0 || (t->flags & SITH_TF_DISABLED) != 0;
+        v->type = t->type; v->dead = (t->flags & (SITH_TF_DEAD | SITH_TF_DESTROYED | SITH_TF_DISABLED)) != 0 || spawned(i); /* what came later may have another number in the other game */
         v->hp = t->type == SITH_THING_ACTOR ? t->actorParams.health : 0; v->x = t->position.x; v->y = t->position.y; v->z = t->position.z;
         if (!live) { oddSince[i] = 0; continue; }
         const char* what = NULL;
@@ -3087,6 +3149,27 @@ static void rebase(const char* why)
 }
 
 static int escaping(void);
+/* No way but over a lift that has not moved since the level began. Many a
+   script sets one going when the first visitor comes near: as far as the way
+   goes without it, then. */
+static int partWay;
+static int toward_a_sleeping_lift(int from)
+{
+    relax = RELAX_LIFTS;
+    const int ok = search_path(from, &goalPoint, goalSlack, 1e9f);
+    relax = 0;
+    for (int k = 1; ok && k < pathN; ++k) {
+        const PilotNode *a = &nodes[path[k - 1]], *b = &nodes[path[k]];
+        if (b->mover < 0 || a->mover == b->mover || mover_at(b->mover, b->frame) || lift_call(b->mover, b->frame)) continue;
+        if (stoppedAt[b->mover & 4095] || mover_moving(&W->aThings[b->mover]) || k < 4) break;
+        logline("lift %d has not started yet: going there", b->mover);
+        pathN = k; partWay = 1;
+        return 1;
+    }
+    pathN = 0;
+    return 0;
+}
+
 static int walk_to_step(const Step* s)
 {
     if (escaping()) return 0;
@@ -3119,6 +3202,7 @@ static int walk_to_step(const Step* s)
         assumeMover = -1;
         if (!ok) {
             ++noPath;
+            if (toward_a_sleeping_lift(from)) { pathAt = 0; linkState = 0; pathSince = now; replanAt = now + 20000; goto go; }
             if (noPath == 1) { logline("no path from node %d (%.2f %.2f %.2f) for: %s", from, me->position.x, me->position.y, me->position.z, s->text); if (from >= 0) explain_no_path(from, &goalPoint, goalSlack); }
             for (int i = 0; i < numThingsAtLoad; ++i) if (locked[i] == 1 && now - lockedAt[i] > 8000) locked[i] = 0;
             if (noPath == 3) { memset(linkFails, 0, nav.numLinks); memset(blockUntil, 0, nav.numNodes * sizeof(*blockUntil)); } /* a second chance for all that went wrong */
@@ -3135,13 +3219,15 @@ static int walk_to_step(const Step* s)
             replanAt = now + 900; pathN = 0;
             return 0;
         }
-        noPath = 0; pathAt = 0; linkState = 0; pathSince = now;
+        noPath = 0; pathAt = 0; linkState = 0; pathSince = now; partWay = 0;
         replanAt = now + 20000;
         if (getenv("OPENJKDF2_PILOT_TRACE")) {
             static const char* const T[] = {"?", "drop", "jump", "climb", "dock", "enterwater", "exitwater", "ride", "push", "swim", "squeeze", "stepon", "stepoff"};
             char b[400]; int len = 0; b[0] = 0;
             for (int i = 1; i < pathN && len < 340; ++i) if (pathLink[i] >= 0) { const PilotLink* l = &links[pathLink[i]]; len += snprintf(b + len, sizeof(b) - len, " %s(%.1f %.1f %.1f)%s", T[l->type], nodes[l->from].p.x, nodes[l->from].p.y, nodes[l->from].p.z, nodes[l->to].mover >= 0 ? "on" : ""); }
             logline("route %d nodes cost %.1f:%s", pathN, pathCost, b);
+            const int l0 = getenv("OPENJKDF2_PILOT_TRACE")[0] >= '3' && moveNote[0] == 'w' && !strcmp(moveNote, "wait lift");
+            for (int i = 0; l0 && i < 4096 && i < W->numThings; ++i) if (runsAlone[i] && lift_runs(i) && dist3(&W->aThings[i].position, &me->position) < 3) for (int f = 0; f < 2; ++f) if (lift_call(i, f)) logline("  lift %d at stop %d in %.1f s%s", i, f, own_wait(i, f, 0.3f), laden(i) ? ", laden" : "");
         }
         for (int i = 0; i < pathN; ++i) if (coverStamp[path[i]] == coverNow && switch_door(coverBy[path[i]]) && door_shut(coverBy[path[i]])) {
             float d = dist3(&nodes[path[i]].p, &me->position);
@@ -3152,6 +3238,7 @@ static int walk_to_step(const Step* s)
 go:;
     int r = follow();
     if (r < 0) { forget_path(); replanAt = now; return 0; }
+    if (r == 1 && partWay) { forget_path(); replanAt = now + 1000; moveNote = "wait"; return 0; }
     return r;
 }
 
@@ -3709,10 +3796,16 @@ static void run_plan(void)
         }
         if ((dist2(s->x, s->y) < 0.15f && fabsf(me->position.z - s->z) < 0.3f) || (lifted() && me->position.z > s->z)) { advance(); break; }
         steer(s->x, s->y, 1);
-        { /* a lip in the way: over it without stopping to think */
-            static uint32_t freeAt;
-            if (!onGround || speed2d > 0.45f || age < 700) freeAt = now;
-            else if (now - freeAt > 80) { key(K_X); if (held[K_X]) { want[K_X] = 0; freeAt = now + 500; } }
+        { /* something in the way: under it first (the lintel of a half open door), then over it (a lip) */
+            static uint32_t freeAt, duckTill;
+            static int ducked;
+            if (!stepArrived) { stepArrived = 1; freeAt = now; duckTill = now; ducked = 0; }
+            if (!onGround || speed2d > 0.45f || age < 300) { if ((int32_t)(now - freeAt) > 0) freeAt = now; }
+            else if ((int32_t)(now - freeAt) > 80) {
+                if (!ducked) { ducked = 1; duckTill = now + 700; freeAt = duckTill; }
+                else { key(K_X); if (held[K_X]) { want[K_X] = 0; ducked = 0; freeAt = now + 500; } }
+            }
+            if ((int32_t)(duckTill - now) > 0) key(K_C);
         }
         if (age > (s->limit > 0 ? s->limit : 8) * 1000) rebase("held up");
         break;

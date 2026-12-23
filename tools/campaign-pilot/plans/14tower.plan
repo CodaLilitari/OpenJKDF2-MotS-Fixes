@@ -2,18 +2,22 @@
 c+: break 4309 saber until cel 4309 1
 h+: break 3764 saber until cel 3764 1
 h+: break 2770 saber until cel 2770 1
-c+: rush                           # past the guns either side of the ramp
-c+: sector 195
-c+: calm
-c+: break thing 26 until dead 26 limit 25   # and back at them from above
+sync
+rush                               # past the guns either side of the ramp, both at once
+sector 195
+calm
+h+: break thing 26 until dead 26 limit 25   # and back at them from above
 c+: break thing 25 until dead 25 limit 25
-c+: break 3169 saber               # the grate over the locked door
+h+: break thing 25 until dead 25 limit 25
+c+: break thing 26 until dead 26 limit 25
+h+: break 3169 saber until open 3169        # the grate over the locked door
 c+: break 3108 saber until cel 3108 1
 sync
-need cel 3764 1 back 10
-need cel 2770 1 back 10
-need cel 4309 1 back 13
-need cel 3108 1 back 5
+need cel 3764 1 back 13
+need cel 2770 1 back 13
+need cel 4309 1 back 16
+need open 3169 back 6
+need cel 3108 1 back 6
 sector 219                         # past the field
 sector 138                         # by river and up to the window room
 sync

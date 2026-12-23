@@ -22,13 +22,16 @@ import socket
 import subprocess
 import sys
 import time
+import zlib
 
 sys.dont_write_bytecode = True
+HERE = Path(__file__).resolve().parent
+REPO = HERE.parents[1]
+sys.path.insert(0, str(REPO / "scripts"))
+import agent_workspace
 import jk_levels
 import level_rules
 
-HERE = Path(__file__).resolve().parent
-REPO = HERE.parents[1]
 GAME_FILES = {"resource": ("Res1hi.gob", "Res2.gob", "jk_.cd"), "episode": ("JK1.gob",)}
 FAKETIME = ("/usr/lib/x86_64-linux-gnu/faketime/libfaketimeMT.so.1", "/usr/lib/aarch64-linux-gnu/faketime/libfaketimeMT.so.1",
             "/usr/lib64/faketime/libfaketimeMT.so.1", "/usr/lib/faketime/libfaketimeMT.so.1")
@@ -183,6 +186,51 @@ def furthest_step(log):
     return max(steps, default=-1)
 
 
+class Pictures:
+    """What each player sees when a level begins, when his plan is done, and at
+    the very end. Painting a frame without a graphics card takes a while, so
+    only while nobody has to jump."""
+
+    def __init__(self, folder, sessions):
+        self.folder, self.sessions, self.taken = folder, sessions, set()
+        folder.mkdir()
+
+    def look(self, seat, log):
+        names = levels_in(log)
+        if any(CREDITS in line for line in log):
+            moment = f"{len(names):02d}-credits"
+        elif names and any(re.match(r"\S+ step \d+ end", line) for line in log[-40:]):
+            moment = f"{len(names):02d}-{names[-1]}-2-done"
+        elif names:
+            moment = f"{len(names):02d}-{names[-1]}-1-start"
+        else:
+            return
+        if (seat, moment) in self.taken:
+            return
+        self.taken.add((seat, moment))
+        try:
+            answer = agent_workspace.Client(self.sessions[seat], timeout=6).request("capture")["result"]
+            source = self.sessions[seat] / "agent" / Path(answer["file"]).name
+            (self.folder / f"{moment}-{seat}.png").write_bytes(png(source.read_bytes()))
+            source.unlink()
+        except (agent_workspace.AgentError, KeyError, OSError, ValueError) as error:
+            print(f"no picture of {seat} at {moment}: {error}", file=sys.stderr)
+
+
+def png(ppm):
+    match = re.match(rb"P6\s+(\d+)\s+(\d+)\s+255\s", ppm)
+    if not match:
+        raise ValueError("not a picture")
+    width, height, rows = int(match[1]), int(match[2]), ppm[match.end():]
+    raw = b"".join(b"\0" + rows[y * width * 3:(y + 1) * width * 3] for y in range(height))
+
+    def chunk(kind, data):
+        return len(data).to_bytes(4, "big") + kind + data + zlib.crc32(kind + data).to_bytes(4, "big")
+
+    header = width.to_bytes(4, "big") + height.to_bytes(4, "big") + bytes((8, 2, 0, 0, 0))
+    return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header) + chunk(b"IDAT", zlib.compress(raw, 6)) + chunk(b"IEND", b"")
+
+
 def play(options, first, count):
     """count levels from there; None: up to the credits."""
     maps, run = options.work / "maps", options.run or options.work / "runs" / time.strftime("%Y%m%d-%H%M%S")
@@ -218,9 +266,12 @@ def play(options, first, count):
             if why:
                 break
         best, best_at = None, time.time()
+        pictures = Pictures(run / "pictures", sessions) if options.pictures else None
         while not why:
             time.sleep(0.5)
             logs = [lines_of(run / f"{seat}.log") for seat in seats]
+            for seat, log in zip(seats, logs) if pictures else ():
+                pictures.look(seat, log)
             seen = [levels_in(log) for log in logs]
             if any(process.poll() is not None for process in processes):
                 why = f"an engine ended: {[process.poll() for process in processes]}"
@@ -345,6 +396,7 @@ def main():
         playing.add_argument("--speed", type=float, default=3, help="how fast the game's clock runs")
         playing.add_argument("--stall", type=float, default=500, help="game seconds without a new step before giving up")
         playing.add_argument("--run", type=Path, help="where to leave the evidence")
+        playing.add_argument("--pictures", action=argparse.BooleanOptionalAction, default=name == "campaign", help="what each player sees at the start and the end of a level")
         playing.add_argument("--draw", type=int, default=0, help="paint every Nth frame (0: none)")
         playing.add_argument("--trace", type=int, default=0, choices=range(5))
         playing.add_argument("--solo", action="store_true", help="a test with one player only")

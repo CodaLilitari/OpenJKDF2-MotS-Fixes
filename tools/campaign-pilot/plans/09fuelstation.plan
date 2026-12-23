@@ -100,6 +100,11 @@ sector 693
 sector 855
 sector 834
 sync
-sector 918
-dash 40.8 -25.6 -7.9              # over the pipes to the gangway of the ship
+h: go 40.66 -22.86 -6.6 r 0.05       # side by side in front of the door: it shuts behind the first of us, and the ship leaves
+c: go 40.94 -22.86 -6.6 r 0.05
+h: face 40.66 -25.6 -6.6
+c: face 40.94 -25.6 -6.6
+sync
+h: dash 40.66 -25.6 -7.9          # under the door and over the pipes to the gangway of the ship
+c: dash 40.94 -25.6 -7.9
 end
