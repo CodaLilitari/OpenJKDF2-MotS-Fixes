@@ -68,7 +68,11 @@ SithSector* sithSector_aModifiedSectors[16];
 int sithSector_aSyncFlags[16];
 uint32_t sithSector_numModifiedSectors;
 static int g_movingSounds, g_told;
+SithCamera sithCamera_g_aCameras[8];
 SithCamera* sithCamera_g_pCurCamera;
+void sithCamera_SetCameraFocus(SithCamera* camera, SithThing* focus, SithThing* second) { camera->pPrimaryFocusThing = focus; camera->pSecondaryFocusThing = second; }
+int sithCamera_SetCurrentCamera(SithCamera* camera) { sithCamera_g_pCurCamera = camera; return 1; }
+static int g_scene; // the camera that the level's scripts begin a scene with, or -1
 jkPlayerMpcInfo jkGuiMultiplayer_mpcInfo;
 
 int sithMulti_IsCoop(void) { return sithNet_isMulti && g_campaign; }
@@ -90,7 +94,13 @@ char* _strncpy(char* to, const char* from, size_t n) { for (size_t i = 0; i < n;
 void sithTime_Startup(void) { sithTime_g_msecGameTime = 0; }
 void sithInventory_ResetInventory(SithThing* thing) { (void)thing; }
 void sithActor_SetDifficulty(SithThing* thing) { (void)thing; }
-void sithPlayer_NewPlayer(SithThing* thing) { (void)thing; }
+void sithPlayer_NewPlayer(SithThing* thing)
+{
+    CHECK(thing == sithPlayer_g_pLocalPlayerThing);
+    sithCamera_SetCameraFocus(&sithCamera_g_aCameras[0], thing, NULL);
+    sithCamera_SetCameraFocus(&sithCamera_g_aCameras[1], thing, NULL);
+    sithCamera_SetCurrentCamera(&sithCamera_g_aCameras[1]); // the player likes to see the hero from behind
+}
 void sithMulti_SendWelcome(int from, int slot, int to) { (void)from; (void)slot; (void)to; }
 void sithCog_SendMessage(sithCog* cog, int32_t msg, int32_t a, int32_t b, int32_t c, int32_t d, int32_t e) { (void)cog; (void)msg; (void)a; (void)b; (void)c; (void)d; (void)e; }
 const char* sithGamesave_AutosaveMapName(void) { return ""; }
@@ -200,6 +210,11 @@ void sithCog_BroadcastMessage(int32_t msg, int32_t a, int32_t b, int32_t c, int3
     (void)a; (void)b; (void)c; (void)d;
     CHECK(msg == SITH_MESSAGE_STARTUP);
     level_scripts_start();
+    if (g_scene >= 0)
+    {
+        sithCamera_SetCurrentCamera(&sithCamera_g_aCameras[g_scene]);
+        sithCamera_SetCameraFocus(&sithCamera_g_aCameras[g_scene], &g_things[CRATE], &g_things[LAMP]);
+    }
     CHECK(!goes_on_by_the_hosts_game());
 }
 
@@ -519,6 +534,31 @@ static void test_other_games(void)
     puts("PASS other games start a level as they always have");
 }
 
+// A level can begin with a scene, such as the one before a boss. The camera stays on that in a
+// campaign, as in single player. Players who come into an ordinary match look out of their own eyes.
+static void test_scene(void)
+{
+    g_who = "a scene at the start";
+    for (int campaign = 0; campaign < 2; ++campaign)
+        for (sithNet_isMulti = campaign; sithNet_isMulti < 2; ++sithNet_isMulti)
+            for (sithNet_isServer = !sithNet_isMulti; sithNet_isServer < 2; ++sithNet_isServer)
+                for (g_scene = -1; g_scene < 5; ++g_scene)
+                {
+                    g_campaign = campaign;
+                    playerThingIdx = sithNet_isServer ? HOST_SLOT : GUEST_SLOT;
+                    new_level();
+                    for (int i = 0; i < 8; ++i) sithCamera_SetCameraFocus(&sithCamera_g_aCameras[i], sithPlayer_g_pLocalPlayerThing, sithPlayer_g_pLocalPlayerThing);
+                    sithCamera_SetCurrentCamera(&sithCamera_g_aCameras[0]);
+                    sithOpenPostProcess();
+                    const int shown = g_scene >= 0 && (campaign || !sithNet_isMulti);
+                    CHECK(sithCamera_g_pCurCamera == &sithCamera_g_aCameras[shown ? g_scene : sithNet_isMulti]);
+                    CHECK(sithCamera_g_pCurCamera->pPrimaryFocusThing == (shown ? &g_things[CRATE] : sithPlayer_g_pLocalPlayerThing));
+                    if (shown) CHECK(sithCamera_g_pCurCamera->pSecondaryFocusThing == &g_things[LAMP]);
+                }
+    g_scene = -1;
+    puts("PASS a campaign's level that begins with a scene shows it");
+}
+
 // More rooms and walls than the lists hold change in one frame. A campaign's guests get them all.
 static void test_many_at_once(void)
 {
@@ -695,9 +735,11 @@ static void test_lights(void)
 
 int main(void)
 {
+    g_scene = -1;
     test_guest();
     test_saved_game();
     test_other_games();
+    test_scene();
     test_marks();
     test_many_at_once();
     test_moving_walls();
