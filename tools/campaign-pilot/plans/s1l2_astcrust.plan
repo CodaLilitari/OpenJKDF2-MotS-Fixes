@@ -28,8 +28,8 @@ h+: dismount -2.60 6.50 -1.44
 h+: use 3988 until cel 3988 1             # the air car comes up
 until mover 29 2
 sync
-h+: go -2.98 6.62 -1.44
-h+: jumpto -2.85 7.50 -1.69 hop 0.9       # aboard, one from each side
+h+: go -2.60 6.18 -1.67 r 0.04
+h+: vault -2.72 7.50 -1.69 hop 1.22 soft 0.15 r 0.1 # aboard, one from each side
 c+: go -2.70 8.95 -1.43
 c+: jumpto -2.55 7.50 -1.69 hop 1.05
 sync
