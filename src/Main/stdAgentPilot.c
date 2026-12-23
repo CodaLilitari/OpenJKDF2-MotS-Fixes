@@ -4395,6 +4395,9 @@ static void run_plan(void)
         if (s->knock && s->until.type) { /* and press what is there, from where no map has a place for him to stand */
             moveNote = "use"; fighting = 1;
             if (cond_met(&s->until)) { advance(); break; }
+            const int from = run_up(); /* a breath of air or a fight may have carried him off */
+            const rdVector3 stand = {steps[from].x, steps[from].y, steps[from].z};
+            if (from != stepIdx && dist3(&stand, &me->position) > 0.5f) { fighting = 0; set_step(from); break; }
             if (off < 3 && now - stepUsedAt > 1200) { press_use(); if (held[K_SPACE]) { want[K_SPACE] = 0; stepUsedAt = now; logline("pressed Use for: %s", s->text); } }
             if (age > (s->limit > 0 ? s->limit : 12) * 1000) rebase("held up");
             break;
