@@ -1177,10 +1177,10 @@ int sithCog_IsCoopPrisonReset(const sithCog* cog, int32_t messageType)
 // arrive, and sees them blocked. Only what the host's own copy does counts.
 // One more arrival from each client makes a script that steps from arrival to
 // arrival lose its place: the lift in 00_elev_doors.cog then opens the door it
-// has just left, never the next one, and the party cannot get off. And a client
-// sees the others where they were a moment ago, so a lift that carries one of
-// them often runs into him there. That report turned lifts back or cut a stop
-// short (12_slantelev.cog), though nobody was in the way.
+// has just left, never the next one, and the party cannot get off. The report of
+// a blocked lift comes a moment late as well, when the host's lift may already
+// stand at its stop: 12_slantelev.cog takes that for one that has just set out,
+// and sends it on before anybody can get off.
 int sithCog_IsCoopEcho(const sithCog* cog, int32_t messageType, int32_t senderType, int32_t senderIdx)
 {
     if (!sithNet_isMulti || sithNet_isServer || !sithMulti_IsCoop() || senderType != SENDERTYPE_THING

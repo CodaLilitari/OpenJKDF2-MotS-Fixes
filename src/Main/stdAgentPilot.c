@@ -533,6 +533,16 @@ static int button_aboard(const LiftGo* g)
     return 0;
 }
 
+static int model_box(const SithThing* m, rdVector3* lo, rdVector3* hi);
+/* A pad for one: the two take turns on it, see after_you(), each in its middle, since
+   the shaft may be hardly wider than the pad. */
+static int pad_for_one(const SithThing* t)
+{
+    rdVector3 lo, hi;
+    return model_box(t, &lo, &hi) && !(hi.x - lo.x > 0.55f && hi.y - lo.y > 0.55f);
+}
+static int turnsOnDeck;
+
 /* A ride joins our spot on the deck at one stop to the same spot at another. */
 static void add_rides(void)
 {
@@ -545,7 +555,9 @@ static void add_rides(void)
         if (g->mover >= numThingsAtLoad || !can_move(t) || g->from >= (int)t->trackParams.loadedFrames || g->to >= (int)t->trackParams.loadedFrames || !button_aboard(g)) continue;
         float level[4];
         for (int deck = deck_levels(g->mover, g->from, level, 4) - 1; deck >= 0; --deck) {
+            turnsOnDeck = pad_for_one(t);
             int a = deck_spot_at(g->mover, g->from, level[deck]), b = -1; float bd = 0.2f;
+            turnsOnDeck = 0;
             if (a < 0) continue;
             const rdVector3 *p = &t->trackParams.aFrames[g->from].pos, *q = &t->trackParams.aFrames[g->to].pos;
             for (int i = 0; i < nav.numNodes; ++i) if (nodes[i].mover == g->mover && nodes[i].frame == g->to && fabsf(nodes[i].p.z - q->z - level[deck]) < 0.15f) {
@@ -1543,7 +1555,7 @@ static int deck_spot_at(int mover, int frame, float level)
         float d = sep + (8 - open) * 0.03f;
         if (d < best) { best = d; b = i; }
     }
-    return role && b >= 0 ? b : a;
+    return role && b >= 0 && !turnsOnDeck ? b : a;
 }
 
 /* Where on a deck a step wants him: near a point it names, or in the middle. */
@@ -2108,8 +2120,7 @@ static int after_you(void)
         if (nodes[path[i]].mover >= 0) { lift = nodes[path[i]].mover; at = i; break; }
     }
     if (lift < 0 || !lift_runs(lift)) { forLift = -1; return 0; }
-    rdVector3 lo, hi;
-    if (!model_box(&W->aThings[lift], &lo, &hi) || (hi.x - lo.x > 0.55f && hi.y - lo.y > 0.55f)) return 0;
+    if (!pad_for_one(&W->aThings[lift])) return 0;
     mine->lift = lift + 1; liftAt = now;
     if (!mate || !other->alive || other->level != mine->level || other->lift != lift + 1) { forLift = -1; return 0; }
     if (!other->aboard && role == 0) return 0; /* both at the door: the host first */
@@ -2805,6 +2816,8 @@ static int may_swing(float toYaw)
 static int clear_mines(void)
 {
     static uint32_t leave[4096], since, shotAt; static int at = -1, shots;
+    static int forLevel;
+    if (forLevel != levelsSeen) { forLevel = levelsSeen; memset(leave, 0, sizeof(leave)); at = -1; }
     if (!numMines || foe >= 0 || rushing || quiet || !onGround || linkState || rideLink >= 0 || (standing && can_move(standing)) || !pathN || have(SITHBIN_POWER) < 8) return 0;
     int best = -1; float bd = 3.2f;
     rdVector3 eye = me->position; rdVector_Add3Acc(&eye, &me->actorParams.eyeOffset);
@@ -3585,8 +3598,9 @@ static void run_plan(void)
     if (step_done(s)) { advance(); return; }
     if (!resolve(s)) { moveNote = "wait"; return; } /* not there yet */
     if (s->verb == V_KILL && s->press[0]) { /* the switches come out while he heals: one for each of us */
-        static Step aux; static int auxFor = -1, of;
+        static Step aux; static int auxFor = -1, of, forLevel;
         int take = -1;
+        if (forLevel != levelsSeen) { forLevel = levelsSeen; auxFor = -1; }
         if (now - clockBase > 5000) for (int k = 0; k < 2 && take < 0; ++k) {
             const int b = s->press[role ^ k]; const SithThing* t = &W->aThings[b];
             if (!mover_at(b, 0) || mover_moving(t)) continue;
@@ -3971,6 +3985,20 @@ static int test_switches(void)
     return 1;
 }
 
+/* Rooms, things and surfaces are remembered by number, and the next level gives the
+   same numbers to others: a room that had a draught on one level would be waited for
+   on the next one, for ever. */
+static void forget_level(void)
+{
+    memset(gust, 0, sizeof(gust)); memset(post, 0, sizeof(post));
+    memset(doorUse, 0, sizeof(doorUse)); memset(doorTries, 0, sizeof(doorTries)); blockedDoor = -1;
+    memset(overGaveUp, 0, sizeof(overGaveUp)); overMover = -1;
+    memset(moverId, 0, sizeof(moverId));
+    shotFor = -1; numAims = numHits = 0; scanAt = 0;
+    if (dud) memset(dud, 0, dudCap * sizeof(*dud));
+    forget_path();
+}
+
 static int begin_level(void)
 {
     snprintf(levelName, sizeof(levelName), "%s", W->map_jkl_fname);
@@ -3980,7 +4008,7 @@ static int begin_level(void)
     numThingsAtLoad = W->numThingsLoaded;
     free(signAtLoad); signAtLoad = calloc(numThingsAtLoad + 1, sizeof(*signAtLoad));
     for (int i = 0; i < numThingsAtLoad; ++i) signAtLoad[i] = W->aThings[i].signature;
-    ++levelsSeen;
+    ++levelsSeen; forget_level();
     logline("level %s things %d difficulty %d", levelName, W->numThingsLoaded, jkCoop_GetDifficulty());
     free(avoidSec); avoidSec = calloc(W->numSectors + 1, 1);
     free(hurtSec); hurtSec = calloc(W->numSectors + 1, 1);
