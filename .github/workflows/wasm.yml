@@ -371,3 +371,16 @@ jobs:
         with:
           name: jkweb-play-test
           path: play-web/
+      # The same tests against the engine without the last fixes: they have to fail there.
+      - name: Make the play tests' engine as it was before
+        run: |
+          source "$RUNNER_TEMP/emsdk/emsdk_env.sh"
+          git fetch --depth 1 origin b86ba13cfbbcfb7ace6fc61bf9e67eae1441a7e4
+          git worktree add --detach ../before FETCH_HEAD
+          rm -rf ../before/lib/zlib ../before/lib/libpng; cp -r lib/zlib lib/libpng ../before/lib/
+          (cd ../before && cmake -B build_emcc_jspi --toolchain cmake_modules/toolchain_wasm.cmake -DOPENJKDF2_WASM_JSPI=ON)
+          TREE="$PWD/../before" bash packaging/wasm/play/build.sh play-web-before
+      - uses: actions/upload-artifact@v4
+        with:
+          name: jkweb-play-test-before
+          path: play-web-before/
