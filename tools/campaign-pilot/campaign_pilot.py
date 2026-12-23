@@ -264,6 +264,8 @@ def play(options, first, count):
         extra["OPENJKDF2_PILOT_PAIR"] = "1"
     if options.trace:
         extra["OPENJKDF2_PILOT_TRACE"] = str(options.trace)
+    if options.lag:
+        extra["OPENJKDF2_AGENT_NETWORK_LAG"] = str(options.lag)
     port, seats = free_port(), ["host"] if options.solo else ["host", "client"]
     starts = {"host": options.start, "client": options.start2 or options.start}
     sessions = {seat: stage(options, run / seat) for seat in seats}
@@ -314,7 +316,7 @@ def play(options, first, count):
     finally:
         stop(processes)
     result = summary(run)
-    result.update(passed=passed, ending=why, wall_seconds=round(time.time() - began), speed=options.speed,
+    result.update(passed=passed, ending=why, wall_seconds=round(time.time() - began), speed=options.speed, lag=options.lag,
                   engine_sha256=engine_hash, commit=git("rev-parse", "HEAD"), changed_files=git("status", "--porcelain", "--untracked-files=no", "src", "tools").split("\n"),
                   plans_sha256=folder_hash(run / "plans"), arguments=sys.argv[1:])
     (run / "result.json").write_text(json.dumps(result, indent=1) + "\n")
@@ -421,6 +423,7 @@ def main():
             playing.add_argument("level")
             playing.add_argument("--levels", type=int, default=1, help="how many levels in a row")
         playing.add_argument("--speed", type=float, default=3, help="how fast the game's clock runs")
+        playing.add_argument("--lag", type=int, default=0, help="milliseconds each packet is held back, both ways")
         playing.add_argument("--stall", type=float, default=1200 if name == "campaign" else 900, help="game seconds without a new step before giving up")
         playing.add_argument("--run", type=Path, help="where to leave the evidence")
         playing.add_argument("--pictures", action=argparse.BooleanOptionalAction, default=name == "campaign", help="what each player sees at the start and the end of a level")

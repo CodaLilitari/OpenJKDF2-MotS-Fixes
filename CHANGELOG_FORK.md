@@ -29,6 +29,13 @@ host regression tests:
 - **Lifts with two doors.** Every client's own copy of a lift also reported
   its arrival to the host. The host's script then lost its place, and the
   upper door never opened (the garage lift on the way out of Kyle's home).
+- **Lifts sent off too early.** A client also reported every time his own copy
+  of a lift was held up. The host sees that for himself, and the report came a
+  moment late. If the lift stood at its stop by then, some scripts took it for
+  one that was blocked on its way down and sent it off again. With two players
+  in the game, the slanting lift of *Escape with the Map* never waited at its
+  middle stop, and whoever rode it could not get off there. Like arrivals, only
+  what holds up the host's own lift counts now.
 - **Respawn points.** The party's checkpoint could lie on a moving lift, on a
   belt or in a pit that kills by script, and everybody died there again and
   again. A place now counts only after a few unhurt seconds on lasting ground.

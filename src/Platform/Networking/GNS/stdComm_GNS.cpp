@@ -274,6 +274,12 @@ static void InitSteamDatagramConnectionSockets()
         g_SteamNetworkingUtils()->SetGlobalConfigValueInt32( k_ESteamNetworkingConfig_IP_AllowWithoutAuth, 1 );
     #endif
 
+#ifdef OPENJKDF2_AGENT_HOOKS
+    /* A slow line for tests: every packet leaves this many milliseconds late. */
+    if ( const char* lag = getenv( "OPENJKDF2_AGENT_NETWORK_LAG" ) )
+        g_SteamNetworkingUtils()->SetGlobalConfigValueInt32( k_ESteamNetworkingConfig_FakePacketLag_Send, atoi( lag ) );
+#endif
+
     g_logTimeZero = g_SteamNetworkingUtils()->GetLocalTimestamp();
 
     g_SteamNetworkingUtils()->SetDebugOutputFunction( k_ESteamNetworkingSocketsDebugOutputType_Msg, DebugOutput );

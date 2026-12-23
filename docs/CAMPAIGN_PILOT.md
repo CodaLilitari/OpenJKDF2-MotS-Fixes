@@ -61,7 +61,8 @@ python3 $tool check RUN                # what that run proves
 
 `play` and `campaign` run the game's clock at three times its speed, which
 takes one processor core per engine and the `faketime` package. On a slower
-machine use `--speed 1`.
+machine use `--speed 1`. `--lag 80` holds every packet back by 80
+milliseconds, as a line between two homes would.
 
 A run leaves `host.log`, `client.log`, the two key journals, the plans it used
 and `result.json` (engine hash, commit, levels, deaths, allowance). `campaign`
@@ -177,6 +178,8 @@ this branch:
   had shut the room behind them at the start, and nobody told him it was open.
 - A lift with doors at both ends opened the wrong one, because every player's
   copy of the lift reported its arrival to the host's script.
+- A lift left its stop before anybody could get off. The other player's game had
+  reported that something held it up on the way, and the report came late.
 - The party's checkpoint could be a place that kills: a moving lift, a
   conveyor belt, a pit with a script that hurts. Everybody then respawned
   there, over and over.
@@ -203,7 +206,8 @@ the last door side by side.
 
 ## Where its word ends
 
-Two pilots on one machine have no lag worth mentioning. They do not dawdle,
-wander off, or try the odd thing a person tries. A run shows that the campaign
-can be finished in co-op. It does not show that every way of playing it works,
-and it says nothing about play over a bad line.
+Two pilots on one machine have no lag worth mentioning unless `--lag` asks for
+it, and never lose a packet. They do not dawdle, wander off, or try the odd
+thing a person tries. A run shows that the campaign can be finished in co-op. It
+does not show that every way of playing it works, and it says nothing about play
+over a line that drops packets.
