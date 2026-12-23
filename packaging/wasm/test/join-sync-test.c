@@ -8,7 +8,7 @@
 //   3. What lies in the slot of a thing that's gone isn't taken for that thing.
 //   4. The pace: a thing each 8 ms over a direct link, 30 ms otherwise.
 //   5. In a campaign, once that's in the tree: lifts go with where they're
-//      going, both times.
+//      going, both times, and with who stands on them.
 //
 // Run from the top of the source tree:
 //   sh packaging/wasm/test/join-sync-test.sh
@@ -22,6 +22,7 @@
 #include "World/sithThing.h"
 #include "World/sithSector.h"
 #include "World/sithSurface.h"
+#include "World/sithSoundClass.h"
 #include "World/sithMaterial.h"
 #include "Engine/sithPuppet.h"
 #include <math.h>
@@ -120,7 +121,24 @@ void sithThing_SetSector(SithThing* p, SithSector* s, int b) { (void)b; p->secto
 void sithThing_FreeThing(SithThing* p) { p->sector = NULL; p->type = SITH_THING_FREE; p->guid = -1; }
 void sithThing_RemoveThing(SithThing* p) { sithThing_FreeThing(p); }
 void sithThing_DestroyThing(SithThing* p) { sithThing_FreeThing(p); }
+void stdPlatform_Memcpy32(void* to, const void* from, uint32_t n) { memcpy(to, from, n); }
+int jk_printf(const char* f, ...) { (void)f; return 0; }
+static HostServices g_services;
+HostServices* pSithHS = &g_services;
+#ifndef WITH_RIDERS
 int sithThing_DetachThing(SithThing* p) { p->attach_flags = 0; return 1; }
+void sithThing_DetachAttachedThings(SithThing* p) { (void)p; }
+#else
+void sithCollision_FallHurt(SithThing* p, flex_t speed) { (void)p; (void)speed; CHECK(0, "somebody fell"); }
+sithPlayingSound* sithSoundClass_PlayModeRandom(SithThing* p, uint32_t mode) { (void)p; (void)mode; CHECK(0, "a landing is heard"); return NULL; }
+SithSurface* sithSurface_sub_4E63B0(int i) { (void)i; return NULL; }
+void sithThing_AttachThingToSurface(SithThing* p, SithSurface* s, int b) { (void)p; (void)s; (void)b; CHECK(0, "it stands on a floor"); }
+void sithSurface_DetachThing(SithSurface* s, rdVector3* v) { (void)s; memset(v, 0, sizeof(*v)); }
+void sithCog_SurfaceSendMessage(SithSurface* s, SithThing* p, int32_t m) { (void)s; (void)p; (void)m; CHECK(0, "a script hears of it"); }
+void stdPlatform_Memzero32(void* p, uint32_t n) { memset(p, 0, n); }
+int sithDuelCombat_AllowsCollision(const SithThing* a, const SithThing* b) { (void)a; (void)b; return 1; }
+void jkCoop_SendAttachedTo(int idTo);
+#endif
 int sithThing_SetThingModel(SithThing* p, rdModel3* m) { (void)p; (void)m; return 1; }
 void sithThing_Initialize(SithThing* p) { (void)p; }
 int sithThing_Reset(SithThing* p)
@@ -150,7 +168,13 @@ void sithDSS_PuppetStatus(SithThing* p, int to, int out) { (void)p; (void)to; (v
 int sithActor_SetHeadPYR(SithThing* p, const rdVector3* v) { (void)p; (void)v; return 1; }
 void sithDSSThing_MoveToPos(SithThing* p, rdVector3* pos, SithSector* s) { p->position = *pos; p->sector = s; }
 void sithMulti_SyncPlayers(int idTo, int dpFlags) { (void)idTo; (void)dpFlags; }
-static void sithMulti_CompleteJoin(int slot, int id) { g_welcomed = id == JOINER && slot == 1; }
+static void sithMulti_CompleteJoin(int slot, int id)
+{
+#ifdef WITH_RIDERS
+    jkCoop_SendAttachedTo(id); // the first thing it does (sithcomm-test)
+#endif
+    g_welcomed = id == JOINER && slot == 1;
+}
 
 #define stdPlatform_Printf(...) ((void)0)
 #define sithMulti_verbosePrintf(...) ((void)0)
@@ -197,6 +221,9 @@ static void sithMulti_CompleteJoin(int slot, int id) { g_welcomed = id == JOINER
 static int g_campaign;
 #ifdef WITH_CAMPAIGN
 int sithMulti_IsCoop(void) { return g_campaign; }
+int jkCoop_IsActive(void) { return g_campaign; }
+int jkCoop_IsLeftToFall(const SithThing* p) { (void)p; return 0; } // campaign-bodies-test
+void sithPhysics_FindFloor(SithThing* p, int b) { (void)p; (void)b; }
 #define jkCoop_Tick(...) ((void)0)
 #define jkCoop_NotifyPlayerCountChanged(...) ((void)0)
 #define jkCoop_SyncAllSharedStateTo(...) ((void)0)
@@ -302,6 +329,7 @@ static void new_level(void)
 
 // ---- A join, from the host's answer to the welcome.
 
+static int g_numAttached; // how often the joiner heard what stands on what
 static void read_mail(void)
 {
     play(&g_joiner);
@@ -317,6 +345,9 @@ static void read_mail(void)
             case DSS_SECTORSTATUS: sithDSS_ProcessSectorStatus(m); break;
             case DSS_SECTORFLAGS: sithDSS_ProcessSectorFlags(m); break;
             case DSS_SURFACESTATUS: sithDSS_ProcessSurfaceStatus(m); break;
+#ifdef WITH_RIDERS
+            case DSS_SYNCTHINGATTACHMENT: g_numAttached++; sithDSSThing_ProcessAttachment(m); break;
+#endif
             default: CHECK(0, "message %d", m->netMsg.cogMsgId);
         }
     }
@@ -479,6 +510,84 @@ static void test_lift_in_a_campaign(void)
 }
 #endif
 
+#ifdef WITH_RIDERS
+// Who and what stands on a lift, or is held to it by a script, in the host's game does so in the joiner's, and the
+// lift knows of them: it takes them along. There, what physics finds a floor for did so as the level was loaded.
+static const SithThing* stands_on(const Game* g, int slot)
+{
+    const SithThing* t = &g->things[slot];
+    if (!(t->attach_flags & (SITH_ATTACH_THING | SITH_ATTACH_THINGFACE))) return NULL;
+    for (const SithThing* i = t->attachedThing->pAttachedThing; i; i = i->pNextAttachedThing)
+        if (i == t) return t->attachedThing;
+    CHECK(0, "thing %d is on %d, which doesn't know of it", slot, (int)(t->attachedThing - g->things));
+    return NULL;
+}
+static rdFace g_faces[3];
+static rdVector3 g_corners[3];
+static void step_on(Game* g, int slot, int lift, int face)
+{
+    play(g);
+    sithThing_AttachThingToThingFace(&g->things[slot], &g->things[lift], &g_faces[face], g_corners, 1);
+}
+static void meanwhile_on_the_lift(void)
+{
+    sithThing_DetachThing(&g_host.things[4]); // one gets off, and another on
+    rdVector_Zero3(&g_host.things[4].physicsParams.vel);
+    step_on(&g_host, 5, 13, 2);
+    lift_moves();
+    g_host.things[13].trackParams.moveVel = 1;
+}
+static void test_on_a_lift(void)
+{
+    static int corners[3];
+    static rdMesh mesh;
+    static rdModel3 model;
+    for (int i = 0; i < 3; ++i) g_faces[i].vertexPosIdx = &corners[i];
+    mesh.faces = g_faces;
+    mesh.numFaces = 3;
+    mesh.aVertices = g_corners;
+    model.numGeos = 1;
+    model.aGeos[0].numMeshes = 1;
+    model.aGeos[0].aMeshes = &mesh;
+    for (int after = 0; after <= 17; ++after)
+    {
+        for (g_campaign = 0; g_campaign < 2; ++g_campaign)
+        {
+            new_level();
+            for (int k = 0; k < 2; ++k)
+            {
+                Game* g = k ? &g_joiner : &g_host;
+                g->things[13].moveType = g->templates[0].moveType = SITH_MT_PATH;
+                g->things[13].renderData.type = g->templates[0].renderData.type = RD_THING_MODEL3;
+                g->things[13].renderData.model3 = g->templates[0].renderData.model3 = &model;
+                step_on(g, 3, 13, 0);
+                step_on(g, 4, 13, 1);
+                step_on(g, 9, 13, 1);
+            }
+            play(&g_host);
+            sithThing_AttachThingToThing(&g_host.things[12], &g_host.things[13]); // by a script of the host's
+            g_numAttached = 0;
+            join(8, after, meanwhile_on_the_lift);
+            CHECK(g_numAttached == 4 * g_campaign, "%d things on others", g_numAttached);
+            for (int i = 0; i < THINGS; ++i)
+            {
+                if (!g_host.things[i].type) continue;
+                const SithThing *h = stands_on(&g_host, i), *j = stands_on(&g_joiner, i);
+                if (g_campaign || (i != 4 && i != 5 && i != 12)) // other games send no lifts whole, and find floors themselves
+                    CHECK((h ? h - g_host.things : -1) == (j ? j - g_joiner.things : -1), "after %d, campaign %d: thing %d is on %d, not %d", after,
+                          g_campaign, i, j ? (int)(j - g_joiner.things) : -1, h ? (int)(h - g_host.things) : -1);
+                if (g_campaign && h && g_host.things[i].moveType == SITH_MT_PHYSICS)
+                {
+                    CHECK(g_host.things[i].attachedSufaceInfo == g_joiner.things[i].attachedSufaceInfo, "thing %d is on another side of it", i);
+                    CHECK(!memcmp(&g_host.things[i].physicsParams.vel, &g_joiner.things[i].physicsParams.vel, sizeof(rdVector3)), "thing %d slides", i);
+                }
+            }
+        }
+    }
+    g_campaign = 0;
+}
+#endif
+
 static void test_pace(void)
 {
     new_level();
@@ -527,6 +636,9 @@ int main(void)
     test_slot_of_a_thing_gone();
 #ifdef WITH_CAMPAIGN
     test_lift_in_a_campaign();
+#endif
+#ifdef WITH_RIDERS
+    test_on_a_lift();
 #endif
     test_pace();
     test_notes();
