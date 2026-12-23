@@ -269,6 +269,21 @@ static int see(int idx)
     return 1;
 }
 // Things come and go all the time, as scripts make and destroy them. One in eight stays.
+// Somewhere so far from a thing, first to the side that turn says of eight, 0 for where it looks.
+static SithSector* room_beside(const SithThing* t, double dist, int turn, rdVector3* pos)
+{
+    for (int k = 0; k < 8; k++)
+    {
+        const double a = atan2((double)t->orient.lvec.y, (double)t->orient.lvec.x) + turn * 3.14159265358979 / 4 + (k & 1 ? k + 1 : -k) * 3.14159265358979 / 8;
+        *pos = t->position;
+        pos->x += (flex_t)(cos(a) * dist);
+        pos->y += (flex_t)(sin(a) * dist);
+        SithSector* sector = sithCollision_FindSectorInRadius(t->sector, (rdVector3*)&t->position, pos, 0.0);
+        if (sector && !(sector->flags & SITH_SECTOR_FALLDEATH) && sithSector_FindSectorAtPos(sithWorld_g_pCurrentWorld, pos) == sector) return sector;
+    }
+    return NULL;
+}
+
 // Somebody dies in a blast that throws the body about in this game alone: every game has its own blasts.
 static int throw_about(int idx, const rdVector3* way, SithThing* me)
 {
@@ -294,8 +309,11 @@ static void churn(void)
         sithDSSThing_DestroyThing(old->guid, -1);
         sithThing_DestroyThing(old);
     }
-    SithThing* item = tmpl && me->sector ? sithThing_CreateThing(tmpl, me) : NULL;
-    if (item) sithDSSThing_CreateThing(tmpl, item, me, 0, 0, 0, 255, 1);
+    // Not in the player, whose copy in the other game pushes it about as they arrive there.
+    rdVector3 pos, pyr = {0, 0, 0};
+    SithSector* sector = tmpl && me->sector ? room_beside(me, 0.3, g_churn / 8, &pos) : NULL;
+    SithThing* item = sector ? sithThing_CreateThingAtPos(tmpl, &pos, &rdroid_identMatrix34, sector, 0) : NULL;
+    if (item) sithDSSThing_CreateThing(tmpl, item, NULL, sector, &pos, &pyr, 255, 1);
     *guid = item ? (int)item->guid : 0;
     ++g_churn;
 }
@@ -320,21 +338,14 @@ static int go_to(int idx, double dist)
     SithThing* me = sithPlayer_g_pLocalPlayerThing;
     if (idx < 0 || idx > w->numThings || !w->aThings[idx].type || !w->aThings[idx].sector) return 0;
     const SithThing* t = &w->aThings[idx];
-    for (int k = 0; k < 8; k++)
-    {
-        const double a = atan2((double)t->orient.lvec.y, (double)t->orient.lvec.x) + (k & 1 ? k + 1 : -k) * 3.14159265358979 / 8;
-        rdVector3 pos = t->position;
-        pos.x += (flex_t)(cos(a) * dist);
-        pos.y += (flex_t)(sin(a) * dist);
-        SithSector* sector = sithCollision_FindSectorInRadius(t->sector, &t->position, &pos, 0.0);
-        if (!sector || (sector->flags & SITH_SECTOR_FALLDEATH) || sithSector_FindSectorAtPos(w, &pos) != sector) continue;
-        sithThing_DetachThing(me);
-        me->position = pos;
-        rdVector_Zero3(&me->physicsParams.vel);
-        sithThing_SetSector(me, sector, 0);
-        return k + 1;
-    }
-    return 0;
+    rdVector3 pos;
+    SithSector* sector = room_beside(t, dist, 0, &pos);
+    if (!sector) return 0;
+    sithThing_DetachThing(me);
+    me->position = pos;
+    rdVector_Zero3(&me->physicsParams.vel);
+    sithThing_SetSector(me, sector, 0);
+    return 1;
 }
 
 static int start_engine(int mots, const char16_t* name)

@@ -71,14 +71,15 @@ int sithComm_SendMsgToPlayer(SithMessage* msg, int idTo, int outstream, int flag
     return 1;
 }
 
-static uint32_t s_aFallingMs[SITH_MAX_THINGS];
+static struct jkCoopFalling { int32_t guid; uint32_t toldMs; } s_aFalling[SITH_MAX_THINGS];
+typedef struct jkCoopFalling jkCoopFalling;
 #include "bodies.inc"
 
 static void new_level(void)
 {
     static const int types[NUM_THINGS] = {SITH_THING_CORPSE, SITH_THING_ACTOR, SITH_THING_ITEM, SITH_THING_ACTOR, SITH_THING_PLAYER, SITH_THING_WEAPON, SITH_THING_ITEM, SITH_THING_COG};
     memset(g_games, 0, sizeof(g_games));
-    memset(s_aFallingMs, 0, sizeof(s_aFallingMs));
+    memset(s_aFalling, 0xFF, sizeof(s_aFalling)); // jkCoop_ResetLevelState
     g_numMail = g_numFloors = 0;
     sithTime_g_msecGameTime = 5000;
     for (int game = 0; game < NUM_GAMES; ++game)
@@ -97,6 +98,7 @@ static void new_level(void)
             t->sector = &g->sectors[0];
             t->orient = rdroid_identMatrix34;
             t->position.y = i;
+            t->physicsParams.flags = SITH_PF_USEGRAVITY;
             if (i < PLAYER) sithPhysics_FindFloor(t, 1);
             rdVector_Zero3(&t->physicsParams.vel);
         }
@@ -133,16 +135,17 @@ static void fall(int game, flex_t seconds)
     }
 }
 
-// Both games for some seconds. lost: none of the messages that nobody makes sure of arrives.
-static void play(flex_t seconds, int lost)
+// Both games for some seconds. lost: none of the messages that nobody makes sure of arrives. The host's looks at
+// what falls each so many frames.
+static void play(flex_t seconds, int lost, int each)
 {
-    int read = 0;
+    int read = 0, frame = 0;
     flex_t mine = 0, theirs = 0;
     for (; mine < seconds; mine += 0.016)
     {
         fall(HOST, 0.016);
         sithTime_g_msecGameTime += 16;
-        jkCoop_SyncFallingThings();
+        if (++frame % each == 0) jkCoop_SyncFallingThings();
         for (; theirs < mine; theirs += 0.023) fall(GUEST, 0.023);
         be(GUEST);
         for (; read < g_numMail; ++read)
@@ -159,7 +162,7 @@ static void throw(int i, flex_t x, flex_t z)
 static int told(int i, int sure)
 {
     int n = 0;
-    for (int k = 0; k < g_numMail; ++k) { int guid; memcpy(&guid, g_mail[k].msg.pktData, 4); n += guid == i && g_mail[k].sure == sure; }
+    for (int k = 0; k < g_numMail; ++k) { int guid; memcpy(&guid, g_mail[k].msg.pktData, 4); n += guid == (int)thing_of(HOST, i)->guid && g_mail[k].sure == sure; }
     return n;
 }
 
@@ -171,7 +174,7 @@ static void lying(void)
         {
             new_level();
             for (int i = BODY; i <= GUN; ++i) throw(i, x + i * (flex_t)0.1, 2);
-            play(6, lost);
+            play(6, lost, 1);
             for (int i = BODY; i <= GUN; ++i)
             {
                 const SithThing *h = thing_of(HOST, i), *g = thing_of(GUEST, i);
@@ -184,9 +187,55 @@ static void lying(void)
             }
             CHECK(told(WALKER, 0) + told(WALKER, 1) + told(PLAYER, 0) + told(PLAYER, 1) + told(SHOT, 0) + told(SHOT, 1) == 0);
             const int before = g_numMail;
-            play(3, 0);
+            play(3, 0, 1);
             CHECK(g_numMail == before); // once is enough
         }
+    }
+}
+
+// Things that the host has made since, and whoever dies, in a game that stops for a moment now and then: the
+// next look at them can come when they have landed already.
+static void between_two_looks(void)
+{
+    for (int each = 1; each <= 120; each += 17)
+    {
+        for (int here = 0; here < 2; ++here) // at rest where they are, or in the air
+        {
+            new_level();
+            for (int game = HOST; game <= GUEST; ++game)
+            {
+                be(game);
+                thing_of(game, GUN)->guid = 0x10000 | 77;
+                for (int i = BODY; i <= GUN && !here; ++i)
+                {
+                    sithThing_DetachThing(thing_of(game, i));
+                    thing_of(game, i)->position.z = game == HOST ? 0.3 : 0.1; // and not at one place in both
+                    thing_of(game, i)->position.x = 0.1 * i;
+                }
+            }
+            be(HOST);
+            if (each == 1) jkCoop_SyncFallingThings(); // before it has begun to fall
+            CHECK(here || !g_numMail);
+            play(5, 0, each);
+            for (int i = BODY; i <= GUN; ++i)
+            {
+                CHECK(told(i, 1) == 1);
+                CHECK(rdVector_Dist3(&thing_of(HOST, i)->position, &thing_of(GUEST, i)->position) < 0.0002);
+                CHECK(thing_of(GUEST, i)->attach_flags == SITH_ATTACH_SURFACE);
+            }
+        }
+    }
+    // One that floats, and one that nothing pulls down.
+    for (int i = 0; i < 3; ++i)
+    {
+        new_level();
+        be(HOST);
+        SithThing* t = thing_of(HOST, BODY);
+        sithThing_DetachThing(t);
+        if (i == 1) t->sector->flags |= SITH_SECTOR_UNDERWATER;
+        if (i == 2) t->physicsParams.flags = 0;
+        jkCoop_SyncFallingThings();
+        CHECK(told(BODY, 1) == (i > 0));
     }
 }
 
@@ -195,8 +244,8 @@ static void others(void)
 {
     new_level();
     for (int i = WALKER; i <= STATUE; ++i) thing_of(HOST, i)->physicsParams.vel.x = 1;
-    play(2, 0);
-    CHECK(!g_numMail);
+    play(2, 0, 1);
+    CHECK(g_numMail == 2 && told(BODY, 1) == 1 && told(DYING, 1) == 1); // the level's own gun has lain there from the start
     be(HOST);
     for (int k = 0; k < 625; ++k)
     {
@@ -227,7 +276,7 @@ static void take(int game, int i, flex_t x, int attached, int attachedThere)
     t->attach_flags = attached;
     sithDSSThing_Pos(t, -1, 1);
     be(game);
-    if (attachedThere) thing_of(game, i)->attach_flags = attachedThere;
+    if (attachedThere) thing_of(game, i)->attach_flags = attachedThere < 0 ? 0 : attachedThere;
     if (game == HOST) thing_of(HOST, i)->position.x = 0;
     g_numFloors = 0;
     CHECK(sithDSSThing_ProcessPos(&g_mail[0].msg));
@@ -241,6 +290,10 @@ static void at_rest(void)
     CHECK(t->attachedThing == thing_of(GUEST, LIFT) && rdVector_IsZero3(&t->physicsParams.vel) && t->sector->id == 1);
     take(GUEST, GUN, 0, SITH_ATTACH_SURFACE, 0); // it's there already
     CHECK(!g_numFloors && t->attach_flags == SITH_ATTACH_SURFACE);
+    take(GUEST, GUN, 0, SITH_ATTACH_SURFACE, -1); // it has just come with the level
+    CHECK(g_numFloors == 1 && t->attach_flags == SITH_ATTACH_SURFACE);
+    take(GUEST, GUN, 0, 0, -1); // it floats
+    CHECK(!g_numFloors && !t->attach_flags);
     take(GUEST, GUN, 0.4, SITH_ATTACH_NOMOVE | SITH_ATTACH_THING, SITH_ATTACH_NOMOVE | SITH_ATTACH_THING); // held by a script
     CHECK(!g_numFloors && t->attach_flags == (SITH_ATTACH_NOMOVE | SITH_ATTACH_THING) && t->position.x > 0.39);
     // Those who walk go there, as ever, and so does everything in the host's own game and in other games.
@@ -261,6 +314,7 @@ int main(void)
     {
         g_who = Main_bMotsCompat ? "Mysteries of the Sith" : "Jedi Knight";
         lying();
+        between_two_looks();
         others();
         at_rest();
     }

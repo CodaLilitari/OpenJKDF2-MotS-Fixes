@@ -614,7 +614,7 @@ def bodies(party: Party, level: str) -> tuple[str, list[str]]:
     lie = {guid: math.dist(ours[guid]["at"], theirs[guid]["at"]) for guid in thrown if guid in ours and guid in theirs}
     flew = [math.dist(thrown[guid], ours[guid]["at"]) for guid in lie]
     out += [f"body {ours[guid]['template']}#{guid} lies {far:.2f} apart" for guid, far in lie.items() if far > 0.02]
-    if not lie or max(flew) < 0.2:
+    if thrown and max(flew, default=0) < 0.2:  # a boss doesn't die of it, though
         out.append(f"nobody was thrown far: {flew}")
     return f"{len(lie)} of {len(thrown)} bodies there, thrown up to {max(flew, default=0):.1f} and at most {max(lie.values(), default=0):.2f} apart; {what}", out
 

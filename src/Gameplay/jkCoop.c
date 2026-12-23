@@ -109,8 +109,9 @@ static jkCoopReadyState s_ready;
 static jkCoopVoteState s_vote;
 static uint32_t s_lastPumpKeepaliveMs = 0;
 
-// When the host last told where the thing in each slot is falling, 0 for one at rest.
-static uint32_t s_aFallingMs[SITH_MAX_THINGS];
+// The body or item in each slot, and when the host last told where it's falling: 0 for one at rest.
+typedef struct jkCoopFalling { int32_t guid; uint32_t toldMs; } jkCoopFalling;
+static jkCoopFalling s_aFalling[SITH_MAX_THINGS];
 
 static void jkCoop_ForgetLevel(void);
 
@@ -244,7 +245,7 @@ void jkCoop_ResetLevelState(void)
     _memset(&s_baselineLoadout, 0, sizeof(s_baselineLoadout));
     _memset(&s_newPlayerGuard, 0, sizeof(s_newPlayerGuard));
     s_newPlayerGuardActive = 0;
-    _memset(s_aFallingMs, 0, sizeof(s_aFallingMs));
+    _memset(s_aFalling, 0xFF, sizeof(s_aFalling));
 }
 
 void jkCoop_ResetSession(void)
@@ -1972,19 +1973,28 @@ static void jkCoop_SyncFallingThings(void)
     for (int i = 0; i <= world->numThings && i < SITH_MAX_THINGS; ++i)
     {
         SithThing* thing = &world->aThings[i];
-        if (!jkCoop_IsLeftToFall(thing))
+        jkCoopFalling* falling = &s_aFalling[i];
+        if (!jkCoop_IsLeftToFall(thing) || !thing->sector)
             continue;
+        if (falling->guid != (int32_t)thing->guid)
+        {
+            // Whoever has just died, or what was just made, can fall and land before the next look at it. Where it
+            // lies is told in any case. The level's own items have lain there in every game from the start.
+            falling->guid = (int32_t)thing->guid;
+            falling->toldMs = thing->type != SITH_THING_ITEM || (thing->guid & 0xFFFF0000) != 0;
+        }
         if (!rdVector_IsZero3(&thing->physicsParams.vel))
         {
-            if (!s_aFallingMs[i] || nowMs - s_aFallingMs[i] >= 250)
+            if (!falling->toldMs || nowMs - falling->toldMs >= 250)
             {
-                s_aFallingMs[i] = nowMs ? nowMs : 1;
+                falling->toldMs = nowMs ? nowMs : 1;
                 sithDSSThing_Pos(thing, -1, 0);
             }
         }
-        else if (s_aFallingMs[i])
+        // One that's in the air and stands still only starts to fall.
+        else if (falling->toldMs && (thing->attach_flags || (thing->sector->flags & SITH_SECTOR_UNDERWATER) || !(thing->physicsParams.flags & SITH_PF_USEGRAVITY)))
         {
-            s_aFallingMs[i] = 0;
+            falling->toldMs = 0;
             sithDSSThing_Pos(thing, -1, 1);
         }
     }

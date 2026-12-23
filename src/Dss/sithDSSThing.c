@@ -331,10 +331,11 @@ int sithDSSThing_ProcessPos(SithMessage *pMsg)
             pThing->physicsParams.angularVelocity = NETMSG_POPVEC3();
         }
         // Added: a body or an item that lies still in a campaign host's game is put where it lies there, and on
-        // what's under it there. Sent on its way like somebody who walks, it would stop short of that.
+        // what's under it there. Sent on its way like somebody who walks, it would stop short of that. One that
+        // has only just come with the level lies on nothing yet, and would find itself a floor of its own.
         if ( sithMulti_IsCoop() && !sithNet_isServer && jkCoop_IsLeftToFall(pThing) && rdVector_IsZero3(&pThing->physicsParams.vel) )
         {
-            if ( rdVector_Dist3(&pThing->position, &pos) > 0.0001 )
+            if ( rdVector_Dist3(&pThing->position, &pos) > 0.0001 || (attach_flags && !pThing->attach_flags) )
             {
                 rdVector_Copy3(&pThing->position, &pos);
                 sithThing_SetSector(pThing, pSector, 0);
