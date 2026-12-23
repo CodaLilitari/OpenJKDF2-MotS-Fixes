@@ -428,6 +428,58 @@ static void test_swinging(void)
     puts("PASS a gate that swings to and fro stays the same in both games");
 }
 
+// A door that stands on end, turned to either side, slides without turning. In every kind of game.
+static void test_on_end(void)
+{
+    g_who = "a door on end";
+    for (int kind = 0; kind < 3; ++kind)
+        for (int roll = -150; roll <= 180; roll += 30)
+            for (int nose = -90; nose <= 90; nose += 180)
+            {
+                const rdVector3 rot = {nose, 0, roll};
+                rdMatrix34 want;
+                rdMatrix_BuildRotate34(&want, &rot);
+                new_level(kind == 0, kind != 2);
+                for (int game = 0; game < NUM_GAMES; ++game)
+                {
+                    thing_of(game, CRATE)->orient = want;
+                    for (int k = 0; k < 2; ++k) thing_of(game, CRATE)->trackParams.aFrames[k].rot = rot;
+                }
+                call(sithCogFunctionThing_MoveToFrame, CRATE, 1, 5);
+                for (int n = 0; n < 30; ++n)
+                {
+                    run(1);
+                    for (int game = 0; game < NUM_GAMES; ++game)
+                        for (int i = 0; i < 9; ++i) CHECK(fabsf((&thing_of(game, CRATE)->orient.rvec.x)[i] - (&want.rvec.x)[i]) < (flex_t)0.01);
+                }
+                CHECK(thing_of(HOST, CRATE)->curframe == 1 && thing_of(GUEST, CRATE)->curframe == (kind != 2));
+            }
+    puts("PASS a door on end slides without turning, in every kind of game");
+}
+
+// The messages about where a thing is have its angles. One that stands on end, where the
+// first and the last are the same turn, comes back from them as it was as well.
+static void test_angles(void)
+{
+    g_who = "the angles sent";
+    for (int nose = -90; nose <= 90; nose += 180)
+        for (int tip = 0; tip <= 4; ++tip)
+            for (int yaw = -180; yaw < 180; yaw += 15)
+                for (int roll = -180; roll < 180; roll += 15)
+                {
+                    const rdVector3 rot = {nose + (nose < 0 ? tip : -tip) * (flex_t)0.0125, yaw, roll};
+                    SithThing thing;
+                    rdVector3 sent;
+                    rdMatrix34 back;
+                    memset(&thing, 0, sizeof(thing));
+                    rdMatrix_BuildRotate34(&thing.orient, &rot);
+                    sithDSSThing_ExtractSentAngles(&thing, &sent);
+                    rdMatrix_BuildRotate34(&back, &sent);
+                    for (int i = 0; i < 9; ++i) CHECK(fabsf((&back.rvec.x)[i] - (&thing.orient.rvec.x)[i]) < (flex_t)0.003);
+                }
+    puts("PASS a thing on end is turned the same way in the messages");
+}
+
 // What the host sends a joiner is the host's, but for the players.
 static void test_joiner(void)
 {
@@ -537,6 +589,8 @@ int main(void)
     test_there_already();
     test_straight();
     test_swinging();
+    test_on_end();
+    test_angles();
     test_joiner();
     test_stops();
     test_other_games();
