@@ -4526,6 +4526,7 @@ static void run_plan(void)
         if (s->until.type == C_OPEN) surface_middle(s->until.a, &q);
         if (s->blade) { const float away = dist3(&q, &me->position); if (use_weapon(SITHBIN_LIGHTSABER) && away < 0.55f) wantFire = 1; }
         if (dist2(q.x, q.y) > 0.05f) look(yaw_to(q.x, q.y), s->blade ? atan2f(q.z - me->position.z - me->actorParams.eyeOffset.z, dist2(q.x, q.y)) * 57.29578f : 0);
+        if (s->knock && h < 0.3f && fabsf(dz) < 0.3f) { press_use(); if (held[K_SPACE]) want[K_SPACE] = 0; } /* a hatch takes its time: he asks for it on the way */
         const float most = 0.9f, k = h > 0.01f ? (h * 1.6f < most ? 1.6f : most / h) : 0; /* the speed he wants, against the one he has */
         const float ex = dx * k - me->physicsParams.vel.x, ey = dy * k - me->physicsParams.vel.y;
         if (hypotf(ex, ey) > 0.07f) walk_toward(atan2f(-ex, ey) * 57.29578f, 1);

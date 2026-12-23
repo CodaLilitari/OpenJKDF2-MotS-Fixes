@@ -19,6 +19,7 @@ kill 162                                  # it has the blue wrench
 h+: item 294 until inv 49 1
 c+: until inv 49 1
 sync
+until cel 538 0                           # the last of the ten seconds would not do for the way back
 h+: sector 43
 h+: use 582 until cel 582 1
 c+: sector 44
@@ -39,18 +40,19 @@ sector 242
 h+: use 2543 until mover 90 1             # a hatch, and behind it a shaft
 c+: until mover 90 1
 sync
-h+: sector 243                            # on the sill of the first one. There is a draught in it that carries a man, slowly, and a fan that comes up six seconds after the first of them is in
+h+: go 12.06 0.51 0.02 r 0.05             # before the sill of the first one. There is a draught in it that carries a man, slowly, and a fan that starts six
+h+: skip mover 271 0 past 2               # seconds after the first of them is in, and then goes up and down for ever. Whoever comes later follows it down
+h+: until sinking 271 0.9 1.3
+h+: need sinking 271 0.5 1.4 back 2
 h+: go 12.24 0.55 0.12 r 0.015
-h+: float 12.66 1.56 1.92 hop 0.20 land   # to the niche high up on the other side: a little hop, any more and he shoots past it
-h+: face 12.70 1.64 1.95 knock until moved 159 0    # its hatch stays open for eight seconds
-h+: until mover 159 1 limit 4 back 1
-h+: dash 12.72 2.00 1.82 limit 8
-c+: until matein 208
-c+: sector 243
+h+: float 12.66 1.56 1.92 hop 0.20 knock until mover 159 1    # to the niche high up on the other side: a little hop, any more and he shoots past it
+h+: dash 12.72 2.00 1.82 limit 8          # its hatch stays open for eight seconds
+c+: until matein 211
+c+: go 12.06 0.51 0.02 r 0.05
+c+: until sinking 271 0.9 1.3
+c+: need sinking 271 0.5 1.4 back 1
 c+: go 12.24 0.55 0.12 r 0.015
-c+: float 12.66 1.56 1.92 hop 0.165 land  # still slower, so that it is empty by then
-c+: face 12.70 1.64 1.95 knock until moved 159 0
-c+: until mover 159 1 limit 4 back 1
+c+: float 12.66 1.56 1.92 hop 0.20 knock until mover 159 1
 c+: dash 12.72 2.00 1.82 limit 8
 sector 211
 sync
@@ -62,16 +64,19 @@ sync
 h+: use 2790 until mover 218 1
 c+: until mover 218 1
 sync
-h+: go 19.33 1.66 0.42 r 0.02             # the second shaft: over the edge at a walk is enough. This fan comes from above
-h+: float 19.56 0.55 1.02 drift land
-h+: face 19.56 0.47 1.05 knock until moved 217 0
-h+: until mover 217 1 limit 4 back 1
+h+: go 19.22 1.82 0.37 r 0.06             # the second shaft: over the edge at a walk is enough. This fan comes from above: follow it up
+h+: skip mover 278 0 past 2
+h+: until rising 278 0.8 1.2
+h+: need rising 278 0.7 1.6 back 2
+h+: go 19.33 1.66 0.42 r 0.02
+h+: float 19.56 0.55 1.02 drift knock until mover 217 1
 h+: dash 19.45 0.05 0.92 limit 6
-c+: until matein 214
+c+: until matein 72
+c+: go 19.42 1.81 0.37 r 0.06
+c+: until rising 278 0.8 1.2
+c+: need rising 278 0.7 1.6 back 1
 c+: go 19.33 1.66 0.42 r 0.02
-c+: float 19.56 0.55 1.02 drift land
-c+: face 19.56 0.47 1.05 knock until moved 217 0
-c+: until mover 217 1 limit 4 back 1
+c+: float 19.56 0.55 1.02 drift knock until mover 217 1
 c+: dash 19.45 0.05 0.92 limit 6
 sector 72
 sync
