@@ -1013,11 +1013,14 @@ static void test_seen_enemies(void)
     SithWorld world = {.aSectors = &sector, .numSectors = 1};
     SithAIControlBlock mind = {.flags = MODE}, other = mind;
     SithThing enemy = {.type = SITH_THING_ACTOR, .controlType = SITH_CT_AI, .guid = 0x10007, .actor = &mind};
-    SithThing near = enemy, body = enemy, player = {.type = SITH_THING_PLAYER, .guid = 1};
+    SithThing near = enemy, body = enemy, target = enemy, player = {.type = SITH_THING_PLAYER, .guid = 1};
     near.guid = 40;
     near.actor = &other;
     body.guid = 41;
     body.type = SITH_THING_CORPSE;
+    target.guid = 42;
+    target.controlType = 0; /* an actor without a mind of its own */
+    CHECK(DSS_COOP_SEEN > DSS_COOP_MIN && DSS_COOP_SEEN <= DSS_COOP_MAX); /* sithMessage_ProcessMessages takes those */
 
     for (int coop = 0; coop <= 1; ++coop)
     {
@@ -1034,6 +1037,7 @@ static void test_seen_enemies(void)
                 CHECK(g_recipient == 1 && sithComm_netMsgTmp.netMsg.cogMsgId == DSS_COOP_SEEN && sithComm_netMsgTmp.netMsg.msg_size == 4);
             const int sent = g_sentMessages;
             jkCoop_ThingSeen(&body);
+            jkCoop_ThingSeen(&target);
             jkCoop_ThingSeen(&player);
             jkCoop_ThingSeen(NULL);
             CHECK(g_sentMessages == sent);
@@ -1049,12 +1053,13 @@ static void test_seen_enemies(void)
     g_lookupThings[1] = &enemy;
     g_lookupThings[2] = &body;
     g_lookupThings[3] = &player;
-    g_lookupCount = 4;
+    g_lookupThings[4] = &target;
+    g_lookupCount = 5;
     CHECK(!jkCoop_ProcessMessage(&msg) && mind.flags == MODE); /* another joiner has no say in it */
     sithNet_isServer = 1;
     CHECK(jkCoop_ProcessMessage(&msg) && mind.flags == SITHAI_MODE_FLEEING && other.flags == MODE);
     CHECK(jkCoop_ProcessMessage(&msg) && mind.flags == SITHAI_MODE_FLEEING);
-    for (int guid = 1; guid <= 42; ++guid) /* nobody, somebody else, a body, nothing */
+    for (int guid = 1; guid <= 43; ++guid) /* nobody, somebody else, a body, one without a mind, nothing */
     {
         if (guid == 40) continue;
         memcpy(msg.pktData, &guid, 4);
