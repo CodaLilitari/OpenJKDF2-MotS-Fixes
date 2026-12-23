@@ -323,7 +323,7 @@ def play(options, first, count):
                 why = f"an engine ended: {[process.poll() for process in processes]}"
             elif all(log.credits for log in both):
                 passed, why = True, "both reached the credits" if not options.solo else "reached the credits"
-            elif count and all(len(log.levels) > count for log in both) and len({log.levels[-1] for log in both}) == 1:
+            elif count and all(len(set(log.levels)) > count for log in both) and len({log.levels[-1] for log in both}) == 1:  # one that starts over is not the next one
                 passed, why = True, f"both reached {both[0].levels[-1]}" if not options.solo else f"reached {both[0].levels[-1]}"
             elif options.until and both[0].step >= options.until:
                 passed, why = True, f"reached step {options.until}"
