@@ -26,6 +26,7 @@ cut_out() {
     cut_out Dss/sithDSSThing.c 'int sithDSSThing_ProcessCreateThing('
     cut_out Cog/sithCogFunctionThing.c 'static int sithCogFunctionThing_ShouldSkipCoopClientCreate('
     cut_out Cog/sithCogFunctionThing.c 'void sithCogFunctionThing_CreateThing('
+    cut_out Cog/sithCogFunctionThing.c 'void sithCogFunctionThing_DestroyThing('
     cut_out AI/sithAI.c 'void sithAI_Process('
 } > "$out/enemies.inc"
 
