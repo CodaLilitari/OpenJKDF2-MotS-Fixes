@@ -6,8 +6,10 @@
 //      enemies killed, items taken and dropped, doors opened, surfaces changed.
 //   2. Nothing is sent twice that stayed as it was.
 //   3. What lies in the slot of a thing that's gone isn't taken for that thing.
-//   4. In Co-op: lifts go with where they're going, both times, and how the
+//   4. The pace: a thing each 8 ms over a direct link, 30 ms otherwise.
+//   5. In Co-op: lifts go with where they're going, both times, and how the
 //      enemies move goes with the enemies.
+#define PLATFORM_GNS
 
 #include "Dss/sithMulti.h"
 #include "Dss/sithDSS.h"
@@ -83,7 +85,8 @@ char std_g_genBuffer[1024];
 sithPlayingSound sithSoundMixer_aPlayingSounds[SITH_MIXER_NUMPLAYINGSOUNDS];
 sithPlayingSound* sithSoundMixer_hCurAmbientChannel;
 
-static int g_welcomed;
+static int g_interval, g_welcomed;
+int stdComm_GNS_JoinerIntervalMs(int id) { return id == JOINER ? g_interval : 0; }
 
 static int g_campaign;
 int sithMulti_IsCoop(void) { return g_campaign; }
@@ -536,6 +539,19 @@ static void test_long_list(void)
     for (int i = 0; i < 600; ++i) CHECK(removed[i] == 1, "%d is told gone %d times", 1000 + i, removed[i]);
 }
 
+static void test_pace(void)
+{
+    new_level();
+    g_interval = 30;
+    Join slow = join(10, 0, NULL);
+    new_level();
+    g_interval = 8;
+    Join fast = join(10, 0, NULL);
+    CHECK(slow.sent == fast.sent, "%d and %d messages", slow.sent, fast.sent);
+    CHECK(slow.frames >= 50 && slow.frames <= 75, "%d frames of 10 ms at 30 ms each", slow.frames);
+    CHECK(fast.frames >= 13 && fast.frames <= 20, "%d frames of 10 ms at 8 ms each", fast.frames);
+}
+
 static void test_notes(void)
 {
     new_level();
@@ -565,12 +581,14 @@ static void test_notes(void)
 
 int main(void)
 {
+    g_interval = 8;
     test_quiet_level();
     test_changes_meanwhile();
     test_slot_of_a_thing_gone();
     test_lift_in_a_campaign();
     test_moves();
     test_long_list();
+    test_pace();
     test_notes();
     if (!g_failures) printf("joining a level under way: %d checks passed\n", g_checks);
     return g_failures != 0;

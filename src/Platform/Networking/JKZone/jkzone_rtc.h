@@ -79,6 +79,9 @@ bool Send(uint32_t peer, const void* pData, size_t len, bool fast, uint32_t seq)
 bool SendMap(uint32_t peer, const void* pData, size_t len);
 size_t MapBacklog(uint32_t peer);
 
+// What waits to go over the link to `peer`, in bytes.
+size_t Backlog(uint32_t peer);
+
 // The link to `peer` is up and switched to: packets for it go over it.
 bool Open(uint32_t peer);
 bool FastOpen(uint32_t peer);

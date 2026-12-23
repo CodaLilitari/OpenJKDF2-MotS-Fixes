@@ -488,6 +488,18 @@ public:
         return 1;
     }
 
+    // What has been sent to a client and isn't there yet, in bytes.
+    int Backlog(uint32_t idTo)
+    {
+        SteamNetConnectionRealTimeStatus_t status;
+        for ( auto &c: m_mapClients )
+        {
+            if ( c.second.m_id == idTo && m_pInterface->GetConnectionRealTimeStatus( c.first, &status, 0, nullptr ) == k_EResultOK )
+                return status.m_cbPendingReliable + status.m_cbSentUnackedReliable;
+        }
+        return 0;
+    }
+
     uint32_t id;
 private:
 
@@ -1283,6 +1295,18 @@ BOOL DirectPlay_Send(DPID idFrom, DPID idTo, void *lpData, DWORD dwDataSize)
     }
 
     return 1;
+}
+
+// 30 ms after each thing takes 11 s for a campaign level's 340, at every change of level,
+// and joiners are let in one after the other. Over a direct link they come at up to 125 a
+// second, some 40 KB/s, unless they start to pile up: a host's slow upload isn't filled
+// with them while others play. Through JK Zone's lobby they come as before.
+int stdComm_GNS_JoinerIntervalMs(int id)
+{
+    JKZONE_FORWARD(stdComm_JKZone_JoinerIntervalMs(id));
+    if (stdComm_GNS_bForceStubs || !stdComm_bIsServer)
+        return MULTI_BIG_UPDATE_INTERVAL_MS;
+    return server.Backlog((uint32_t)id) > 16384 ? MULTI_BIG_UPDATE_INTERVAL_MS : 8;
 }
 
 int stdComm_OpenConnection(void* a)
