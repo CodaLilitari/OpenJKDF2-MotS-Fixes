@@ -27,6 +27,7 @@
 #include "Primitives/rdPrimit3.h"
 #include "World/jkPlayer.h"
 #include "Gameplay/sithPlayer.h"
+#include "Gameplay/jkCoop.h"
 #include "World/sithSector.h"
 #include "World/sithWorld.h"
 #include "World/sithArchLighting.h"
@@ -3737,6 +3738,7 @@ int sithRender_RenderThing(SithThing *pThing)
         {
             pThing->actor->flags &= ~SITHAI_MODE_SLEEPING;
         }
+        jkCoop_ThingSeen(pThing); // Added: in a campaign the host's game has the enemies' minds
         pThing->flags |= SITH_TF_INCAMFOV;
     }
 

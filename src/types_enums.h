@@ -651,8 +651,9 @@ enum DSS_COOP_ID
     DSS_COOP_READY        = 0x4356,
     DSS_COOP_VOTE         = 0x4357,
     DSS_COOP_SKILL_TARGET = 0x4358,
+    DSS_COOP_SEEN         = 0x4359,
     DSS_COOP_MIN          = 0x4350,
-    DSS_COOP_MAX          = 0x4358,
+    DSS_COOP_MAX          = 0x4359,
 };
 
 enum jkCoopRuleFlags

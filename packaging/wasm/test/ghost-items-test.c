@@ -78,7 +78,8 @@ int32_t sithNet_things[MAX_TEST_THINGS + 2];
 uint32_t sithNet_thingsIdx = 0;
 
 int sithNet_isMulti = 1;
-int sithMulti_IsCoop(void) { return 0; } // This fixture exercises non-campaign games.
+static int g_campaign;
+int sithMulti_IsCoop(void) { return g_campaign; }
 uint32_t sithTime_g_msecGameTime;
 int sithNet_isServer = 0;
 int sithNet_serverNetId = 1;
@@ -617,6 +618,30 @@ static void test_late_syncthing_does_not_resurrect_destroyed_item(void)
           "SITH_TF_DESTROYED remains set (item NOT resurrected)");
 }
 
+// What was on a player's own screen is their game's to know. In a campaign, the host's word on a thing
+// leaves that as it is, or a guest's game would tell the host of the same enemy again and again.
+static void test_own_screen_in_a_campaign(void)
+{
+    for (g_campaign = 0; g_campaign < 2; ++g_campaign)
+        for (int seen = 0; seen < 4; ++seen)
+        {
+            reset_world();
+            sithNet_isServer = 0;
+            SithThing *thing = alloc_thing_slot(&g_curTemplates[2], &g_sectors[0], &(rdVector3){2, 3, 4});
+            thing->guid = 0x00010005;
+            SithThing hosts = *thing;
+            hosts.flags = SITH_TF_CAPTURED | (seen & 1 ? SITH_TF_INCAMFOV : 0);
+            thing->flags = SITH_TF_EMITLIGHT | (seen & 2 ? SITH_TF_INCAMFOV : 0);
+            sithDSSThing_UpdateState(&hosts, -1, 255);
+            SithMessage sync = g_sent[0].msg;
+            sync.netMsg.idx = 1;
+            CHECK(sithDSSThing_ProcessStateUpdate(&sync) == 1, "the host's word on a thing is taken");
+            CHECK((thing->flags & SITH_TF_CAPTURED) && !(thing->flags & SITH_TF_EMITLIGHT), "all else about it is the host's");
+            CHECK(!(thing->flags & SITH_TF_INCAMFOV) == !((seen & 1) || (g_campaign && (seen & 2))), "what was on this game's own screen stays marked in a campaign");
+        }
+    g_campaign = 0;
+}
+
 // Scenario 4: Out-of-order removal BEFORE DSS_CREATETHING (3-player triangle routing)
 static void test_out_of_order_removal_before_create(void)
 {
@@ -1137,6 +1162,7 @@ int main(void)
     test_pulled_gun_multistep_out_of_sector();
     test_host_out_of_sector_backpack_and_guards();
     test_late_syncthing_does_not_resurrect_destroyed_item();
+    test_own_screen_in_a_campaign();
     test_out_of_order_removal_before_create();
     test_item_destroy_expiry();
     test_process_take_and_host_take_cleanup();

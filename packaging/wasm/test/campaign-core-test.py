@@ -129,6 +129,8 @@ JKCOOP_FUNCTIONS = (
     ("jkCoop_ProcessConfig", r"^static int jkCoop_ProcessConfig\("),
     ("jkCoop_ProcessGoal", r"^static int jkCoop_ProcessGoal\("),
     ("jkCoop_ProcessCheckpoint", r"^static int jkCoop_ProcessCheckpoint\("),
+    ("jkCoop_ThingSeen", r"^void jkCoop_ThingSeen\("),
+    ("jkCoop_ProcessSeen", r"^static int jkCoop_ProcessSeen\("),
     ("jkCoop_SenderAllowed", r"^static int jkCoop_SenderAllowed\("),
     ("jkCoop_ProcessMessage", r"^int jkCoop_ProcessMessage\("),
     ("jkCoop_GetVoteState", r"^void jkCoop_GetVoteState\("),
