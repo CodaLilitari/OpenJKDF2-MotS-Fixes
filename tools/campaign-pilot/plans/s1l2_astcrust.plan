@@ -1,20 +1,38 @@
 # The crust of the asteroid: a door that shuts at every alarm, the yellow key, a cannon that shoots its own fuel, and down in the air car
-go -3.14 -1.24 -1.58                      # one more step and the alarm shuts the door
-h+: shoot 1.95 3.50 -1.55 until cel 3930 1  # its panel, from out here: now it stays open
+h+: hold -2.86 -2.95 1.93 limit 18         # the vent ends high over the hall, and the fall costs half his health: first whoever would shoot at him on the way down
+c+: hold -2.92 -3.35 1.92 limit 18
+c+: go -1.60 -1.75 -1.58
+h+: skip mover 161 1 past 3               # the door stands open. Whoever goes one step too far sets off the alarm that shuts it:
+h+: go -3.14 -0.90 -1.58                  # then in and out again, and two seconds later it opens
+h+: go -3.14 -1.45 -1.58
+h+: wait 3
+h+: go -3.19 -1.29 -1.58 r 0.04
+h+: shoot 1.95 3.495 -1.605 until cel 3930 1 limit 40 back 5  # its panel, from out here: now it stays open
 c+: until cel 3930 1
 sync
+manual 165                                # it is no lift to wait for
 sector 334
 h+: item 37                               # the yellow key
 sync
 sector 166                                # down in the niche across from the cannon
 sync
 h+: go -3.12 8.41 -1.43                   # with the tanks between him and the cannon
-until cel 3941 1                          # it hits its own tanks: no more force field
-sector 368
+until cel 3941 1                          # it hits its own tanks: no more force field, and a platform that never stops
+h+: kill 162                              # the cannon
+h+: go -1.15 8.60 -1.43
+h+: until sinking 165 -1.60 0.50          # when it has come down all the way,
+h+: until rising 165 -2.75 -2.40          # it next comes up no farther than here, in two seconds
+h+: jumpto -1.93 6.90 -1.74 hop 1.13
+h+: stay until rising 165 -1.86 -1.55     # down and up again: this time it goes all the way, past the far side
+h+: dismount -2.60 6.50 -1.44
 h+: use 3988 until cel 3988 1             # the air car comes up
 until mover 29 2
 sync
-board 29 2
+h+: go -2.98 6.62 -1.44
+h+: jumpto -2.85 7.50 -1.69 hop 0.9       # aboard, one from each side
+c+: go -2.70 8.95 -1.43
+c+: jumpto -2.55 7.50 -1.69 hop 1.05
+sync
 h+: usething 29 until moved 29 2
 until mover 29 0
 sector 281

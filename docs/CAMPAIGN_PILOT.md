@@ -165,6 +165,7 @@ Conditions: `mover T F` (it stands at stop F), `moved T F` (it does not),
 `turned T`, `shut T`, `cel S F` (the switch shows picture F), `open S`,
 `dead T`, `gone T`, `inv I N`, `goal N`, `insec N`, `matein N`, `above Z`,
 `below Z`, `near X Y R`, `matenear X Y R`, `wind N LO HI`, `gust N MIN`,
+`rising T LO HI`, `sinking T LO HI` (it passes between these heights),
 `upright T DEG`, `tilt T A B`.
 
 After a step: `until C`, `limit S`, `tries N`, `once`, `r R` (how close),

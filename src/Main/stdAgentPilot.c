@@ -82,7 +82,7 @@ typedef struct PairLink { volatile uint32_t magic; SeatLink seat[2]; volatile in
 
 enum { V_GO, V_SECTOR, V_ITEM, V_USE, V_USETHING, V_BOARD, V_RIDE, V_KILL, V_WAIT, V_LOCK, V_UNLOCK, V_SYNC, V_UNTIL, V_END, V_AVOID, V_HOLD, V_FACE, V_SHOOT, V_JUMPTO, V_CLEAR, V_PRESS, V_MOUNT, V_STAY, V_DISMOUNT, V_CROSS, V_BREAK, V_RESPAWN, V_DASH, V_RUSH, V_CALM, V_MANUAL, V_NOFIRE, V_FIRE, V_NEED, V_LEAP, V_SKIP, V_POST, V_POWER, V_VAULT, V_HANDS, V_WEAR, V_BEHIND, V_FLOAT };
 static const char* const VERBS[] = {"go", "sector", "item", "use", "usething", "board", "ride", "kill", "wait", "lock", "unlock", "sync", "until", "end", "avoid", "hold", "face", "shoot", "jumpto", "clear", "press", "mount", "stay", "dismount", "cross", "break", "respawn", "dash", "rush", "calm", "manual", "nofire", "fire", "need", "leap", "skip", "post", "power", "vault", "hands", "wear", "behind", "float", NULL};
-enum { C_NONE, C_MOVER, C_GOAL, C_DEAD, C_GONE, C_INV, C_CEL, C_INSEC, C_MOVED, C_ABOVE, C_BELOW, C_NEAR, C_OPEN, C_WIND, C_MATEIN, C_MATENEAR, C_GUST, C_TURNED, C_SHUT, C_UPRIGHT, C_TILT };
+enum { C_NONE, C_MOVER, C_GOAL, C_DEAD, C_GONE, C_INV, C_CEL, C_INSEC, C_MOVED, C_ABOVE, C_BELOW, C_NEAR, C_OPEN, C_WIND, C_MATEIN, C_MATENEAR, C_GUST, C_TURNED, C_SHUT, C_UPRIGHT, C_TILT, C_RISING, C_SINKING };
 
 typedef struct Cond { int type, a, b; float f, g, h; } Cond;
 typedef struct Step {
@@ -320,6 +320,7 @@ static int mate_past(const Cond* c)
     while (k < numSteps && steps[k].verb != V_SYNC) ++k;
     return other->step >= k;
 }
+static const rdVector3* speed_of(const SithThing* t);
 static int cond_met(const Cond* c)
 {
     const SithThing* t;
@@ -363,6 +364,11 @@ static int cond_met(const Cond* c)
         return wind >= c->g && roseAt && now - roseAt < 1700;
     }
     case C_WIND: { const float wind = rdVector_Len3(&W->aSectors[c->a].thrust); return wind >= c->g && wind <= c->h; }
+    case C_RISING: case C_SINKING: { /* it passes between these heights, that way */
+        const SithThing* t = &W->aThings[c->a];
+        const float vz = speed_of(t)->z;
+        return t->position.z >= c->g && t->position.z <= c->h && (c->type == C_RISING ? vz > 0.05f : vz < -0.05f);
+    }
     }
     return 0;
 }
@@ -3167,7 +3173,7 @@ static void allowance(void)
 
 static int parse_cond(char** tok, int n, int i, Cond* c)
 {
-    static const struct { const char* name; int type, args; } K[] = {{"mover", C_MOVER, 2}, {"goal", C_GOAL, 1}, {"dead", C_DEAD, 1}, {"gone", C_GONE, 1}, {"inv", C_INV, 2}, {"cel", C_CEL, 2}, {"insec", C_INSEC, 1}, {"moved", C_MOVED, 2}, {"above", C_ABOVE, 1}, {"below", C_BELOW, 1}, {"near", C_NEAR, 3}, {"open", C_OPEN, 1}, {"wind", C_WIND, 3}, {"gust", C_GUST, 2}, {"matein", C_MATEIN, 1}, {"matenear", C_MATENEAR, 3}, {"turned", C_TURNED, 1}, {"shut", C_SHUT, 1}, {"upright", C_UPRIGHT, 2}, {"tilt", C_TILT, 3}};
+    static const struct { const char* name; int type, args; } K[] = {{"mover", C_MOVER, 2}, {"goal", C_GOAL, 1}, {"dead", C_DEAD, 1}, {"gone", C_GONE, 1}, {"inv", C_INV, 2}, {"cel", C_CEL, 2}, {"insec", C_INSEC, 1}, {"moved", C_MOVED, 2}, {"above", C_ABOVE, 1}, {"below", C_BELOW, 1}, {"near", C_NEAR, 3}, {"open", C_OPEN, 1}, {"wind", C_WIND, 3}, {"rising", C_RISING, 3}, {"sinking", C_SINKING, 3}, {"gust", C_GUST, 2}, {"matein", C_MATEIN, 1}, {"matenear", C_MATENEAR, 3}, {"turned", C_TURNED, 1}, {"shut", C_SHUT, 1}, {"upright", C_UPRIGHT, 2}, {"tilt", C_TILT, 3}};
     if (i >= n) return i;
     for (unsigned k = 0; k < sizeof(K) / sizeof(K[0]); ++k) if (!strcmp(tok[i], K[k].name)) {
         c->type = K[k].type;
@@ -3347,6 +3353,9 @@ static void rebase(const char* why)
             memset(linkFails, 0, nav.numLinks); memset(blockUntil, 0, nav.numNodes * sizeof(*blockUntil)); memset(linkShut, 0, nav.numLinks * sizeof(*linkShut));
             if (reachable(&steps[stepIdx], from)) to = stepIdx;
         }
+        /* A jump begins at the place the plan has picked for it. */
+        if (to > 0 && (steps[to].verb == V_JUMPTO || steps[to].verb == V_VAULT || steps[to].verb == V_LEAP || steps[to].verb == V_DASH || steps[to].verb == V_FLOAT || steps[to].verb == V_SHOOT)
+            && steps[to - 1].verb == V_GO && steps[to - 1].who == steps[to].who && reachable(&steps[to - 1], from)) --to;
         logline("rebase (%s) from step %d to %d%s", why, stepIdx, to, needsHim ? ", but the other has gone on: rejoining him" : "");
         detour = -1; leaving = 0;
         set_step(to);
@@ -3553,6 +3562,16 @@ static void keep_near(const rdVector3* q, float gap)
         pathAt = 0; linkState = 0;
     }
     if (follow() != 0) forget_path();
+}
+/* 1 when he stands there again. */
+static int back_to(const rdVector3* q, float near)
+{
+    const float d = dist3(q, &me->position);
+    if (d < near) return 1;
+    moveNote = "walk";
+    if (onGround && d < 0.7f && pilot_walk_line(&me->position, me->sector, q->x, q->y, 0, NULL)) { forget_path(); walk_toward(yaw_to(q->x, q->y), 0); }
+    else keep_near(q, near);
+    return 0;
 }
 static void follow_mate(float gap)
 {
@@ -3813,7 +3832,18 @@ static int cross(const Step* s)
 
 static void run_plan(void)
 {
-    if (steps[stepIdx < numSteps ? stepIdx : 0].verb != V_RIDE && run_errand()) return;
+    { /* Whoever has gone for a health pack while he was to wait comes back to where he waited. */
+        static rdVector3 post, last; static int postFor = -1, postLevel; static uint32_t leftAt;
+        const int v = steps[stepIdx < numSteps ? stepIdx : 0].verb, waits = v == V_UNTIL || v == V_SYNC || v == V_WAIT;
+        if (v != V_RIDE && run_errand()) {
+            if (waits && (postFor != stepIdx || postLevel != levelsSeen)) { post = last; postFor = stepIdx; postLevel = levelsSeen; }
+            leftAt = now;
+            return;
+        }
+        if (onGround) last = me->position;
+        if (postFor == stepIdx && postLevel == levelsSeen && waits && now - leftAt < 20000) { if (!back_to(&post, 0.12f)) return; }
+        postFor = -1;
+    }
     if (stepIdx >= numSteps) { follow_mate(0.6f); return; }
     Step* s = &steps[stepIdx];
     if (s->who && s->who != role + 1) {
@@ -4064,10 +4094,23 @@ static void run_plan(void)
         break;
     }
     case V_SHOOT: {
-        float h = dist2(s->x, s->y), p = atan2f(s->z - me->position.z - me->actorParams.eyeOffset.z, h) * 57.29578f;
+        /* The bolt sets out from the middle of the body and 0.02 to the right, along his line of sight, and the mark may be no
+           bigger than a hand. When a shot does not count, the next one goes a little beside it. */
+        const int shot = stepArrived ? (int)((now - stepSince) / 1500) % 25 : 0, ring = shot == 0 ? 0 : shot < 9 ? 1 : 2, n = ring == 1 ? 8 : 16;
+        const float turn = ring ? (shot - (ring == 1 ? 1 : 9)) * 6.2831853f / n : 0, off = 0.012f * ring;
+        float h = dist2(s->x, s->y), p = atan2f(s->z + sinf(turn) * off - me->position.z, h) * 57.29578f;
+        const float aside = h > 0.1f ? (0.02f + cosf(turn) * off) / h * 57.29578f : 0;
+        static rdVector3 stood; static int back; /* the kick of the rifle drives him off the spot from which it can be hit */
+        if (!stepArrived) {
+            stepArrived = 1; stood = me->position; back = 0;
+            for (int k = stepIdx - 1; k >= 0 && k >= stepIdx - 2; --k) /* the plan has picked the spot */
+                if (steps[k].verb == V_GO && (!steps[k].who || steps[k].who == role + 1)) { stood.x = steps[k].x; stood.y = steps[k].y; stood.z = steps[k].z; break; }
+        }
+        if (dist3(&stood, &me->position) > 0.3f) back = 1; else if (dist3(&stood, &me->position) < 0.12f) back = 0;
+        if (back) { back_to(&stood, 0.1f); break; }
         fighting = 1;
-        const float steady = h > 3 ? 6 / h : 2;
-        if (use_weapon(SITHBIN_CONCUSSION_RIFLE) & (look(yaw_to(s->x, s->y), p) < steady) & (fabsf(p - pitch) < steady)) wantFire = h > 1.5f ? 1 : 2;
+        const float steady = h > 3 ? 1.5f / h : 2;
+        if (use_weapon(SITHBIN_CONCUSSION_RIFLE) & (look(yaw_to(s->x, s->y) + aside, p) < steady) & (fabsf(p - pitch) < steady)) wantFire = h > 1.5f ? 1 : 2;
         if (s->until.type && s->limit > 0 && age > s->limit * 1000) { logline("gave up: %s", s->text); if (s->back) set_step(stepIdx - s->back); else advance(); break; }
         if (!s->until.type && age > (s->limit > 0 ? s->limit : 2) * 1000) advance();
         break;
