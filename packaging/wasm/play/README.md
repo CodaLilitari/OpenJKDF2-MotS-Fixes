@@ -29,6 +29,9 @@ Each says at its top how to call it. Those marked with a star also work with Mys
 | `campaign-tour.mjs` * | The campaign with two players, through any list of levels |
 | `campaign-fight.mjs` | Both players shoot the first level's enemies |
 | `campaign-saber.mjs` | Both players go at a level's enemies with the saber |
+| `campaign-alone.mjs` * | The guest goes ahead alone: do the enemies there wake up? |
+| `campaign-bodies.mjs` * | Enemies thrown about in the host's game: do they lie at one place in both? |
+| `campaign-scene.mjs` * | The scene that a level begins with, such as before a boss |
 | `campaign-late-join.mjs` * | The host uses everything in a level, then someone joins |
 | `campaign-secrets.mjs` * | Someone joins after the host has found secrets |
 | `campaign-gear.mjs` * | What each player carries, level by level |

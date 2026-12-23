@@ -49,8 +49,10 @@ export class Player {
     // The console, which a multiplayer game opens with Shift and the key under Esc.
     async console(cmd) { const k = this.page.keyboard, tilde = async () => { await k.down('Shift'); await sleep(60); await this.key('Backquote'); await k.up('Shift'); await sleep(350); }; await tilde(); await this.type(cmd); await sleep(150); await this.key('Enter'); await sleep(250); await tilde(); }
     // The test build's hooks (testhook.inc).
-    async hook(name, ...args) { return this.page.evaluate((n, a) => { const r = Module['_jkTest_' + n](...a); return n === 'State' ? JSON.parse(Module.UTF8ToString(r)) : ['Things', 'Inv', 'World', 'Part', 'Anims'].includes(n) ? Module.UTF8ToString(r) : r; }, name, args); }
+    async hook(name, ...args) { return this.page.evaluate((n, a) => { const r = Module['_jkTest_' + n](...a); return n === 'State' ? JSON.parse(Module.UTF8ToString(r)) : ['Things', 'Inv', 'World', 'Part', 'Anims', 'Minds', 'Tracks'].includes(n) ? Module.UTF8ToString(r) : r; }, name, args); }
     async state() { return this.hook('State'); }
-    async things() { const m = new Map(); for (const l of (await this.hook('Things')).split('\n')) { if (!l) continue; const [i, type, guid, tmpl, x, y, z, hp, flags, sector, light, stop, way, solid, drawn, model, jk] = l.split('\t'); m.set(Number(i), { i: Number(i), type: Number(type), guid: Number(guid), tmpl, pos: [x, y, z].map(Number), hp: Number(hp), flags: Number(flags), sector: Number(sector), light: Number(light), stop, way: (way || '').split(' ').map(Number), solid, drawn, model, jk }); } return m; }
+    async things() { const m = new Map(); for (const l of (await this.hook('Things')).split('\n')) { if (!l) continue; const [i, type, guid, tmpl, x, y, z, hp, flags, sector, light, stop, way, solid, drawn, model, jk, on] = l.split('\t'); m.set(Number(i), { i: Number(i), type: Number(type), guid: Number(guid), tmpl, pos: [x, y, z].map(Number), hp: Number(hp), flags: Number(flags), sector: Number(sector), light: Number(light), stop, way: (way || '').split(' ').map(Number), solid, drawn, model, jk, on }); } return m; }
+    // Everybody who thinks for himself, in the host's game: by number, whether he's awake and whom he goes for.
+    async minds() { return new Map((await this.hook('Minds')).split('\n').filter(Boolean).map(l => l.split('\t').map(Number)).map(([guid, awake, target]) => [guid, { awake, target }])); }
     async pickFolder() { const i = await this.page.$('#gamedir'); await i.uploadFile(GAME); }
 }
