@@ -88,8 +88,8 @@ static int jkGuiCoop_portNum = 27020;
 static int jkGuiCoop_useCampaignDefault = 1;
 static char jkGuiCoop_skinModel[32] = {0};
 static char jkGuiCoop_skinSnd[32] = {0};
-static char jkGuiCoop_saberSide[32] = "sabergreen0.mat";
-static char jkGuiCoop_saberTip[32] = "sabergreen1.mat";
+static char jkGuiCoop_saberSide[32] = "sabergreen1.mat";
+static char jkGuiCoop_saberTip[32] = "sabergreen0.mat";
 
 // Selected Co-op save when hosting from a save
 static int jkGuiCoop_bHasLoadedSave = 0;
@@ -231,8 +231,8 @@ void jkGuiCoop_ApplyCharacterToEngine(void)
         pEffSnd = "ky.snd";
     stdString_SafeStrCopy(jkGuiMultiplayer_mpcInfo.model, pEffModel, 32);
     stdString_SafeStrCopy(jkGuiMultiplayer_mpcInfo.soundClass, pEffSnd, 32);
-    stdString_SafeStrCopy(jkGuiMultiplayer_mpcInfo.sideMat, jkGuiCoop_saberSide[0] ? jkGuiCoop_saberSide : "sabergreen0.mat", 32);
-    stdString_SafeStrCopy(jkGuiMultiplayer_mpcInfo.tipMat, jkGuiCoop_saberTip[0] ? jkGuiCoop_saberTip : "sabergreen1.mat", 32);
+    stdString_SafeStrCopy(jkGuiMultiplayer_mpcInfo.sideMat, jkGuiCoop_saberSide[0] ? jkGuiCoop_saberSide : "sabergreen1.mat", 32);
+    stdString_SafeStrCopy(jkGuiMultiplayer_mpcInfo.tipMat, jkGuiCoop_saberTip[0] ? jkGuiCoop_saberTip : "sabergreen0.mat", 32);
     jkGuiMultiplayer_mpcInfo.jediRank = jkPlayer_GetJediRank();
     jkGuiMultiplayer_mpcInfo.personality = 1;
 }
@@ -290,8 +290,14 @@ static void jkGuiCoop_LoadSettings(void)
     jkGuiCoop_useCampaignDefault = wuRegistry_GetBool("coopUseCampaignDefault", 1);
     wuRegistry_GetStr("coopSkinModel", jkGuiCoop_skinModel, sizeof(jkGuiCoop_skinModel), "");
     wuRegistry_GetStr("coopSkinSnd", jkGuiCoop_skinSnd, sizeof(jkGuiCoop_skinSnd), "");
-    wuRegistry_GetStr("coopSaberSide", jkGuiCoop_saberSide, sizeof(jkGuiCoop_saberSide), "sabergreen0.mat");
-    wuRegistry_GetStr("coopSaberTip", jkGuiCoop_saberTip, sizeof(jkGuiCoop_saberTip), "sabergreen1.mat");
+    wuRegistry_GetStr("coopSaberSide", jkGuiCoop_saberSide, sizeof(jkGuiCoop_saberSide), "sabergreen1.mat");
+    wuRegistry_GetStr("coopSaberTip", jkGuiCoop_saberTip, sizeof(jkGuiCoop_saberTip), "sabergreen0.mat");
+    // Earlier builds saved the green saber's side and tip the wrong way round.
+    if (!__strcmpi(jkGuiCoop_saberSide, "sabergreen0.mat") && !__strcmpi(jkGuiCoop_saberTip, "sabergreen1.mat"))
+    {
+        stdString_SafeStrCopy(jkGuiCoop_saberSide, "sabergreen1.mat", sizeof(jkGuiCoop_saberSide));
+        stdString_SafeStrCopy(jkGuiCoop_saberTip, "sabergreen0.mat", sizeof(jkGuiCoop_saberTip));
+    }
 
     jkGuiCoop_ApplyCharacterToEngine();
     jkGuiCoop_UpdateCharacterSummary();

@@ -2375,6 +2375,8 @@ static int jkCoop_ProcessCutscene(SithMessage* pMsg)
             SithThing* pFocus = bIsHostPlayer
                 ? sithPlayer_g_pLocalPlayerThing
                 : (guid >= 0 ? sithThing_GetGuidThing(guid) : NULL);
+            if (!pFocus) // not in this game (yet): keep what the camera follows
+                return 0;
             sithCamera_SetCameraFocus(&sithCamera_g_aCameras[camIdx], pFocus, NULL);
             return 1;
         }
