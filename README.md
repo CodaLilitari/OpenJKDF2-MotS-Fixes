@@ -59,7 +59,9 @@ Developers can use the [Linux agent workspace](docs/AGENT_WORKSPACE.md)
 and [local MCP server](docs/OPENJKDF2_MCP.md) to inspect an isolated game
 or test co-op and multiplayer with a host and client on the same machine.
 These tools require a separate opt-in Linux build. Player builds keep the
-agent hooks off.
+agent hooks off. The [campaign pilot](docs/CAMPAIGN_PILOT.md), in the same
+build, plays Jedi Knight's campaign in co-op with two players of its own and
+shows where a party gets stuck.
 
 For competitive multiplayer, the JK Zone connection lets desktop players join and host [jediknight.zone](https://jediknight.zone) games, playing alongside the browser players there. It brings the site's lobby and room chat into the game, gets each host's level and mod, and makes direct WebRTC links. It also supports the browser build's optional hit rules, Hit what you see. [JK Zone guide](docs/JKZONE.md) · [Joining step by step](docs/JKZONE_JOINING.md)
 

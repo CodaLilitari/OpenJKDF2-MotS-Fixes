@@ -2040,10 +2040,17 @@ static uint32_t moverStill[4096]; /* at rest since */
 /* Something came to rest on the way, a crate that fell for one, and stays: over
    it, for the first place on the way that is clear of it. */
 static int overMover = -1; static uint32_t overSince, overHopAt, overGaveUp[4096]; static rdVector3 overTo, overDir; static float overLeft;
+static void start_escape(void);
 static int climb_over(int m, const rdVector3* beyond)
 {
     const SithThing* t = &W->aThings[m];
     if (now < overGaveUp[m & 4095]) return 0;
+    { /* Past it by the map, again and again, and yet not a step farther: wedged beside it. */
+        static int last = -1, again; static rdVector3 at; static uint32_t since;
+        if (last != m || now - since > 1500 || dist3(&at, &me->position) > 0.03f) { again = 0; at = me->position; }
+        last = m; since = now;
+        if (++again > 6) { again = 0; overGaveUp[m & 4095] = now + 4000; forget_path(); start_escape(); return 1; }
+    }
     const float r = t->collideSize + 0.04f; int i = pathAt;
     overMover = m; overSince = overHopAt = now; overLeft = 1e9f; overTo = *beyond;
     while (i < pathN - 1 && dist3(&nodes[path[i]].p, &t->position) >= r) ++i;
@@ -4121,6 +4128,13 @@ static void play(void)
         else {
             look_back();
             run_plan();
+            { /* Whatever holds him, and whatever he has tried: on the same spot for long though he wants to be elsewhere. */
+                static const char* const WAITS[] = {"wait", "until", "sync", "ride", "follow", "wait lift", "after you", "end", "hop", "swim", NULL};
+                static rdVector3 longAt; static uint32_t longSince; int waits = stepArrived || foe >= 0 || quitting != 0;
+                for (int i = 0; WAITS[i]; ++i) waits |= !strcmp(moveNote, WAITS[i]);
+                if (waits || dist3(&longAt, &me->position) > 0.15f) { longAt = me->position; longSince = now; }
+                else if (now - longSince > 40000) { longSince = now; quitting = now; logline("nothing helps at %.2f %.2f %.2f sector %d (%s): starting over from a respawn", me->position.x, me->position.y, me->position.z, (int)(me->sector - W->aSectors), moveNote); }
+            }
             if (strcmp(moveNote, "wait") && strcmp(moveNote, "until") && strcmp(moveNote, "sync") && strcmp(moveNote, "ride") && strcmp(moveNote, "follow") && strcmp(moveNote, "wait lift") && strcmp(moveNote, "after you") && strcmp(moveNote, "end") && strcmp(moveNote, "hop") && strcmp(moveNote, "door") && !stepArrived && !linkState) unstick();
             else { stuckAt = me->position; stuckSince = now; }
         }

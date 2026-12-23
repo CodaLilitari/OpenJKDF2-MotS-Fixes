@@ -10,8 +10,8 @@ until mover 218 1 limit 15
 h+: use 4744 until mover 7 1       # the walkway out to her
 c+: use 4148 until mover 27 1      # the arm that brings her round
 sync
-until mover 27 1 limit 40
-until mover 7 1 limit 40
+until mover 27 1                   # without her there is nothing at the end of it but the fall
+until mover 7 1
 go 21.50 0.00 -16.26 r 0.2         # touching her ends it
 usething 27 limit 20
 end

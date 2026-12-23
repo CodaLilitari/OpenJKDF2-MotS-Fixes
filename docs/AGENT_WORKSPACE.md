@@ -278,6 +278,11 @@ multiplayer, headless, posed-capture, render-probe and DroidWorks launch modes,
 and refuses command control if the game later enters multiplayer. Normal
 multiplayer behavior remains outside this interface.
 
+Two things built with the same option do run in multiplayer. The
+[campaign pilot](CAMPAIGN_PILOT.md) plays the single-player campaign in co-op
+with two engines on one machine. `OPENJKDF2_AGENT_NETWORK_LAG=80` holds every
+network packet back by 80 milliseconds, for any game started by hand.
+
 ## Tests and scope
 
 ```sh
