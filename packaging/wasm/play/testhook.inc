@@ -51,13 +51,23 @@ EMSCRIPTEN_KEEPALIVE const char* jkTest_State(void)
     int walls = 0, rooms = 0; // marked, for whoever joins
     for (int i = 0; sithWorld_g_pCurrentWorld && i < (int)sithWorld_g_pCurrentWorld->numSurfaces; i++) walls += (sithWorld_g_pCurrentWorld->surfaces[i].flags & SITH_SURFACE_CHANGED) != 0;
     for (int i = 0; sithWorld_g_pCurrentWorld && i < (int)sithWorld_g_pCurrentWorld->numSectors; i++) rooms += (sithWorld_g_pCurrentWorld->aSectors[i].flags & (SITH_SECTOR_SYNC | SITH_SECTOR_ADJOINSOFF)) != 0;
-    jkTest_put("],\"marks\":[%d,%d],\"sync\":[%d,%d,%d,%d,%d]}", walls, rooms, sithNet_bNeedsFullThingSyncForLeaveJoin, (int)stdComm_currentBigSyncStage, (int)stdComm_dword_832208, (int)sithMulti_newPlayerId,
+    // Whether a scene is on: the camera is on something else, or as Mysteries of the Sith has it.
+    const SithCamera* camera = sithCamera_g_pCurCamera;
+    int scene = sithWorld_g_pCurrentWorld && (jkGuiMultiplayer_mpcInfo.pCutsceneCog || (camera && sithPlayer_g_pLocalPlayerThing && camera->pPrimaryFocusThing != sithPlayer_g_pLocalPlayerThing));
+    jkTest_put("],\"scene\":%d,\"marks\":[%d,%d],\"sync\":[%d,%d,%d,%d,%d]}", scene, walls, rooms, sithNet_bNeedsFullThingSyncForLeaveJoin, (int)stdComm_currentBigSyncStage, (int)stdComm_dword_832208, (int)sithMulti_newPlayerId,
                sithWorld_g_pCurrentWorld ? sithWorld_g_pCurrentWorld->numThings : 0);
     return jkTest_buf;
 }
 // One line a thing: index, type, guid, template, place, health, flags, sector, light, a lift's stops (from, to),
-// which way its front and its top point (- if it spins), how solid it is and how big, how it's drawn, its model and
-// its JK flags.
+// which way its front and its top point (- if it spins), how solid it is and how big, how it's drawn, its model,
+// its JK flags, and the thing that it stands on or is held to (-1 if none, -2 if that one doesn't know of it).
+static int jkTest_StandsOn(const SithThing* t)
+{
+    if (!(t->attach_flags & (SITH_ATTACH_THING | SITH_ATTACH_THINGFACE))) return -1;
+    for (const SithThing* i = jkTest_InLevel(t->attachedThing) ? t->attachedThing->pAttachedThing : NULL; i; i = i->pNextAttachedThing)
+        if (i == t) return (int)t->attachedThing->guid;
+    return -2;
+}
 EMSCRIPTEN_KEEPALIVE const char* jkTest_Things(void)
 {
     SithWorld* w = sithWorld_g_pCurrentWorld;
@@ -73,13 +83,61 @@ EMSCRIPTEN_KEEPALIVE const char* jkTest_Things(void)
         if (t->moveType != SITH_MT_PHYSICS || rdVector_IsZero3(&t->physicsParams.angularVelocity))
             snprintf(way, sizeof(way), "%.2f %.2f %.2f %.2f %.2f %.2f", (double)t->orient.lvec.x, (double)t->orient.lvec.y, (double)t->orient.lvec.z,
                      (double)t->orient.uvec.x, (double)t->orient.uvec.y, (double)t->orient.uvec.z);
-        jkTest_put("%d\t%u\t%u\t%s\t%.3f\t%.3f\t%.3f\t%.1f\t%u\t%d\t%.2f\t%d-%d\t%s\t%u %.2f\t%d\t%s\t%x\n", i, (unsigned)t->type, (unsigned)t->guid, t->pTemplate ? t->pTemplate->aName : "",
+        jkTest_put("%d\t%u\t%u\t%s\t%.3f\t%.3f\t%.3f\t%.1f\t%u\t%d\t%.2f\t%d-%d\t%s\t%u %.2f\t%d\t%s\t%x\t%d\n", i, (unsigned)t->type, (unsigned)t->guid, t->pTemplate ? t->pTemplate->aName : "",
                    (double)t->position.x, (double)t->position.y, (double)t->position.z, actor ? (double)t->actorParams.health : 0.0, (unsigned)t->flags,
                    jkTest_Sector(t), (double)t->light, t->moveType == SITH_MT_PATH ? (int)t->curframe : 0, t->moveType == SITH_MT_PATH ? (int)t->goalframe : 0,
                    way,
-                   (unsigned)t->collide, (double)t->collideSize, (int)t->renderData.curGeoMode, t->renderData.type == RD_THING_MODEL3 && t->renderData.model3 ? t->renderData.model3->filename : "-", (unsigned)t->jkFlags);
+                   (unsigned)t->collide, (double)t->collideSize, (int)t->renderData.curGeoMode, t->renderData.type == RD_THING_MODEL3 && t->renderData.model3 ? t->renderData.model3->filename : "-", (unsigned)t->jkFlags,
+                   jkTest_StandsOn(t));
     }
     return jkTest_buf;
+}
+// Everybody who thinks for himself, in the host's game: his number, whether he's awake, and whom he goes for.
+EMSCRIPTEN_KEEPALIVE const char* jkTest_Minds(void)
+{
+    SithWorld* w = sithWorld_g_pCurrentWorld;
+    jkTest_len = 0;
+    jkTest_buf[0] = 0;
+    for (int i = 0; w && w->aThings && i <= w->numThings && i < (int)w->numThingsLoaded; i++)
+    {
+        const SithThing* t = &w->aThings[i];
+        if (t->type != SITH_THING_ACTOR || t->controlType != SITH_CT_AI || !t->actor || (t->flags & SITH_TF_DEAD)) continue;
+        jkTest_put("%u\t%d\t%d\n", (unsigned)t->guid, !(t->actor->flags & SITHAI_MODE_SLEEPING),
+                   (t->actor->flags & SITHAI_MODE_ACTIVE) && jkTest_InLevel(t->actor->pDistractor) ? (int)t->actor->pDistractor->guid : -1);
+    }
+    return jkTest_buf;
+}
+// The keys that somebody or something is playing.
+EMSCRIPTEN_KEEPALIVE const char* jkTest_Tracks(int idx)
+{
+    SithWorld* w = sithWorld_g_pCurrentWorld;
+    jkTest_len = 0;
+    jkTest_buf[0] = 0;
+    if (!w || idx < 0 || idx > w->numThings || !w->aThings[idx].type || !w->aThings[idx].renderData.puppet) return jkTest_buf;
+    for (int k = 0; k < RDPUPPET_MAX_TRACKS; k++)
+    {
+        const rdPuppetTrack* track = &w->aThings[idx].renderData.puppet->aTracks[k];
+#ifdef SITH_DEBUG_STRUCT_NAMES
+        if (track->status && track->keyframe) jkTest_put("%s ", track->keyframe->name);
+#else
+        if (track->status && track->keyframe) jkTest_put("%d ", (int)track->keyframe->id);
+#endif
+    }
+    return jkTest_buf;
+}
+// Somebody dies in a blast that throws the body about in this game alone: every game has its own blasts.
+EMSCRIPTEN_KEEPALIVE int jkTest_Throw(int idx, double x, double y, double z)
+{
+    SithWorld* w = sithWorld_g_pCurrentWorld;
+    if (!w || idx < 0 || idx > w->numThings || w->aThings[idx].type != SITH_THING_ACTOR || w->aThings[idx].moveType != SITH_MT_PHYSICS) return 0;
+    SithThing* t = &w->aThings[idx];
+    sithThing_DamageThing(t, sithPlayer_g_pLocalPlayerThing, (flex_t)1000.0, 1);
+    if ((t->type != SITH_THING_ACTOR && t->type != SITH_THING_CORPSE) || t->actorParams.health > 0 || (t->flags & SITH_TF_DESTROYED)) return 0;
+    sithThing_DetachThing(t);
+    t->physicsParams.vel.x = (flex_t)x;
+    t->physicsParams.vel.y = (flex_t)y;
+    t->physicsParams.vel.z = (flex_t)z;
+    return 1;
 }
 // Puts this game's player in front of a thing, facing it. 0 with no room there.
 EMSCRIPTEN_KEEPALIVE int jkTest_GoTo(int idx, double dist)
