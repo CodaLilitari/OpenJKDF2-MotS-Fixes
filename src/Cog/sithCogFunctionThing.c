@@ -385,6 +385,13 @@ void sithCogFunctionThing_DestroyThing(sithCog *pCog)
 
     //printf("destroy %x %s\n", pThing->guid, ctx->aName);
 
+    // Added: as a scene at a level's start ends, each game clears its camera away by the slot it had. For a
+    // campaign's guest who comes later, something that the host's game has made since can be in that slot, and
+    // a gun on the floor was gone for them alone.
+    if ( pCog->trigId == SITH_MESSAGE_STARTUP && sithMulti_IsCoop() && !sithNet_isServer
+      && (pThing->guid & 0xFFFF0000) != 0 && (uint32_t)pThing->guid >> 16 != (uint32_t)playerThingIdx + 1 )
+        return;
+
     if (COG_SHOULD_SYNC(pCog) )
         sithDSSThing_DestroyThing(pThing->guid, -1);
 

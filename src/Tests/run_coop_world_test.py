@@ -103,6 +103,7 @@ SUITES = {
         ("Dss/sithDSSThing.c", "int sithDSSThing_ProcessCreateThing("),
         ("Cog/sithCogFunctionThing.c", "static int sithCogFunctionThing_ShouldSkipCoopClientCreate("),
         ("Cog/sithCogFunctionThing.c", "void sithCogFunctionThing_CreateThing("),
+        ("Cog/sithCogFunctionThing.c", "void sithCogFunctionThing_DestroyThing("),
         ("AI/sithAI.c", "void sithAI_Process("),
     ]),
 }
