@@ -2435,6 +2435,12 @@ int stdAgentSurvey_Run(const char* path)
         }
         printf("survey: %d more places after the changes in %s\n", numNodes - before, seedPath);
     }
+    /* A body that gets through one way over level ground gets through the other
+       way too, even if a low ceiling or a corner stopped the step in that direction. */
+    for (int i = 0; i < numNodes; ++i) if (nodes[i].mover < 0 && !(nodes[i].flags & PILOT_NODE_WATER)) for (int d = 0; d < 8; ++d) {
+        const int k = nodes[i].nbr[d], back = (d + 4) & 7;
+        if (k >= 0 && nodes[k].mover < 0 && !(nodes[k].flags & PILOT_NODE_WATER) && nodes[k].nbr[back] < 0 && nodes[k].wall >> back & 1 && fabsf(nodes[k].p.z - nodes[i].p.z) < 0.03f) nodes[k].nbr[back] = i;
+    }
     qsort(links, numLinks, sizeof(*links), link_order);
     /* Of the same move found over and over only the best is worth keeping. */
     int kept = 0;

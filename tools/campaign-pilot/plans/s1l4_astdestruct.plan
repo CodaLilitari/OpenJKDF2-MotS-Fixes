@@ -1,0 +1,34 @@
+# The asteroid comes apart: into the shaft of the gun, five cooling units, two hatches under water, and four switches that call a transport
+h+: break 887 saber until open 887
+c+: until open 887
+sector 169
+h+: break 1797 until cel 1797 1           # the first unit: the shaft below the control room opens
+c+: until cel 1797 1
+sync
+sector 407                                # over the hatch with the four switches
+sync
+h+: use 4253 until cel 4253 1             # in this order
+h+: use 4265 until cel 4265 1
+h+: use 4259 until cel 4259 1
+h+: use 4247 until cel 4247 1
+until moved 15 0                          # it sinks, and comes back up at once
+go -3.11 -0.44 -11.30
+h+: break 3155 until cel 3155 1           # the other four
+h+: break 2803 until cel 2803 1
+h+: break 3825 until cel 3825 1
+h+: break 3485 until cel 3485 1
+c+: until cel 3485 1
+until mover 16 1
+sector 527                                # the big hatch: two switches at almost the same time
+sync
+h+: use 5625 until cel 5625 1
+c+: use 5613 until cel 5613 1
+until mover 20 1
+sector 572                                # down to the catwalk
+sync
+h+: use 6315 until cel 6315 1
+c+: use 6345 until cel 6345 1
+h+: use 6333 until cel 6333 1
+c+: use 6321 until cel 6321 1
+until moved 73 0
+end
