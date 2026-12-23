@@ -2110,6 +2110,21 @@ int sithDSSThing_ProcessTake(SithMessage *pMsg)
 
 void sithDSSThing_CreateThing(SithThing *pTemplate, SithThing *pNewThing, SithThing *pMarker, SithSector *pSector, rdVector3 *pos, rdVector3 *pyr, int outstream, int sendFlags)
 {
+    rdVector3 angles;
+
+    // Added: what a script made at something that came up during the game, in a campaign. Every
+    // game puts out its own sparks, and a guest whose spark was gone never got the enemy that the
+    // host's script had put there. Guests hear the place instead.
+    if ( pMarker && (pMarker->guid & 0xFFFF0000) != 0 && sithMulti_IsCoop() && pNewThing->sector
+      && (pNewThing->type == SITH_THING_ACTOR || pNewThing->type == SITH_THING_ITEM) )
+    {
+        rdMatrix_ExtractAngles34(&pNewThing->orient, &angles);
+        pyr = &angles;
+        pos = &pNewThing->position;
+        pSector = pNewThing->sector;
+        pMarker = NULL;
+    }
+
     NETMSG_START;
 
     NETMSG_PUSHS16(pTemplate->idx);

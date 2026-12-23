@@ -201,6 +201,6 @@ static void run(void)
 int main(void)
 {
     for (Main_bMotsCompat = 0; Main_bMotsCompat < 2; ++Main_bMotsCompat) { g_who = Main_bMotsCompat ? "Mysteries of the Sith" : "Jedi Knight"; run(); }
-    printf("a key on a mover: %d checks passed\n", g_checks);
+    printf("co-op keys on movers: %d checks passed\n", g_checks);
     return 0;
 }

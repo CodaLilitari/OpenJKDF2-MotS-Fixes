@@ -67,6 +67,16 @@ SUITES = {
         ("Cog/sithCogFunctionThing.c", "void sithCogFunctionThing_PlayKey("),
         ("Engine/sithPuppet.c", "void sithPuppet_UpdatePuppet("),
     ]),
+    "coop_enemies_test": (MATH, "enemies.inc", [
+        *(("World/sithThing.c", start) for start in (
+            "SithThing* sithThing_GetGuidThing(", "int sithThing_CanSync(", "void sithThing_SyncThing(", "void sithThing_SyncThings(")),
+        ("Dss/sithDSSThing.c", "static int sithDSSThing_RemovedGuidOp("),
+        ("Dss/sithDSSThing.c", "void sithDSSThing_CreateThing("),
+        ("Dss/sithDSSThing.c", "int sithDSSThing_ProcessCreateThing("),
+        ("Cog/sithCogFunctionThing.c", "static int sithCogFunctionThing_ShouldSkipCoopClientCreate("),
+        ("Cog/sithCogFunctionThing.c", "void sithCogFunctionThing_CreateThing("),
+        ("AI/sithAI.c", "void sithAI_Process("),
+    ]),
 }
 
 FLAGS = ["-std=gnu11", "-Wall", "-Werror", "-Wno-unused", "-Wno-parentheses", "-Wno-strict-aliasing", "-Wno-array-bounds",
