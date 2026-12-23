@@ -81,8 +81,8 @@ typedef struct ActorView { volatile int32_t type, dead; volatile float hp, x, y,
 #define NVIEW 2048
 typedef struct PairLink { volatile uint32_t magic; SeatLink seat[2]; volatile int32_t spare[64]; ActorView view[2][NVIEW]; } PairLink;
 
-enum { V_GO, V_SECTOR, V_ITEM, V_USE, V_USETHING, V_BOARD, V_RIDE, V_KILL, V_WAIT, V_LOCK, V_UNLOCK, V_SYNC, V_UNTIL, V_END, V_AVOID, V_HOLD, V_FACE, V_SHOOT, V_JUMPTO, V_CLEAR, V_PRESS, V_MOUNT, V_STAY, V_DISMOUNT, V_CROSS, V_BREAK, V_RESPAWN, V_DASH, V_RUSH, V_CALM, V_MANUAL, V_NOFIRE, V_FIRE, V_NEED, V_LEAP, V_SKIP, V_POST, V_POWER, V_VAULT, V_HANDS, V_WEAR, V_BEHIND, V_FLOAT, V_DONE };
-static const char* const VERBS[] = {"go", "sector", "item", "use", "usething", "board", "ride", "kill", "wait", "lock", "unlock", "sync", "until", "end", "avoid", "hold", "face", "shoot", "jumpto", "clear", "press", "mount", "stay", "dismount", "cross", "break", "respawn", "dash", "rush", "calm", "manual", "nofire", "fire", "need", "leap", "skip", "post", "power", "vault", "hands", "wear", "behind", "float", "done", NULL};
+enum { V_GO, V_SECTOR, V_ITEM, V_USE, V_USETHING, V_BOARD, V_RIDE, V_KILL, V_WAIT, V_LOCK, V_UNLOCK, V_SYNC, V_UNTIL, V_END, V_AVOID, V_HOLD, V_FACE, V_SHOOT, V_JUMPTO, V_CLEAR, V_PRESS, V_MOUNT, V_STAY, V_DISMOUNT, V_CROSS, V_BREAK, V_RESPAWN, V_DASH, V_RUSH, V_CALM, V_MANUAL, V_NOFIRE, V_FIRE, V_NEED, V_LEAP, V_SKIP, V_POST, V_POWER, V_VAULT, V_HANDS, V_WEAR, V_BEHIND, V_FLOAT, V_DONE, V_STAIR };
+static const char* const VERBS[] = {"go", "sector", "item", "use", "usething", "board", "ride", "kill", "wait", "lock", "unlock", "sync", "until", "end", "avoid", "hold", "face", "shoot", "jumpto", "clear", "press", "mount", "stay", "dismount", "cross", "break", "respawn", "dash", "rush", "calm", "manual", "nofire", "fire", "need", "leap", "skip", "post", "power", "vault", "hands", "wear", "behind", "float", "done", "stair", NULL};
 enum { C_NONE, C_MOVER, C_GOAL, C_DEAD, C_GONE, C_INV, C_CEL, C_INSEC, C_MOVED, C_ABOVE, C_BELOW, C_NEAR, C_OPEN, C_WIND, C_MATEIN, C_MATENEAR, C_GUST, C_TURNED, C_SHUT, C_UPRIGHT, C_TILT, C_RISING, C_SINKING };
 
 typedef struct Cond { int type, a, b; float f, g, h; } Cond;
@@ -225,6 +225,15 @@ static int mover_at(int id, int frame)
     if (by && by->moveType == SITH_MT_PATH && by->trackParams.loadedFrames > 0 && frame < (int)t->trackParams.loadedFrames)
         return !mover_moving(by) && rdVector_DistSquared3(&t->position, &t->trackParams.aFrames[frame].pos) < 0.0004f;
     return t->curframe == frame && !mover_moving(t);
+}
+
+/* The stop a deck is at, his own or, for one that is carried along, by where it is. */
+static int frame_of(const SithThing* t)
+{
+    const SithThing* by = (t->attach_flags & (SITH_ATTACH_THING | SITH_ATTACH_THINGFACE)) ? t->attachedThing : NULL;
+    if (by && by->moveType == SITH_MT_PATH && by->trackParams.loadedFrames > 0)
+        for (int f = 0; f < (int)t->trackParams.loadedFrames; ++f) if (rdVector_DistSquared3(&t->position, &t->trackParams.aFrames[f].pos) < 0.0004f) return f;
+    return t->curframe;
 }
 
 static const LiftCall* lift_call(int mover, int frame);
@@ -815,7 +824,7 @@ static int nearest_node(const rdVector3* p, int moverId, int frame, float maxd, 
 static int here(void)
 {
     if (standing && can_move(standing)) {
-        int n = nearest_node(&me->position, thing_id(standing), standing->curframe, 0.25f, NULL);
+        int n = nearest_node(&me->position, thing_id(standing), frame_of(standing), 0.25f, NULL);
         if (n >= 0 && !mover_moving(standing)) return n;
     }
     int span = -1;
@@ -940,6 +949,7 @@ static void find_belts(void)
 static uint32_t* coverStamp; static int16_t* coverBy; static uint32_t coverNow;
 static void mark_cover(int i, int t) { coverStamp[i] = coverNow; coverBy[i] = (int16_t)t; }
 static uint8_t post[4096]; /* no door: it only stands or creeps about, and one walks round it */
+static uint8_t noBoard[4096]; /* and up onto it only where the plan says so: each was measured without the others about it */
 static void mark_movers(void)
 {
     static int cap;
@@ -1172,6 +1182,7 @@ static int search_path(int start, const rdVector3* target, float slack, float ma
             if ((((avoidSec[b->sec] && !avoidSec[nodes[start].sec]) || deadly[m]) && !(relax & RELAX_AVOID)) || (blockUntil[m] > now && !(relax & RELAX_FAILS))) continue;
             if (hurtSec[b->sec]) c += 0.25f;
             if (mined && mined[m]) c += mined[n] ? 1 : 6;
+            if (b->mover >= 0 && a->mover < 0 && noBoard[b->mover & 4095]) continue;
             if (b->mover >= 0) {
                 /* A lift that is elsewhere can still be used if it can be called
                    or comes back by itself. */
@@ -3281,7 +3292,7 @@ static int load_plan(const char* level)
         case V_UNTIL: case V_NEED: case V_SKIP: case V_BEHIND: i = parse_cond(tok, n, i, &s->until); break;
         case V_SYNC: case V_END: case V_CLEAR: case V_STAY: case V_RESPAWN: case V_RUSH: case V_CALM: case V_NOFIRE: case V_FIRE: case V_DONE: break;
         case V_MANUAL: s->a = atoi(tok[i++]); break;
-        case V_POST: s->a = i < n ? atoi(tok[i++]) : 0; s->b = i < n && tok[i][0] >= '0' && tok[i][0] <= '9' ? atoi(tok[i++]) : s->a; break; /* one thing, or all from one to another */
+        case V_STAIR: case V_POST: s->a = i < n ? atoi(tok[i++]) : 0; s->b = i < n && tok[i][0] >= '0' && tok[i][0] <= '9' ? atoi(tok[i++]) : s->a; break; /* one thing, or all from one to another */
         case V_POWER: {
             static const struct { const char* name; int bin; } POWERS[] = {{"jump", SITHBIN_F_JUMP}, {"speed", SITHBIN_F_SPEED}, {"seeing", SITHBIN_F_SEEING}, {"pull", SITHBIN_F_PULL}, {"healing", SITHBIN_F_HEALING}, {"persuasion", SITHBIN_F_PERSUASION}, {"push", SITHBIN_F_PUSH}};
             for (unsigned k = 0; i < n && k < sizeof(POWERS) / sizeof(POWERS[0]); ++k) if (!strcmp(tok[i], POWERS[k].name)) s->a = POWERS[k].bin;
@@ -3340,6 +3351,7 @@ static int plan_rule(const Step* s)
     case V_DONE: return 1; /* what comes before may undo itself again: nobody goes back for that */
     case V_MANUAL: manualLift[s->a & 4095] = 1; return 1;
     case V_POST: for (int k = s->a; k <= s->b; ++k) post[k & 4095] = 1; return 1;
+    case V_STAIR: for (int k = s->a; k <= s->b; ++k) post[k & 4095] = noBoard[k & 4095] = 1; return 1;
     case V_NOFIRE: case V_FIRE: quiet = s->verb == V_NOFIRE; return 1;
     }
     return 0;
@@ -3348,7 +3360,7 @@ static void plan_rules_until(int to)
 {
     for (int i = 0; i < (int)W->numSectors; ++i) if (avoidSec[i] == 1) avoidSec[i] = 0;
     for (int i = 0; i < numThingsAtLoad; ++i) if (locked[i] == 2) locked[i] = 0;
-    memset(manualLift, 0, sizeof(manualLift)); memset(post, 0, sizeof(post)); rushing = quiet = 0; shutBehind.type = 0;
+    memset(manualLift, 0, sizeof(manualLift)); memset(post, 0, sizeof(post)); memset(noBoard, 0, sizeof(noBoard)); rushing = quiet = 0; shutBehind.type = 0;
     for (int k = 0; k < to && k < numSteps; ++k) if (!steps[k].who || steps[k].who == role + 1) { if (steps[k].verb == V_SYNC) shutBehind.type = 0; plan_rule(&steps[k]); }
 }
 
@@ -3379,6 +3391,17 @@ static int seen_done(int k)
     }
     return 0;
 }
+/* The other way about: he waits for something that the other has yet to do. */
+static int still_to_come(int k)
+{
+    const Step* w = &steps[k];
+    if (w->verb != V_UNTIL || w->who != role + 1 || !w->until.type || w->limit > 0) return 0;
+    for (int j = k - 1; j >= 0 && j >= k - 8; --j) {
+        const Step* q = &steps[j];
+        if (is_deed(q) && q->who == 2 - role && q->until.type == w->until.type && q->until.a == w->until.a && q->until.b == w->until.b) return other->step <= j;
+    }
+    return 0;
+}
 static void rebase(const char* why)
 {
     int from = here();
@@ -3392,11 +3415,12 @@ static void rebase(const char* why)
     for (int i = 0; i < n; ++i) {
         const Step* s = &steps[tries[i]];
         if (!step_needs_walk(s) || step_done(s) || (s->who && s->who != role + 1)) continue;
+        if (tries[i] < stepIdx && together && other->step > tries[i] && is_deed(s) && seen_done(tries[i])) continue; /* a gate that has shut again behind both */
         int short_ = 0; /* not past something that is still to be done */
         for (int k = stepIdx; k < tries[i] && !short_; ++k) {
             const Step* q = &steps[k];
             const int deed = is_deed(q), passed = together && other->step > k && (!q->aside || seen_done(k)); /* he waited for it */
-            short_ = (q->verb == V_NEED || (deed && q->until.type && (!q->who || q->who == role + 1) && !passed)) && !cond_met(&q->until);
+            short_ = (q->verb == V_NEED || (deed && q->until.type && (!q->who || q->who == role + 1) && !passed) || (together && still_to_come(k))) && !cond_met(&q->until);
         }
         if (short_ || !reachable(s, from)) continue;
         int to = tries[i];
@@ -4235,7 +4259,7 @@ static void run_plan(void)
         else if (s->limit > 0 && age > s->limit * 1000) { logline("gave up waiting: %s", s->text); if (s->back) set_step(stepIdx - s->back); else advance(); }
         else if (stepIdx + 1 < numSteps && s[1].verb == V_JUMPTO && foe < 0) look(yaw_to(s[1].x, s[1].y), 0); /* facing where he will have to jump */
         break;
-    case V_LOCK: case V_UNLOCK: case V_AVOID: case V_CLEAR: case V_RUSH: case V_CALM: case V_MANUAL: case V_POST: case V_NOFIRE: case V_FIRE: case V_BEHIND: case V_DONE: plan_rule(s); advance(); break;
+    case V_LOCK: case V_UNLOCK: case V_AVOID: case V_CLEAR: case V_RUSH: case V_CALM: case V_MANUAL: case V_POST: case V_NOFIRE: case V_FIRE: case V_BEHIND: case V_DONE: case V_STAIR: plan_rule(s); advance(); break;
     case V_SYNC:
         moveNote = "sync";
         mine->atSync = stepIdx + 1;
@@ -4412,13 +4436,15 @@ static void run_plan(void)
         moveNote = "leap"; busyMoving = 1; fighting = 0;
         if (!onGround) stepArrived = 1; /* off the floor since: wherever he comes down around there is fine */
         else if (s->on >= 0 && stepArrived) { /* unless it is to be on one thing and no other */
-            if ((me->attach_flags & (SITH_ATTACH_THING | SITH_ATTACH_THINGFACE)) && me->attachedThing == &W->aThings[s->on]) { busyMoving = 0; advance(); break; }
+            const int near = fabsf(me->position.z - s->z) < 0.03f && left < 0.12f; /* on its edge */
+            if (near || ((me->attach_flags & (SITH_ATTACH_THING | SITH_ATTACH_THINGFACE)) && me->attachedThing == &W->aThings[s->on])) { busyMoving = 0; advance(); break; }
             busyMoving = 0;
-            int k = stepIdx - 1; while (k > 0 && steps[k].verb == V_LEAP) --k;
+            int k = stepIdx - 1;
             logline("comes down beside it, at %.2f %.2f %.2f", me->position.x, me->position.y, me->position.z);
-            set_step(k); break;
+            while (k > 0 && steps[k].verb == V_LEAP && !((me->attach_flags & (SITH_ATTACH_THING | SITH_ATTACH_THINGFACE)) && steps[k].on >= 0 && me->attachedThing == &W->aThings[steps[k].on])) --k;
+            set_step(steps[k].verb == V_LEAP ? k + 1 : k); break; /* from where he still stands, or from the ground */
         }
-        if (onGround && fabsf(me->position.z - s->z) < 0.25f && left < (standing && can_move(standing) ? 0.16f : stepArrived ? 0.35f : 0.1f) && (age > 300 || left < 0.1f)) { busyMoving = 0; advance(); break; }
+        if (onGround && fabsf(me->position.z - s->z) < (s->hop > 0 && Main_bMotsCompat ? 0.07f : 0.25f) && left < (standing && can_move(standing) ? 0.16f : stepArrived ? 0.35f : 0.1f) && (age > 300 || left < 0.1f)) { busyMoving = 0; advance(); break; }
         if (age > (s->limit > 0 ? s->limit : 8) * 1000) { busyMoving = 0; rebase("held up"); break; }
         if (look(yaw_to(s->x, s->y), 0) > 4 && onGround && speed2d < 0.2f) break;
         if (!onGround) { air_steer(s->x, s->y, s->z - nav.standHeight, NULL); break; }
@@ -4563,7 +4589,7 @@ static int test_switches(void)
     char* p = testRest; while (*p == ' ') ++p;
     char* e = p; while (*e && *e != ' ') ++e;
     if (*p == 'u') { sithCog_SurfaceSendMessage(&W->surfaces[atoi(p + 1)], me, SITH_MESSAGE_ACTIVATE); logline("TEST use %d", atoi(p + 1)); }
-    else if (*p == 'i') { int b = 0; float v = 0; sscanf(p + 1, "%d=%f", &b, &v); sithInventory_SetInventory(me, b, v); logline("TEST item %d = %.0f", b, v); }
+    else if (*p == 'i') { int b = 0; float v = 0; sscanf(p + 1, "%d=%f", &b, &v); sithInventory_SetInventory(me, b, v); sithInventory_SetInventoryAvailable(me, b, v > 0); logline("TEST item %d = %.0f", b, v); }
     else if (*p == 'w') testUseAt = now + (uint32_t)(atof(p + 1) * 1000);
     memmove(testRest, e, strlen(e) + 1);
     if (!testRest[0]) { forget_path(); stepSince = now; }
@@ -4575,7 +4601,7 @@ static int test_switches(void)
    on the next one, for ever. */
 static void forget_level(void)
 {
-    memset(gust, 0, sizeof(gust)); memset(post, 0, sizeof(post));
+    memset(gust, 0, sizeof(gust)); memset(post, 0, sizeof(post)); memset(noBoard, 0, sizeof(noBoard));
     memset(doorUse, 0, sizeof(doorUse)); memset(doorTries, 0, sizeof(doorTries)); blockedDoor = -1;
     memset(overGaveUp, 0, sizeof(overGaveUp)); overMover = -1;
     memset(moverId, 0, sizeof(moverId));

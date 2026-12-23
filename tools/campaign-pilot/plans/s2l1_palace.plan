@@ -23,6 +23,7 @@ sync
 sector 153                                # through the flooded tunnel
 go 3.92 0.20 -1.72                        # out of the pool, from the water itself
 vault 3.79 -0.28 -1.03
+go 3.72 -0.55 -1.03                       # farther in, or nobody notices
 until mover 47 1                          # the servants open their door
 board 202 0                               # up with the dishes, and out through a hole hardly wider than he is
 ride 202 1
@@ -34,12 +35,12 @@ c+: until inv 46 1
 sector 1017
 sync
 c+: use 3877 until mover 216 1            # by the cells: a stair comes out of the wall
-post 242 257                              # and its steps stand in the way of whoever walks below
-post 216
+stair 242 257                             # and its steps stand in the way of whoever walks below
+stair 216
 c+: go 5.20 4.92 -0.19
-c+: leap 5.01 5.00 -0.03 hop 0.35 on 242
-c+: leap 5.01 5.15 0.02 hop 0.35 on 243
-c+: leap 5.21 5.36 0.07 hop 0.45 on 244
+c+: leap 5.01 5.00 -0.03 hop 0.17 on 242
+c+: leap 4.98 5.34 0.07 hop 0.36          # the ledge in the corner
+c+: leap 5.27 5.35 0.10 hop 0.17          # from there onto the third step or the fourth
 c+: sector 366
 h+: go 5.95 3.05 -0.13                    # before the door of the throne room
 sync
@@ -48,8 +49,8 @@ c+: use 2946 until matein 9999 limit 3000 # its switch is up there; the weight o
 h+: until moved 98 0
 h+: sector 384
 h+: item 283 until inv 53 1               # the bomb
-h+: go 8.30 1.80 -0.13
-h+: vault 8.45 2.75 0.42
+h+: go 7.60 1.53 -0.13
+h+: vault 8.33 2.79 0.42 hop 0.75
 h+: go 9.46 1.70 1.00 r 0.3
 h+: wear 53                               # at the dome, and that is the end of it
 end
