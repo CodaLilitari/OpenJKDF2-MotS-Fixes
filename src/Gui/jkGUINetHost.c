@@ -21,6 +21,7 @@
 #include "Main/jkRes.h"
 #include "Main/jkEpisode.h"
 #include "Gui/jkGUISingleplayer.h"
+#include "Gameplay/jkCoop.h"
 #ifdef PLATFORM_JKZONE
 #include "Platform/Networking/JKZone/stdComm_JKZone.h"
 #include "Platform/Networking/JKZone/jkzone_netcode.h"
@@ -504,6 +505,7 @@ void jkGuiNetHost_Shutdown()
 {
     stdPlatform_Printf("OpenJKDF2: %s\n", __func__); // Added
 
+    jkCoop_Shutdown(); // Added: gives back the settings a campaign set aside, before they're saved
     jkGuiNetHost_SaveSettings();
     jkGuiNetHost_bInitted = 0;
 

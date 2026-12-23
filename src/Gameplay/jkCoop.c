@@ -121,6 +121,51 @@ static void jkCoop_EnsureInit(void)
     }
 }
 
+// ---------------------------------------------------------------------------
+// The player's own settings. jkPlayer_setDiff and jkGuiNetHost_bIsDedicated are
+// what the game plays by and also what gets saved, in the profile and the host
+// settings. A campaign plays on its host's difficulty, and its host always
+// plays too, so the player's own are set aside until the session ends.
+
+static int s_ownSettingsHeld = 0;
+static int s_ownDifficulty = 1;
+static int s_ownDedicated = 0;
+
+void jkCoop_UseSessionDifficulty(void)
+{
+    if (!s_ownSettingsHeld)
+    {
+        s_ownDifficulty = jkPlayer_setDiff;
+        s_ownDedicated = jkGuiNetHost_bIsDedicated;
+        s_ownSettingsHeld = 1;
+    }
+    jkPlayer_setDiff = (int)s_cfg.difficulty;
+    jkGuiNetHost_bIsDedicated = 0;
+}
+
+static void jkCoop_RestoreOwnSettings(void)
+{
+    if (!s_ownSettingsHeld)
+        return;
+    s_ownSettingsHeld = 0;
+    jkPlayer_setDiff = s_ownDifficulty;
+    jkGuiNetHost_bIsDedicated = s_ownDedicated;
+}
+
+// What the profile holds, for reading and writing it, during a campaign too.
+int jkCoop_GetProfileDifficulty(void)
+{
+    return s_ownSettingsHeld ? s_ownDifficulty : jkPlayer_setDiff;
+}
+
+void jkCoop_SetProfileDifficulty(int diff)
+{
+    if (s_ownSettingsHeld)
+        s_ownDifficulty = diff;
+    else
+        jkPlayer_setDiff = diff;
+}
+
 static uint16_t jkCoop_ReadLe16(const uint8_t* p)
 {
     return (uint16_t)((uint16_t)p[0] | ((uint16_t)p[1] << 8));
@@ -197,6 +242,7 @@ void jkCoop_ResetLevelState(void)
 void jkCoop_ResetSession(void)
 {
     jkCoop_EnsureInit();
+    jkCoop_RestoreOwnSettings();
     jkCoop_ResetLevelState();
     _memset(&s_carryoverLoadout, 0, sizeof(s_carryoverLoadout));
     _memset(&s_ready, 0, sizeof(s_ready));
@@ -234,7 +280,7 @@ void jkCoop_ApplySessionConfig(const jkCoopSessionConfig* pCfg)
     if (!pCfg)
         return;
     jkCoop_SetSessionConfig(pCfg);
-    jkPlayer_setDiff = (int)s_cfg.difficulty;
+    jkCoop_UseSessionDifficulty();
 }
 
 uint32_t jkCoop_GetRules(void)
@@ -267,7 +313,7 @@ void jkCoop_SetDifficulty(int diff)
     if (diff < 0) diff = 0;
     if (diff > 2) diff = 2;
     s_cfg.difficulty = (uint8_t)diff;
-    jkPlayer_setDiff = diff;
+    jkCoop_UseSessionDifficulty();
 }
 
 // ---------------------------------------------------------------------------

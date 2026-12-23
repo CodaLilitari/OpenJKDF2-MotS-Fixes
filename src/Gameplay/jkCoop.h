@@ -131,6 +131,11 @@ void jkCoop_SetRules(uint32_t rules);
 int jkCoop_HasRule(uint32_t ruleFlag);
 int jkCoop_GetDifficulty(void);
 void jkCoop_SetDifficulty(int diff);
+// Plays on the session's difficulty until jkCoop_ResetSession gives the player's
+// own settings back. The profile reads and writes its own meanwhile.
+void jkCoop_UseSessionDifficulty(void);
+int jkCoop_GetProfileDifficulty(void);
+void jkCoop_SetProfileDifficulty(int diff);
 
 // "JKCP" wire metadata encode/decode (GNS & JKZone)
 size_t jkCoop_EncodeMeta(const jkCoopSessionConfig* pCfg, uint8_t* pOut, size_t outCap);

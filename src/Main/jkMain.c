@@ -643,7 +643,7 @@ void jkMain_GameplayShow(int a1, int a2)
         {
             if ( sithMulti_IsCoop() )
             {
-                jkPlayer_setDiff = jkCoop_GetDifficulty();
+                jkCoop_UseSessionDifficulty();
                 // Only refresh a real transition snapshot. A fresh join has no assigned slot yet.
                 if ( jkCoop_HasCarryoverLoadout() )
                     jkCoop_SnapshotCarryoverLoadout();

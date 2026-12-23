@@ -829,6 +829,37 @@ static void test_sithmulti_iscoop_and_rules(void)
     puts("PASS sithMulti_IsCoop dual-global unification and JK_COOP_RULE_* queries");
 }
 
+/* The host's difficulty is only for the session: the profile and the host
+ * settings keep the player's own, and get them back when it ends. */
+static void test_own_settings(void)
+{
+    reset_env();
+    jkPlayer_setDiff = 0;
+    jkGuiNetHost_bIsDedicated = 1;
+    sithNet_isMulti = 1;
+    sithMulti_SetCoopMode(1);
+    jkCoopSessionConfig cfg;
+    jkCoop_InitDefaultConfig(&cfg);
+    CHECK(cfg.difficulty == 0);
+    cfg.difficulty = 2;
+    jkCoop_ApplySessionConfig(&cfg);
+    CHECK(jkPlayer_setDiff == 2 && jkGuiNetHost_bIsDedicated == 0);
+    CHECK(jkCoop_GetProfileDifficulty() == 0);
+    cfg.difficulty = 1; /* the host's settings again, as each level starts */
+    jkCoop_ApplySessionConfig(&cfg);
+    jkCoop_UseSessionDifficulty();
+    CHECK(jkPlayer_setDiff == 1 && jkCoop_GetProfileDifficulty() == 0);
+    jkCoop_SetProfileDifficulty(2); /* a setup screen read the profile */
+    CHECK(jkPlayer_setDiff == 1 && jkCoop_GetProfileDifficulty() == 2);
+    sithMulti_ClearCoopFlags();
+    jkCoop_ResetSession();
+    CHECK(jkPlayer_setDiff == 2 && jkGuiNetHost_bIsDedicated == 1);
+    jkCoop_ResetSession();
+    jkCoop_SetProfileDifficulty(0);
+    CHECK(jkPlayer_setDiff == 0 && jkCoop_GetProfileDifficulty() == 0);
+    puts("PASS a campaign's difficulty stays out of the profile and ends with the session");
+}
+
 static void test_scaling_and_scoring(void)
 {
     reset_env();
@@ -1475,6 +1506,7 @@ int main(void)
     test_campaign_end_level();
     test_jkcp_wire_metadata();
     test_sithmulti_iscoop_and_rules();
+    test_own_settings();
     test_scaling_and_scoring();
     test_checkpoint_respawn_and_living_fallback();
     test_join_before_welcome();

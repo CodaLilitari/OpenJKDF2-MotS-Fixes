@@ -44,7 +44,6 @@
 
 extern char16_t jkGuiMultiplayer_ipText[256];
 extern int jkGuiNetHost_portNum;
-extern int jkGuiNetHost_bIsDedicated;
 
 #define JKGUICOOP_CONN_GNS     (0)
 #define JKGUICOOP_CONN_JKZONE  (1)
@@ -1918,7 +1917,6 @@ int jkGuiCoop_ShowHostScreen(void)
         int sessionFlags = 0;
         if (_wcslen(jkGuiCoop_wPassword) > 0)
             sessionFlags |= SESSIONFLAG_PASSWORD;
-        jkGuiNetHost_bIsDedicated = 0;
 
         int multiModeFlags = MULTIMODEFLAG_COOP | MULTIMODEFLAG_4;
         int tickRateMs = (jkGuiCoop_connection == JKGUICOOP_CONN_JKZONE) ? JKGUICOOP_JKZONE_TICKRATE : JKGUICOOP_DEFAULT_TICKRATE;
@@ -1952,6 +1950,7 @@ int jkGuiCoop_ShowHostScreen(void)
             }
             jkGuiDialog_ErrorDialog(jkStrings_GetUniStringWithFallback("GUINET_HOSTERROR"), pMsg);
             sithMulti_ClearCoopFlags();
+            jkCoop_ResetSession();
             stdComm_CloseConnection();
             continue;
         }
