@@ -81,8 +81,8 @@ typedef struct ActorView { volatile int32_t type, dead; volatile float hp, x, y,
 #define NVIEW 2048
 typedef struct PairLink { volatile uint32_t magic; SeatLink seat[2]; volatile int32_t spare[64]; ActorView view[2][NVIEW]; } PairLink;
 
-enum { V_GO, V_SECTOR, V_ITEM, V_USE, V_USETHING, V_BOARD, V_RIDE, V_KILL, V_WAIT, V_LOCK, V_UNLOCK, V_SYNC, V_UNTIL, V_END, V_AVOID, V_HOLD, V_FACE, V_SHOOT, V_JUMPTO, V_CLEAR, V_PRESS, V_MOUNT, V_STAY, V_DISMOUNT, V_CROSS, V_BREAK, V_RESPAWN, V_DASH, V_RUSH, V_CALM, V_MANUAL, V_NOFIRE, V_FIRE, V_NEED, V_LEAP, V_SKIP, V_POST, V_POWER, V_VAULT, V_HANDS, V_WEAR, V_BEHIND, V_FLOAT, V_DONE, V_STAIR };
-static const char* const VERBS[] = {"go", "sector", "item", "use", "usething", "board", "ride", "kill", "wait", "lock", "unlock", "sync", "until", "end", "avoid", "hold", "face", "shoot", "jumpto", "clear", "press", "mount", "stay", "dismount", "cross", "break", "respawn", "dash", "rush", "calm", "manual", "nofire", "fire", "need", "leap", "skip", "post", "power", "vault", "hands", "wear", "behind", "float", "done", "stair", NULL};
+enum { V_GO, V_SECTOR, V_ITEM, V_USE, V_USETHING, V_BOARD, V_RIDE, V_KILL, V_WAIT, V_LOCK, V_UNLOCK, V_SYNC, V_UNTIL, V_END, V_AVOID, V_HOLD, V_FACE, V_SHOOT, V_JUMPTO, V_CLEAR, V_PRESS, V_MOUNT, V_STAY, V_DISMOUNT, V_CROSS, V_BREAK, V_RESPAWN, V_DASH, V_RUSH, V_CALM, V_MANUAL, V_NOFIRE, V_FIRE, V_NEED, V_LEAP, V_SKIP, V_POST, V_POWER, V_VAULT, V_HANDS, V_WEAR, V_BEHIND, V_FLOAT, V_DONE, V_STAIR, V_BAR };
+static const char* const VERBS[] = {"go", "sector", "item", "use", "usething", "board", "ride", "kill", "wait", "lock", "unlock", "sync", "until", "end", "avoid", "hold", "face", "shoot", "jumpto", "clear", "press", "mount", "stay", "dismount", "cross", "break", "respawn", "dash", "rush", "calm", "manual", "nofire", "fire", "need", "leap", "skip", "post", "power", "vault", "hands", "wear", "behind", "float", "done", "stair", "bar", NULL};
 enum { C_NONE, C_MOVER, C_GOAL, C_DEAD, C_GONE, C_INV, C_CEL, C_INSEC, C_MOVED, C_ABOVE, C_BELOW, C_NEAR, C_OPEN, C_WIND, C_MATEIN, C_MATENEAR, C_GUST, C_TURNED, C_SHUT, C_UPRIGHT, C_TILT, C_RISING, C_SINKING };
 
 typedef struct Cond { int type, a, b; float f, g, h; } Cond;
@@ -1069,7 +1069,7 @@ static int door_opens(int d, int n)
 
 /* The jumps were measured with the machinery out of the way. Does some moving
    thing stand in the arc of this one at the moment? */
-static uint32_t* linkShut;
+static uint32_t* linkShut; static uint8_t* linkBarred;
 static int link_blocked(int li)
 {
     const PilotLink* l = &links[li];
@@ -1161,6 +1161,7 @@ static int search_path(int start, const rdVector3* target, float slack, float ma
                 else if (l->type == PILOT_LINK_STEPON) c += 1.5f * (3 - deck_beyond(l)); /* room to come to a stop */
                 else if (l->type == PILOT_LINK_DROP) c += 0.6f;
                 if (belt[n] && l->type != PILOT_LINK_DOCK && l->type != PILOT_LINK_RIDE) c += 6; /* no steady place to take off from */
+                if (linkBarred && linkBarred[li]) continue; /* the plan knows better */
                 if ((linkFails[li] > 4 || linkShut[li] > now) && !(relax & RELAX_FAILS)) continue;
                 if (shaft[m]) c += 1.5f;
                 if (l->harm > 0 && me->actorParams.health < l->harm + 15) c += 6;
@@ -3353,7 +3354,7 @@ static int load_plan(const char* level)
         s->tries = 6; s->limit = 0; s->on = -1;
         switch (s->verb) {
         case V_MOUNT: case V_CROSS: if (i < n) snprintf(s->what, sizeof(s->what), "%s", tok[i++]); /* fall through */
-        case V_GO: case V_HOLD: case V_FACE: case V_SHOOT: case V_JUMPTO: case V_DISMOUNT: case V_DASH: case V_LEAP: case V_VAULT: case V_FLOAT:
+        case V_GO: case V_HOLD: case V_FACE: case V_SHOOT: case V_JUMPTO: case V_DISMOUNT: case V_DASH: case V_LEAP: case V_VAULT: case V_FLOAT: case V_BAR:
             if (i + 2 < n) { s->x = atof(tok[i]); s->y = atof(tok[i + 1]); s->z = atof(tok[i + 2]); i += 3; }
             break;
         case V_BOARD: case V_RIDE: s->a = atoi(tok[i]); s->b = i + 1 < n ? atoi(tok[i + 1]) : 0; i += 2;
@@ -3427,6 +3428,14 @@ static int plan_rule(const Step* s)
     case V_POST: for (int k = s->a; k <= s->b; ++k) post[k & 4095] = 1; return 1;
     case V_STAIR: for (int k = s->a; k <= s->b; ++k) post[k & 4095] = noBoard[k & 4095] = 1; return 1;
     case V_NOFIRE: case V_FIRE: quiet = s->verb == V_NOFIRE; return 1;
+    case V_BAR: { /* no jump or fall of the map's from around here: the plan has a better one */
+        const rdVector3 at = {s->x, s->y, s->z};
+        for (int i = 0; linkBarred && i < nav.numLinks; ++i) {
+            const int t = links[i].type;
+            if ((t == PILOT_LINK_DROP || t == PILOT_LINK_JUMP || t == PILOT_LINK_CLIMB || t == PILOT_LINK_PUSH) && dist3(&nodes[links[i].from].p, &at) < (s->r > 0 ? s->r : 0.2f)) linkBarred[i] = 1;
+        }
+        return 1;
+    }
     }
     return 0;
 }
@@ -3435,6 +3444,7 @@ static void plan_rules_until(int to)
     for (int i = 0; i < (int)W->numSectors; ++i) if (avoidSec[i] == 1) avoidSec[i] = 0;
     for (int i = 0; i < numThingsAtLoad; ++i) if (locked[i] == 2) locked[i] = 0;
     memset(manualLift, 0, sizeof(manualLift)); memset(post, 0, sizeof(post)); memset(noBoard, 0, sizeof(noBoard)); rushing = quiet = 0; shutBehind.type = 0;
+    if (linkBarred && nav.numLinks) memset(linkBarred, 0, nav.numLinks);
     for (int k = 0; k < to && k < numSteps; ++k) if (!steps[k].who || steps[k].who == role + 1) { if (steps[k].verb == V_SYNC) shutBehind.type = 0; plan_rule(&steps[k]); }
 }
 
@@ -4385,7 +4395,7 @@ static void run_plan(void)
         else if (s->limit > 0 && age > s->limit * 1000) { logline("gave up waiting: %s", s->text); if (s->back) set_step(stepIdx - s->back); else advance(); }
         else if (stepIdx + 1 < numSteps && s[1].verb == V_JUMPTO && foe < 0) look(yaw_to(s[1].x, s[1].y), 0); /* facing where he will have to jump */
         break;
-    case V_LOCK: case V_UNLOCK: case V_AVOID: case V_CLEAR: case V_RUSH: case V_CALM: case V_MANUAL: case V_POST: case V_NOFIRE: case V_FIRE: case V_BEHIND: case V_DONE: case V_STAIR: plan_rule(s); advance(); break;
+    case V_LOCK: case V_UNLOCK: case V_AVOID: case V_CLEAR: case V_RUSH: case V_CALM: case V_MANUAL: case V_POST: case V_NOFIRE: case V_FIRE: case V_BEHIND: case V_DONE: case V_STAIR: case V_BAR: plan_rule(s); advance(); break;
     case V_SYNC:
         moveNote = "sync";
         mine->atSync = stepIdx + 1;
@@ -4624,6 +4634,7 @@ static void run_plan(void)
             set_step(steps[k].verb == V_LEAP ? k + 1 : k); break; /* from where he still stands, or from the ground */
         }
         if (onGround && fabsf(me->position.z - s->z) < (Main_bMotsCompat && (s->hop > 0 || !stepArrived) ? 0.07f : 0.25f) && left < (standing && can_move(standing) ? 0.16f : stepArrived ? 0.35f : 0.1f) && (age > 300 || left < 0.1f)) { busyMoving = 0; advance(); break; }
+        if (s->low && stepArrived && onGround && left < 1 && me->position.z < s->z + 0.25f) { busyMoving = 0; advance(); break; } /* down is down */
         if (age > (s->limit > 0 ? s->limit : 8) * 1000) { busyMoving = 0; rebase("held up"); break; }
         if (look(yaw_to(s->x, s->y), 0) > 4 && onGround && speed2d < 0.2f) break;
         if (!onGround) { air_steer(s->x, s->y, s->z - nav.standHeight, NULL); break; }
@@ -4817,7 +4828,7 @@ static int begin_level(void)
     detour = -1; leaving = 0; escapes = escapesAtMove = 0; quitting = 0; escapeUntil = 0;
     foe = -1; grantAt = 0; stuckSince = now; inTheWay = -1;
     int ok = load_nav(levelName);
-    if (ok) { free(linkFails); linkFails = calloc(nav.numLinks + 1, 1); free(belt); belt = calloc(nav.numNodes + 1, 1); beltAt = 0; free(linkShut); linkShut = calloc(nav.numLinks + 1, sizeof(*linkShut)); free(blockUntil); blockUntil = calloc(nav.numNodes + 1, sizeof(*blockUntil)); }
+    if (ok) { free(linkFails); linkFails = calloc(nav.numLinks + 1, 1); free(belt); belt = calloc(nav.numNodes + 1, 1); beltAt = 0; free(linkShut); linkShut = calloc(nav.numLinks + 1, sizeof(*linkShut)); free(linkBarred); linkBarred = calloc(nav.numLinks + 1, 1); free(blockUntil); blockUntil = calloc(nav.numNodes + 1, sizeof(*blockUntil)); }
     memset(locks, 0, sizeof(locks)); memset(stoppedAt, 0, sizeof(stoppedAt)); memset(stayedAt, 0, sizeof(stayedAt)); memset(runsAlone, 0, sizeof(runsAlone)); memset(wasMoving, 0, sizeof(wasMoving));
     load_plan(levelName);
     int hash = 0;

@@ -1,6 +1,9 @@
 # The crust of the asteroid: a door that shuts at every alarm, the yellow key, a cannon that shoots its own fuel, and down in the air car
 h+: hold -2.86 -2.95 1.93 limit 18         # the vent ends high over the hall, and the fall costs half his health: first whoever would shoot at him on the way down
 c+: hold -2.92 -3.35 1.92 limit 18
+bar -2.80 -2.95 1.90 r 0.4                 # at a run he misses the slope at the foot of the wall, and that fall kills
+go -2.80 -2.93 1.90 r 0.04
+leap -2.80 -2.62 -0.60 r 0.2 low           # so over the edge at a crawl, and down the slope
 c+: go -1.60 -1.75 -1.58
 h+: skip mover 161 1 past 3               # the door stands open. Whoever goes one step too far sets off the alarm that shuts it:
 h+: go -3.14 -0.90 -1.58                  # then in and out again, and two seconds later it opens
@@ -19,6 +22,8 @@ sync
 h+: go -3.12 8.41 -1.43                   # with the tanks between him and the cannon
 until cel 3941 1                          # it hits its own tanks: no more force field, and a platform that never stops
 h+: kill 162                              # the cannon
+c+: until gone 162
+c+: go -2.70 8.95 -1.43                   # out of the way: the other needs all the floor for his run
 h+: go -1.15 8.60 -1.43
 h+: until sinking 165 -1.60 0.50          # when it has come down all the way,
 h+: until rising 165 -2.75 -2.40          # it next comes up no farther than here, in two seconds
