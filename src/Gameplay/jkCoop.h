@@ -194,6 +194,7 @@ void jkCoop_SendSkillTarget(SithThing* pTarget, SithThing* pSender, int skillId,
 void jkCoop_RecordCheckpoint(SithSector* pSector, const rdVector3* pPos, const rdVector3* pPyr);
 void jkCoop_RecordCheckpointFromThing(SithThing* pThing);
 int jkCoop_GetLatestCheckpoint(jkCoopCheckpoint* pOut);
+void jkCoop_NoteLocalDeath(const SithThing* pKiller);
 int jkCoop_FindSafeRespawnSpot(SithThing* pDeadPlayer, SithSector** ppOutSector, rdVector3* pOutPos, rdVector3* pOutPyr);
 int jkCoop_WarpToHostOrTeammate(SithThing* pPlayer);
 void jkCoop_RequestWarpToHost(void);

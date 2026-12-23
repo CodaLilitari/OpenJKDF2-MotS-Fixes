@@ -420,6 +420,9 @@ void sithPlayer_PlayerKilledAction(SithThing *pPlayerThing, SithThing *pSrcThing
         sithMulti_ProcessKilledPlayer(v5, pPlayerThing, pSrcThing);
     if ( pPlayerThing == sithPlayer_g_pLocalPlayerThing )
         sithControl_death_msgtimer = sithTime_g_msecGameTime + 3000;
+    // Added: a room that kills whoever comes back in it is not used again
+    if ( pPlayerThing == sithPlayer_g_pLocalPlayerThing && sithMulti_IsCoop() )
+        jkCoop_NoteLocalDeath(pSrcThing);
 }
 
 int sithPlayer_GetThingPlayerNumByIndex(int thingIdx)

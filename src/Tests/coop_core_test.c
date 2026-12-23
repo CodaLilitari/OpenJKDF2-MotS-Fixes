@@ -79,6 +79,7 @@ enum {
     SITHBIN_GOAL00 = 100,
     SITH_THING_PLAYER = 10,
     SITH_THING_ACTOR = 2,
+    SITH_THING_WEAPON = 3,
     SITH_THING_CORPSE = 11,
     SITH_MT_NONE = 0,
     SITH_MT_PHYSICS = 1,
@@ -406,6 +407,7 @@ static void rdVector_Zero3(rdVector3* v) { v->x = 0.0; v->y = 0.0; v->z = 0.0; }
 static void rdVector_Copy3(rdVector3* dst, const rdVector3* src) { *dst = *src; }
 static void rdVector_Scale3(rdVector3* dst, const rdVector3* src, flex_t s) { dst->x = src->x * s; dst->y = src->y * s; dst->z = src->z * s; }
 static void rdVector_Add3(rdVector3* dst, const rdVector3* a, const rdVector3* b) { dst->x = a->x + b->x; dst->y = a->y + b->y; dst->z = a->z + b->z; }
+static void rdVector_Sub3(rdVector3* dst, const rdVector3* a, const rdVector3* b) { dst->x = a->x - b->x; dst->y = a->y - b->y; dst->z = a->z - b->z; }
 static void rdVector_Add3Acc(rdVector3* a, const rdVector3* b) { a->x += b->x; a->y += b->y; a->z += b->z; }
 static void rdVector_Sub3Acc(rdVector3* a, const rdVector3* b) { a->x -= b->x; a->y -= b->y; a->z -= b->z; }
 static flex_t rdVector_Len3(const rdVector3* v) { return sqrt(v->x * v->x + v->y * v->y + v->z * v->z); }
@@ -1315,6 +1317,111 @@ static void test_checkpoint_proof(void)
     puts("PASS a checkpoint needs lasting ground and a few unhurt seconds");
 }
 
+/* He dies there, by the hand of whoever, and comes back. */
+static void die_and_come_back(SithThing* pPlayer, SithSector* pSector, rdVector3 pos, const SithThing* pKiller, uint32_t afterMs)
+{
+    SithSector* pOutSector = NULL;
+    rdVector3 outPos, outPyr;
+    sithTime_g_msecGameTime += afterMs;
+    pPlayer->sector = pSector;
+    pPlayer->position = pos;
+    jkCoop_NoteLocalDeath(pKiller);
+    sithTime_g_msecGameTime += 3000;
+    CHECK(jkCoop_FindSafeRespawnSpot(pPlayer, &pOutSector, &outPos, &outPyr) == 1);
+    pPlayer->sector = pOutSector;
+    pPlayer->position = outPos;
+}
+
+/* The shipyards of MotS level 10: ten seconds in which the floor of the pit does not
+ * burn, long enough to make a checkpoint of it. Then it kills everybody who comes
+ * back there, and each comes back beside the other. */
+static void test_rooms_that_kill_the_returned(void)
+{
+    reset_env();
+    sithNet_isMulti = 1;
+    sithNet_isServer = 1;
+    sithMulti_SetCoopMode(1);
+
+    SithSector sectors[4]; /* the entrance, the near side, the pit, the bottom of a shaft */
+    memset(sectors, 0, sizeof(sectors));
+    for (int i = 0; i < 4; ++i)
+        sectors[i].id = i;
+    sectors[3].flags = SITH_SECTOR_FALLDEATH;
+    SithWorld world = {.aSectors = sectors, .numSectors = 4};
+    sithWorld_g_pCurrentWorld = &world;
+
+    SithThing host = {.type = SITH_THING_PLAYER, .moveType = SITH_MT_PHYSICS}, peer = host;
+    SithThing trooper = {.type = SITH_THING_ACTOR};
+    host.attach_flags = SITH_ATTACH_SURFACE;
+    host.sector = &sectors[2];
+    host.actorParams.health = 100.0;
+    jkPlayer_playerInfos[0].flags = 1;
+    jkPlayer_playerInfos[0].pLocalPlayer = &host;
+    jkPlayer_playerInfos[0].pInSector = &sectors[0];
+    jkPlayer_playerInfos[1].flags = 1;
+    jkPlayer_playerInfos[1].pLocalPlayer = &peer;
+    sithPlayer_g_pLocalPlayerThing = &host;
+    sithTime_g_msecGameTime = 100000;
+
+    const rdVector3 near = {5.0, 0.0, 0.0}, pit = {10.0, 0.0, -0.8}, shaft = {10.0, 0.0, -9.0};
+    jkCoop_RecordCheckpoint(&sectors[1], &near, NULL);
+    jkCoop_RecordCheckpoint(&sectors[2], &pit, NULL);
+
+    /* An enemy who waits there, a fall into the shaft beside it, or a death long
+     * after: none of it is the room's fault. */
+    die_and_come_back(&host, &sectors[2], pit, NULL, 1000);
+    CHECK(host.sector == &sectors[2]);
+    for (int i = 0; i < 4; ++i)
+        die_and_come_back(&host, &sectors[2], host.position, &trooper, 1000);
+    CHECK(host.sector == &sectors[2]);
+    for (int i = 0; i < 4; ++i)
+        die_and_come_back(&host, &sectors[3], shaft, &host, 1000);
+    CHECK(host.sector == &sectors[2]);
+    for (int i = 0; i < 4; ++i)
+        die_and_come_back(&host, &sectors[2], host.position, NULL, JK_COOP_DEADLY_ROOM_MS + 1);
+    CHECK(host.sector == &sectors[2]);
+
+    /* Twice in a row right where he had come back: from the next time on it is the
+     * checkpoint before. */
+    die_and_come_back(&host, &sectors[2], host.position, &host, 4000);
+    CHECK(host.sector == &sectors[2]);
+    die_and_come_back(&host, &sectors[2], host.position, NULL, 4000);
+    CHECK(host.sector == &sectors[1] && host.position.x == near.x);
+
+    /* Neither the other one who still lives down there nor a new checkpoint draws him back. */
+    peer.sector = &sectors[2];
+    peer.position = pit;
+    peer.attach_flags = SITH_ATTACH_SURFACE;
+    peer.actorParams.health = 40.0;
+    g_candidateSector = &sectors[2];
+    die_and_come_back(&host, &sectors[1], near, &trooper, 60000);
+    CHECK(host.sector == &sectors[1]);
+    jkCoop_RecordCheckpointFromThing(&peer);
+    jkCoopCheckpoint cp;
+    CHECK(jkCoop_GetLatestCheckpoint(&cp) && cp.sectorIdx == 2 && cp.seq == 2);
+    jkCoop_RecordCheckpoint(&sectors[2], &pit, NULL); /* as another machine may tell him */
+    die_and_come_back(&host, &sectors[1], near, &trooper, 60000);
+    CHECK(host.sector == &sectors[1]);
+
+    /* With no checkpoint left there is the entrance, and the next level starts afresh. */
+    jkCoop_AddDeadlyRoom(1);
+    die_and_come_back(&host, &sectors[1], near, &trooper, 60000);
+    CHECK(host.sector == &sectors[0]);
+    g_candidateSector = NULL;
+    peer.actorParams.health = 0.0;
+    jkCoop_ResetLevelState();
+    jkCoop_RecordCheckpoint(&sectors[2], &pit, NULL);
+    die_and_come_back(&host, &sectors[2], pit, NULL, 1000);
+    CHECK(host.sector == &sectors[2]);
+
+    /* The list of old checkpoints forgets the oldest, never the latest. */
+    for (int i = 0; i < JK_COOP_CHECKPOINT_MAX_OLD * 2 + 1; ++i)
+        jkCoop_RecordCheckpoint(&sectors[i & 1], &near, NULL);
+    CHECK(s_numOldCheckpoints == JK_COOP_CHECKPOINT_MAX_OLD);
+    CHECK(s_aOldCheckpoints[s_numOldCheckpoints - 1].sectorIdx == 1);
+    puts("PASS a room that kills whoever comes back in it is not used again");
+}
+
 static void receive_baseline(int bin, float amount)
 {
     NETMSG_START;
@@ -1813,6 +1920,7 @@ int main(void)
     test_scene_ends_with_host();
     test_checkpoint_respawn_and_living_fallback();
     test_checkpoint_proof();
+    test_rooms_that_kill_the_returned();
     test_one_man_lift();
     test_join_before_welcome();
     test_story_vote_and_unlocked_force();

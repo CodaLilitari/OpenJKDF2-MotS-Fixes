@@ -81,6 +81,12 @@ JKCOOP_FUNCTIONS = (
     ("jkCoop_HasAnyLivingPlayer", r"^int jkCoop_HasAnyLivingPlayer\("),
     ("jkCoop_GetPartyAliveHealthFallback", r"^flex_t jkCoop_GetPartyAliveHealthFallback\("),
     ("jkCoop_IsSinkhole", r"^static int jkCoop_IsSinkhole\("),
+    ("jkCoop_IsDeadlyRoom", r"^static int jkCoop_IsDeadlyRoom\("),
+    ("jkCoop_AddDeadlyRoom", r"^static void jkCoop_AddDeadlyRoom\("),
+    ("jkCoop_KeepOldCheckpoint", r"^static void jkCoop_KeepOldCheckpoint\("),
+    ("jkCoop_GetUsableCheckpoint", r"^static const jkCoopCheckpoint\* jkCoop_GetUsableCheckpoint\("),
+    ("jkCoop_NoteLocalDeath", r"^void jkCoop_NoteLocalDeath\("),
+    ("jkCoop_JudgeComeback", r"^static void jkCoop_JudgeComeback\("),
     ("jkCoop_IsGroundedSafeThing", r"^static int jkCoop_IsGroundedSafeThing\("),
     ("jkCoop_FindOffsetAroundSpot", r"^static int jkCoop_FindOffsetAroundSpot\("),
     ("jkCoop_RecordCheckpoint", r"^void jkCoop_RecordCheckpoint\("),
@@ -97,6 +103,7 @@ JKCOOP_FUNCTIONS = (
     ("jkCoop_SyncSharedInv", r"^void jkCoop_SyncSharedInv\("),
     ("jkCoop_ProcessSharedInv", r"^static int jkCoop_ProcessSharedInv\("),
     ("jkCoop_GetLatestCheckpoint", r"^int jkCoop_GetLatestCheckpoint\("),
+    ("jkCoop_SearchRespawnSpot", r"^static int jkCoop_SearchRespawnSpot\("),
     ("jkCoop_FindSafeRespawnSpot", r"^int jkCoop_FindSafeRespawnSpot\("),
     ("jkCoop_OnActorKilled", r"^void jkCoop_OnActorKilled\("),
     ("jkCoop_GetPendingEndLevelPath", r"^int jkCoop_GetPendingEndLevelPath\("),
@@ -196,12 +203,13 @@ def extract_production(directory: Path) -> dict[str, bytes]:
         "SithThing* jkCoop_GetAnyLivingPlayerThing(void);",
         "int jkCoop_StoryVoteResolve(int lightVotes, int darkVotes, int hostVote);",
     ]
-    coop_parts = re.findall(r"^#define JK_COOP_(?:INV_FLAG|CHECKPOINT|LIFT)_.*$", coop_src, re.M)
+    coop_parts = re.findall(r"^#define JK_COOP_(?:INV_FLAG|CHECKPOINT|DEADLY|LIFT)_.*$", coop_src, re.M)
     lock_mask = unique_match(r"^#define JK_COOP_ACTOR_LOCK_MASK \\\n.*$", coop_src, "JK_COOP_ACTOR_LOCK_MASK")
     trial = unique_match(r"^static struct\n\{[^}]*\} s_checkpointTrial;", coop_src, "s_checkpointTrial")
     scene = unique_match(r"^static struct\n\{[^}]*\} s_scene;", coop_src, "s_scene")
     lift = unique_match(r"^static struct\n\{[^}]*\} s_oneManLift;", coop_src, "s_oneManLift")
-    coop_parts += [lock_mask.group(), trial.group(), scene.group(), lift.group()] + coop_decls
+    comeback = unique_match(r"^static struct\n\{[^}]*\} s_comeback;\n(?:static .*;\n){4}", coop_src, "s_comeback")
+    coop_parts += [lock_mask.group(), trial.group(), comeback.group(), scene.group(), lift.group()] + coop_decls
     for desc, pattern in JKCOOP_FUNCTIONS:
         coop_parts.append(extract_block(coop_src, pattern, desc))
     (directory / "actual_jkcoop_core.inc").write_text("\n\n".join(coop_parts) + "\n", encoding="utf-8")
