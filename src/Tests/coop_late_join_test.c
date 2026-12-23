@@ -507,6 +507,39 @@ static void test_other_games(void)
     puts("PASS other games start a level as they always have");
 }
 
+// More rooms and walls than the lists hold change in one frame. A campaign's guests get them all.
+static void test_many_at_once(void)
+{
+    static SithSector rooms[50];
+    static SithSurface walls[90];
+    g_who = "many at once";
+    for (int campaign = 0; campaign < 2; ++campaign)
+    {
+        int roomsSent = 0, wallsSent = 0, inOrder = 1;
+        new_level();
+        sithNet_isMulti = sithNet_isServer = 1;
+        g_campaign = campaign;
+        for (int i = 0; i < 50; ++i) { rooms[i] = (SithSector){.id = i}; sithSector_SyncSector(&rooms[i], 1); }
+        for (int i = 0; i < 90; ++i) { walls[i] = (SithSurface){.index = i}; sithSurface_SyncSurface(&walls[i]); }
+        sithSector_SyncSectors();
+        sithSurface_SyncSurfaces();
+        for (int i = 0; i < g_numSent; ++i)
+        {
+            int16_t id;
+            memcpy(&id, g_sent[i].pktData, sizeof(id));
+            if (g_sent[i].netMsg.cogMsgId == DSS_SECTORSTATUS) inOrder &= id == roomsSent++;
+            else inOrder &= id == wallsSent++;
+        }
+        CHECK(inOrder && roomsSent == (campaign ? 50 : 16) && wallsSent == (campaign ? 90 : 32));
+        // Nothing to send to: the lists stay within their size.
+        sithMessage_g_outputstream = 0;
+        for (int i = 0; i < 90; ++i) { sithSurface_SyncSurface(&walls[i]); sithSector_SyncSector(&rooms[i % 50], 1); }
+        CHECK(sithSurface_numUnsyncedSurfaces <= 32 && sithSector_numModifiedSectors <= 16);
+        sithMessage_g_outputstream = 1;
+    }
+    puts("PASS rooms and walls beyond what the lists hold are sent as well");
+}
+
 // A door's sector, whose light stayed the same, is marked for who joins later. Not in other games.
 static void test_marks(void)
 {
@@ -654,6 +687,7 @@ int main(void)
     test_saved_game();
     test_other_games();
     test_marks();
+    test_many_at_once();
     test_moving_walls();
     test_lights();
     jkCoop_ForgetLevel();

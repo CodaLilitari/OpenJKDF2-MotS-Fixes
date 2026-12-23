@@ -1594,6 +1594,10 @@ void sithSurface_SyncSurface(SithSurface *pSurface)
     SITH_ASSERTREL(pSurface); // Added: ported from OpenJones3D
     pSurface->flags |= SITH_SURFACE_CHANGED;
 
+    // Added: as in sithSector_SyncSector, more than the list holds.
+    if ( sithSurface_numUnsyncedSurfaces >= 0x20 && sithMulti_IsCoop() )
+        sithSurface_SyncSurfaces();
+
     if ( sithSurface_numUnsyncedSurfaces < 0x20 )
     {
         aSithSurfaces[sithSurface_numUnsyncedSurfaces++] = pSurface;
