@@ -4275,14 +4275,17 @@ static void run_plan(void)
         if (dist3(&a->at, &me->position) < 0.55f) { /* no room for a blast: up against it with the saber */
             moveNote = "cut";
             const int wet = me->sector->flags & SITH_SECTOR_UNDERWATER;
-            if (h > 0.03f) look(yaw_to(a->at.x, a->at.y), p);
+            const int over = h <= 0.05f && !wet; /* he stands right on it, or under it, maybe in a shaft no wider than himself: a blow to every side in turn, as steep as it goes */
+            const float steep = dz < 0 ? -75 : 75;
+            if (over) { look(wrap(stepUses * 72.0f), steep); if (dz < 0 && onGround) key(K_C); if (fabsf(pitch - steep) > 12) break; }
+            else look(yaw_to(a->at.x, a->at.y), p);
             if (h > 0.1f) key(K_W);
             if (wet) { if (dz < -0.06f) key(K_C); else if (dz > 0.06f) key(K_X); }
             static uint32_t hopTill;
             if ((int32_t)(hopTill - now) > 0 && onGround) key(K_X);
             if (use_weapon(SITHBIN_LIGHTSABER) && now - stepUsedAt > 900) {
                 wantFire = 1; stepUsedAt = now; hopTill = !wet && dz > 0.16f ? now + 120 : now; /* what is above his head takes a hop */
-                logline("cut %d at %d from %.2f %.2f %.2f", ++stepUses, s->a, me->position.x, me->position.y, me->position.z);
+                logline("cut %d at %d from %.2f %.2f %.2f, facing %.0f/%.0f", ++stepUses, s->a, me->position.x, me->position.y, me->position.z, yaw, pitch);
                 if (stepUses % 5 == 0 && cutReach > 0.2f) { cutReach *= 0.7f; shotFor = -1; forget_path(); } /* closer */
             }
             break;
