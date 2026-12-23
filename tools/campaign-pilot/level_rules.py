@@ -115,7 +115,7 @@ def _lift(level, script, values):
     elif script == "s1l3_elev_switch.cog":  # both of its switches send it to the other end, and it comes back
         call(0); call(1, *given("button")); go(0, 1, *given("button")); go(1, 0, wait=3)
     elif script == "s1l3_auto8x8elevator.cog":
-        go(0, 1); go(1, 0, wait=6); call(0)
+        go(0, 1); go(1, 0, wait=6); call(0); call(1, *given("switch"))
     elif script == "s1l2_elev_switch2.cog":  # the air car: a switch brings it up, and touching it sends it down
         call(2, *given("button0")); go(2, 0, wait=3)
     elif script == "s4l2_elev_2.cog":  # both of its switches send it to the other end, two seconds later

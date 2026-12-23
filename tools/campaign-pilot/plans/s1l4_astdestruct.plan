@@ -1,10 +1,20 @@
 # The asteroid comes apart: into the shaft of the gun, five cooling units, two hatches under water, and four switches that call a transport
+h+: go -1.27 3.20 -3.76 r 0.06            # onto the pipe, and from its end down to the ledge
+h+: jumpto -1.12 5.81 -6.36 hop 2.05
 h+: break 887 saber until open 887
 c+: until open 887
+c+: go -1.27 3.20 -3.76 r 0.06
+c+: jumpto -1.12 5.81 -6.36 hop 2.05
 sector 169
 h+: break 1797 until cel 1797 1           # the first unit: the shaft below the control room opens
 c+: until cel 1797 1
 sync
+sector 114
+go -3.17 4.21 -6.62 r 0.05                # through the opening in the floor, and not onto its rim
+leap -3.165 4.465 -8.12 r 0.3
+skip above -9.2 past 2                    # whoever has come off the pipe onto the ledge round the shaft below it: a step, and a Force jump
+go -2.66 2.41 -9.05 r 0.05
+vault -3.10 2.32 -8.59 soft 0.15 r 0.1
 sector 407                                # over the hatch with the four switches
 sync
 h+: use 4253 until cel 4253 1             # in this order, within eight seconds
@@ -12,25 +22,54 @@ h+: use 4265 until cel 4265 1
 h+: use 4259 until cel 4259 1
 h+: use 4247 until cel 4247 1
 c+: until cel 4265 1                      # a full breath, and down to it
-c+: go -3.16 0.10 -9.50
 until moved 15 0                          # it sinks, and comes back up at once
 done                                      # and the four switches go out again
+until sinking 15 -11.30 -10.60 limit 14   # it takes its time: another breath, and then after it
 go -3.11 -0.44 -11.30
-h+: break 3155 saber until cel 3155 1     # the other four, two for each, in the floor under water
+h+: break 3155 saber until cel 3155 1     # the other four, in the floor under water. With the last of them the
+c+: break 3485 saber until cel 3485 1     # clock starts: something over two and a half minutes to get away. So the
+c+: break 3825 saber until cel 3825 1     # one by the pool and the way out comes last, after a good breath.
+h+: go -2.30 -1.66 -11.14 r 0.1
+c+: go -2.45 -1.80 -11.14 r 0.1
+sync
 h+: break 2803 saber until cel 2803 1
-c+: break 3825 saber until cel 3825 1
-c+: break 3485 saber until cel 3485 1
+h+: go -2.30 -1.66 -11.14 r 0.1
+c+: until cel 2803 1
 until mover 16 1
-sector 527                                # the big hatch: two switches at almost the same time
+h+: go 2.42 -0.38 -12.80 r 0.12           # over the lip of the pool in the middle of it, with a Force jump
+h+: vault 2.00 -0.28 -12.54 soft 0.7 r 0.1
+h+: go 1.62 -0.40 -12.02                  # the big hatch: a switch on either side of it, and four seconds from one to the other
+c+: go 3.40 -0.19 -12.80 r 0.12
+c+: vault 3.90 -0.24 -12.54 soft 0.7 r 0.1
+c+: go 4.28 -0.40 -12.02
 sync
 h+: use 5625 until cel 5625 1
 c+: use 5613 until cel 5613 1
+until moved 20 0 limit 6 back 3
+h+: go 2.28 -0.34 -12.80                  # it takes half a minute to open: a breath meanwhile, and be there in time
+c+: go 2.60 0.05 -12.80
+wait 17
+h+: go 1.60 -0.44 -13.28 r 0.12
+c+: go 1.30 -0.44 -13.28 r 0.12
 until mover 20 1
-sector 572                                # down to the catwalk
+h+: go 0.80 -2.42 -12.82 r 0.06
+c+: go 1.16 -2.42 -12.82 r 0.06
+until dead 92 limit 3                     # a droid stands where one comes down
+h+: leap 0.80 -3.05 -13.36
+c+: leap 1.20 -3.05 -13.36
+h+: go 1.00 -4.50 -13.99 r 0.08           # gently off the end of the chute, and back in under it
+c+: go 1.30 -4.50 -13.99 r 0.08
+h+: leap 1.00 -4.76 -15.84 r 0.4
+c+: leap 1.30 -4.76 -15.84 r 0.4
+sector 572                                # down to the catwalk, and each to his arm of it
+h+: go -9.64 -2.78 -21.66 r 0.06
+c+: go -9.20 -2.78 -21.66 r 0.06
 sync
-h+: use 6315 until cel 6315 1
+h+: use 6333 until cel 6333 1             # four switches again
 c+: use 6345 until cel 6345 1
-h+: use 6333 until cel 6333 1
+h+: use 6315 until cel 6315 1
 c+: use 6321 until cel 6321 1
-until moved 73 0
+until moved 73 0                          # the transport comes down, and takes off with whoever steps aboard: one is enough
+h+: board 73 1 limit 30
+h+: ride 73 0
 end

@@ -1540,6 +1540,7 @@ static void find_shot_spots(int surf, int thing)
                 const float len = rdVector_Normalize3Acc(&d);
                 if (len < lo || len > hi || (band < 4 && fabsf(d.z) > 0.97f)) continue;
                 if (band == 4 && ((spots[sideOf[k]] >= 8 && len > 0.26f) || len > cutReach)) continue; /* a cut from farther off meets only air: for want of anything better */
+                if (band == 4 && q->flags & PILOT_NODE_WATER && fabsf(rdVector_Dot3(&d, &f->surfaceInfo.face.normal)) < 0.4f) continue; /* a swimmer can get in front of it, and along it the blade slides off */
                 const float far = pilot_sweep(s, &eye, &d, len + 0.03f, 0.006f);
                 if (k < 2 ? !pilot_hitSurface || pilot_hitSurface != (k ? back : f) : far < len - 0.03f) continue;
                 aims[numAims].node = near[j]; aims[numAims++].at = hits[k]; ++spots[sideOf[k]];
@@ -1908,6 +1909,8 @@ static void air_steer(float x, float y, float zFeet, const rdVector3* v)
     if (hypotf(ex, ey) < 0.03f) return;
     walk_toward(atan2f(-ex, ey) * 57.29578f, hypotf(ex, ey) > 0.12f);
 }
+static int pick_power(int bin);
+static float have(int bin);
 /* Returns the mover standing between us and a point, or -1. */
 static int mover_between(const rdVector3* q)
 {
@@ -2387,15 +2390,17 @@ static int follow(void)
         const int wet = me->sector->flags & SITH_SECTOR_UNDERWATER;
         if (!wet) exitDry = 1;
         else if (exitDry) { exitDry = 0; exitPhase = 0; ++exitTries; exitPhaseAt = now; } /* fell back in: once more */
+        const int strong = exitTries && have(SITHBIN_F_JUMP) > 0 && have(SITHBIN_FORCEMANA) >= 40; /* and with the Force this time */
+        if (wet && a->p.z - me->position.z > 0.12f && now - exitPhaseAt > (exitPhase ? 700u : 1600u)) { linkFails[exitLink]++; exitLink = -1; return -1; } /* under the bank, where there is no way up */
         if (exitPhase == 0) { /* to where the map's hop began, below the surface */
             const float dx = a->p.x - me->position.x, dy = a->p.y - me->position.y, dz = a->p.z - me->position.z, h = hypotf(dx, dy);
-            if (wet && (h > 0.05f || dz < -0.03f) && now - exitPhaseAt < 1600) {
+            if (wet && (h > 0.05f || dz < -0.03f || dz > 0.05f) && now - exitPhaseAt < 1600) { /* deeper, the way on may end under the bank */
                 if (h > 0.05f) { look(yaw_to(a->p.x, a->p.y), 0); if (fabsf(wrap(yaw_to(a->p.x, a->p.y) - yaw)) < 40) key(K_W); } else look(l->yaw, 0);
                 if (dz < -0.03f) key(K_C); else if (dz > 0.05f) key(K_X);
                 return 0;
             }
             if (wet && look(l->yaw, 0) > 6 && now - exitPhaseAt < 2200) return 0;
-            exitPhase = 1; exitPhaseAt = now;
+            exitPhase = strong ? 2 : 1; exitPhaseAt = now;
         }
         look(l->yaw, 0); key(K_W); key(K_SHIFT);
         if (exitPhase == 2 && (wet || (!exitSide && me->physicsParams.vel.z > 0 && me->position.z < exitTop + 0.07f))) {
@@ -2413,7 +2418,13 @@ static int follow(void)
         }
         /* The engine notices the surface only while the body rises slower than 0.2,
            and a fresh press of the jump key there adds the hop to that speed. */
-        if (me->physicsParams.flags & SITH_PF_ONWATERSURFACE) { if (!held[K_X]) key(K_X); }
+        static uint32_t forceAt; const int afloat = (me->physicsParams.flags & SITH_PF_ONWATERSURFACE) != 0;
+        if (strong && (held[K_F] || (afloat && pick_power(SITHBIN_F_JUMP)))) {
+            key(K_F);
+            if (!held[K_F]) forceAt = now;
+            else if (now - forceAt >= 120) want[K_F] = 0;
+        }
+        else if (afloat) { if (!strong && !held[K_X]) key(K_X); }
         else if (vz < 0.16f) key(K_X);
         return 0;
     }
@@ -2649,7 +2660,7 @@ static int follow(void)
             const float miss = hypotf(me->position.x - l->land.x, me->position.y - l->land.y), low = l->land.z - me->position.z;
             const int target = nodes[l->to].mover;
             /* Only bumped the edge and dropped back: hop again. */
-            if (onGround && low > 0.045f && miss < 0.5f && now - linkSince < 2600) { linkAir = linkHopped = 0; linkTouch = 0; return 0; }
+            if (onGround && low > 0.045f && miss < 0.5f && now - linkSince < 2600 && l->land.z > a->p.z - 0.5f) { linkAir = linkHopped = 0; linkTouch = 0; return 0; } /* not after a jump down: he has arrived */
             memset(want, 0, sizeof(want));
             /* Skid to a stop before the next move, as the map was measured. */
             if (onGround && speed2d > 0.12f && now - linkTouch < 900) return 0;
@@ -2982,8 +2993,11 @@ static int use_weapon(int bin)
 /* Force powers go by the two keys that step through them and the one that uses the chosen one. */
 static int pick_power(int bin)
 {
-    static uint32_t at;
+    static uint32_t at, since, last, told; static int of;
     if (sithInventory_GetCurPower(me) == bin) return 1;
+    if (of != bin || now - last > 500) { of = bin; since = now; }
+    last = now;
+    if (now - since > 4000 && now - told > 30000) { told = now; logline("cannot pick power %d: current %d, available %d, had %.0f", bin, sithInventory_GetCurPower(me), sithInventory_IsInventoryAvailable(me, bin), have(bin)); }
     if (now - at > 120) { key(K_E); if (held[K_E]) { want[K_E] = 0; at = now; } }
     return 0;
 }
@@ -3441,6 +3455,13 @@ static int still_to_come(int k)
     }
     return 0;
 }
+/* Where a jump that went wrong is begun again: at the place the plan has picked for it, if it has one, which may stand a step of the other one's further up. */
+static int run_up(void)
+{
+    int k = stepIdx - 1;
+    while (k >= 0 && steps[k].who && steps[k].who != role + 1) --k;
+    return k >= 0 && steps[k].verb == V_GO ? k : stepIdx;
+}
 static void rebase(const char* why)
 {
     int from = here();
@@ -3460,6 +3481,7 @@ static void rebase(const char* why)
             const Step* q = &steps[k];
             const int deed = is_deed(q), passed = together && other->step > k && (!q->aside || seen_done(k)); /* he waited for it */
             short_ = (q->verb == V_NEED || (deed && q->until.type && (!q->who || q->who == role + 1) && !passed) || (together && still_to_come(k))) && !cond_met(&q->until);
+            if (q->verb == V_ITEM && (!q->who || q->who == role + 1) && !passed && !step_done(q)) short_ = 1; /* a key, most of the time */
         }
         if (short_ || !reachable(s, from)) continue;
         int to = tries[i];
@@ -3818,7 +3840,8 @@ static int run_air(void)
         if (under < 5 || over || now < notBefore || linkState || exitLink >= 0) return 0;
         const float swim = air_cost(here());
         const int waits = !strcmp(moveNote, "wait") || !strcmp(moveNote, "until") || !strcmp(moveNote, "sync");
-        if (swim > 1e8f || under + swim * 1.3f + 1.5f < (waits ? 11 : 18)) return 0;
+        const int soon = s->verb == V_UNTIL && (s->until.type == C_MOVED || s->until.type == C_MOVER) && swim < 2; /* a hatch that is about to move: his breath held, and no going away now */
+        if (swim > 1e8f || under + swim * 1.3f + 1.5f < (waits && !soon ? 11 : 18)) return 0;
         if (under > 19 && swim * 5 > me->actorParams.health + 15) return 0; /* too far: he may as well go on with what he is at */
         /* No need if his way comes up for air or leaves the water in time. */
         float spent = under;
@@ -3826,6 +3849,9 @@ static int run_air(void)
             if (!(nodes[path[i]].flags & PILOT_NODE_WATER) || (i > pathAt + 2 && air_cost(path[i]) == 0)) return 0;
             spent += dist3(&nodes[path[i]].p, &nodes[path[i + 1]].p) * 1.5f;
         }
+        /* There is more where he is going, or not much missing: whoever is well can do without for a moment. */
+        const float well = me->actorParams.health > 95 ? 3 : me->actorParams.health > 50 ? (me->actorParams.health - 50) / 15 : 0;
+        if (!waits && pathN > 1 && under < 17 + well && spent + air_cost(path[pathN - 1]) * 1.2f < 18.5f + well) return 0;
         ready_search();
         for (int i = 0; i < nav.numNodes; ++i) if (air_cost(i) == 0) stamp_goal(i);
         if (!find_path(here(), &me->position, 1e3f, 14)) { notBefore = now + 3000; forget_path(); replanAt = now; return 0; }
@@ -3909,7 +3935,7 @@ static void use_healing(void)
 {
     static uint32_t at;
     const float hp = me->actorParams.health, mana = have(SITHBIN_FORCEMANA);
-    if (!Main_bMotsCompat || hp <= 0 || hp > 50 || have(SITHBIN_F_HEALING) < 2 || have(SITHBIN_BACTATANK) > 0 || now - at < 4000 || linkState || !onGround || stepIdx >= numSteps) return;
+    if (!Main_bMotsCompat || hp <= 0 || hp > 60 || have(SITHBIN_F_HEALING) < 2 || have(SITHBIN_BACTATANK) > 0 || now - at < 4000 || linkState || !onGround || stepIdx >= numSteps) return;
     if (mana < 220 && mana < have(SITHBIN_JEDI_RANK) * 50) return;
     if (steps[stepIdx].verb == V_VAULT || steps[stepIdx].verb == V_HANDS) return;
     for (int k = stepIdx; k < numSteps && k < stepIdx + 6; ++k) if (steps[k].verb == V_POWER && (!steps[k].who || steps[k].who == role + 1)) return; /* what the plan needs it for comes first */
@@ -4181,7 +4207,8 @@ static void run_plan(void)
             use_weapon(SITHBIN_LIGHTSABER);
             break;
         }
-        if (!gun && away < cutReach && (onGround || lifted()) && !linkState && exitLink < 0 && squeezeLink < 0) { /* already face to face with it, however cramped */
+        const int afloat = !s->b && me->sector->flags & SITH_SECTOR_UNDERWATER && fabsf(rdVector_Dot3(&W->surfaces[s->a].surfaceInfo.face.normal, &me->position) - rdVector_Dot3(&W->surfaces[s->a].surfaceInfo.face.normal, &mid)) > away * 0.5f;
+        if (!gun && away < (afloat && cutReach > 0.3f ? 0.3f : cutReach) && (onGround || lifted() || afloat) && !linkState && exitLink < 0 && squeezeLink < 0) { /* already face to face with it, however cramped */
             rdVector3 eye = me->position, d; rdVector_Add3Acc(&eye, &me->actorParams.eyeOffset); rdVector_Sub3(&d, &mid, &eye);
             const float len = rdVector_Normalize3Acc(&d); const SithSurface* f = &W->surfaces[s->b ? 0 : s->a];
             pilot_sweep(me->sector, &eye, &d, len + 0.03f, 0.006f);
@@ -4440,12 +4467,12 @@ static void run_plan(void)
         if (now - stepUsedAt > 400 && (onGround || (me->sector->flags & SITH_SECTOR_UNDERWATER))) {
             const float dz = me->position.z - s->z;
             logline("lands at %.2f %.2f %.2f, %.2f off", me->position.x, me->position.y, me->position.z, left);
-            if (s->blade && s->until.type) { if (cond_met(&s->until)) advance(); else set_step(stepIdx > 0 && steps[stepIdx - 1].verb == V_GO ? stepIdx - 1 : stepIdx); break; }
+            if (s->blade && s->until.type) { if (cond_met(&s->until)) advance(); else set_step(run_up()); break; }
             if (left < 0.5f && fabsf(dz) < 0.2f) { advance(); break; }
             static int forStep = -1, misses;
             if (forStep != levelsSeen * 1000 + stepIdx) { forStep = levelsSeen * 1000 + stepIdx; misses = 0; }
             if (++misses >= s->tries) { misses = 0; rebase("missed"); break; }
-            forget_path(); set_step(stepIdx > 0 && steps[stepIdx - 1].verb == V_GO ? stepIdx - 1 : stepIdx); /* once more from the same place */
+            forget_path(); set_step(run_up()); /* once more from the same place */
         }
         break;
     }
@@ -4463,11 +4490,11 @@ static void run_plan(void)
             if (now - stepUsedAt >= s->hop * 1000 && onGround) key(K_X);
             break;
         }
-        if (s->hop > 0 && onGround && now - stepUsedAt > 700) { set_step(stepIdx > 0 && steps[stepIdx - 1].verb == V_GO ? stepIdx - 1 : stepIdx); break; } /* back where he was */
+        if (s->hop > 0 && onGround && now - stepUsedAt > 700) { set_step(run_up()); break; } /* back where he was */
         if (age > (s->limit > 0 ? s->limit * 1000 : 20000)) {
             static uint32_t toldAt;
             if (now - toldAt > 5000) { toldAt = now; logline("does not get there floating: %.2f away, %.2f %s", h, fabsf(dz), dz > 0 ? "too low" : "too high"); }
-            if (onGround) set_step(stepIdx > 0 && steps[stepIdx - 1].verb == V_GO ? stepIdx - 1 : stepIdx); else if (!quitting) quitting = now;
+            if (onGround) set_step(run_up()); else if (!quitting) quitting = now;
             break;
         }
         static rdVector3 heldAt; static uint32_t heldSince;
@@ -4686,24 +4713,29 @@ static void test_start(void)
     done = 1;
     logline("TEST START at step %d. This is not a playthrough.", step);
     rdVector3 q = {x, y, z}; SithSector* s = sithSector_FindSectorAtPos(W, &q);
-    if (!s) { logline("TEST START: no sector there"); return; }
-    sithThing_DetachThing(me);
-    me->position = q; sithThing_SetSector(me, s, 0);
-    sithPhysics_ResetThingMovement(me); sithPhysics_FindFloor(me, 1);
+    if (s) {
+        sithThing_DetachThing(me);
+        me->position = q; sithThing_SetSector(me, s, 0);
+        sithPhysics_ResetThingMovement(me); sithPhysics_FindFloor(me, 1);
+    } else logline("TEST START: no room there, so where the level put him");
     snprintf(testRest, sizeof(testRest), "%s", t + n);
     set_step(step);
 }
 static int test_switches(void)
 {
+    static int testLevel = -1;
     if (!testRest[0]) return now < testUseAt;
+    if (testLevel == levelsSeen) return 0;
     if (!testUseAt) { testUseAt = now + 500; return 1; }
     if (now < testUseAt) return 1;
     testUseAt = now + 700;
     char* p = testRest; while (*p == ' ') ++p;
     char* e = p; while (*e && *e != ' ') ++e;
     if (*p == 'u') { sithCog_SurfaceSendMessage(&W->surfaces[atoi(p + 1)], me, SITH_MESSAGE_ACTIVATE); logline("TEST use %d", atoi(p + 1)); }
-    else if (*p == 'i') { int b = 0; float v = 0; sscanf(p + 1, "%d=%f", &b, &v); sithInventory_SetInventory(me, b, v); sithInventory_SetInventoryAvailable(me, b, v > 0); logline("TEST item %d = %.0f", b, v); }
+    else if (*p == 'i') { int b = 0; float v = 0; sscanf(p + 1, "%d=%f", &b, &v); sithInventory_SetInventory(me, b, v); sithInventory_SetInventoryAvailable(me, b, v > 0); sithInventory_SetCarries(me, b, v > 0); logline("TEST item %d = %.0f", b, v); }
     else if (*p == 'w') testUseAt = now + (uint32_t)(atof(p + 1) * 1000);
+    else if (*p == 'h') { me->actorParams.health = (float)atof(p + 1); logline("TEST health %.0f", me->actorParams.health); }
+    else if (*p == 'l') { logline("TEST the level is lost"); if (!role) jkCoop_OnEndLevel(0); testLevel = levelsSeen; } /* what follows is for the next one */
     memmove(testRest, e, strlen(e) + 1);
     if (!testRest[0]) { forget_path(); stepSince = now; }
     return 1;

@@ -7,6 +7,9 @@ h+: sector 331
 h+: break 3375 until cel 3375 1           # now the blast door in front of the gun stays open
 h+: item 123                              # the red key, for both
 c+: until inv 46 1
+c+: skip above -2.40 past 2               # if he has died up there and come back at the other one's side:
+c+: go 0.47 1.17 -3.08 r 0.03             # out again through the hole in the roof of the tunnel
+c+: vault 0.47 0.85 -2.53 soft 0.15
 c+: use 3268 until cel 3268 1             # power
 h+: until cel 3268 1
 h+: use 3274 until cel 3274 0             # another target ...
