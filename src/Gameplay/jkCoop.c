@@ -109,6 +109,14 @@ static int s_wipeReloadSent = 0;
 static int s_endLevelAccepted = 0;
 static int s_pendingEndLevelPath = 1;
 
+// The scene the level's scripts are playing, as far as the guests were told
+static struct
+{
+    uint32_t locks;
+    int bRunning;
+    int bHostDied;
+} s_scene;
+
 static jkCoopSharedBinEntry s_sharedBins[SITHBIN_NUMBINS];
 
 static jkCoopLoadoutSnapshot s_carryoverLoadout;
@@ -201,6 +209,7 @@ void jkCoop_ResetLevelState(void)
     s_wipeReloadSent = 0;
     s_endLevelAccepted = 0;
     s_pendingEndLevelPath = 1;
+    _memset(&s_scene, 0, sizeof(s_scene));
     _memset(s_sharedBins, 0, sizeof(s_sharedBins));
     _memset(&s_baselineLoadout, 0, sizeof(s_baselineLoadout));
     _memset(&s_newPlayerGuard, 0, sizeof(s_newPlayerGuard));
@@ -1208,6 +1217,7 @@ void jkCoop_BroadcastActorLockFlags(uint32_t lockFlags, int bClear)
     if (!jkCoop_IsActive() || !sithNet_isServer || !masked)
         return;
 
+    s_scene.locks = bClear ? (s_scene.locks & ~masked) : (s_scene.locks | masked);
     jkCoop_ApplyActorLockFlagsLocally(masked, bClear);
 
     NETMSG_START;
@@ -1245,11 +1255,40 @@ void jkCoop_BroadcastMotsCutscene(int bBegin, int bStartup)
     if (!jkCoop_IsActive() || !sithNet_isServer || !jkCoop_IsCutsceneSyncEnabled())
         return;
 
+    s_scene.bRunning = bBegin ? 1 : 0;
+
     NETMSG_START;
     NETMSG_PUSHU8((uint8_t)(bBegin ? JK_COOP_CUT_MOTS_BEGIN : JK_COOP_CUT_MOTS_END));
     NETMSG_PUSHU8((uint8_t)(bStartup ? 1 : 0));
     NETMSG_END(DSS_COOP_CUTSCENE);
     sithComm_SendMsgToPlayer(&sithComm_netMsgTmp, -1, 1, 1);
+}
+
+// A scene that ends with the host's death never gets to the line of its script
+// that lets go: the rancor of MotS "The Stronghold" eats him, and that is that.
+// Respawning frees him. The guests, who were held and shown the same, stayed
+// held for the rest of the level, looking at where he was eaten.
+static void jkCoop_TickScene(void)
+{
+    SithThing* pHost = sithPlayer_g_pLocalPlayerThing;
+    if (!pHost || (!s_scene.locks && !s_scene.bRunning))
+    {
+        s_scene.bHostDied = 0;
+        return;
+    }
+    if ((pHost->flags & SITH_TF_DEAD) || pHost->actorParams.health <= (flex_t)0.0)
+    {
+        s_scene.bHostDied = 1;
+        return;
+    }
+    if (!s_scene.bHostDied)
+        return;
+
+    s_scene.bHostDied = 0;
+    s_scene.bRunning = 0;
+    jkCoop_BroadcastActorLockFlags(JK_COOP_ACTOR_LOCK_MASK, 1);
+    jkCoop_BroadcastCurrentCamera(0);
+    jkCoop_BroadcastCameraFocus(0, pHost);
 }
 
 void jkCoop_SendLevelVerbThing(int op, SithThing* pThing, int i0, int i1, flex_t f0, flex_t f1, const rdVector3* pVec)
@@ -1781,6 +1820,7 @@ void jkCoop_Tick(void)
     if (sithNet_isServer)
     {
         jkCoop_TickCheckpoint();
+        jkCoop_TickScene();
         jkCoop_CheckPartyWipe();
     }
 }

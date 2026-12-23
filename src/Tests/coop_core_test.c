@@ -63,6 +63,7 @@ enum {
     SITHBIN_MAXMANA = 69,
     SITHBIN_CARBPELLETS = 90,
     SITHBIN_EWEB_ROUNDS = 92,
+    SITHBIN_PLAYER_SEX = 67,
     SITHBIN_MOTS_FISTS = 121,
     ITEMINFO_WEAPON = 4,
     SITHINVENTORY_TYPE_NOT_CARRIED_BETWEEN_LEVELS = 0x40,
@@ -365,6 +366,7 @@ static int (*s_fnUiStoryVote)(void);
 static void (*s_fnRescaleActors)(int);
 
 static int g_sentMessages = 0;
+static struct { int32_t id; uint8_t data[16]; } g_sent[8]; /* the last few, by number */
 static int g_noSector = 0;
 static int g_floorQuery, g_noFloor, g_stackDepth, g_occupancyQuery;
 static SithSector* g_candidateSector;
@@ -379,7 +381,9 @@ static SithCollision g_collisionHit;
 
 static void sithComm_SendMsgToPlayer(SithMessage* msg, int idTo, int stream, int flags)
 {
-    (void)msg; (void)idTo; (void)stream; (void)flags;
+    (void)idTo; (void)stream; (void)flags;
+    g_sent[g_sentMessages % 8].id = msg->netMsg.cogMsgId;
+    memcpy(g_sent[g_sentMessages % 8].data, msg->pktData, sizeof(g_sent[0].data));
     ++g_sentMessages;
 }
 
@@ -916,6 +920,81 @@ static void test_scaling_and_scoring(void)
     jkCoop_OnActorKilled(&stormie, &bolt);
     CHECK(jkPlayer_playerInfos[0].score == 0);
     puts("PASS enemy/boss HP scaling math and Co-op hostile/civilian scoring");
+}
+
+/* The rancor of MotS s2l4 eats the host: the script holds him, shows him the
+   meal, and ends with his death. Nothing in it ever lets go. */
+static void test_scene_ends_with_host(void)
+{
+    SithThing host = {0}, guest = {0};
+    const uint32_t hold = SITH_AF_CONTROLSDISABLED | SITH_AF_NOIDLECAMERA;
+
+    reset_env();
+    Main_bMotsCompat = 1;
+    sithNet_isMulti = sithNet_isServer = 1;
+    sithMulti_SetCoopMode(1);
+    host.type = guest.type = SITH_THING_PLAYER;
+    host.guid = 11;
+    guest.guid = 12;
+    host.actorParams.health = guest.actorParams.health = 100.0;
+    jkPlayer_playerInfos[0].flags = jkPlayer_playerInfos[1].flags = 1;
+    jkPlayer_playerInfos[0].pLocalPlayer = &host;
+    jkPlayer_playerInfos[1].pLocalPlayer = &guest;
+    sithPlayer_g_pLocalPlayerThing = &host;
+
+    /* A scene that ends as it should leaves nothing to do, dead host or not. */
+    g_sentMessages = 0;
+    jkCoop_BroadcastMotsCutscene(1, 0);
+    jkCoop_BroadcastActorLockFlags(hold, 0);
+    CHECK((host.actorParams.flags & hold) == hold && (guest.actorParams.flags & hold) == hold);
+    jkCoop_TickScene();
+    jkCoop_BroadcastMotsCutscene(0, 0);
+    jkCoop_BroadcastActorLockFlags(hold, 1);
+    CHECK(!(host.actorParams.flags & hold) && !(guest.actorParams.flags & hold));
+    CHECK(g_sentMessages == 4);
+    host.actorParams.health = 0.0;
+    jkCoop_TickScene();
+    host.actorParams.health = 100.0;
+    jkCoop_TickScene();
+    CHECK(g_sentMessages == 4);
+
+    /* This one ends with his death, and he respawns without the flags. */
+    jkCoop_BroadcastActorLockFlags(hold, 0);
+    jkCoop_BroadcastCurrentCamera(0);
+    jkCoop_TickScene();
+    CHECK(g_sentMessages == 6 && (guest.actorParams.flags & hold) == hold);
+    host.flags |= SITH_TF_DEAD;
+    jkCoop_TickScene();
+    CHECK(g_sentMessages == 6 && (guest.actorParams.flags & hold) == hold);
+    host.flags &= ~SITH_TF_DEAD;
+    host.actorParams.flags = 0;
+    jkCoop_TickScene();
+    CHECK(!(guest.actorParams.flags & hold));
+    CHECK(g_sentMessages == 9);
+    CHECK(g_sent[6].id == DSS_COOP_CUTSCENE && g_sent[6].data[0] == JK_COOP_CUT_ACTOR_LOCK && g_sent[6].data[5] == 1);
+    CHECK((jkCoop_ReadLe32(&g_sent[6].data[1]) & hold) == hold);
+    CHECK(g_sent[7].id == DSS_COOP_CUTSCENE && g_sent[7].data[0] == JK_COOP_CUT_CURRENT_CAMERA && jkCoop_ReadLe32(&g_sent[7].data[1]) == 0);
+    /* The camera on the host, which each guest takes for himself */
+    CHECK(g_sent[0].id == DSS_COOP_CUTSCENE && g_sent[0].data[0] == JK_COOP_CUT_CAMERA_FOCUS && g_sent[0].data[9] == 1);
+    jkCoop_TickScene();
+    CHECK(g_sentMessages == 9);
+
+    /* A film that was cut short by his death */
+    jkCoop_BroadcastMotsCutscene(1, 0);
+    host.actorParams.health = 0.0;
+    jkCoop_TickScene();
+    host.actorParams.health = 100.0;
+    jkCoop_TickScene();
+    CHECK(g_sentMessages == 13);
+    /* and a level that ends in the middle of one */
+    jkCoop_BroadcastActorLockFlags(hold, 0);
+    host.actorParams.health = 0.0;
+    jkCoop_TickScene();
+    jkCoop_ResetLevelState();
+    host.actorParams.health = 100.0;
+    jkCoop_TickScene();
+    CHECK(g_sentMessages == 14);
+    puts("PASS a scene that ends with the host's death lets the guests go");
 }
 
 static void test_checkpoint_respawn_and_living_fallback(void)
@@ -1585,6 +1664,7 @@ int main(void)
     test_jkcp_wire_metadata();
     test_sithmulti_iscoop_and_rules();
     test_scaling_and_scoring();
+    test_scene_ends_with_host();
     test_checkpoint_respawn_and_living_fallback();
     test_checkpoint_proof();
     test_join_before_welcome();

@@ -118,6 +118,12 @@ JKCOOP_FUNCTIONS = (
     ("jkCoop_ProcessReady", r"^static int jkCoop_ProcessReady\("),
     ("jkCoop_ProcessVote", r"^static int jkCoop_ProcessVote\("),
     ("jkCoop_GetVoteState", r"^void jkCoop_GetVoteState\("),
+    ("jkCoop_BroadcastCameraFocus", r"^void jkCoop_BroadcastCameraFocus\("),
+    ("jkCoop_BroadcastCurrentCamera", r"^void jkCoop_BroadcastCurrentCamera\("),
+    ("jkCoop_ApplyActorLockFlagsLocally", r"^static void jkCoop_ApplyActorLockFlagsLocally\("),
+    ("jkCoop_BroadcastActorLockFlags", r"^void jkCoop_BroadcastActorLockFlags\("),
+    ("jkCoop_BroadcastMotsCutscene", r"^void jkCoop_BroadcastMotsCutscene\("),
+    ("jkCoop_TickScene", r"^static void jkCoop_TickScene\("),
 )
 
 
@@ -157,6 +163,7 @@ def extract_production(directory: Path) -> dict[str, bytes]:
     for marker, desc in (
         (r"^typedef struct jkCoopSessionConfig\b", "jkCoopSessionConfig"),
         (r"^typedef struct jkCoopCheckpoint\b", "jkCoopCheckpoint"),
+        (r"^typedef enum jkCoopCutsceneOp\b", "jkCoopCutsceneOp"),
         (r"^typedef enum jkCoopIntermissionStage\b", "jkCoopIntermissionStage"),
         (r"^typedef enum jkCoopStoryVoteChoice\b", "jkCoopStoryVoteChoice"),
         (r"^typedef struct jkCoopVoteState\b", "jkCoopVoteState"),
@@ -185,8 +192,10 @@ def extract_production(directory: Path) -> dict[str, bytes]:
         "int jkCoop_StoryVoteResolve(int lightVotes, int darkVotes, int hostVote);",
     ]
     coop_parts = re.findall(r"^#define JK_COOP_(?:INV_FLAG|CHECKPOINT)_.*$", coop_src, re.M)
+    lock_mask = unique_match(r"^#define JK_COOP_ACTOR_LOCK_MASK \\\n.*$", coop_src, "JK_COOP_ACTOR_LOCK_MASK")
     trial = unique_match(r"^static struct\n\{[^}]*\} s_checkpointTrial;", coop_src, "s_checkpointTrial")
-    coop_parts += [trial.group()] + coop_decls
+    scene = unique_match(r"^static struct\n\{[^}]*\} s_scene;", coop_src, "s_scene")
+    coop_parts += [lock_mask.group(), trial.group(), scene.group()] + coop_decls
     for desc, pattern in JKCOOP_FUNCTIONS:
         coop_parts.append(extract_block(coop_src, pattern, desc))
     (directory / "actual_jkcoop_core.inc").write_text("\n\n".join(coop_parts) + "\n", encoding="utf-8")
