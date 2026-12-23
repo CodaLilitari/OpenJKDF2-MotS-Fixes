@@ -108,8 +108,8 @@ def cut_out(source: str, start: str, last: str | None = None) -> str:
     return "\n".join(lines[first:end + 1])
 
 
-def run_suite(name: str, cc: str, sanitize: bool, suites=None) -> None:
-    sources, fragment, pieces = (suites or SUITES)[name]
+def run_suite(name: str, cc: str, sanitize: bool, suites: dict) -> None:
+    sources, fragment, pieces = suites[name]
     with tempfile.TemporaryDirectory(prefix="openjkdf2-coop-world-") as tmp:
         work = Path(tmp)
         (work / "globals.h").write_text("extern struct HostServices* pSithHS;\n", encoding="utf-8")
@@ -130,18 +130,19 @@ def run_suite(name: str, cc: str, sanitize: bool, suites=None) -> None:
     print(f"PASS {name}" + (" with ASan, LSan and UBSan as well" if sanitize else ""))
 
 
-def main() -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("suites", nargs="*", metavar="suite", help=", ".join(SUITES))
+def main(suites=None, description=None) -> int:
+    suites = suites or SUITES
+    parser = argparse.ArgumentParser(description=description or __doc__)
+    parser.add_argument("suites", nargs="*", metavar="suite", help=", ".join(suites))
     parser.add_argument("--cc", default=os.environ.get("CC"))
     parser.add_argument("--sanitize", action="store_true")
     args = parser.parse_args()
     try:
         compiler = find_compiler(args.cc)
-        for name in args.suites or SUITES:
-            if name not in SUITES:
-                raise RuntimeError(f"no suite {name}: {', '.join(SUITES)}")
-            run_suite(name, compiler, args.sanitize)
+        for name in args.suites or suites:
+            if name not in suites:
+                raise RuntimeError(f"no suite {name}: {', '.join(suites)}")
+            run_suite(name, compiler, args.sanitize, suites)
     except (OSError, RuntimeError, subprocess.SubprocessError) as error:
         print(f"FAIL: {error}", file=sys.stderr)
         return 1

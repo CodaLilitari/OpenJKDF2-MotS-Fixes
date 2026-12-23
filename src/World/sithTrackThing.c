@@ -120,7 +120,8 @@ void sithTrackThing_Tick(SithThing *thing, flex_t deltaSeconds)
 
         // MoTS added: MoveToFrame was kinda just broken in JK?
         // MoTS uses absolute rotations, but maybe JK used deltas?
-        if (Main_bMotsCompat) {
+        // A turn about a post (RotatePivot) and a steady one (Rotate) have no frame to start from: curframe is -1.
+        if (Main_bMotsCompat && thing->curframe >= 0) {
             SithPathFrame* pFrame = &thing->trackParams.aFrames[thing->curframe];
             rdVector_Add3Acc(&rotVec, &pFrame->rot);
             rdVector_NormalizeAngleAcute3(&rotVec);
