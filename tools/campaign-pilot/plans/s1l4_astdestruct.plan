@@ -7,17 +7,19 @@ c+: until cel 1797 1
 sync
 sector 407                                # over the hatch with the four switches
 sync
-h+: use 4253 until cel 4253 1             # in this order
+h+: use 4253 until cel 4253 1             # in this order, within eight seconds
 h+: use 4265 until cel 4265 1
 h+: use 4259 until cel 4259 1
 h+: use 4247 until cel 4247 1
+c+: until cel 4265 1                      # a full breath, and down to it
+c+: go -3.16 0.10 -9.50
 until moved 15 0                          # it sinks, and comes back up at once
+done                                      # and the four switches go out again
 go -3.11 -0.44 -11.30
-h+: break 3155 until cel 3155 1           # the other four
-h+: break 2803 until cel 2803 1
-h+: break 3825 until cel 3825 1
-h+: break 3485 until cel 3485 1
-c+: until cel 3485 1
+h+: break 3155 saber until cel 3155 1     # the other four, two for each, in the floor under water
+h+: break 2803 saber until cel 2803 1
+c+: break 3825 saber until cel 3825 1
+c+: break 3485 saber until cel 3485 1
 until mover 16 1
 sector 527                                # the big hatch: two switches at almost the same time
 sync

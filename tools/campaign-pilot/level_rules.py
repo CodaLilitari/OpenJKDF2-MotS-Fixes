@@ -192,6 +192,8 @@ def doors(level):
             rules += [("oneway", door, values["inside"]) for door in found]
         elif script in ("00_doorkey.cog", "s2l2_doorkey.cog", "s2l1_doorkey.cog", "s2l1_doorkeyns.cog", "s2l1_doorkeygoal.cog", "s1l1_bluedoor.cog"):
             rules += [("key", door, 46 + int(values.get("key", 0))) for door in found]
+            if script == "s2l1_doorkeygoal.cog":  # the door does not listen to a Use, the switch beside it does
+                switched += [(door, values["switch0"]) for door in found]
         elif script == "03_doorkey.cog":
             rules += [("key", door, 46) for door in found]
         elif script == "19_keydoor.cog":

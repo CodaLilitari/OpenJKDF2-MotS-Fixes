@@ -1,8 +1,8 @@
 # The palace of Ka'Pa the Hutt: over the rocks to the pump and in by the servants' door, past the droid in a Tusken's clothes, up out of the flooded tunnel, the red key, and a bomb for the jewelled dome
-go -4.25 -6.19 -0.13
-vault -3.75 -6.19 0.53                    # the ledge beside the front door
-go 6.18 -14.42 -1.59
-vault 6.45 -13.90 -0.70
+go -4.90 -6.17 -0.13
+vault -3.64 -6.15 0.30 hop 0.78           # over the rocks beside the front door
+go 5.93 -14.70 -1.71                      # from a shelf of the cliff, at a run
+vault 6.22 -13.80 -0.70 hop 0.64
 sector 738
 sync
 h+: break thing 217 saber until mover 44 1  # three cuts and the pump gives up; whoever comes to mend it opens the door
@@ -21,20 +21,30 @@ c+: until mover 40 0
 sector 1004
 sync
 sector 153                                # through the flooded tunnel
-go 3.40 0.45 -1.23
-vault 3.75 -0.35 -1.03
+go 3.92 0.20 -1.72                        # out of the pool, from the water itself
+vault 3.79 -0.28 -1.03
 until mover 47 1                          # the servants open their door
-sector 122                                # up with the dishes
+board 202 0                               # up with the dishes, and out through a hole hardly wider than he is
+ride 202 1
+dash 5.02 1.96 0.53
+sector 122
 sync
 h+: item 404                              # the red key
+c+: until inv 46 1
 sector 1017
 sync
-c+: go 6.51 4.95 -0.13
-c+: vault 6.40 4.58 0.78
+c+: use 3877 until mover 216 1            # by the cells: a stair comes out of the wall
+post 242 257                              # and its steps stand in the way of whoever walks below
+post 216
+c+: go 5.20 4.92 -0.19
+c+: leap 5.01 5.00 -0.03 hop 0.35 on 242
+c+: leap 5.01 5.15 0.02 hop 0.35 on 243
+c+: leap 5.21 5.36 0.07 hop 0.45 on 244
 c+: sector 366
 h+: go 5.95 3.05 -0.13                    # before the door of the throne room
 sync
-c+: use 2946 until matein 384 limit 90    # its switch is up there
+c+: need insec 366 back 7
+c+: use 2946 until matein 9999 limit 3000 # its switch is up there; the weight of the door is a lift for whoever comes back to life up here, so to the end
 h+: until moved 98 0
 h+: sector 384
 h+: item 283 until inv 53 1               # the bomb

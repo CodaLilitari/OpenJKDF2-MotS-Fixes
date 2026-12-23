@@ -1891,17 +1891,28 @@ static void join_decks(void)
     for (int i = 0; i < numNodes; ++i) {
         if (nodes[i].mover < 0) continue;
         SithThing* t = &W->aThings[nodes[i].mover];
-        for (int ax = -2; ax <= 2; ++ax) for (int ay = -2; ay <= 2; ++ay)
+        for (int ax = -3; ax <= 3; ++ax) for (int ay = -3; ay <= 3; ++ay)
             for (int k = hashHead[hash_key(nodes[i].ix + ax, nodes[i].iy + ay)]; k >= 0; k = hashNext[k]) {
                 const PilotNode *a = &nodes[i], *b = &nodes[k];
-                if (b->mover < 0 || b->mover == a->mover || b->ix != a->ix + ax || b->iy != a->iy + ay || fabsf(b->p.z - a->p.z) > 0.06f) continue;
+                const float far = hypotf(b->p.x - a->p.x, b->p.y - a->p.y);
+                if (b->mover < 0 || b->mover == a->mover || b->ix != a->ix + ax || b->iy != a->iy + ay || fabsf(b->p.z - a->p.z) > 0.06f || far > 0.17f) continue;
                 SithThing* u = &W->aThings[b->mover];
                 put_mover(t, a->frame); put_mover(u, b->frame);
                 t->collide = u->collide = SITH_COLLIDE_FACE;
-                rdVector3 q; SithSector* qs; SithThing* on = NULL;
-                const int r = walk_step(&a->p, &W->aSectors[a->sec], b->p.x - a->p.x, b->p.y - a->p.y, standH, &q, &qs, &on);
+                rdVector3 q = a->p; SithSector* qs = &W->aSectors[a->sec]; SithThing* on = NULL;
+                int r = STEP_OK;
+                for (int half = far > 0.11f ? 2 : 1; half && r == STEP_OK; --half) { /* the steps of a stair lie farther apart than the grid is wide */
+                    const rdVector3 from = q; SithSector* fs = qs;
+                    r = walk_step(&from, fs, (b->p.x - from.x) / half, (b->p.y - from.y) / half, standH, &q, &qs, &on);
+                    if (r == STEP_OK && on != t && on != u) r = -1;
+                }
+                int ok = r == STEP_OK && on == u && fabsf(q.z - b->p.z) <= 0.05f;
+                if (!ok && far > 0.07f) { /* or a crack between them that he is across before he falls */
+                    Trial over;
+                    ok = stroll(&a->p, &W->aSectors[a->sec], atan2f(a->p.x - b->p.x, b->p.y - a->p.y) * 57.29578f, 1, u, &over) && hypotf(over.p.x - b->p.x, over.p.y - b->p.y) < 0.07f && fabsf(over.p.z - b->p.z) < 0.03f;
+                }
                 t->collide = u->collide = 0;
-                if (r != STEP_OK || on != u || fabsf(q.z - b->p.z) > 0.05f) continue;
+                if (!ok) continue;
                 add_link(i, k, PILOT_LINK_DOCK, hypotf(b->p.x - a->p.x, b->p.y - a->p.y) + 0.05f, 0, 0, 1, 0, &b->p);
                 ++found;
             }
@@ -2330,8 +2341,8 @@ int stdAgentSurvey_Run(const char* path)
     /* One motion, printed tick by tick: x y z yaw forward jumpAt crouch seconds; more probes after a slash. */
     const char* probe = getenv("OPENJKDF2_PILOT_PROBE");
     for (; probe; probe = strchr(probe, '/') ? strchr(probe, '/') + 1 : NULL) {
-        float x, y, z, yaw, fwd, jumpAt, crouch, secs;
-        if (sscanf(probe, "%f %f %f %f %f %f %f %f", &x, &y, &z, &yaw, &fwd, &jumpAt, &crouch, &secs) != 8) break;
+        float x, y, z, yaw, fwd, jumpAt, crouch, secs, force = 0; /* a last number: how fast a Force jump lifts him */
+        if (sscanf(probe, "%f %f %f %f %f %f %f %f %f", &x, &y, &z, &yaw, &fwd, &jumpAt, &crouch, &secs, &force) < 8) break;
         rdVector3 q = {x, y, z}; SithSector* qs = sithSector_FindSectorAtPos(W, &q);
         printf("probe from %.3f %.3f %.3f sector %d\n", x, y, z, sec_index(qs));
         if (!qs) continue;
@@ -2340,7 +2351,10 @@ int stdAgentSurvey_Run(const char* path)
         for (int k = 0; k * SIM_DT < secs; ++k) {
             if (crouch > 0) me->physicsParams.flags |= SITH_PF_CROUCHING; else me->physicsParams.flags &= ~SITH_PF_CROUCHING;
             press_forward(fwd * (crouch > 0 ? 0.5f : 1));
-            if (jumpAt >= 0 && !jumped && k * SIM_DT >= jumpAt) { sithPlayerActions_JumpWithVel(me, 1.0); jumped = 1; }
+            if (jumpAt >= 0 && !jumped && k * SIM_DT >= jumpAt) {
+                if (force > 0) { sithThing_DetachThing(me); me->physicsParams.vel.z += force; } else sithPlayerActions_JumpWithVel(me, 1.0);
+                jumped = 1;
+            }
             sithPhysics_UpdateThing(me, SIM_DT); sithThing_UpdateMove(me, SIM_DT);
             if (k % steps_in(0.04f) == 0) printf("  %.2f  %.3f %.3f %.3f  v %.2f %.2f %.2f %s sec %d\n", (k + 1) * SIM_DT, me->position.x, me->position.y, me->position.z, me->physicsParams.vel.x, me->physicsParams.vel.y, me->physicsParams.vel.z, me->attach_flags ? "floor" : "air", sec_index(me->sector));
         }
