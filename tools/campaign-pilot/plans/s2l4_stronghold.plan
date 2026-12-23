@@ -1,5 +1,5 @@
 # The stronghold: a key out of a guard's reach, a crowbar for the sewer, the lightsaber behind bars and what guards it, a droid's arm for the big door, and out through the water
-h: power pull at thing 1 until inv 43 1
+h: power pull thing 1 until inv 43 1
 h: usething 153 until mover 153 1
 sector 0
 h+: item 57 until inv 56 1                # the crowbar, in an empty cell

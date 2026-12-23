@@ -2189,12 +2189,8 @@ static int after_you(void)
             }
         }
     }
-    float best = 0, bx = 0, by = 0;
-    for (int k = 0; k < 16; ++k) {
-        const float a = k * 0.3927f, x = me->position.x + cosf(a) * 0.4f, y = me->position.y + sinf(a) * 0.4f, d = hypotf(x - t->position.x, y - t->position.y);
-        if (d > best && pilot_walk_line(&me->position, me->sector, x, y, 0, NULL)) { best = d; bx = x; by = y; }
-    }
-    if (best > 0) steer(bx, by, 0);
+    /* No such place on this floor: he stands in the pit it comes down into. */
+    forget_path(); leaving = 1;
     return 1;
 }
 
@@ -3303,6 +3299,13 @@ static void rebase(const char* why)
         static int loopFrom = -1, loopTo, loops; static uint32_t loopSince;
         if (loopFrom != stepIdx || loopTo != to || now - loopSince > 60000) { loopFrom = stepIdx; loopTo = to; loops = 0; loopSince = now; }
         else if (++loops >= 8 && together && other->step > stepIdx) { needsHim = 1; loopFrom = -1; }
+        /* Not all the way back because of a jump that went wrong or a lift that was just under way: once more with a clean slate. */
+        static uint32_t freshAt;
+        if (to < stepIdx - 2 && !needsHim && step_needs_walk(&steps[stepIdx]) && now - freshAt > 20000) {
+            freshAt = now;
+            memset(linkFails, 0, nav.numLinks); memset(blockUntil, 0, nav.numNodes * sizeof(*blockUntil)); memset(linkShut, 0, nav.numLinks * sizeof(*linkShut));
+            if (reachable(&steps[stepIdx], from)) to = stepIdx;
+        }
         logline("rebase (%s) from step %d to %d%s", why, stepIdx, to, needsHim ? ", but the other has gone on: rejoining him" : "");
         detour = -1; leaving = 0;
         set_step(to);
@@ -4139,12 +4142,26 @@ static void run_plan(void)
 
 /* ---- screens between levels ---- */
 
+/* Mysteries of the Sith: what to buy with the stars won on the way, on the screen that asks
+   between two levels. Jump comes first: a higher jump is another way round. */
+static const struct { int bin, upto; float x, y; } POWERS_TO_BUY[] = { /* and where its button is */
+    {SITHBIN_F_JUMP, 3, 0.25f, 0.275f}, {SITHBIN_F_PULL, 2, 0.484f, 0.275f}, {SITHBIN_F_JUMP, 4, 0.25f, 0.275f},
+    {SITHBIN_F_PULL, 4, 0.484f, 0.275f}, {SITHBIN_F_HEALING, 4, 0.72f, 0.3375f}, {SITHBIN_F_SEEING, 4, 0.25f, 0.4f},
+};
+static int power_to_buy(void)
+{
+    if (!Main_bMotsCompat || sithPlayer_GetInvItemAmount(SITHBIN_SPEND_STARS) < 1) return -1;
+    for (unsigned i = 0; i < sizeof(POWERS_TO_BUY) / sizeof(POWERS_TO_BUY[0]); ++i)
+        if (sithPlayer_GetInvItemAmount(POWERS_TO_BUY[i].bin) < POWERS_TO_BUY[i].upto && (jkPlayer_playerInfos[playerThingIdx].aItems[POWERS_TO_BUY[i].bin].state & SITHINVENTORY_ITEM_FOUND)) return i;
+    return -1;
+}
+
 static void run_menus(void)
 {
-    static uint32_t at; static int phase, lastGui = -1, lastMenu = -1;
+    static uint32_t at; static int phase, lastGui = -1, lastMenu = -1, missed;
     uint32_t t = SDL_GetTicks();
     int gui = jkSmack_currentGuiState, menu = jkGuiRend_IsMenuActive();
-    if (gui != lastGui || menu != lastMenu) { logline("screen gui %d menu %d", gui, menu); lastGui = gui; lastMenu = menu; at = t; phase = 0; }
+    if (gui != lastGui || menu != lastMenu) { logline("screen gui %d menu %d", gui, menu); lastGui = gui; lastMenu = menu; at = t; phase = 0; missed = 0; }
     if (phase == 1) { if (t - at > 120) { stdAgent_PilotKey(K_ENTER, 0); stdAgent_PilotKey(K_ESC, 0); phase = 0; at = t; } return; }
     if (phase == 2) { if (t - at > 120) { stdAgent_PilotButton(1, 0); phase = 0; at = t; } return; }
     if (t - at < 1200) return;
@@ -4162,8 +4179,18 @@ static void run_menus(void)
         journal("point", looked, 0); ++looked; at = t - 1000;
         return;
     }
+    const int buy = menu ? power_to_buy() : -1;
+    if (buy >= 0 && missed < 3) {
+        if (jkGuiRend_GetHoveredId() == POWERS_TO_BUY[buy].bin) {
+            logline("buys power %d, level %.0f, with %.0f stars", POWERS_TO_BUY[buy].bin, sithPlayer_GetInvItemAmount(POWERS_TO_BUY[buy].bin) + 1, sithPlayer_GetInvItemAmount(SITHBIN_SPEND_STARS));
+            stdAgent_PilotButton(1, 1); journal("button", 1, 1); phase = 2; at = t; missed = 0; return;
+        }
+        stdAgent_PilotPoint(POWERS_TO_BUY[buy].x + 0.012f * missed, POWERS_TO_BUY[buy].y + 0.012f * missed);
+        journal("point", buy, 0); ++missed; at = t - 1000;
+        return;
+    }
     stdAgent_PilotKey(k, 1); journal("menu", k, 1);
-    phase = 1; at = t;
+    phase = 1; at = t; missed = 0;
 }
 
 /* ---- main ---- */
