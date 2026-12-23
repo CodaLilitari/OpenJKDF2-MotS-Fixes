@@ -1563,7 +1563,13 @@ int sithDSSThing_ProcessFullDescription(SithMessage *pMsg)
 #endif
 
     if ( sithWorld_g_pCurrentWorld->aThings[idx].type )
+    {
+        // Added: what stands on a thing went on pointing at it, and the one that took its place knew
+        // nothing of them. So a lift left for a campaign's guest without whoever and whatever stood on it.
+        if ( sithNet_isMulti && !sithNet_isServer )
+            sithThing_DetachAttachedThings(&sithWorld_g_pCurrentWorld->aThings[idx]);
         sithThing_RemoveThing(&sithWorld_g_pCurrentWorld->aThings[idx]);
+    }
 
     // Only bump the high-water mark; do NOT clobber the destination slot.
     // The original game (JK.EXE @ 0x004F46F0) keeps these as two separate locals:
@@ -1901,7 +1907,8 @@ void sithDSSThing_Attachment(SithThing *pThing, int idTo, int outstream, int sen
         NETMSG_PUSHS32(v7->guid)
         if ( (pThing->attach_flags & SITH_ATTACH_THINGFACE) != 0 )
         {
-            NETMSG_PUSHS16(((intptr_t)pThing->attachedSufaceInfo - (intptr_t)v7->renderData.model3->aGeos[0].aMeshes->faces) / sizeof(sithSurfaceInfo));
+            // Fixed: a model's faces are rdFaces. Counted in the larger sithSurfaceInfos, all but the first went out as another one.
+            NETMSG_PUSHS16((rdFace*)pThing->attachedSufaceInfo - v7->renderData.model3->aGeos[0].aMeshes->faces);
         }
         else
         {

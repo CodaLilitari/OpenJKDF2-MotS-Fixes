@@ -11,6 +11,7 @@
 #include "World/sithThing.h"
 #include "World/sithTrackThing.h"
 #include "World/sithSector.h"
+#include "World/sithSurface.h"
 #include "World/sithSoundClass.h"
 #include "World/sithTemplate.h"
 #include "World/sithModel.h"
@@ -62,6 +63,7 @@ static HostServices g_services = {.alloc = host_alloc, .free = free};
 HostServices* pSithHS = &g_services;
 
 int sithMulti_IsCoop(void) { return g_multi && g_campaign; }
+int jkCoop_IsActive(void) { return sithMulti_IsCoop(); }
 static void be(int game)
 {
     g_is = game;
@@ -125,15 +127,39 @@ flex_t sithCollision_MoveThing(SithThing* thing, rdVector3* dir, flex_t dist, in
     (void)flags;
     CHECK(fabsf(rdVector_Dot3(dir, dir) - 1) < (flex_t)0.01); // it goes somewhere
     rdVector_ScaleAdd3Acc(&thing->position, dir, dist);
+    for (SithThing* on = thing->pAttachedThing; on; on = on->pNextAttachedThing) sithCollision_MoveThing(on, dir, dist, flags);
     return dist;
 }
 void sithCollision_sub_4E77A0(SithThing* thing, rdMatrix34* orient) { rdVector_Zero3(&orient->scale); thing->orient = *orient; }
 SithSector* sithSector_GetPtrFromIdx(int i) { return i == 0 ? &g_games[g_is].sector : NULL; }
 void sithThing_SetSector(SithThing* thing, SithSector* sector, int bNoNotify) { (void)bNoNotify; thing->sector = sector; }
-void sithThing_RemoveThing(SithThing* thing) { if (thing->moveType == SITH_MT_PATH) free(thing->trackParams.aFrames); int i = thing->idx; memset(thing, 0, sizeof(*thing)); thing->idx = i; }
+void sithThing_RemoveThing(SithThing* thing)
+{
+    sithThing_DetachThing(thing);
+    if (thing->moveType == SITH_MT_PATH) free(thing->trackParams.aFrames);
+    int i = thing->idx;
+    memset(thing, 0, sizeof(*thing));
+    thing->idx = i;
+}
+void sithCollision_FallHurt(SithThing* thing, flex_t speed) { (void)thing; (void)speed; CHECK(0); }
+sithPlayingSound* sithSoundClass_PlayModeRandom(SithThing* thing, uint32_t mode) { (void)thing; (void)mode; CHECK(0); return NULL; }
+void sithCog_SurfaceSendMessage(SithSurface* surface, SithThing* thing, int32_t event) { (void)surface; (void)thing; (void)event; CHECK(0); }
+void sithSurface_DetachThing(SithSurface* surface, rdVector3* vel) { (void)surface; (void)vel; CHECK(0); }
+SithSurface* sithSurface_sub_4E63B0(int i) { (void)i; CHECK(0); return NULL; }
+void sithThing_AttachThingToSurface(SithThing* thing, SithSurface* surface, int bQuiet) { (void)thing; (void)surface; (void)bQuiet; CHECK(0); }
+int sithDuelCombat_AllowsCollision(const SithThing* a, const SithThing* b) { (void)a; (void)b; return 1; }
+void stdPlatform_Memzero32(void* to, uint32_t n) { memset(to, 0, n); }
+int stdComm_WSRelay_SendOwnPos(SithThing* thing, int idTo, int flags) { (void)thing; (void)idTo; (void)flags; return 0; }
+int stdComm_WSRelay_TakeMotion(SithThing* thing, SithMessage* msg) { (void)thing; (void)msg; return 0; }
+void stdComm_WSRelay_NotePos(SithThing* thing, int from) { (void)thing; (void)from; }
+void sithActor_SetHeadPYR(SithThing* thing, const rdVector3* angles) { (void)thing; (void)angles; }
+void sithPuppet_SetNetVelocity(SithThing* thing, const rdVector3* vel) { (void)thing; (void)vel; }
+#undef SITHINTERP_COOP
 int sithThing_Reset(SithThing* thing) { int i = thing->idx; memset(thing, 0, sizeof(*thing)); thing->idx = i; return 1; }
 SithThing* sithTemplate_GetTemplateByIndex(int i) { (void)i; return &g_template; }
-SithThing* sithThing_SetThingBasedOn(SithThing* thing, SithThing* tmpl) { thing->pTemplate = tmpl; thing->moveType = thing->idx == PLAYER || thing->idx == DROPPED ? SITH_MT_PHYSICS : SITH_MT_PATH; return thing; }
+static rdModel3 g_model; // of three faces, which a thing can stand on
+static void look_at(SithThing* thing) { if (thing->moveType == SITH_MT_PATH) { thing->renderData.type = RD_THING_MODEL3; thing->renderData.model3 = &g_model; } }
+SithThing* sithThing_SetThingBasedOn(SithThing* thing, SithThing* tmpl) { thing->pTemplate = tmpl; thing->moveType = thing->idx == PLAYER || thing->idx == DROPPED ? SITH_MT_PHYSICS : SITH_MT_PATH; look_at(thing); return thing; }
 void sithThing_Initialize(SithThing* thing) { (void)thing; }
 int sithThing_SetThingModel(SithThing* thing, rdModel3* model) { (void)thing; (void)model; return 1; }
 rdModel3* sithModel_Load(const char* name, int a) { (void)name; (void)a; return NULL; }
@@ -185,6 +211,7 @@ static void new_level(int campaign, int multi)
             if (multi && game == GUEST) t->flags |= SITH_TF_INVULN;
             rdMatrix_Identity34(&t->orient);
             if (t->moveType != SITH_MT_PATH) continue;
+            look_at(t);
             t->trackParams.sizeFrames = t->trackParams.loadedFrames = stops[i];
             t->trackParams.aFrames = calloc(stops[i], sizeof(SithPathFrame));
             for (int k = 0; k < stops[i]; ++k) t->trackParams.aFrames[k].pos = i == LIFT ? lift_at(k) : stop_at(k);
@@ -560,6 +587,116 @@ static void test_joiner(void)
     puts("PASS a joiner's copies of what the host has are the host's, and keep quiet");
 }
 
+// Who and what stands on a lift, or is held to it by a script, in the host's game does so in a guest's as well, and
+// goes along with it. What stands on one there has done so since the level was loaded, or not.
+static rdFace g_faces[3];
+static rdVector3 g_corners[3] = {{0, 0, 0}, {1, 0, 0}, {0, 1, 0}};
+static int g_corner[3] = {0, 1, 2};
+static rdMesh g_mesh;
+static int stands_on(int game, int i)
+{
+    const SithThing *t = thing_of(game, i), *on = t->attach_flags & (SITH_ATTACH_THING | SITH_ATTACH_THINGFACE) ? t->attachedThing : NULL;
+    int known = 0;
+    for (int k = 0; k < NUM_THINGS; ++k)
+        for (const SithThing *was = NULL, *other = thing_of(game, k)->pAttachedThing; other; was = other, other = other->pNextAttachedThing)
+        {
+            CHECK(other->pPrevAttachedThing == was);
+            if (other == t) { CHECK(thing_of(game, k) == on); ++known; }
+        }
+    CHECK(known == !!on);
+    return on ? (int)(on - g_games[game].things) : -1;
+}
+static void stand(int game, int i, int on, int face)
+{
+    be(game);
+    if (on < 0) return;
+    if (i == CRATE || i == GATE) sithThing_AttachThingToThing(thing_of(game, i), thing_of(game, on));
+    else sithThing_AttachThingToThingFace(thing_of(game, i), thing_of(game, on), &g_faces[face], g_corners, 1);
+}
+static void they_come_in(void) // as sithMulti_Update has it: what goes from stop to stop, and what was made since, goes whole
+{
+    be(HOST);
+    g_numMail = 0;
+    for (int i = 0; i < NUM_THINGS; ++i)
+    {
+        SithThing* t = thing_of(HOST, i);
+        if (t->moveType == SITH_MT_PATH || (t->guid & 0xFFFF0000) != 0) sithDSSThing_FullDescription(t, 7, 1);
+        sithDSSThing_Pos(t, 7, 0);
+    }
+    jkCoop_SendAttachedTo(7);
+    be(GUEST);
+    g_submodeFlags = 8;
+    for (int n = 0; n < g_numMail; ++n)
+    {
+        SithMessage* msg = &g_mail[n].msg;
+        switch (msg->netMsg.cogMsgId)
+        {
+            case DSS_THINGFULLDESC: CHECK(sithDSSThing_ProcessFullDescription(msg)); break;
+            case DSS_THINGPOS: CHECK(sithDSSThing_ProcessPos(msg)); break;
+            case DSS_SYNCTHINGATTACHMENT: CHECK(sithDSSThing_ProcessAttachment(msg)); break;
+            default: CHECK(0); // a script would hear of it once more
+        }
+    }
+    g_nextMail = g_numMail;
+    be(HOST);
+}
+static void test_on_a_lift(void)
+{
+    g_who = "on a lift";
+    for (int i = 0; i < 3; ++i) g_faces[i].vertexPosIdx = &g_corner[i];
+    g_mesh = (rdMesh){.faces = g_faces, .numFaces = 3, .aVertices = g_corners};
+    g_model.numGeos = 1;
+    g_model.aGeos[0] = (rdGeoset){.numMeshes = 1, .aMeshes = &g_mesh};
+    static const int ons[] = {-1, LIFT, CRATE};
+    for (int moving = 0; moving < 2; ++moving)
+        for (int here = 0; here < 27; ++here)
+            for (int there = 0; there < 27; ++there)
+            {
+                new_level(1, 1);
+                const int state[NUM_GAMES] = {here, there};
+                for (int game = 0; game < NUM_GAMES; ++game)
+                {
+                    stand(game, CRATE, state[game] / 9 ? LIFT : -1, 0); // by a script
+                    if (state[game] / 9 == 2) thing_of(game, CRATE)->attach_flags |= SITH_ATTACH_NOMOVE;
+                    stand(game, PLAYER, ons[state[game] / 3 % 3], state[game] % 3);
+                    stand(game, DROPPED, ons[state[game] % 3], 2 - game);
+                }
+                thing_of(GUEST, PLAYER)->position.y = 2; // the host's have been about since
+                be(HOST);
+                if (moving) call(sithCogFunctionThing_MoveToFrame, LIFT, 1, 5);
+                for (int n = 0; n < 5; ++n) sithTrackThing_Tick(thing_of(HOST, LIFT), DT);
+                thing_of(HOST, PLAYER)->physicsParams.vel.x = (flex_t)0.25;
+                they_come_in();
+                for (int i = 0; i < NUM_THINGS; ++i)
+                {
+                    const SithThing *h = thing_of(HOST, i), *g = thing_of(GUEST, i);
+                    CHECK(stands_on(HOST, i) == stands_on(GUEST, i) && h->attach_flags == g->attach_flags);
+                    CHECK(!(h->attach_flags & SITH_ATTACH_THINGFACE) || h->attachedSufaceInfo == g->attachedSufaceInfo);
+                    CHECK(apart(i) < (flex_t)0.001);
+                    if (h->moveType == SITH_MT_PHYSICS) CHECK(rdVector_Dist3(&h->physicsParams.vel, &g->physicsParams.vel) < (flex_t)0.001);
+                }
+                for (int up = 1; up >= 0; --up)
+                {
+                    if (!moving || !up) call(sithCogFunctionThing_MoveToFrame, LIFT, up, 5);
+                    settle(LIFT);
+                    CHECK(thing_of(HOST, LIFT)->position.z == lift_at(up).z);
+                    for (int i = 0; i < NUM_THINGS; ++i) CHECK(apart(i) < (flex_t)0.001);
+                }
+            }
+    // Only a campaign's host says so.
+    for (int kind = 0; kind < 3; ++kind)
+    {
+        new_level(kind != 1, kind != 2);
+        for (int game = 0; game < NUM_GAMES; ++game) stand(game, PLAYER, LIFT, 1);
+        be(kind == 0 ? GUEST : HOST);
+        g_numMail = 0;
+        jkCoop_SendAttachedTo(7);
+        CHECK(!g_numMail);
+    }
+    be(HOST);
+    puts("PASS who and what stands on a lift goes along with it in a guest's game");
+}
+
 // A guest's copy is between the stops that the host's is between, if the thing has them.
 static void test_stops(void)
 {
@@ -647,6 +784,7 @@ int main(void)
     test_goes_on();
     test_on_end();
     test_joiner();
+    test_on_a_lift();
     test_stops();
     test_other_games();
     new_level(1, 1);

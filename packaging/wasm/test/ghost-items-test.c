@@ -159,6 +159,8 @@ void sithThing_FreeThing(SithThing *p)
     p->signature = 0;
     p->guid = -1;
 }
+void sithThing_DetachAttachedThings(SithThing *p) { (void)p; } // nothing stands on these (campaign-movers-test)
+
 int sithThing_Reset(SithThing *p)
 {
     int idx = p->idx;

@@ -917,6 +917,24 @@ void jkCoop_SendSessionConfig(int idTo)
     sithComm_SendMsgToPlayer(&sithComm_netMsgTmp, idTo, 5, 1);
 }
 
+// A campaign's lifts go to a joiner whole, as new things, and nothing stands on a new one. So once they're all
+// there: who and what stands on each, or is held to it by a script. How fast it goes by itself comes after that.
+void jkCoop_SendAttachedTo(int idTo)
+{
+    SithWorld* world = sithWorld_g_pCurrentWorld;
+    if (!jkCoop_IsActive() || !sithNet_isServer || !world)
+        return;
+
+    for (int i = 0; i <= world->numThings; ++i)
+    {
+        SithThing* thing = &world->aThings[i];
+        if (!sithThing_CanSync(thing) || !(thing->attach_flags & (SITH_ATTACH_THING | SITH_ATTACH_THINGFACE)))
+            continue;
+        sithDSSThing_Attachment(thing, idTo, 1, 1);
+        sithDSSThing_Pos(thing, idTo, 0);
+    }
+}
+
 // What a key is moving as somebody joins, such as the Moldy Crow taking off, and where in the key it is.
 void jkCoop_SendRunningKeysTo(int idTo)
 {
