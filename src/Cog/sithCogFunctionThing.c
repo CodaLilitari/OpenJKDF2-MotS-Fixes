@@ -903,9 +903,13 @@ void sithCogFunctionThing_SetInventory(sithCog *pCog)
          && pLocalPlayer->actorParams.pPlayer 
          && binIdx < SITHBIN_NUMBINS )
     {
-        // A late joiner's own loadout must not remove shared keys already
-        // collected by the party or send those clears back to the host.
-        if (jkCoop_IsSharedQuestBin((int)binIdx) && sithCog_IsCoopLoadoutTimer(pCog, pCog->trigId, pCog->senderId))
+        // What the party shares is the host's to set as a level starts. A guest's
+        // scripts have the host's variables by then: they counted the level's
+        // secrets on top of the host's count, so nobody could find them all, and
+        // told everyone that none were found yet. A late joiner's own loadout must
+        // not take away keys the party has either.
+        if (jkCoop_IsSharedQuestBin((int)binIdx) && sithMulti_IsCoop() && !sithNet_isServer
+            && (pCog->trigId == SITH_MESSAGE_STARTUP || sithCog_IsCoopLoadoutTimer(pCog, pCog->trigId, pCog->senderId)))
             return;
         sithInventory_SetInventory(pLocalPlayer, binIdx, amt);
         if ( sithMulti_IsCoop() )

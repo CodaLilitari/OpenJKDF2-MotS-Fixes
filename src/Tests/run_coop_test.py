@@ -97,6 +97,7 @@ JKCOOP_FUNCTIONS = (
     ("jkCoop_RestoreCarryoverLoadout", r"^void jkCoop_RestoreCarryoverLoadout\("),
     ("jkCoop_IsBaselineRelevantBin", r"^static int jkCoop_IsBaselineRelevantBin\("),
     ("jkCoop_SyncSharedInv", r"^void jkCoop_SyncSharedInv\("),
+    ("jkCoop_SyncGoalBase", r"^void jkCoop_SyncGoalBase\("),
     ("jkCoop_ProcessSharedInv", r"^static int jkCoop_ProcessSharedInv\("),
     ("jkCoop_GetLatestCheckpoint", r"^int jkCoop_GetLatestCheckpoint\("),
     ("jkCoop_FindSafeRespawnSpot", r"^int jkCoop_FindSafeRespawnSpot\("),
