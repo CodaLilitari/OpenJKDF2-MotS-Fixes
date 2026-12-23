@@ -2211,6 +2211,7 @@ static int after_you(void)
     }
     if (lift < 0 || !lift_runs(lift)) { forLift = -1; return 0; }
     if (!pad_for_one(&W->aThings[lift])) return 0;
+    if (steps[stepIdx].verb == V_BOARD && steps[stepIdx].spot && steps[stepIdx].a == lift) { forLift = -1; return 0; } /* the plan has a place on it for each of them */
     mine->lift = lift + 1; liftAt = now;
     if (!mate || !other->alive || other->level != mine->level || other->lift != lift + 1) { forLift = -1; return 0; }
     if (!other->aboard && role == 0) return 0; /* both at the door: the host first */
@@ -3903,6 +3904,18 @@ static void use_bacta(void)
     if (held[k]) { want[k] = 0; at = now; if (k == K_ENTER) logline("uses a bacta tank at hp %.0f, %.0f in the pocket", me->actorParams.health, have(SITHBIN_BACTATANK)); }
 }
 
+/* In Mysteries of the Sith the Force heals as well, 20 for each star he has put into it. It takes 200, or all he has when he cannot hold that much. */
+static void use_healing(void)
+{
+    static uint32_t at;
+    const float hp = me->actorParams.health, mana = have(SITHBIN_FORCEMANA);
+    if (!Main_bMotsCompat || hp <= 0 || hp > 50 || have(SITHBIN_F_HEALING) < 2 || have(SITHBIN_BACTATANK) > 0 || now - at < 4000 || linkState || !onGround || stepIdx >= numSteps) return;
+    if (mana < 220 && mana < have(SITHBIN_JEDI_RANK) * 50) return;
+    if (steps[stepIdx].verb == V_VAULT || steps[stepIdx].verb == V_HANDS) return;
+    for (int k = stepIdx; k < numSteps && k < stepIdx + 6; ++k) if (steps[k].verb == V_POWER && (!steps[k].who || steps[k].who == role + 1)) return; /* what the plan needs it for comes first */
+    if (use_power(SITHBIN_F_HEALING, 1, 1500)) { at = now; logline("heals with the Force at hp %.0f, energy %.0f", hp, mana); }
+}
+
 /* ---- things that move by themselves: crates on belts and in shafts ---- */
 
 /* busyMoving: no eyes for a fight while hopping between them */
@@ -4259,7 +4272,8 @@ static void run_plan(void)
         if (age > (s->limit > 0 ? s->limit * 1000 : 14000) && !mover_at(s->a, s->b) && !mover_moving(&W->aThings[s->a])) {
             int k = stepIdx - 1; /* with the switch that is just before in the plan, or one that is said to move it */
             while (k > 0 && ((steps[k].verb != V_USE && steps[k].verb != V_USETHING) || (k < stepIdx - 4 && !((steps[k].until.type == C_MOVER || steps[k].until.type == C_MOVED) && steps[k].until.a == s->a)))) --k;
-            if (steps[k].verb == V_USE || steps[k].verb == V_USETHING) { logline("calling lift %d again", s->a); set_step(k); break; }
+            if (s->back) k = stepIdx > s->back ? stepIdx - s->back : 0; /* it takes more than one switch */
+            if (s->back || steps[k].verb == V_USE || steps[k].verb == V_USETHING) { logline("calling lift %d again", s->a); set_step(k); break; }
             stepSince = now;
         }
         if (walk_to_step(s) == 1) advance();
@@ -4809,6 +4823,7 @@ static void play(void)
         watch_lifts(numThingsAtLoad);
         note_wounds();
         use_bacta();
+        use_healing();
         /* Eyes on the landing, not on a target, in the middle of a jump. */
         int hold = 0;
         look_for_mines();

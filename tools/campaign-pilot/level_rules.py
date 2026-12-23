@@ -129,6 +129,14 @@ def _lift(level, script, values):
     elif script == "s5l3_secretelev.cog":  # it takes one at a time; the game brings it back in co-op
         speed = 2
         call(0); go(0, 1, wait=6); go(1, 0, wait=8)
+    elif script == "s5l4_elev_switch.cog":
+        call(0); go(0, 1); go(1, 0, wait=3)
+    elif script == "s5l4_elev_guard_switch.cog":  # comes down when all four switches are on, waits for two seconds
+        call(0); go(1, 0, wait=3)
+    elif script == "s5l4_elev_throne.cog":  # down, and that is that
+        go(0, 1)
+    elif script == "s5l4_elev_disc2.cog":
+        go(0, 1, wait=3)
     elif script == "s4l3_nichelev.cog":
         call(0); go(0, 1, *given("switch0")); go(1, 0, wait=3)
     return records
@@ -208,7 +216,7 @@ def doors(level):
             rules += [("key", door, 46) for door in found]
         elif script == "19_keydoor.cog":
             rules += [("key", door, 43) for door in found]
-        elif script == "03_frontdoor.cog":
+        elif script in ("03_frontdoor.cog", "s5l4_doorswitch.cog"):  # the latter has its switch on the far side
             rules += [("shut", door) for door in found]
     for script, values, _ in placed:  # the shaft doors of a lift open for whoever calls it
         if script in ("00_elev_doors.cog", "00_elev_doors5.cog"):

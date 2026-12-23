@@ -1,0 +1,92 @@
+# The lower temple: west past Kyle's coffin and the undead, east through the valley and past his double, doors that open from behind, three pictures on a wall, and down the pit to him who must not be fought
+go 0.00 4.91 -1.15                        # the double door opens for whoever walks up to it, and shuts again
+sync
+go 0.00 7.15 -1.28
+sync
+until mover 0 0                           # open, its wings stand before the stairs on both sides
+go -1.25 7.00 -1.28                       # west
+go -1.25 6.20 -1.28
+use 850 until cel 850 1                   # the first of four doors
+sector 144                                # here one sees him in his coffin
+until mover 10 1
+sector 222                                # down into the water, and through the door with the face
+sector 212
+sync
+kill 29
+kill 30
+kill 27
+kill 28
+use 1840 until cel 1840 1                 # a switch behind each of them, and the lift comes down for two seconds
+use 1871 until cel 1871 1
+use 1917 until cel 1917 1
+use 1887 until moved 9 0
+h+: board 9 1 at -16.25 10.54 back 4
+c+: board 9 1 at -16.02 10.54 back 5
+until mover 9 0
+sector 160
+sector 200
+sector 363                                # where the coffin was there is a hole now
+sync
+sector 322
+until gone 190                            # out of the walls they come, two by two
+go -9.64 13.51 -2.73 r 0.05
+dash -9.86 13.53 -3.20                    # the last coffin on the left has no bottom
+sector 391
+use 831 until cel 831 1                   # the second door
+sync
+go -1.25 6.20 -1.28                       # back over the ledge in the great hall
+go -1.25 7.00 -1.28
+sync
+until mover 0 0
+go 1.25 7.00 -1.28                        # east
+go 1.25 6.20 -1.28
+go 1.11 4.31 -1.82 r 0.05
+dash 0.80 3.93 -2.50 low
+sector 702
+sync
+go 5.66 10.31 -2.33 r 0.05                # up the rubble, and through a slot in the ceiling
+vault 5.30 10.34 -1.85 soft 0.15
+go 4.79 10.03 -1.69 r 0.02
+vault 4.79 10.03 -1.28 soft 0.15
+use 964 until cel 964 1                   # the third door
+sync
+avoid 844                                 # this door opens from the other side
+sector 420                                # down through the pool, into the arena
+kill 37
+kill 38
+kill 91 until open 4080                   # he does not die here; when he has had enough he is gone, and so is the force field
+go 9.20 10.03 -4.18 r 0.06
+vault 8.67 10.03 -3.38 soft 0.7
+sector 521                                # behind it a shaft
+clear 844
+board 11 0
+ride 11 1
+use 2632 until cel 2632 1                 # not needed, but the short way to the last hall
+use 980 until cel 980 1                   # the fourth door
+sync
+go 0.10 13.95 -1.28
+sync
+h: use 7258 until cel 7258 0              # three times the two pictures have to match, and each time the wall opens a little
+h: use 7670 until mover 7 1
+h: use 7252 until cel 7252 1
+h: use 7258 until cel 7258 1
+h: use 7670 until mover 7 2
+h: use 7252 until cel 7252 2
+h: use 7258 until cel 7258 2
+h: use 7670 until mover 7 3
+sector 376
+sector 388
+sync
+h+: go 0.10 16.02 -3.28 r 0.08
+h+: power seeing until cel 8065 1         # another switch that is not there until one looks for it
+h+: use 8065 until mover 24 1
+c+: until mover 24 1
+done
+c+: go 0.10 15.40 -3.28                   # the bridge drops away as soon as one of them stands on the disc
+h+: board 23 0
+until below -14.00                        # a long way down, into the dark; the game takes the other one along
+done
+dash 7.75 11.90 -17.20 until insec 390 limit 4
+done
+hands until insec 0                       # no weapon in the hand for five seconds, and it is over
+end
