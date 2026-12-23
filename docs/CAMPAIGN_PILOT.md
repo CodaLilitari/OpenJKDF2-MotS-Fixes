@@ -34,8 +34,8 @@ For work on one stretch of a level a run can begin anywhere (`--start`). Such a
 run says `TEST START … This is not a playthrough.` in its log, and `check`
 refuses it.
 
-Easy difficulty, the light side, one connection of two players. No Force
-powers, no search for secrets.
+Easy difficulty, one connection of two players, the light side or the dark one
+(`--side dark`). No Force powers, no search for secrets.
 
 ## Running it
 
@@ -63,6 +63,12 @@ python3 $tool check RUN                # what that run proves
 takes one processor core per engine and the `faketime` package. On a slower
 machine use `--speed 1`. `--lag 80` holds every packet back by 80
 milliseconds, as a line between two homes would.
+
+After Level 15 the party votes on its path. Both pilots choose the light side,
+or both the dark one with `--side dark`. With `--split-vote` the client votes
+against the host, whose vote then decides. Four levels exist once for each
+side. To see only the dark path, begin where it does:
+`play 15maw --levels 9 --side dark`.
 
 A run leaves `host.log`, `client.log`, the two key journals, the plans it used
 and `result.json` (engine hash, commit, levels, deaths, allowance). `campaign`

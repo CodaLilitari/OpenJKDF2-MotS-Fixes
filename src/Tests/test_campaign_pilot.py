@@ -79,6 +79,9 @@ def log(levels, *more):
     return "\n".join([*lines, *more]) + "\n"
 
 
+EVERY_LEVEL = [*jk_levels.CAMPAIGN, *jk_levels.DARK.values()]
+
+
 class Levels(unittest.TestCase):
     def setUp(self):
         self.folder = tempfile.TemporaryDirectory()
@@ -115,7 +118,7 @@ class Plans(unittest.TestCase):
         conditions = {name: int(number) for name, number in re.findall(r'\{"(\w+)", C_\w+, (\d)\}', table)}
         self.assertGreater(len(verbs), 30)
         self.assertGreater(len(conditions), 15)
-        self.assertEqual(sorted(path.stem for path in (TOOLS / "plans").glob("*.plan")), sorted(jk_levels.CAMPAIGN))
+        self.assertEqual(sorted(path.stem for path in (TOOLS / "plans").glob("*.plan")), sorted(EVERY_LEVEL))
         for path in (TOOLS / "plans").glob("*.plan"):
             steps = [line for line in campaign_pilot.notes(path) if line]
             self.assertTrue(steps[-1].startswith("end"), path.name)
@@ -131,7 +134,7 @@ class Plans(unittest.TestCase):
 
     def test_notes_for_the_survey(self):
         for path in (TOOLS / "maps").glob("*.after"):
-            self.assertIn(path.stem, jk_levels.CAMPAIGN)
+            self.assertIn(path.stem, EVERY_LEVEL)
             for line in filter(None, campaign_pilot.notes(path)):
                 self.assertRegex(line, r"^(?:(?:pass|wet|dry|calm|still|gone|perch) \d+|try \d+ \d+)$")
 
@@ -166,6 +169,18 @@ class Proof(unittest.TestCase):
             with self.subTest(name):
                 self.assertEqual(self.verdict(host, whole)[0], 1)
         self.assertEqual(self.verdict(whole, "")[0], 1)
+
+    def test_either_side(self):
+        light, dark, mots = (log(order, "80.000 screen gui 13 menu 0") for order in jk_levels.WAYS.values())
+        self.assertIn("on the light side", self.verdict(light, light)[1])
+        self.assertIn("Mysteries of the Sith", self.verdict(mots, mots)[1])
+        code, said, _ = self.verdict(dark, dark)
+        self.assertEqual(code, 0, said)
+        self.assertIn("on the dark side", said)
+        self.assertEqual(self.verdict(light, dark)[0], 1)
+        order = jk_levels.WAYS["dark"]
+        mixed = log([*order[:-1], "21ajerec"], "80.000 screen gui 13 menu 0")
+        self.assertEqual(self.verdict(mixed, mixed)[0], 1)
 
 
 if __name__ == "__main__":

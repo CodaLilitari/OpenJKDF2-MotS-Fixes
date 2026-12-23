@@ -1,0 +1,17 @@
+# The falling ship: down its shafts, one to the walkway and one to the arm that holds the Moldy Crow, and aboard
+# Crossing the top of the shaft at x=11.4 brings a crate down it. The first one runs ahead of it, the other climbs over it.
+h+: go 10.95 -1.31 -10.90 r 0.08
+c+: go 10.25 -1.95 -11.48 r 0.35
+sync
+h+: dash 11.30 -1.50 -11.10
+h+: dash 11.25 -2.95 -12.62
+h+: dash 11.25 -3.55 -12.95
+until mover 218 1 limit 15
+h+: use 4744 until mover 7 1       # the walkway out to her
+c+: use 4148 until mover 27 1      # the arm that brings her round
+sync
+until mover 27 1                   # without her there is nothing at the end of it but the fall
+until mover 7 1
+go 21.50 0.00 -16.26 r 0.2         # touching her ends it
+usething 27 limit 20
+end
