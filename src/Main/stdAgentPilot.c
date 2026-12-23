@@ -3110,6 +3110,7 @@ static int useless(int bin) { return Main_bMotsCompat && foe >= 0 && inVain[foe 
 static void note_vain(int bin, float r)
 {
     static int forLevel, of = -1, with = -1, shots; static uint32_t shotAt;
+    if (!Main_bMotsCompat) return; /* a kell dragon is left alone after a while, and he goes on past it */
     if (forLevel != levelsSeen) { forLevel = levelsSeen; memset(inVain, 0, sizeof(inVain)); of = -1; }
     if (of != foe || with != bin || foeHpAt > shotAt) { of = foe; with = bin; shots = 0; }
     if (r > 2.4f || now - shotAt < 600) return;
@@ -4171,10 +4172,18 @@ static void run_plan(void)
     } else noCore = 0;
     const uint32_t age = now - stepSince;
     switch (s->verb) {
-    case V_SECTOR:
-        if (me->sector && (int)(me->sector - W->aSectors) == s->a) advance();
-        else if (walk_to_step(s) == 1) forget_path();
+    case V_SECTOR: {
+        static rdVector3 inside; static uint32_t lastStep; static int stepsIn; /* a room no deeper than a hand: he may be at its place on the map, and yet not in it */
+        if (me->sector && (int)(me->sector - W->aSectors) == s->a) { lastStep = 0; advance(); break; }
+        if (!stepArrived) { stepArrived = 1; lastStep = 0; stepsIn = 0; }
+        if (now < lastStep) { moveNote = "walk"; if (!settle(inside.x, inside.y, 0.01f)) break; lastStep = 0; }
+        if (walk_to_step(s) == 1) {
+            if (pathN && ++stepsIn < 6) { inside = nodes[path[pathN - 1]].p; lastStep = now + 1200; }
+            else if (stepsIn >= 6) { stepsIn = 0; start_escape(); }
+            forget_path();
+        }
         break;
+    }
     case V_GO:
         if (s->back && s->limit > 0 && age > s->limit * 1000) { logline("not getting there, %d steps back", s->back); set_step(stepIdx - s->back); break; }
         if (stepArrived || walk_to_step(s) == 1) {
