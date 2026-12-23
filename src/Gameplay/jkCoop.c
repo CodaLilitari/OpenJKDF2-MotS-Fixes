@@ -2303,7 +2303,7 @@ static int jkCoop_ProcessCheckpoint(SithMessage* pMsg)
         return 0;
 
     uint8_t subOp = NETMSG_POPU8();
-    if (subOp == 0)
+    if (subOp == 0 && (!sithNet_isServer || !pMsg->netMsg.idx)) // or from the host's own save
     {
         if (NETMSG_IN_LEFT(pMsg) < (intptr_t)(4 + sizeof(rdVector3) * 2 + 4))
             return 0;
@@ -2738,9 +2738,36 @@ static int jkCoop_ProcessSkillTarget(SithMessage* pMsg)
     return 1;
 }
 
+// Who may send what. The host owns the campaign's state: a joiner takes it from
+// the host alone, and the host from nobody. Only quest items, warp requests
+// (CHECKPOINT) and Force powers on enemies also go from a joiner to the host.
+// READY and VOTE check their senders themselves. A saved game's records have no
+// sender. What comes in from outside always has one (sithMessage_ProcessMessages).
+static int jkCoop_SenderAllowed(const SithMessage* pMsg)
+{
+    if (!pMsg->netMsg.idx)
+        return 1;
+
+    int isFromHost = !sithNet_isServer && (int)pMsg->netMsg.idx == (int)sithNet_serverNetId;
+
+    switch (pMsg->netMsg.cogMsgId)
+    {
+        case DSS_COOP_CONFIG:
+        case DSS_COOP_GOAL:
+        case DSS_COOP_CUTSCENE:
+        case DSS_COOP_LEVEL_VERB:
+            return isFromHost;
+        case DSS_COOP_SHARED_INV:
+        case DSS_COOP_CHECKPOINT:
+            return sithNet_isServer || isFromHost;
+        default:
+            return 1;
+    }
+}
+
 int jkCoop_ProcessMessage(SithMessage* pMsg)
 {
-    if (!pMsg)
+    if (!pMsg || !jkCoop_SenderAllowed(pMsg))
         return 0;
 
     switch (pMsg->netMsg.cogMsgId)

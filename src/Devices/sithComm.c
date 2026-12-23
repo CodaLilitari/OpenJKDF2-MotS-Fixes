@@ -352,7 +352,8 @@ LABEL_22:
               || sithComm_netMsgTmp.netMsg.cogMsgId == DSS_JOINREQUEST
               || sithComm_netMsgTmp.netMsg.cogMsgId == DSS_RESET
               || sithComm_netMsgTmp.netMsg.cogMsgId == DSS_LEAVEJOIN
-              || (sithComm_netMsgTmp.netMsg.cogMsgId >= DSS_COOP_MIN && sithComm_netMsgTmp.netMsg.cogMsgId <= DSS_COOP_MAX && sithMulti_IsCoop())
+              // Added: between levels the party isn't in a game yet
+              || ((sithComm_netMsgTmp.netMsg.cogMsgId == DSS_COOP_READY || sithComm_netMsgTmp.netMsg.cogMsgId == DSS_COOP_VOTE) && sithMulti_IsCoop())
               || (g_submodeFlags & 8) != 0 )
             {
                 goto LABEL_14;

@@ -119,6 +119,11 @@ JKCOOP_FUNCTIONS = (
     ("jkCoop_NotifyPlayerCountChanged", r"^void jkCoop_NotifyPlayerCountChanged\("),
     ("jkCoop_ProcessReady", r"^static int jkCoop_ProcessReady\("),
     ("jkCoop_ProcessVote", r"^static int jkCoop_ProcessVote\("),
+    ("jkCoop_ProcessConfig", r"^static int jkCoop_ProcessConfig\("),
+    ("jkCoop_ProcessGoal", r"^static int jkCoop_ProcessGoal\("),
+    ("jkCoop_ProcessCheckpoint", r"^static int jkCoop_ProcessCheckpoint\("),
+    ("jkCoop_SenderAllowed", r"^static int jkCoop_SenderAllowed\("),
+    ("jkCoop_ProcessMessage", r"^int jkCoop_ProcessMessage\("),
     ("jkCoop_GetVoteState", r"^void jkCoop_GetVoteState\("),
 )
 
