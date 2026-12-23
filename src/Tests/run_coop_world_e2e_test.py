@@ -186,7 +186,7 @@ def turned(a: dict, b: dict) -> float:
     return max(2 * math.degrees(math.asin(min(1, math.dist(a["way"][k:k + 3], b["way"][k:k + 3]) / 2))) for k in (0, 3))
 
 
-def unlike(a: dict, b: dict) -> dict:
+def unlike(a: dict, b: dict, near: float) -> dict:
     """What two copies of a thing differ in, and how."""
     out = {}
     for key in ("type", "template", "stops", "solid", "drawn", "model", "jk", "flags", "keys", "on"):
@@ -194,7 +194,7 @@ def unlike(a: dict, b: dict) -> dict:
             out[key] = f"{key} {a[key]} / {b[key]}"
     # The guest hears of each way a moment later.
     apart = math.dist(a["at"], b["at"])
-    if apart > 0.15 * (1 + max(a["speed"], b["speed"])):
+    if apart > near * (1 + max(a["speed"], b["speed"])):
         out["at"] = f"{apart:.2f} apart" + (f" at a speed of {a['speed']} / {b['speed']}" if a["speed"] or b["speed"] else "")
     if turned(a, b) > 4:
         out["way"] = f"turned {turned(a, b):.0f} degrees"
@@ -211,6 +211,11 @@ def moving(game: Game) -> Counter:
     return Counter(" ".join(line.split("\t")[:2]) for line in game.ask("anims") if line.count("\t") == 3)
 
 
+def minds(game: Game) -> dict:
+    """Of every enemy: whether it's awake, and which thing it goes for (-1 for none)."""
+    return {int(f[0]): (f[1] == "1", int(f[2])) for f in (line.split("\t") for line in game.ask("minds"))}
+
+
 def compare(host: Game, guest: Game, looks: int = 7, gap: float = 1.1) -> tuple[str, list[str]]:
     """Look at both several times. What moves is somewhere else each time, and only what stays apart counts."""
     seen = []
@@ -222,6 +227,7 @@ def compare(host: Game, guest: Game, looks: int = 7, gap: float = 1.1) -> tuple[
     out = []
 
     last = seen[-1][0]
+    awake = {guid for guid, (is_awake, _) in minds(host).items() if is_awake}
     for guid in sorted(set(last[0]) | set(last[1])):
         pairs = [(look[0][0].get(guid), look[0][1].get(guid)) for look in seen]
         if all((a is None) != (b is None) for a, b in pairs):
@@ -231,7 +237,11 @@ def compare(host: Game, guest: Game, looks: int = 7, gap: float = 1.1) -> tuple[
                 continue
             out.append(f"only the {whose} has {TYPES.get(t['type'], t['type'])} {t['template']}#{guid} at {t['at']}")
             continue
-        differ = [unlike(a, b) if a and b else {"there": "there / gone"} for a, b in pairs]
+        # Whoever walks or runs is a step behind in the guest's game. An enemy that nobody has seen yet can have been
+        # pushed aside in one of the two, and is told of again once somebody sees it.
+        ours = [a for a, _ in pairs if a and a["type"] == 2]
+        near = 0.6 if ours and (guid not in awake or any(math.dist(a["at"], b["at"]) > 0.02 for a, b in zip(ours, ours[1:]))) else 0.15
+        differ = [unlike(a, b, near) if a and b else {"there": "there / gone"} for a, b in pairs]
         lights = [{p[k]["light"] for p in pairs if p[k]} for k in (0, 1)]
         for d in differ:
             if all(len(v) > 1 for v in lights):  # it flickers in both
@@ -255,8 +265,10 @@ def compare(host: Game, guest: Game, looks: int = 7, gap: float = 1.1) -> tuple[
                 field = 4 if kind == 1 else 1
                 h, g = ({tuple(v.split("\t")[:field] + v.split("\t")[field + 1:]) for v in values[k]} for k in (0, 1))
             # Pictures and lights that change by themselves are the same if they look alike at some time, and do so in
-            # both. Some do it seldom, so that takes a longer look.
-            if h & g and (looks < 6 or (len(h) > 1) == (len(g) > 1)):
+            # both. Some do it seldom, so that takes a longer look, and one that only changed in one of the two once or
+            # twice says nothing.
+            times = [sum(a != b for a, b in zip(v, v[1:])) for v in values]
+            if h & g and (looks < 6 or min(times) > 0 or max(times) < 3):
                 continue
             out.append(f"{name} {i}: {values[0][-1]!r} / {values[1][-1]!r}" + (f" ({len(h)} and {len(g)} looks)" if len(h) + len(g) > 2 else ""))
 
@@ -553,9 +565,6 @@ def gear(party: Party, level: str) -> tuple[str, list[str]]:
 def alone(party: Party, level: str) -> tuple[str, list[str]]:
     """Beside up to eight enemies whom nobody has seen yet, one after the other: who goes for a player? That is the one
     beside them, except where a boss has the whole party in one room."""
-    def minds(game: Game) -> dict:
-        return {int(f[0]): (f[1] == "1", int(f[2])) for f in (line.split("\t") for line in game.ask("minds"))}
-
     def meet(game: Game, host: Game, only=None) -> tuple[set, set]:
         players = {p["idx"] for p in game.state()["players"]}
         there = {int(f[2]): (int(f[0]), f[3]) for f in (line.split("\t") for line in game.ask("things")) if f[1] == "2" and float(f[5]) > 0}
