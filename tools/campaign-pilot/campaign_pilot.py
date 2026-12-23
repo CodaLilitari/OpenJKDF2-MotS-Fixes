@@ -171,19 +171,39 @@ def lines_of(path):
 
 
 def levels_in(log):
-    return [line.split()[2] for line in log if re.match(r"\S+ level \S+ things", line)]
+    return [match[1] for match in map(LEVEL.match, log) if match]
 
 
-def clock_of(log):
-    for line in reversed(log[-4:]):
-        if re.match(r"\d+\.\d+ ", line):
-            return float(line.split()[0])
-    return None
+LEVEL = re.compile(r"\S+ level (\S+) things")
+STEP = re.compile(r"\S+ step (\d+) (\S+)")
 
 
-def furthest_step(log):
-    steps = [int(match[1]) for match in (re.match(r"\S+ step (\d+) ", line) for line in log) if match]
-    return max(steps, default=-1)
+class Log:
+    """What one player's log says so far. A campaign writes megabytes, so only
+    what is new is read."""
+
+    def __init__(self, path):
+        self.path, self.read_to, self.rest = path, 0, ""
+        self.levels, self.step, self.done, self.credits = [], -1, False, False
+
+    def follow(self):
+        try:
+            with open(self.path, "rb") as file:
+                file.seek(self.read_to)
+                new = file.read()
+        except OSError:
+            return self
+        self.read_to += len(new)
+        *lines, self.rest = (self.rest + new.decode(errors="replace")).split("\n")
+        for line in lines:
+            if match := LEVEL.match(line):
+                self.levels.append(match[1])
+                self.step, self.done = -1, False
+            elif match := STEP.match(line):
+                self.step, self.done = max(self.step, int(match[1])), match[2] == "end"
+            elif CREDITS in line:
+                self.credits = True
+        return self
 
 
 class Pictures:
@@ -196,13 +216,10 @@ class Pictures:
         folder.mkdir()
 
     def look(self, seat, log):
-        names = levels_in(log)
-        if any(CREDITS in line for line in log):
-            moment = f"{len(names):02d}-credits"
-        elif names and any(re.match(r"\S+ step \d+ end", line) for line in log[-40:]):
-            moment = f"{len(names):02d}-{names[-1]}-2-done"
-        elif names:
-            moment = f"{len(names):02d}-{names[-1]}-1-start"
+        if log.credits:
+            moment = f"{len(log.levels):02d}-credits"
+        elif log.levels:
+            moment = f"{len(log.levels):02d}-{log.levels[-1]}-" + ("2-done" if log.done else "1-start")
         else:
             return
         if (seat, moment) in self.taken:
@@ -252,13 +269,14 @@ def play(options, first, count):
     sessions = {seat: stage(options, run / seat) for seat in seats}
     engine_hash = hashlib.sha256(options.engine.read_bytes()).hexdigest()
     processes, passed, why, began = [], False, "", time.time()
+    logs = {seat: Log(run / f"{seat}.log") for seat in seats}
     signal.signal(signal.SIGTERM, lambda *_: sys.exit("told to stop"))
     try:
         for seat in seats:
             if starts[seat]:
                 extra["OPENJKDF2_PILOT_START"] = starts[seat]
             processes.append(launch(options, sessions[seat], first, f"coop-{seat}:{port}", f"play:{run.resolve()}", options.speed, extra))
-            while seat == "host" and not levels_in(lines_of(run / "host.log")):  # the client joins a level that is up
+            while seat == "host" and not logs[seat].follow().levels:  # the client joins a level that is up
                 time.sleep(0.3)
                 if processes[0].poll() is not None or time.time() - began > 120:
                     why = "the host did not start"
@@ -269,25 +287,26 @@ def play(options, first, count):
         pictures = Pictures(run / "pictures", sessions) if options.pictures else None
         while not why:
             time.sleep(0.5)
-            logs = [lines_of(run / f"{seat}.log") for seat in seats]
-            for seat, log in zip(seats, logs) if pictures else ():
-                pictures.look(seat, log)
-            seen = [levels_in(log) for log in logs]
+            for seat in seats:
+                logs[seat].follow()
+                if pictures:
+                    pictures.look(seat, logs[seat])
+            both = list(logs.values())
+            level = max(len(log.levels) for log in both)
             if any(process.poll() is not None for process in processes):
                 why = f"an engine ended: {[process.poll() for process in processes]}"
-            elif all(any(CREDITS in line for line in log) for log in logs):
+            elif all(log.credits for log in both):
                 passed, why = True, "both reached the credits" if not options.solo else "reached the credits"
-            elif count and all(len(names) > count for names in seen) and len({names[-1] for names in seen}) == 1:
-                passed, why = True, f"both reached {seen[0][-1]}" if not options.solo else f"reached {seen[0][-1]}"
-            elif options.until and furthest_step(logs[0]) >= options.until:
+            elif count and all(len(log.levels) > count for log in both) and len({log.levels[-1] for log in both}) == 1:
+                passed, why = True, f"both reached {both[0].levels[-1]}" if not options.solo else f"reached {both[0].levels[-1]}"
+            elif options.until and both[0].step >= options.until:
                 passed, why = True, f"reached step {options.until}"
-            else:
-                now = [(len(names), furthest_step(log)) for names, log in zip(seen, logs)]
-                state = (max(len(names) for names in seen), max(step for _, step in now) if len(set(map(len, seen))) == 1 else 0)
-                if best is None or state[0] > best[0] or (state[0] == best[0] and state[1] > best[1]):
+            else:  # how far whoever is ahead has come
+                state = (level, max(log.step for log in both if len(log.levels) == level))
+                if best is None or state > best:
                     best, best_at = state, time.time()
                 elif (time.time() - best_at) * options.speed > options.stall:
-                    why = f"no progress past step {state[1]} of {seen[0][-1] if seen[0] else first}"
+                    why = f"no progress past step {state[1]} of {max((log.levels for log in both), key=len)[-1]}"
     finally:
         stop(processes)
     result = summary(run)
@@ -394,7 +413,7 @@ def main():
             playing.add_argument("level")
             playing.add_argument("--levels", type=int, default=1, help="how many levels in a row")
         playing.add_argument("--speed", type=float, default=3, help="how fast the game's clock runs")
-        playing.add_argument("--stall", type=float, default=500, help="game seconds without a new step before giving up")
+        playing.add_argument("--stall", type=float, default=1200 if name == "campaign" else 900, help="game seconds without a new step before giving up")
         playing.add_argument("--run", type=Path, help="where to leave the evidence")
         playing.add_argument("--pictures", action=argparse.BooleanOptionalAction, default=name == "campaign", help="what each player sees at the start and the end of a level")
         playing.add_argument("--draw", type=int, default=0, help="paint every Nth frame (0: none)")

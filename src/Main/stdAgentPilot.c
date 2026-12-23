@@ -1376,8 +1376,11 @@ static rdVector3 hits[200]; static int numHits; /* where a blast reaches the sur
 #define BLAST_AWAY 0.95f /* the concussion rifle's blast reaches 0.8 */
 static float hitFar[200];
 static int bladeOnly;
+static float cutReach = 0.5f; /* how far the blade is thought to reach: less after a few cuts in vain */
 static void find_shot_spots(int surf, int thing)
 {
+    static const void* reachFor; static int reachStep = -1;
+    if (reachFor != (const void*)W->surfaces || reachStep != stepIdx) { reachFor = W->surfaces; reachStep = stepIdx; cutReach = 0.5f; }
     static uint32_t lastAt;
     const int key = (thing >= 0 ? -2 - thing : surf) + (bladeOnly ? 1000000 : 0);
     if (key == shotFor && now - lastAt < 4000 && numAims) return;
@@ -1471,6 +1474,7 @@ static void find_shot_spots(int surf, int thing)
                 rdVector3 d; rdVector_Sub3(&d, &hits[k], &eye);
                 const float len = rdVector_Normalize3Acc(&d);
                 if (len < lo || len > hi || (band < 4 && fabsf(d.z) > 0.97f)) continue;
+                if (band == 4 && ((spots[sideOf[k]] >= 8 && len > 0.26f) || len > cutReach)) continue; /* a cut from farther off meets only air: for want of anything better */
                 const float far = pilot_sweep(s, &eye, &d, len + 0.03f, 0.006f);
                 if (k < 2 ? !pilot_hitSurface || pilot_hitSurface != (k ? back : f) : far < len - 0.03f) continue;
                 aims[numAims].node = near[j]; aims[numAims++].at = hits[k]; ++spots[sideOf[k]];
@@ -3620,7 +3624,7 @@ static void run_plan(void)
             use_weapon(SITHBIN_LIGHTSABER);
             break;
         }
-        if (!gun && away < 0.5f && (onGround || lifted()) && !linkState && exitLink < 0 && squeezeLink < 0) { /* already face to face with it, however cramped */
+        if (!gun && away < cutReach && (onGround || lifted()) && !linkState && exitLink < 0 && squeezeLink < 0) { /* already face to face with it, however cramped */
             rdVector3 eye = me->position, d; rdVector_Add3Acc(&eye, &me->actorParams.eyeOffset); rdVector_Sub3(&d, &mid, &eye);
             const float len = rdVector_Normalize3Acc(&d); const SithSurface* f = &W->surfaces[s->b ? 0 : s->a];
             pilot_sweep(me->sector, &eye, &d, len + 0.03f, 0.006f);
@@ -3652,6 +3656,7 @@ static void run_plan(void)
             if (use_weapon(SITHBIN_LIGHTSABER) && now - stepUsedAt > 900) {
                 wantFire = 1; stepUsedAt = now;
                 logline("cut %d at %d from %.2f %.2f %.2f", ++stepUses, s->a, me->position.x, me->position.y, me->position.z);
+                if (stepUses % 5 == 0 && cutReach > 0.2f) { cutReach *= 0.7f; shotFor = -1; forget_path(); } /* closer */
             }
             break;
         }
