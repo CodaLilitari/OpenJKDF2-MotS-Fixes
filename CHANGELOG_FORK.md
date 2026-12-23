@@ -4,6 +4,21 @@ This file records behavior, compatibility, build, and validation changes made
 for this fork.  Upstream history remains available in Git; this log describes
 the fork-specific delta and the evidence used to justify it.
 
+## 2026-12-23 · Level fog in the modern world pass (`fix/modern-pass-reads-fog-file`)
+
+- The world shader of the Modern and Ultra presets reads the whole
+  [fog profile](docs/level-fog.md) now. It had fixed `maxOpacity` at 1 and
+  `skyFogFactor` at 0.35, always measured from the eye, taken all glow at
+  full fog, and ignored `skyMaterials` and `excludeMaterials`. With a
+  `start` below zero it also fogged the first-person model. A profile now
+  gives the amounts of fog it gives in Classic. The blend itself stays in
+  linear light, so partial fog still looks paler there on a bright wall.
+- A new host regression draws a synthetic scene with the production pass
+  and shaders on software OpenGL and reads 76 amounts of fog and glow
+  back. A second one runs the hand-off from `sithRender.c` with the
+  production fog module. Both are in the host gate. The change was not
+  run in the game.
+
 ## 2026-12-20 · Co-op door respawns (`mots-fixes-2026.12.20.2`)
 
 - When respawning beside a teammate, check for solid doors and crates

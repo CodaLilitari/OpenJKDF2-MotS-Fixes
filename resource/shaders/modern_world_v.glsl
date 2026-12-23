@@ -22,6 +22,7 @@ layout(std140) uniform ModernCameraUBO
     vec4 u_colorAdd;          // xyz = colorEffects add, w = hdrEmissiveBoost
     vec4 u_fogColor;          // xyz = fog RGB, w = fogMode
     vec4 u_fogParams;         // (start, invRangeOrDensity, maxOpacity, skyFogFactor)
+    vec4 u_fogParams2;        // x = radial (1 = distance from the eye, 0 = depth along the view), y = emissiveAttenuation
     mat4 u_shadowViewProj[2]; // [0] = primary dynamic light shadow, [1] = directional sky shadow
     vec4 u_shadowParams;      // (invShadowMapSize, bias, pcssLightRadius, numShadowMaps)
 };

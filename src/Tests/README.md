@@ -34,6 +34,7 @@ The gate preserves the existing tests and their sanitizer settings:
 | Version overrides | Actual CMake version logic and temporary Git fixtures |
 | Model-workaround tools | Four synthetic Python tool suites |
 | Pixel unpack | Production texture upload and surfaceless EGL byte readback with software GL |
+| Modern fog | The fog that `sithRender.c` hands the modern scene, with the production fog module; then the production world pass and its shaders on surfaceless EGL with software GL, fog read back as floats |
 | Linux agent workspace | ASan + UBSan protocol/session tests; Python staging, client and process-lifecycle tests |
 | Native controls | ASan + UBSan on key capture, presets and restart behavior |
 | Roleplay | ASan + UBSan host behavior and ordinary chat routing |

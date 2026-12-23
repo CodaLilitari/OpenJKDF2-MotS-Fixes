@@ -45,6 +45,14 @@ For example, start −2 and end 18 give 10% at the camera and 50% at eight units
 Exponential fog uses `1 - exp(-(max(distance - start, 0) * density)^2)` with the
 same opacity limit. The first-person model and menu previews stay clear.
 
+## Modern and Ultra
+
+GPU lighting, shadows, PBR materials, reflections, indirect light, motion
+vectors and TAA draw the world with a second shader. It reads the same
+profile: every field above, both material lists and a clear first-person
+model. It blends the fog colour in linear light, so the same blend looks
+paler on a bright surface than in Classic. Check a profile with both.
+
 ## Rooms and water
 
 Override individual profile fields in this order. Omitted fields carry forward.
@@ -61,3 +69,5 @@ and look at the sky from each side. The engine resets interpolation on save
 reload and clears the previous profile on level exit.
 
 The host regression runs without game data using `python3 src/Tests/run_fog_test.py`.
+`python3 src/Tests/run_modern_fog_test.py` draws a synthetic scene with the second
+shader on software OpenGL and reads the fog back.
