@@ -83,10 +83,13 @@ messages.
 ## Still open
 
 - Nobody has played these changes with a screen yet. The test itself calls the code
-  that wakes an enemy a guest sees. That the renderer calls it is only read, not run.
+  that wakes an enemy a guest sees. JKWeb has the same change, and two browsers showed
+  the renderer's own call waking them there. In this build that is only read.
 - JK Zone's lobby, two computers over the Internet, Windows and macOS.
 - The co-op protocol is still version 1. A build without these changes can join
   one that has them, and lifts can then be somewhere else for one of the two.
   Version 2 would turn such builds away, and JKWeb would need it at the same time.
-- JKWeb's campaign branch doesn't have what is marked "New here" in this branch's
-  commit messages.
+- JKWeb's campaign branch has the fixes that began here as well by now, and two browsers
+  agree on its levels. Nobody has played a desktop game together with a browser on them.
+  One it didn't need: its host already tells a joiner what everybody hears from the
+  welcome on. The commit message of that fix is wrong about this.

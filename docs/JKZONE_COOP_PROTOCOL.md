@@ -223,7 +223,7 @@ In every game:
 
 - `DSS_SYNCTHINGATTACHMENT` counts the side that something stands on in the model's faces. Builds before 2026-12-23 wrote too small a number for all but the first.
 
-JKWeb's campaign branch uses the same forms of `DSS_PATHMOVE` and `DSS_SURFACE`. `protocolVersion` is still `1`, so a build without these changes can join one that has them. Its lifts and moving walls can then be somewhere else than the host's. Use the same build on both sides.
+JKWeb's campaign branch uses the same forms of all of these, and has `DSS_COOP_SEEN`. `protocolVersion` is still `1`, so a build without these changes can join one that has them. Its lifts and moving walls can then be somewhere else than the host's. Use the same build on both sides.
 
 ---
 
