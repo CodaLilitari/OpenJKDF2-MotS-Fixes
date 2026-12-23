@@ -92,6 +92,7 @@ int sithCog_IsCoopPlayerInit(const sithCog* cog, int32_t messageType);
 int sithCog_IsCoopLoadoutTimer(const sithCog* cog, int32_t messageType, int32_t timerId);
 int sithCog_IsCoopForceWell(const sithCog* cog);
 int sithCog_IsCoopOwnWeight(const sithCog* cog, int32_t messageType);
+SithThing* sithCog_CoopVictim(const sithCog* cog, SithThing* victim);
 int sithCog_IsCoopEcho(const sithCog* cog, int32_t messageType, int32_t senderType, int32_t senderIdx);
 void sithCog_BroadcastMessage(int32_t msgType, int32_t senderType, int32_t senderIdx, int32_t srcType, int32_t srcIdx);
 void sithCog_BroadcastMessageEx(int32_t msgType, int32_t senderType, int32_t senderIdx, int32_t srcType, int32_t srcIdx, cog_flex_t param0, cog_flex_t param1, cog_flex_t param2, cog_flex_t param3);

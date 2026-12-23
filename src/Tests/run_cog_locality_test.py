@@ -102,6 +102,7 @@ def extract_production(directory):
         ("sithCog_IsCoopLoadoutTimer", "int"),
         ("sithCog_IsCoopForceWell", "int"),
         ("sithCog_IsCoopOwnWeight", "int"),
+        ("sithCog_CoopVictim", r"SithThing\*"),
         ("sithCog_IsCoopEcho", "int"),
         ("sithCog_SendMessage", "void"),
         ("sithCog_SendMessageEx", "cog_flex_t"),
@@ -122,7 +123,7 @@ def extract_production(directory):
         start = enums.index(body)
         end = enums.index(";", start + len(body)) + 1
         constants.append(enums[start:end])
-    for name in ("SITH_TF_CAPTURED", "MULTIMODEFLAG_COOP", "SENDERTYPE_THING", "SENDERTYPE_SURFACE", "SITH_MT_PATH"):
+    for name in ("SITH_TF_CAPTURED", "MULTIMODEFLAG_COOP", "SENDERTYPE_THING", "SENDERTYPE_SURFACE", "SITH_MT_PATH", "SITH_THING_ACTOR", "SITH_THING_PLAYER"):
         value = unique_match(
             rf"^[ \t]*{name}[ \t]*=[ \t]*(0x[0-9a-fA-F]+|[0-9]+)",
             enums,

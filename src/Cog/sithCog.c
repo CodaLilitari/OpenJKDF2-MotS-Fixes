@@ -1202,6 +1202,23 @@ int sithCog_IsCoopOwnWeight(const sithCog* cog, int32_t messageType)
         && cog->pScript == stdHashtbl_Find(sithCog_g_pHashtable, "s4l1_fly.cog");
 }
 
+// A campaign script that hurts "the player" means the one who has just touched the
+// fan or stepped into the current. It runs on the host, for which the player is
+// its own: he died of it, wherever he was, and the guest rode on the fan.
+SithThing* sithCog_CoopVictim(const sithCog* cog, SithThing* victim)
+{
+    if (!sithMulti_IsCoop() || !sithNet_isServer || !cog || (cog->flags & SITH_COG_LOCAL) || !victim || victim != sithPlayer_g_pLocalPlayerThing)
+        return victim;
+    if (cog->trigId != SITH_MESSAGE_TOUCHED && cog->trigId != SITH_MESSAGE_CROSSED && cog->trigId != SITH_MESSAGE_ENTERED)
+        return victim;
+    if (cog->sourceType != SENDERTYPE_THING)
+        return victim;
+    if (!sithWorld_g_pCurrentWorld || (int32_t)cog->sourceIdx < 0 || (int32_t)cog->sourceIdx > sithWorld_g_pCurrentWorld->numThings)
+        return victim;
+    SithThing* source = &sithWorld_g_pCurrentWorld->aThings[cog->sourceIdx];
+    return source->type == SITH_THING_PLAYER ? source : victim;
+}
+
 // Every machine in a co-op game moves the doors and lifts itself, sees them
 // arrive, and sees them blocked. Only what the host's own copy does counts.
 // One more arrival from each client makes a script that steps from arrival to

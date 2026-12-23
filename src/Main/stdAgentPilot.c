@@ -88,7 +88,7 @@ enum { C_NONE, C_MOVER, C_GOAL, C_DEAD, C_GONE, C_INV, C_CEL, C_INSEC, C_MOVED, 
 typedef struct Cond { int type, a, b; float f, g, h; } Cond;
 typedef struct Step {
     int who; /* 0 both, 1 host, 2 client */
-    int aside, verb, a, b, once, on, spot, low, push, back, blade, knock, near, press[2]; float into, hop, soft;
+    int aside, verb, a, b, once, on, spot, low, push, back, blade, knock, land, near, press[2]; float into, hop, soft;
     float x, y, z, r, limit;
     Cond until;
     int tries;
@@ -3342,6 +3342,8 @@ static int load_plan(const char* level)
             else if (!strcmp(tok[i], "once")) { s->once = 1; ++i; }
             else if (!strcmp(tok[i], "low")) { s->low = 1; ++i; }
             else if (!strcmp(tok[i], "bob")) { s->low = 2; ++i; }
+            else if (!strcmp(tok[i], "land")) { s->land = 1; ++i; } /* he is there when he stands there */
+            else if (!strcmp(tok[i], "drift")) { s->low = 3; ++i; } /* over the edge at a walk: the draught does the rest */
             else if (!strcmp(tok[i], "saber")) { s->blade = 1; ++i; } /* nothing else breaks it */
             else if (!strcmp(tok[i], "knock")) { s->knock = 1; ++i; } /* with a Force jump: Use on the way past what is up there */
             else if (!strcmp(tok[i], "press") && i + 2 < n) { s->press[0] = atoi(tok[i + 1]); s->press[1] = atoi(tok[i + 2]); i += 3; } /* two switches that end what makes him invincible */
@@ -4420,8 +4422,19 @@ static void run_plan(void)
     }
     case V_FLOAT: { /* through a room without gravity: off the floor with a jump, and on with the keys. Where a script has made him weightless, the jump and crouch keys carry him up and down as well */
         moveNote = "float"; fighting = 1; busyMoving = 1; stuckAt = me->position; stuckSince = now;
+        if (quitting && escaping()) break;
         const float dx = s->x - me->position.x, dy = s->y - me->position.y, dz = s->z - me->position.z, h = hypotf(dx, dy);
-        if (!s->until.type && h < (s->r > 0 ? s->r : 0.12f) && fabsf(dz) < 0.25f) { advance(); break; }
+        if (!s->until.type && (s->land ? onGround && h < 0.2f && fabsf(dz) < 0.2f : h < (s->r > 0 ? s->r : 0.12f) && fabsf(dz) < 0.25f)) { advance(); break; }
+        if (s->hop > 0 && stepArrived < 2) { /* into a draught that carries whoever is in it: so long at a run, and off with an ordinary jump */
+            const float off = look(yaw_to(s->x, s->y), 0);
+            if (!stepArrived) { if (off < 1.5f && onGround && speed2d < 0.05f) { stepArrived = 1; stepUsedAt = now; } else break; }
+            if (!onGround) { stepArrived = 2; stepUsedAt = now; logline("off into the draught from %.2f %.2f %.2f at %.2f", me->position.x, me->position.y, me->position.z, speed2d); }
+            else if (now - stepUsedAt > s->hop * 1000 + 900) stepArrived = 0;
+            key(K_W); key(K_SHIFT);
+            if (now - stepUsedAt >= s->hop * 1000 && onGround) key(K_X);
+            break;
+        }
+        if (s->hop > 0 && onGround && now - stepUsedAt > 700) { set_step(stepIdx > 0 && steps[stepIdx - 1].verb == V_GO ? stepIdx - 1 : stepIdx); break; } /* back where he was */
         if (age > (s->limit > 0 ? s->limit * 1000 : 20000)) {
             static uint32_t toldAt;
             if (now - toldAt > 5000) { toldAt = now; logline("does not get there floating: %.2f away, %.2f %s", h, fabsf(dz), dz > 0 ? "too low" : "too high"); }
@@ -4442,7 +4455,7 @@ static void run_plan(void)
         const float most = 0.9f, k = h > 0.01f ? (h * 1.6f < most ? 1.6f : most / h) : 0; /* the speed he wants, against the one he has */
         const float ex = dx * k - me->physicsParams.vel.x, ey = dy * k - me->physicsParams.vel.y;
         if (hypotf(ex, ey) > 0.07f) walk_toward(atan2f(-ex, ey) * 57.29578f, 1);
-        if (onGround && dz > 0.12f && (now / 150) % 2) key(K_X);
+        if (onGround && dz > 0.12f && (now / 150) % 2 && s->low != 3) key(K_X);
         if (!onGround && me->physicsParams.flags & SITH_PF_FLY) { const float vz = me->physicsParams.vel.z; if (dz > 0.03f + (vz > 0 ? vz * 0.2f : 0)) key(K_X); else if (dz < -0.03f + (vz < 0 ? vz * 0.2f : 0)) key(K_C); }
         break;
     }

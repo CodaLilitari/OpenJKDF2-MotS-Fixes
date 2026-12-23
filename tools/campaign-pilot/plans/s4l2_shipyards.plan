@@ -3,10 +3,8 @@ h+: use 757 until mover 47 1              # the door to the pit stays open
 c+: until mover 47 1
 sector 55
 sync
-board 109 0
-h+: use 740 on 109 until mover 109 1      # the forklift leaves two seconds after its switch
-c+: until mover 109 1
-sector 30
+h+: go 13.35 0.75 -0.88                   # just off the edge, whatever the forklift does
+c+: go 13.35 -0.75 -0.88
 sync
 h+: sector 41
 h+: use 563 until cel 563 1
@@ -30,25 +28,84 @@ h+: dash 14.05 1.0 -1.0 limit 12
 c+: dash 14.05 -1.0 -1.0 limit 12
 sector 30
 sync
-board 109 1
-h+: use 368 on 109 until mover 109 0
-c+: until mover 109 0
+h+: use 368 until mover 109 1             # the forklift out of the doorway, and up through it at a run
+c+: until mover 109 1
+h+: go 13.60 1.15 -0.88 r 0.03
+h+: vault 12.73 -0.19 0.02 hop 2 soft 0.7
+c+: wait 3
+c+: go 13.60 1.15 -0.88 r 0.03
+c+: vault 12.73 -0.19 0.02 hop 2 soft 0.7
 sector 242
 h+: use 2543 until mover 90 1             # a hatch, and behind it a shaft
 c+: until mover 90 1
 sync
-h+: go 12.10 0.15 -0.1
-h+: vault 12.64 1.50 1.8 hop 0.9 knock until moved 159 0    # into the niche of the upper hatch, which opens for eight seconds. Six after the first one is in the shaft the fan comes up
-c+: until moved 159 0
-go 12.10 0.15 -0.1
-vault 12.64 1.52 1.8 hop 0.9
+h+: sector 243                            # on the sill of the first one. There is a draught in it that carries a man, slowly, and a fan that comes up six seconds after the first of them is in
+h+: go 12.24 0.55 0.12 r 0.015
+h+: float 12.66 1.56 1.92 hop 0.20 land   # to the niche high up on the other side: a little hop, any more and he shoots past it
+h+: face 12.70 1.64 1.95 knock until moved 159 0    # its hatch stays open for eight seconds
+h+: until mover 159 1 limit 4 back 1
+h+: dash 12.72 2.00 1.82 limit 8
+c+: until matein 208
+c+: sector 243
+c+: go 12.24 0.55 0.12 r 0.015
+c+: float 12.66 1.56 1.92 hop 0.165 land  # still slower, so that it is empty by then
+c+: face 12.70 1.64 1.95 knock until moved 159 0
+c+: until mover 159 1 limit 4 back 1
+c+: dash 12.72 2.00 1.82 limit 8
 sector 211
 sync
 sector 67
 sync
 vault 18.5 2.6 0.2
 sector 271
+sync
 h+: use 2790 until mover 218 1
 c+: until mover 218 1
 sync
+h+: go 19.33 1.66 0.42 r 0.02             # the second shaft: over the edge at a walk is enough. This fan comes from above
+h+: float 19.56 0.55 1.02 drift land
+h+: face 19.56 0.47 1.05 knock until moved 217 0
+h+: until mover 217 1 limit 4 back 1
+h+: dash 19.45 0.05 0.92 limit 6
+c+: until matein 214
+c+: go 19.33 1.66 0.42 r 0.02
+c+: float 19.56 0.55 1.02 drift land
+c+: face 19.56 0.47 1.05 knock until moved 217 0
+c+: until mover 217 1 limit 4 back 1
+c+: dash 19.45 0.05 0.92 limit 6
+sector 72
+sync
+kill 163                                  # it has the yellow wrench
+h+: item 295 until inv 50 1
+c+: until inv 50 1
+sector 298
+sync
+h+: use 2327                              # two hatches in the floor. They do not open while he stands on their edge
+h+: go 20.60 0.55 0.02
+h+: until mover 76 1 limit 8 back 2
+h+: use 2331
+h+: go 20.60 -0.55 0.02
+h+: until mover 164 1 limit 8 back 2
+c+: until mover 164 1
+sync
+h+: dash 21.0 0.0 -0.4 limit 5            # on a belt that ends in a force field: off it on the way
+h+: dash 20.55 -2.50 -0.98 limit 8
+c+: wait 3
+c+: dash 21.0 0.0 -0.4 limit 5
+c+: dash 20.55 -2.50 -0.98 limit 8
+sector 84
+sync
+sector 249
+sync
+h+: break thing 222 until dead 222 limit 40 # two cameras, each with a door that stays shut as long as it sees
+avoid 252                                 # not from behind that door
+avoid 227
+h+: break thing 223 until dead 223 limit 40
+c+: until dead 223
+clear 252
+avoid 125                                 # the other way out is a trap: a step into it, and it shuts for good
+avoid 224
+sector 252
+sync
+sector 24
 end
