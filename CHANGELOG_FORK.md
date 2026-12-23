@@ -16,8 +16,20 @@ the fork-specific delta and the evidence used to justify it.
   [Campaign pilot](docs/CAMPAIGN_PILOT.md). Only Linux builds with
   `OPENJKDF2_AGENT_HOOKS` contain it.
 
-It found these faults in the co-op mode, all fixed here. The checkpoints, the
-lifts and the opened rooms have host regression tests:
+It found one fault that every long session has, co-op or single player:
+
+- **Levels without their scripts, from the 17th of a session on.** Every level
+  change looks for the CD's marker file `jk_.cd`. It was found in two places,
+  and the copy opened first was never closed. A game archive can have 16 files
+  open at once, so after enough level changes the next level itself took the
+  last place, and its own scripts could not be opened any more. On *The Valley
+  Tower Ascent* the first lift then never moved, and the campaign ended there
+  for anybody who had played it in one sitting. Loose files in the `resource`
+  folder used up a place each time in the same way.
+
+And these faults in the co-op mode. All are fixed here. The archive's open
+files, the checkpoints, the lifts and the opened rooms have host regression
+tests:
 
 - **Late arrivals.** The state of a level goes to a joining player piece by
   piece, which takes several seconds. Whatever changed after its turn stayed
