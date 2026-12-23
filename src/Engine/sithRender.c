@@ -1090,8 +1090,13 @@ static uint32_t sithRender_CaptureMaterialToScene(std3D_sceneFrame_t* scene,
     }
     sm.flags |= STD3D_MAT_FLAG_PBR_INFERRED;
 
-    if (outInvW) *outInvW = (texW > 0.0f) ? (1.0f / texW) : (1.0f / 64.0f);
-    if (outInvH) *outInvH = (texH > 0.0f) ? (1.0f / texH) : (1.0f / 64.0f);
+    /* rdCache measures a picture through std3D_GetValidDimension, which caps it at 256, so a larger
+     * MAT still covers one 256-unit tile. The captured scene has to use the same measure, or its
+     * large pictures come out magnified next to the GL renderer's. */
+    unsigned int validW = 0, validH = 0;
+    std3D_GetValidDimension((unsigned int)texW, (unsigned int)texH, &validW, &validH);
+    if (outInvW) *outInvW = validW ? (1.0f / (float)validW) : (1.0f / 64.0f);
+    if (outInvH) *outInvH = validH ? (1.0f / (float)validH) : (1.0f / 64.0f);
     return std3D_sceneRegisterMaterial(scene, &sm);
 }
 
