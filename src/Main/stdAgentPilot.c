@@ -3529,23 +3529,46 @@ static int escaping(void)
 
 static void advance(void) { escapesAtMove = escapes; set_step(stepIdx + 1); }
 
-static void follow_mate(float gap)
+static void keep_near(const rdVector3* q, float gap)
 {
     static uint32_t at;
-    moveNote = "follow";
-    if (!mate || !alive(mate)) return;
-    float d = dist2(mate->position.x, mate->position.y) + fabsf(mate->position.z - me->position.z);
+    float d = dist2(q->x, q->y) + fabsf(q->z - me->position.z);
     if (d < gap) { forget_path(); return; }
     if (!pathN || (now - at > 1500 && !linkState)) {
         if (!onGround && !(me->sector->flags & SITH_SECTOR_UNDERWATER)) return;
         at = now;
         ready_search();
         int c = 0;
-        for (float r = 0.3f; !c && r < 1.0f; r += 0.3f) c = stamp_near(&mate->position, r, 0.3f);
-        if (!c || !find_path(here(), &mate->position, 0.9f, 60)) { pathN = 0; return; }
+        for (float r = 0.3f; !c && r < 1.0f; r += 0.3f) c = stamp_near(q, r, 0.3f);
+        if (!c || !find_path(here(), q, 0.9f, 60)) { pathN = 0; return; }
         pathAt = 0; linkState = 0;
     }
     if (follow() != 0) forget_path();
+}
+static void follow_mate(float gap)
+{
+    moveNote = "follow";
+    if (mate && alive(mate)) keep_near(&mate->position, gap);
+}
+
+/* Nothing left to do but be there when the level ends. He stays where he came to the end:
+   each going to meet the other has led both out of the garage of Level 4 again, and there
+   the way back out undoes the arrival. If a minute passes and nothing ends, the last places
+   once more, since some of them count only on the way in. */
+static void at_the_end(void)
+{
+    static rdVector3 place; static uint32_t since;
+    moveNote = "end";
+    if (!stepArrived) { stepArrived = 1; place = me->position; since = now; }
+    if (now - since > 60000 && onGround && !linkState && !busyMoving) {
+        const int from = here();
+        int k = -1;
+        for (int i = stepIdx - 1; i >= 0 && i >= stepIdx - 3; --i)
+            if (step_needs_walk(&steps[i]) && (!steps[i].who || steps[i].who == role + 1) && reachable(&steps[i], from)) k = i;
+        since = now;
+        if (k >= 0) { logline("the level does not end: once more from step %d", k); set_step(k); return; }
+    }
+    if (dist3(&place, &me->position) > 0.8f || pathN) keep_near(&place, 0.3f);
 }
 
 /* Hurt and with a health pack close by: fetch it first. On the quiet stretches also
@@ -4205,7 +4228,7 @@ static void run_plan(void)
         if (!mate || !other->alive || mine->deaths != s->a) { if (mine->deaths != s->a) s->a = -1; advance(); } /* once only */
         else { if (!quitting) { logline("nothing more to do here, rejoining the other player"); quitting = now; } escaping(); }
         break;
-    case V_END: moveNote = "end"; follow_mate(0.6f); break;
+    case V_END: at_the_end(); break;
     default: advance();
     }
 }

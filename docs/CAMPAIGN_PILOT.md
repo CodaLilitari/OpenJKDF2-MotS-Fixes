@@ -159,7 +159,7 @@ meanwhile.
 | `nofire` / `fire` | nothing that goes off by accident |
 | `avoid N`, `lock T`, `manual T`, `post T` | keep out of a sector; a door that stays shut; a lift only the plan may use; a statue to walk round |
 | `clear` | forget `avoid` and `lock` |
-| `end` | nothing left to do but stay with the other |
+| `end` | nothing left to do; he stays where he came to the end, and if the level has not ended after a minute he goes over the last places once more |
 
 Conditions: `mover T F` (it stands at stop F), `moved T F` (it does not),
 `turned T`, `shut T`, `cel S F` (the switch shows picture F), `open S`,
