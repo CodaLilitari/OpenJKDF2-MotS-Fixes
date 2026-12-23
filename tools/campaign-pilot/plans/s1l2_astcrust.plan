@@ -10,7 +10,7 @@ h+: go -3.14 -0.90 -1.58                  # then in and out again, and two secon
 h+: go -3.14 -1.45 -1.58
 h+: wait 3
 h+: go -3.19 -1.29 -1.58 r 0.04
-h+: shoot 1.95 3.495 -1.605 until cel 3930 1 limit 40 back 5  # its panel, from out here: now it stays open
+h+: shoot 1.91 3.53 -1.615 until cel 3930 1 limit 40 back 5   # its panel, from out here, through the middle of the door: now it stays open
 c+: until cel 3930 1
 sync
 manual 165                                # it is no lift to wait for

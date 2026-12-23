@@ -1331,6 +1331,24 @@ static int use_meets(float y, float p, int surf, int thing)
     return surf >= 0 ? useSurf == surf : useThing == thing;
 }
 
+/* For the log: what lies along his line of fire, up to the first wall. */
+static void say_line_of_fire(void)
+{
+    const float a = yaw * 0.0174532925f, e = pitch * 0.0174532925f;
+    rdVector3 from = me->position, d = {-sinf(a) * cosf(e), cosf(a) * cosf(e), sinf(e)};
+    char out[400]; int n = 0;
+    out[0] = 0;
+    sithCollision_SearchForCollisions(me->sector, me, &from, &d, 12.0f, 0.0f, 0);
+    for (SithCollision* c = sithCollision_PopStack(); c && n < (int)sizeof(out) - 90; c = sithCollision_PopStack()) {
+        if (c->type & SITHCOLLISION_THING) {
+            const SithThing* t = c->pThingCollided;
+            n += snprintf(out + n, sizeof(out) - n, " thing %d %s type %d hp %.0f at %.2f;", thing_id(t), t->pTemplate ? t->pTemplate->aName : "?", (int)t->type, t->type == SITH_THING_ACTOR ? t->actorParams.health : 0.0f, c->distance);
+        } else if (c->type & SITHCOLLISION_WORLD) { n += snprintf(out + n, sizeof(out) - n, " surface %d at %.2f", (int)(c->surface - W->surfaces), c->distance); break; }
+    }
+    sithCollision_DecreaseStackLevel();
+    logline("line of fire %.1f/%.1f from %.2f %.2f %.2f:%s", yaw, pitch, from.x, from.y, from.z, out);
+}
+
 static void surface_middle(int s, rdVector3* c)
 {
     const rdFace* f = &W->surfaces[s].surfaceInfo.face;
@@ -4448,7 +4466,12 @@ static void run_plan(void)
         if (back) { back_to(&stood, 0.1f); break; }
         fighting = 1;
         const float steady = h > 3 ? 1.5f / h : 2;
-        if (use_weapon(SITHBIN_CONCUSSION_RIFLE) & (look(yaw_to(s->x, s->y) + aside, p) < steady) & (fabsf(p - pitch) < steady)) wantFire = h > 1.5f ? 1 : 2;
+        if (use_weapon(SITHBIN_CONCUSSION_RIFLE) & (look(yaw_to(s->x, s->y) + aside, p) < steady) & (fabsf(p - pitch) < steady)) {
+            wantFire = h > 1.5f ? 1 : 2;
+            static int said; /* a shot that does not count: what stopped it? */
+            if (shot > 2 && shot % 4 == 0 && said != shot) say_line_of_fire();
+            said = shot;
+        }
         if (s->until.type && s->limit > 0 && age > s->limit * 1000) { logline("gave up: %s", s->text); if (s->back) set_step(stepIdx - s->back); else advance(); break; }
         if (!s->until.type && age > (s->limit > 0 ? s->limit : 2) * 1000) advance();
         break;
