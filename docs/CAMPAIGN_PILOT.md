@@ -14,6 +14,23 @@ mode or a gap in the pilot's skill. Finding out which is what it is for.
 It exists only in Linux builds with `OPENJKDF2_AGENT_HOOKS`. Other builds do
 not contain a line of it.
 
+## Where it stands
+
+December 23, 2026. Easy difficulty, the clock at three times its speed.
+
+- **Jedi Knight, light side.** The pair has finished each of the 21 levels from
+  its own start. One unbroken run from Level 1 to the credits is still to come:
+  the attempts so far stopped at Levels 2, 8 and 10, each at a place where the
+  pilots got in each other's way or one was cut off from the other.
+- **Jedi Knight, dark side.** Level 15, the vote and the dark path to the credits
+  on one connection.
+- **Mysteries of the Sith.** All 14 levels are mapped, eight have a plan, and the
+  pair has not finished one yet.
+
+To pick it up: the next thing is `campaign`, then `check` on its folder. After
+that the plans `s1l1` to `s2l4`, one level at a time with `play LEVEL --game mots`,
+and plans for the six levels from `s4l1` on.
+
 ## What it may and may not do
 
 Everything a pilot does goes through the same three functions the agent hooks
@@ -35,7 +52,9 @@ run says `TEST START … This is not a playthrough.` in its log, and `check`
 refuses it.
 
 Easy difficulty, one connection of two players, the light side or the dark one
-(`--side dark`). No Force powers, no search for secrets.
+(`--side dark`). No search for secrets. Jedi Knight is played without Force
+powers. Mysteries of the Sith cannot be: there the pilots jump and pull with the
+Force, and spend the stars they win on the screen between two levels.
 
 ## Running it
 
@@ -128,7 +147,11 @@ meanwhile.
 | `need C back N` | without this nobody gets past: N steps back |
 | `skip C past N` | the way round, for whoever needs it |
 | `dash X Y Z`, `leap X Y Z` | straight on over a floor that moves; off an edge at a measured pace |
-| `jumpto X Y Z` | a running jump placed by hand |
+| `jumpto X Y Z` | a running jump placed by hand; with `hop D` he jumps this far before the point |
+| `vault X Y Z` | a Force jump up to a ledge |
+| `power P`, `power P thing T`, `power P at X Y Z` | use a Force power, on a thing or toward a point |
+| `wear N`, `hands` | use an item from the inventory; put the weapon away |
+| `behind C` | when C holds, the way has shut behind the first one through: the other rejoins him |
 | `mount`, `stay`, `dismount`, `cross` | onto crates and other things that pass by, and off again |
 | `hold`, `face`, `shoot X Y Z` | stand there, look there, shoot there |
 | `respawn` | rejoin the other player when there is no way back |
@@ -195,20 +218,24 @@ this branch:
 - The host crashed when somebody respawned after one of two bosses was dead,
   because the boss's script dressed a thing that was gone.
 
-Two places let a party through only once, because a script written for one
+Three places let a party through only once, because a script written for one
 player changes them for good:
 
+- **Level 8, the hatch over the roof lift.** It shuts as soon as somebody has
+  climbed through, and whoever is still on the lift is crushed.
 - **Level 8, the wind tunnel.** The wind stops as soon as somebody has been
-  carried across. The other one can follow with **Warp** in the pause menu, but
-  only while the first is alive on the far side. If he dies and respawns beside
-  the one who was left behind, nobody gets across any more without Force Jump.
+  carried across.
 - **Level 9, the last door.** It shuts behind the first who goes through, and
   the ship at the end of the pipes casts off. If he misses the gangway, the
   level cannot be finished.
 
-In both cases the host has to load a save or host the level again. The pilots
-cross the tunnel together, wait for each other on the far side, and go through
-the last door side by side.
+At the first two the other one can still follow with **Warp** in the pause menu or
+by respawning, but only while the first is alive on the far side. If he dies and
+respawns beside the one who was left behind, nobody gets across any more without
+Force Jump, and the host has to load a save or host the level again.
+
+The pilots let one go first on Level 8, and the other rejoins him at once. On
+Level 9 they go through the last door side by side.
 
 ## Where its word ends
 

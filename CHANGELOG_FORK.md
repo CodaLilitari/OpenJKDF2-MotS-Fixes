@@ -4,17 +4,20 @@ This file records behavior, compatibility, build, and validation changes made
 for this fork.  Upstream history remains available in Git; this log describes
 the fork-specific delta and the evidence used to justify it.
 
-## Unreleased · The campaign in co-op, played through by two pilots
+## Unreleased · The campaign in co-op, played by two pilots
 
-- Two pilots inside the engine now play Jedi Knight's light side campaign as
-  an ordinary two-player co-op game: from Nar Shaddaa to the credits on one
-  connection, with key presses and mouse movement only. @RESULT@
-  How it works, how to run it and what it does not prove:
+- Two pilots inside the engine play the Jedi Knight campaign as an ordinary
+  two-player co-op game, with key presses and mouse movement only. Where it
+  stands: the pair has finished every light side level from that level's own
+  start, and the dark side from Level 15 to the credits on one connection.
+  **An unbroken run from Level 1 to the credits has not succeeded yet**, and
+  no level of Mysteries of the Sith has been finished by the pair.
+  How it works, how to run it, what it proves and what it does not:
   [Campaign pilot](docs/CAMPAIGN_PILOT.md). Only Linux builds with
   `OPENJKDF2_AGENT_HOOKS` contain it.
 
-It found these faults in the co-op mode, all fixed here and all covered by
-host regression tests:
+It found these faults in the co-op mode, all fixed here. The checkpoints, the
+lifts and the opened rooms have host regression tests:
 
 - **Late arrivals.** The state of a level goes to a joining player piece by
   piece, which takes several seconds. Whatever changed after its turn stayed
