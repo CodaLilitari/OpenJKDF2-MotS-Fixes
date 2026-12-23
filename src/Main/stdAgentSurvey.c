@@ -313,16 +313,42 @@ static int walk_step(const rdVector3* p, SithSector* s, float dx, float dy, floa
 /* One short walking step at standing height h. Fills q and qs when it works. */
 static int walk_unit(const rdVector3* p, SithSector* s, float dx, float dy, float h, rdVector3* q, SithSector** qs, SithThing** floorThing)
 {
-    float dist = sqrtf(dx * dx + dy * dy), z;
+    float dist = sqrtf(dx * dx + dy * dy), z, rise = 0;
     rdVector3 dir = {dx / dist, dy / dist, 0};
     if (sweep(s, p, &dir, dist, moveR) < dist - 0.0005f) {
         /* Up a steep ramp a player rises a little with every tick. */
-        if (dist < 0.018f || !pilot_hitSurface || pilot_hitSurface->surfaceInfo.face.normal.z < 0.5f) return STEP_BLOCKED;
-        rdVector3 m; SithSector* ms;
-        int r = walk_unit(p, s, dx / 2, dy / 2, h, &m, &ms, floorThing);
-        return r != STEP_OK ? r : walk_unit(&m, ms, dx / 2, dy / 2, h, q, qs, floorThing);
+        if (!pilot_hitSurface || pilot_hitSurface->surfaceInfo.face.normal.z < 0.5f) return STEP_BLOCKED;
+        if (dist >= 0.018f) {
+            rdVector3 m; SithSector* ms;
+            int r = walk_unit(p, s, dx / 2, dy / 2, h, &m, &ms, floorThing);
+            return r != STEP_OK ? r : walk_unit(&m, ms, dx / 2, dy / 2, h, q, qs, floorThing);
+        }
+        /* And he moves along a ramp, not level: a crouching one touches the foot of the ramp before
+           it is under him, and at its top the edge of the floor beyond. */
+        const rdVector3* n = &pilot_hitSurface->surfaceInfo.face.normal;
+        rdVector3 from = *p, off;
+        rise = -((float)n->x * dx + (float)n->y * dy) / (float)n->z;
+        rdVector_Sub3(&off, p, &W->aVertices[pilot_hitSurface->surfaceInfo.face.vertexPosIdx[0]]);
+        const float lift = (moveR + 0.0015f - (float)rdVector_Dot3(&off, n)) / (float)n->z;
+        if (rise > 0.001f && lift > 0) {
+            const rdVector3 up = {0, 0, 1};
+            if (lift > 0.03f || sweep(s, p, &up, lift, moveR) < lift - 0.0005f) return STEP_BLOCKED;
+            from.z += lift;
+        }
+        SithSurface* ramp = NULL; SithThing* under = NULL;
+        if (!probe_floor(s, p, h * 2, &z, &under, &ramp)) return STEP_BLOCKED;
+        if (ramp && ramp->surfaceInfo.face.normal.z > 0.5f) {
+            const rdVector3* m = &ramp->surfaceInfo.face.normal;
+            const float r = -((float)m->x * dx + (float)m->y * dy) / (float)m->z;
+            if (r > rise) rise = r;
+        }
+        if (rise < 0.001f) return STEP_BLOCKED;
+        const float way = sqrtf(dist * dist + rise * rise);
+        const rdVector3 along = {dx / way, dy / way, rise / way};
+        if (sweep(s, &from, &along, way, moveR) < way - 0.0005f) return STEP_BLOCKED;
+        rise += from.z - p->z;
     }
-    q->x = p->x + dx; q->y = p->y + dy; q->z = p->z;
+    q->x = p->x + dx; q->y = p->y + dy; q->z = p->z + rise;
     *qs = sector_at(s, p, q);
     if (!*qs) return STEP_BLOCKED;
     if ((*qs)->flags & SITH_SECTOR_UNDERWATER) return STEP_WATER;
@@ -1458,47 +1484,54 @@ static void squeezes(void)
 }
 
 /* Under a pipe or a beam: the grid stops a little short of the lowest point, a
-   player on his knees does not. */
+   player on his knees does not. And a duct that slants leaves him a hair's
+   breadth: the grid takes him for stuck, but upright he walks right up it. */
 static void ducks(void)
 {
     static int first; /* every place is looked at once */
     int found = 0; const int upTo = numNodes;
     for (int i = first; i < upTo; ++i) {
         if (nodes[i].mover >= 0 || !(nodes[i].flags & PILOT_NODE_CROUCH) || nodes[i].flags & PILOT_NODE_WATER) continue;
-        for (int d = 0; d < 8; d += 2) {
-            if (nodes[i].nbr[d] >= 0) continue;
+        for (int d = 0; d < 8; d += 2) for (int low = 1; low >= 0; --low) {
+            if (nodes[i].nbr[d] >= 0) break;
             int k = -1, m = 2;
-            for (; m <= 5 && k < 0; ++m) k = find_node(nodes[i].ix + DX[d] * m, nodes[i].iy + DY[d] * m, nodes[i].p.z, -1, 0, 0.08f, -1);
+            for (; m <= 5 && k < 0; ++m) k = find_node(nodes[i].ix + DX[d] * m, nodes[i].iy + DY[d] * m, nodes[i].p.z, -1, 0, 0.08f + 0.045f * m, -1);
             const float far = k >= 0 ? G * (m - 1) : G * 4, yaw = -d * 45.0f;
-            if (k >= 0 && walk_near(i, k, 0.8f)) continue;
+            if (k >= 0 && walk_near(i, k, 0.8f)) break;
             rdVector3 p = nodes[i].p; SithSector* s = &W->aSectors[nodes[i].sec];
+            if (!low) {
+                const rdVector3 up = {0, 0, 1};
+                const float room = sweep(s, &p, &up, standH - moveR - 0.01f, moveR) - 0.002f;
+                if (room > 0) p.z += room;
+            }
             place(&p, s, yaw, 0);
             float along = 0, best = 0; int still = 0;
             for (int q = 0, most = steps_in(3); q < most && along < far - 0.01f && still < steps_in(0.4f); ++q) {
-                me->physicsParams.flags |= SITH_PF_CROUCHING;
-                press_forward(0.5f);
+                if (low) me->physicsParams.flags |= SITH_PF_CROUCHING;
+                press_forward(low ? 0.5f : 1);
                 sithPhysics_UpdateThing(me, SIM_DT); sithThing_UpdateMove(me, SIM_DT);
                 if (!me->sector) break;
                 along = (me->position.x - p.x) * DX[d] + (me->position.y - p.y) * DY[d];
                 if (along > best + 0.001f) { best = along; still = 0; } else ++still;
             }
             me->physicsParams.flags &= ~SITH_PF_CROUCHING;
-            if (!me->sector || along < far - 0.015f || fabsf(me->position.z - p.z) > 0.1f) continue;
+            if (!me->sector || !me->attach_flags || along < far - 0.015f || fabsf(me->position.z - p.z) > 0.1f + 0.9f * far) continue;
             if (k >= 0 && !same_place(sec_index(me->sector), &me->position, &nodes[k])) continue; /* another room in the same space */
             if (k < 0) {
-                const rdVector3 at = {me->position.x, me->position.y, me->position.z - (moveR + 0.01f) + standH};
+                const rdVector3 at = {me->position.x, me->position.y, me->position.z + (low ? standH - (moveR + 0.01f) : 0)};
                 SithSector* in = sector_at(me->sector, &me->position, &at);
                 if (in) k = node_near(&at, 0.08f, in);
-                if (k < 0) k = add_node(nodes[i].ix + DX[d] * 4, nodes[i].iy + DY[d] * 4, p.z, sec_index(me->sector), -1, 0, PILOT_NODE_CROUCH);
-                if (k < 0 || walk_near(i, k, 0.8f)) continue;
+                if (k < 0) k = add_node(nodes[i].ix + DX[d] * 4, nodes[i].iy + DY[d] * 4, me->position.z, sec_index(me->sector), -1, 0, PILOT_NODE_CROUCH);
+                if (k < 0 || walk_near(i, k, 0.8f)) break;
                 push_queue(k);
             }
             const rdVector3 to = nodes[k].p;
-            add_link(i, k, PILOT_LINK_SQUEEZE, 0.8f + far / 0.3f, yaw, 1, 1, 0, &to);
+            add_link(i, k, PILOT_LINK_SQUEEZE, 0.8f + far / 0.3f, yaw, low, 1, 0, &to);
             Way w;
-            for (int q = 0; q < PILOT_WAY; ++q) { const float u = (float)q / (PILOT_WAY - 1); w.p[q].x = p.x + (to.x - p.x) * u; w.p[q].y = p.y + (to.y - p.y) * u; w.p[q].z = p.z; }
+            for (int q = 0; q < PILOT_WAY; ++q) { const float u = (float)q / (PILOT_WAY - 1); w.p[q].x = p.x + (to.x - p.x) * u; w.p[q].y = p.y + (to.y - p.y) * u; w.p[q].z = p.z + (to.z - p.z) * u; }
             set_way(&to, &w);
             ++found;
+            break;
         }
     }
     first = upTo;
