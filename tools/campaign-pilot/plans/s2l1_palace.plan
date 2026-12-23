@@ -34,6 +34,8 @@ h+: item 404                              # the red key
 c+: until inv 46 1
 sector 1017
 sync
+sector 460                                # through the red door. It opens from outside alone, and whoever comes back to life in here is shut in: so both go the way over the stone
+sync
 c+: use 3877 until mover 216 1            # by the cells: a stair comes out of the wall
 stair 242 257                             # and its steps stand in the way of whoever walks below
 stair 216
@@ -42,11 +44,22 @@ c+: leap 5.01 5.00 -0.03 hop 0.17 on 242
 c+: leap 4.98 5.34 0.07 hop 0.36          # the ledge in the corner
 c+: leap 5.27 5.35 0.10 hop 0.17          # from there onto the third step or the fourth
 c+: sector 366
-h+: go 5.95 3.05 -0.13                    # before the door of the throne room
+h+: go 5.90 4.68 -0.22
+h+: until matein 366                      # one after the other
+h+: go 5.20 4.92 -0.19
+h+: leap 5.01 5.00 -0.03 hop 0.17 on 242
+h+: leap 4.98 5.34 0.07 hop 0.36
+h+: leap 5.27 5.35 0.10 hop 0.17
+h+: sector 366
 sync
-c+: need insec 366 back 7
-c+: use 2946 until matein 9999 limit 3000 # its switch is up there; the weight of the door is a lift for whoever comes back to life up here, so to the end
-h+: until moved 98 0
+c+: need insec 366 back 13
+c+: use 2946 until matein 9999 limit 3000 # the switch of the throne room's door: it opens, shuts again, and the stone that is its weight goes down and up, over and over, to the end
+h+: go 7.46 5.61 -0.23 r 0.1              # down the stairs to the pit of the stone
+h+: board 38 1
+h+: ride 38 0
+h+: sector 418                            # off it at the top, over the ceiling
+h+: break 3464 saber until open 3464      # and through two grates down into the throne room
+h+: break 3501 saber until open 3501
 h+: sector 384
 h+: item 283 until inv 53 1               # the bomb
 h+: go 7.60 1.53 -0.13
