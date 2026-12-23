@@ -12,6 +12,7 @@
 #include "Gameplay/sithPlayer.h"
 #include "Gameplay/sithTime.h"
 #include "General/stdConffile.h"
+#include "General/stdHashtbl.h"
 #include "General/stdMath.h"
 #include "General/stdString.h"
 #include "Main/jkCutscene.h"
@@ -103,6 +104,13 @@ static struct
     flex_t health;
     uint32_t startedMs;
 } s_checkpointTrial;
+
+// A lift that takes one person and never comes back, see jkCoop_TickOneManLift.
+static struct
+{
+    uint32_t emptySinceMs;
+    int comingBack;
+} s_oneManLift;
 static uint32_t s_wipeDetectedAtMs = 0;
 static int s_wipeReloadSent = 0;
 
@@ -205,6 +213,7 @@ void jkCoop_ResetLevelState(void)
     s_checkpoint.sectorIdx = -1;
     s_lastAutoCheckpointMs = 0;
     s_checkpointTrial.valid = 0;
+    _memset(&s_oneManLift, 0, sizeof(s_oneManLift));
     s_wipeDetectedAtMs = 0;
     s_wipeReloadSent = 0;
     s_endLevelAccepted = 0;
@@ -1821,6 +1830,83 @@ static void jkCoop_TickCheckpoint(void)
     s_checkpointTrial.startedMs = nowMs;
 }
 
+// The secret lift of the upper temple (s5l3_secretelev.cog) is as wide as one
+// player. Its door shuts behind whoever steps in, it goes down with him and stays
+// there, so his partner could never follow, and nobody could if it left empty. In
+// co-op it comes up again and opens, once nobody is on it any more.
+#define JK_COOP_LIFT_REST_MS 2000
+
+// The path mover that a script was given for one of its symbols, counted in the
+// order in which the script declares them.
+static SithThing* jkCoop_GetScriptMover(const sithCog* pCog, uint32_t symbol)
+{
+    if (symbol >= pCog->pScript->numSymbolRefs)
+        return NULL;
+    const int32_t idx = (int32_t)pCog->pSymbolTable->aSymbols[pCog->pScript->aSymRefs[symbol].hash].val.data[0];
+    if (idx < 0 || idx > sithWorld_g_pCurrentWorld->numThings)
+        return NULL;
+    SithThing* pThing = &sithWorld_g_pCurrentWorld->aThings[idx];
+    return pThing->type && pThing->moveType == SITH_MT_PATH && pThing->trackParams.loadedFrames > 1 ? pThing : NULL;
+}
+
+static int jkCoop_IsSomebodyOnLift(const SithThing* pFloor)
+{
+    for (uint32_t i = 0; i < jkPlayer_maxPlayers && i < 32; ++i)
+    {
+        const SithThing* pPlayer = jkPlayer_playerInfos[i].pLocalPlayer;
+        if ((jkPlayer_playerInfos[i].flags & 1) == 0 || !jkCoop_IsThingAlivePlayer(pPlayer))
+            continue;
+        const double dx = (double)(pPlayer->position.x - pFloor->position.x), dy = (double)(pPlayer->position.y - pFloor->position.y);
+        const double dz = (double)(pPlayer->position.z - pFloor->position.z);
+        if (fabs(dx) < 0.25 && fabs(dy) < 0.25 && dz > -0.1 && dz < 0.6)
+            return 1;
+    }
+    return 0;
+}
+
+static void jkCoop_MoveToFrame(SithThing* pThing, int frame, flex_t speed)
+{
+    sithTrackThing_MoveToFrame(pThing, frame, speed);
+    sithDSSThing_PathMove(pThing, (int16_t)frame, speed, 0, -1, 255);
+}
+
+static void jkCoop_TickOneManLift(void)
+{
+    const SithCogScript* pScript = sithCog_g_pHashtable ? stdHashtbl_Find(sithCog_g_pHashtable, "s5l3_secretelev.cog") : NULL;
+    if (!pScript)
+        return;
+    for (int32_t i = 0; i < sithWorld_g_pCurrentWorld->numCogs; ++i)
+    {
+        const sithCog* pCog = &sithWorld_g_pCurrentWorld->aCogs[i];
+        if (pCog->pScript != pScript)
+            continue;
+        // sector vator, sector boo, thing elev1, thing elev2, thing door
+        SithThing* pFloor = jkCoop_GetScriptMover(pCog, 2);
+        SithThing* pRoof = jkCoop_GetScriptMover(pCog, 3);
+        SithThing* pDoor = jkCoop_GetScriptMover(pCog, 4);
+        if (!pFloor || !pRoof || !pDoor || pFloor->trackParams.flags)
+            return;
+        if (pFloor->curframe == 0)
+        {
+            if (s_oneManLift.comingBack)
+                jkCoop_MoveToFrame(pDoor, 0, (flex_t)0.8);
+            s_oneManLift.comingBack = 0;
+            s_oneManLift.emptySinceMs = 0;
+        }
+        else if (jkCoop_IsSomebodyOnLift(pFloor))
+            s_oneManLift.emptySinceMs = 0;
+        else if (!s_oneManLift.emptySinceMs)
+            s_oneManLift.emptySinceMs = sithTime_g_msecGameTime | 1;
+        else if (sithTime_g_msecGameTime - s_oneManLift.emptySinceMs >= JK_COOP_LIFT_REST_MS)
+        {
+            s_oneManLift.comingBack = 1;
+            jkCoop_MoveToFrame(pFloor, 0, (flex_t)0.8);
+            jkCoop_MoveToFrame(pRoof, 0, (flex_t)0.8);
+        }
+        return;
+    }
+}
+
 void jkCoop_Tick(void)
 {
     if (!jkCoop_IsActive() || !sithWorld_g_pCurrentWorld)
@@ -1830,6 +1916,7 @@ void jkCoop_Tick(void)
     {
         jkCoop_TickCheckpoint();
         jkCoop_TickScene();
+        jkCoop_TickOneManLift();
         jkCoop_CheckPartyWipe();
     }
 }

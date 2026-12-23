@@ -1,0 +1,62 @@
+# The upper temple: two faces that only the Force shows, a stone to be pushed through a flooded passage, up over the rooms, and down with a lift that takes one
+sector 734
+sync
+h+: power seeing until cel 6905 1
+h+: use 6905 until mover 1 1
+c+: until mover 1 1
+done
+sector 124
+sync
+sector 197
+h: break 1751 saber until open 1751       # under water: the other one waits where there is air
+sector 208
+sync
+h: go -12.00 11.50 -0.50 r 0.06           # the stone in the passage: a push, and after it, three times
+h: face -11.60 11.47 -0.50 knock until mover 16 1 limit 14
+h: go -11.36 11.50 -0.50 r 0.06
+h: face -11.00 11.47 -0.50 knock until mover 16 2 limit 14
+h: go -10.58 11.50 -0.50 r 0.06
+h: face -10.20 11.47 -0.50 knock until mover 16 3 limit 14
+sector 240
+go -9.21 11.74 -0.25 r 0.08
+vault -9.21 11.30 0.05 soft 0.15          # up through the hole in the floor above
+sector 259
+sync
+h+: power seeing until open 2276          # the wall at the end is none, and the switch for the door is behind it
+c+: until open 2276
+sector 356
+h: go -11.66 13.00 0.05 r 0.04
+h: vault -12.05 13.00 0.95 soft 0.8       # over the lip of the upper floor
+c: go -11.66 13.00 0.05 r 0.04
+c: vault -12.05 13.00 0.95 soft 0.8
+h: go -10.81 12.06 0.95 r 0.03
+h: vault -11.10 12.06 1.40 soft 0.15      # and through its ceiling
+c: go -10.81 12.06 0.95 r 0.03
+c: vault -11.10 12.06 1.40 soft 0.15
+sector 407
+sector 421                                # down into the pool with the statues around it
+sync
+sector 483
+sync
+h+: power seeing until cel 4477 1
+h+: use 4477 until mover 20 1
+c+: until mover 20 1
+done
+h: board 23 0                             # a lift that takes one: it shuts behind him, goes down, and comes back for the other
+h: until mover 23 1
+h: sector 517
+c: until mover 25 0
+c: board 23 0
+c: until mover 23 1
+sector 571
+sync
+sector 730
+h+: go -10.36 26.60 -4.60 r 0.04
+h+: vault -10.00 26.60 -3.80 soft 0.4
+c+: go -10.36 26.96 -4.60 r 0.04
+c+: vault -10.00 26.96 -3.80 soft 0.4
+sector 617
+sector 620
+sync
+h+: usething 27 until moved 27 0
+end

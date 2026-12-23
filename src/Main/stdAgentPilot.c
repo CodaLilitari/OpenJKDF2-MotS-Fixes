@@ -3831,6 +3831,7 @@ static int run_air(void)
         going = 1; since = now; top = 0; pathAt = 0; linkState = 0;
         logline("for air at %.2f %.2f %.2f, %.1f s under", nodes[path[pathN - 1]].p.x, nodes[path[pathN - 1]].p.y, nodes[path[pathN - 1]].p.z, under);
     }
+    if (top == 0 && !pathN && air_cost(here()) > 0.25f) { going = 0; notBefore = now + 100; replanAt = now; return 0; } /* lost his way, and there is none here */
     if (top != 0 || !pathN || follow() == 1) {
         if (top == 0) top = air_over(&me->position, (int)(me->sector - W->aSectors), 0.6f);
         moveNote = "air";

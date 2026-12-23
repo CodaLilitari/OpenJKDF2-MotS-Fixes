@@ -192,6 +192,14 @@ typedef struct SithPathMoveInfo {
     uint32_t loadedFrames;
 } SithPathMoveInfo;
 
+/* Of the level's scripts, what jkCoop_TickOneManLift needs. */
+typedef struct SithCogSymbol { struct { int32_t data[1]; } val; } SithCogSymbol;
+typedef struct SithCogSymbolTable { SithCogSymbol* aSymbols; } SithCogSymbolTable;
+typedef struct SithCogSymbolRef { int32_t hash; } SithCogSymbolRef;
+typedef struct SithCogScript { SithCogSymbolRef aSymRefs[8]; uint32_t numSymbolRefs; } SithCogScript;
+typedef struct sithCog { SithCogScript* pScript; SithCogSymbolTable* pSymbolTable; } sithCog;
+typedef struct tHashTable { const char* name; SithCogScript* script; } tHashTable;
+
 typedef struct SithSurface {
     uint32_t flags;
 } SithSurface;
@@ -222,6 +230,7 @@ struct SithThing {
     SithAIControlBlock* actor;
     SithAIClass* pClass;
     void* playerInfo;
+    int32_t curframe, goalframe;
 };
 
 struct SithPlayer {
@@ -247,6 +256,10 @@ typedef struct SithWorld {
     int32_t numSectors;
     SithAIClass* aAIClasses;
     int32_t numAIClasses;
+    SithThing* aThings;
+    int32_t numThings;
+    sithCog* aCogs;
+    int32_t numCogs;
 } SithWorld;
 
 typedef struct SithCollision {
@@ -514,6 +527,21 @@ static int s_newPlayerGuardActive = 0;
 static jkCoopReadyState s_ready;
 static jkCoopVoteState s_vote;
 static uint32_t s_lastPumpKeepaliveMs = 0;
+
+static tHashTable* sithCog_g_pHashtable;
+static int g_pathMoves;
+static void* stdHashtbl_Find(tHashTable* table, const char* name) { return strcmp(table->name, name) ? NULL : table->script; }
+static void sithTrackThing_MoveToFrame(SithThing* thing, int frame, flex_t speed)
+{
+    (void)speed;
+    thing->goalframe = frame;
+    thing->trackParams.flags = 1;
+}
+static void sithDSSThing_PathMove(SithThing* thing, int16_t frame, flex_t speed, int moveType, int idTo, int outstream)
+{
+    (void)thing; (void)frame; (void)speed; (void)moveType; (void)idTo; (void)outstream;
+    ++g_pathMoves;
+}
 
 /* Include extracted real production functions */
 #include "actual_sithmulti_coop.inc"
@@ -1680,6 +1708,102 @@ static void test_aistatus_leak_and_bounds_fix(void)
     puts("PASS sithDSS_ProcessAIStatus guid lookup, bounds checks, and zero-leak aFrames handling");
 }
 
+/* The lift of the upper temple that takes one player and never came back. */
+static void arrive(SithThing* thing)
+{
+    if (thing->trackParams.flags) { thing->curframe = thing->goalframe; thing->trackParams.flags = 0; }
+}
+static void test_one_man_lift(void)
+{
+    enum { FLOOR = 1, ROOF, DOOR, HOST, PEER };
+    SithThing things[6];
+    memset(things, 0, sizeof(things));
+    for (int i = FLOOR; i <= DOOR; ++i)
+    {
+        things[i].type = 1;
+        things[i].moveType = SITH_MT_PATH;
+        things[i].trackParams.loadedFrames = 2;
+    }
+    for (int i = HOST; i <= PEER; ++i)
+    {
+        things[i].type = SITH_THING_PLAYER;
+        things[i].moveType = SITH_MT_PHYSICS;
+        things[i].actorParams.health = 100.0;
+        things[i].position.x = 9.0;
+    }
+    SithCogSymbol symbols[6] = {{{{0}}}, {{{515}}}, {{{515}}}, {{{FLOOR}}}, {{{ROOF}}}, {{{DOOR}}}};
+    SithCogSymbolTable table = {symbols};
+    SithCogScript script = {{{1}, {2}, {3}, {4}, {5}}, 5}, otherScript = {{{0}}, 1};
+    sithCog cogs[2] = {{&otherScript, &table}, {&script, &table}};
+    tHashTable names = {"s5l3_secretelev.cog", &script};
+    SithWorld world;
+    memset(&world, 0, sizeof(world));
+    world.aThings = things;
+    world.numThings = 5;
+    world.aCogs = cogs;
+    world.numCogs = 2;
+    sithWorld_g_pCurrentWorld = &world;
+    jkPlayer_maxPlayers = 2;
+    memset(jkPlayer_playerInfos, 0, sizeof(jkPlayer_playerInfos));
+    for (int i = 0; i < 2; ++i) { jkPlayer_playerInfos[i].flags = 1; jkPlayer_playerInfos[i].pLocalPlayer = &things[HOST + i]; }
+    memset(&s_oneManLift, 0, sizeof(s_oneManLift));
+    sithTime_g_msecGameTime = 50000;
+    g_pathMoves = 0;
+
+    /* Another level: nothing of that name. The door shut and nobody away yet: nothing to do. */
+    things[FLOOR].curframe = things[ROOF].curframe = things[DOOR].curframe = 1;
+    sithCog_g_pHashtable = NULL;
+    for (int i = 0; i < 9; ++i, sithTime_g_msecGameTime += 1000) jkCoop_TickOneManLift();
+    tHashTable others = {"s4l1_fly.cog", &script};
+    sithCog_g_pHashtable = &others;
+    for (int i = 0; i < 9; ++i, sithTime_g_msecGameTime += 1000) jkCoop_TickOneManLift();
+    CHECK(g_pathMoves == 0);
+    sithCog_g_pHashtable = &names;
+    things[FLOOR].curframe = things[ROOF].curframe = 0;
+    for (int i = 0; i < 9; ++i, sithTime_g_msecGameTime += 1000) jkCoop_TickOneManLift();
+    CHECK(g_pathMoves == 0 && things[DOOR].curframe == 1);
+
+    /* Down with the host, who takes his time. */
+    things[FLOOR].position.z = -4.35;
+    things[FLOOR].curframe = things[ROOF].curframe = 1;
+    things[HOST].position.x = 0.1;
+    things[HOST].position.z = -4.2;
+    for (int i = 0; i < 9; ++i, sithTime_g_msecGameTime += 1000) jkCoop_TickOneManLift();
+    CHECK(g_pathMoves == 0);
+    /* He is off, and once it has been empty for a while it comes up, door last. */
+    things[HOST].position.x = 1.0;
+    jkCoop_TickOneManLift();
+    sithTime_g_msecGameTime += JK_COOP_LIFT_REST_MS - 2;
+    jkCoop_TickOneManLift();
+    CHECK(g_pathMoves == 0);
+    sithTime_g_msecGameTime += 4;
+    jkCoop_TickOneManLift();
+    CHECK(g_pathMoves == 2 && things[FLOOR].goalframe == 0 && things[ROOF].goalframe == 0 && !things[DOOR].trackParams.flags);
+    for (int i = 0; i < 9; ++i, sithTime_g_msecGameTime += 1000) jkCoop_TickOneManLift(); /* on its way */
+    CHECK(g_pathMoves == 2);
+    arrive(&things[FLOOR]);
+    arrive(&things[ROOF]);
+    jkCoop_TickOneManLift();
+    CHECK(g_pathMoves == 3 && things[DOOR].goalframe == 0 && things[DOOR].trackParams.flags);
+    arrive(&things[DOOR]);
+    for (int i = 0; i < 9; ++i, sithTime_g_msecGameTime += 1000) jkCoop_TickOneManLift();
+    CHECK(g_pathMoves == 3 && things[DOOR].curframe == 0);
+
+    /* It left with nobody aboard, and somebody dead does not hold it. */
+    things[FLOOR].curframe = things[ROOF].curframe = things[DOOR].curframe = 1;
+    things[PEER].position.x = 0.0;
+    things[PEER].position.z = -4.2;
+    things[PEER].flags = SITH_TF_DEAD;
+    things[PEER].actorParams.health = 0.0;
+    jkCoop_TickOneManLift();
+    sithTime_g_msecGameTime += JK_COOP_LIFT_REST_MS + 1;
+    jkCoop_TickOneManLift();
+    CHECK(g_pathMoves == 5 && things[FLOOR].goalframe == 0);
+    sithCog_g_pHashtable = NULL;
+    sithWorld_g_pCurrentWorld = NULL;
+    printf("PASS lift for one comes back for the other player\n");
+}
+
 int main(void)
 {
     test_campaign_end_level();
@@ -1689,6 +1813,7 @@ int main(void)
     test_scene_ends_with_host();
     test_checkpoint_respawn_and_living_fallback();
     test_checkpoint_proof();
+    test_one_man_lift();
     test_join_before_welcome();
     test_story_vote_and_unlocked_force();
     test_shared_bin_partials();

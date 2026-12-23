@@ -24,6 +24,8 @@ def _lift(level, script, values):
         return [values[name] for name in names if values.get(name, -1) >= 0]
 
     mover = next(iter(given("elevator", "elev", "funicular", "elev0", "drawbridge")), -1)
+    if script == "s5l3_secretelev.cog":
+        mover = values.get("elev1", -1)
     if script == "06_thirddoor.cog":  # a door that sinks with whoever stands on it
         mover = values.get("door", -1)
     if mover < 0:
@@ -124,6 +126,9 @@ def _lift(level, script, values):
             call(stop, *given(f"call{stop}")); go(stop, (stop + 1) % 3, wait=3)
     elif script == "s4l3_elev_switch.cog":  # it leaves with whoever steps in, and comes back
         call(0); call(1, *given("button")); go(0, 1); go(1, 0, wait=5)
+    elif script == "s5l3_secretelev.cog":  # it takes one at a time; the game brings it back in co-op
+        speed = 2
+        call(0); go(0, 1, wait=6); go(1, 0, wait=8)
     elif script == "s4l3_nichelev.cog":
         call(0); go(0, 1, *given("switch0")); go(1, 0, wait=3)
     return records

@@ -87,6 +87,10 @@ JKCOOP_FUNCTIONS = (
     ("jkCoop_HasLastingFooting", r"^static int jkCoop_HasLastingFooting\("),
     ("jkCoop_RecordCheckpointFromThing", r"^void jkCoop_RecordCheckpointFromThing\("),
     ("jkCoop_TickCheckpoint", r"^static void jkCoop_TickCheckpoint\("),
+    ("jkCoop_GetScriptMover", r"^static SithThing\* jkCoop_GetScriptMover\("),
+    ("jkCoop_IsSomebodyOnLift", r"^static int jkCoop_IsSomebodyOnLift\("),
+    ("jkCoop_MoveToFrame", r"^static void jkCoop_MoveToFrame\("),
+    ("jkCoop_TickOneManLift", r"^static void jkCoop_TickOneManLift\("),
     ("jkCoop_ApplyBaselineGrant", r"^static void jkCoop_ApplyBaselineGrant\("),
     ("jkCoop_RestoreCarryoverLoadout", r"^void jkCoop_RestoreCarryoverLoadout\("),
     ("jkCoop_IsBaselineRelevantBin", r"^static int jkCoop_IsBaselineRelevantBin\("),
@@ -192,11 +196,12 @@ def extract_production(directory: Path) -> dict[str, bytes]:
         "SithThing* jkCoop_GetAnyLivingPlayerThing(void);",
         "int jkCoop_StoryVoteResolve(int lightVotes, int darkVotes, int hostVote);",
     ]
-    coop_parts = re.findall(r"^#define JK_COOP_(?:INV_FLAG|CHECKPOINT)_.*$", coop_src, re.M)
+    coop_parts = re.findall(r"^#define JK_COOP_(?:INV_FLAG|CHECKPOINT|LIFT)_.*$", coop_src, re.M)
     lock_mask = unique_match(r"^#define JK_COOP_ACTOR_LOCK_MASK \\\n.*$", coop_src, "JK_COOP_ACTOR_LOCK_MASK")
     trial = unique_match(r"^static struct\n\{[^}]*\} s_checkpointTrial;", coop_src, "s_checkpointTrial")
     scene = unique_match(r"^static struct\n\{[^}]*\} s_scene;", coop_src, "s_scene")
-    coop_parts += [lock_mask.group(), trial.group(), scene.group()] + coop_decls
+    lift = unique_match(r"^static struct\n\{[^}]*\} s_oneManLift;", coop_src, "s_oneManLift")
+    coop_parts += [lock_mask.group(), trial.group(), scene.group(), lift.group()] + coop_decls
     for desc, pattern in JKCOOP_FUNCTIONS:
         coop_parts.append(extract_block(coop_src, pattern, desc))
     (directory / "actual_jkcoop_core.inc").write_text("\n\n".join(coop_parts) + "\n", encoding="utf-8")
