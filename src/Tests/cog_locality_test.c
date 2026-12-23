@@ -50,7 +50,14 @@ typedef struct
     sithCog *pCog;
     uint32_t flags;
     int32_t idx;
+    int32_t moveType;
 } SithThing;
+
+typedef struct
+{
+    int32_t numThings;
+    SithThing *aThings;
+} SithWorld;
 
 typedef struct
 {
@@ -64,6 +71,10 @@ static int sithMulti_multiModeFlags;
 static int sithNet_serverNetId = 123;
 static sithCog *sithCog_g_pMasterCog;
 static SithThing *sithPlayer_g_pLocalPlayerThing;
+/* 98 is a lift, 97 an actor. */
+static SithThing level_things[100] = {[97] = {.idx = 97, .moveType = 1}, [98] = {.idx = 98, .moveType = SITH_MT_PATH}};
+static SithWorld level = {99, level_things};
+static SithWorld *sithWorld_g_pCurrentWorld = &level;
 static sithCog *loaded_cog;
 
 static int sithMulti_IsCoop(void)
@@ -698,6 +709,31 @@ static void test_coop_semantics(void)
             run_coop_dispatch_case(
                 "dm-client-arrived", mots, 0, 0, 0, 0,
                 SITH_MESSAGE_ARRIVED, SENDERTYPE_THING, 99,
+                &local_player, extended_api, FORWARD);
+
+            /* Nor does a client's copy of a lift report that somebody is in its
+               way. An actor that blocks a blow sends the same message, and that
+               one still reaches the host. */
+            run_coop_dispatch_case(
+                "coop-client-lift-blocked-echo", mots, 0, 1, 0, 0,
+                SITH_MESSAGE_BLOCKED, SENDERTYPE_THING, 98,
+                &local_player, extended_api, DROP);
+            run_coop_dispatch_case(
+                "coop-client-actor-blocks", mots, 0, 1, 0, 0,
+                SITH_MESSAGE_BLOCKED, SENDERTYPE_THING, 97,
+                &local_player, extended_api, FORWARD);
+            run_coop_dispatch_case(
+                "coop-server-lift-blocked", mots, 1, 1, 0, 0,
+                SITH_MESSAGE_BLOCKED, SENDERTYPE_THING, 98,
+                &local_player, extended_api, EXECUTE);
+            run_coop_dispatch_case(
+                "coop-client-lift-blocked-local", mots, 0, 1,
+                SITH_COG_CLASS | SITH_COG_LOCAL, 0,
+                SITH_MESSAGE_BLOCKED, SENDERTYPE_THING, 98,
+                &local_player, extended_api, EXECUTE);
+            run_coop_dispatch_case(
+                "dm-client-lift-blocked", mots, 0, 0, 0, 0,
+                SITH_MESSAGE_BLOCKED, SENDERTYPE_THING, 98,
                 &local_player, extended_api, FORWARD);
 
             /* Deathmatch client KILLED keeps original locality routing. */

@@ -120,7 +120,7 @@ def extract_production(directory):
         start = enums.index(body)
         end = enums.index(";", start + len(body)) + 1
         constants.append(enums[start:end])
-    for name in ("SITH_TF_CAPTURED", "MULTIMODEFLAG_COOP", "SENDERTYPE_THING"):
+    for name in ("SITH_TF_CAPTURED", "MULTIMODEFLAG_COOP", "SENDERTYPE_THING", "SITH_MT_PATH"):
         value = unique_match(
             rf"^[ \t]*{name}[ \t]*=[ \t]*(0x[0-9a-fA-F]+|[0-9]+)",
             enums,
