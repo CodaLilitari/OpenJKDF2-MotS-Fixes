@@ -295,6 +295,16 @@ void main(void)
     )
     {
         sampled_color = vec4(sampled.b, sampled.g, sampled.r, sampled.a);
+
+        // 16-bit cutouts follow the same rule as the filtered palette path below: a pixel is
+        // solid or see-through. Hidden texels are uploaded as black (std3D_AddToTextureCache),
+        // so dividing by coverage gives back the solid texels' own color.
+        if (blend_mode == D3DBLEND_SRCALPHA) {
+            if (sampled_color.a < 0.5) {
+                discard;
+            }
+            sampled_color = vec4(sampled_color.rgb / sampled_color.a, 1.0);
+        }
     }
     else if (tex_mode == TEX_MODE_WORLDPAL
 #ifndef CAN_BILINEAR_FILTER
