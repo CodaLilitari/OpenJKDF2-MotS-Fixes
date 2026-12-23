@@ -1013,6 +1013,9 @@ void jkCoop_RestoreCarryoverLoadout(SithThing* pPlayerThing)
                 continue;
             if ((sithInventory_g_aTypes[i].flags & SITHINVENTORY_TYPE_NOT_CARRIED_BETWEEN_LEVELS) != 0)
                 continue;
+            // Whose hands hold the weapons, Kyle's or Mara's, is up to the level.
+            if (i == SITHBIN_PLAYER_SEX)
+                continue;
             pPlr->aItems[i] = s_carryoverLoadout.items[i];
         }
         pPlr->curWeaponID = s_carryoverLoadout.curWeaponID;

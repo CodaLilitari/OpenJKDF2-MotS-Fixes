@@ -182,7 +182,7 @@ static int bind_class(SithThing *pThing, CogArgument *arg)
     return result;
 }
 
-static SithCogScript kyle, mara, prison;
+static SithCogScript kyle, mara, kyle_start, mara_start, prison, force_well;
 static void* sithCog_g_pHashtable;
 static int multi_value;
 
@@ -191,7 +191,10 @@ static void* stdHashtbl_Find(void* table, const char* name)
     (void)table;
     if (strcmp(name, "kyle_m.cog") == 0) return &kyle;
     if (strcmp(name, "mara_m.cog") == 0) return &mara;
+    if (strcmp(name, "s1l1_endlevel.cog") == 0) return &kyle_start;
+    if (strcmp(name, "s2l1_endlevel.cog") == 0) return &mara_start;
     if (strcmp(name, "s2l4_endlevel.cog") == 0) return &prison;
+    if (strcmp(name, "force_well.cog") == 0) return &force_well;
     return NULL;
 }
 
@@ -202,7 +205,8 @@ static void sithCogExec_PushInt(sithCog* cog, int value)
 }
 
 #include "sithCog_IsCoopPlayerInit.inc"
-#include "sithCog_IsCoopPrisonReset.inc"
+#include "sithCog_IsCoopLoadoutTimer.inc"
+#include "sithCog_IsCoopForceWell.inc"
 #include "sithCogFunction_IsMulti.inc"
 #include "sithCog_SendMessage.inc"
 #include "sithCog_SendMessageEx.inc"
@@ -758,20 +762,60 @@ static void test_campaign_spawn(void)
         }
     }
     sithPlayer_g_pLocalPlayerThing = NULL;
-    current_case = "Stronghold disarm timer stays local on a co-op client";
-    sithNet_isMulti = Main_bMotsCompat = 1;
-    sithNet_isServer = 0;
-    sithMulti_multiModeFlags = MULTIMODEFLAG_COOP;
-    prison.numHandlers = 1;
-    prison.aHandlers[0].trigId = SITH_MESSAGE_TIMER;
-    sithCog master = { .pScript = &prison };
-    sithCog_g_pMasterCog = &master;
-    memset(&observation, 0, sizeof(observation));
-    sithCog_SendMessage(&master, SITH_MESSAGE_TIMER, 0, 0, 0, 0, 0);
-    CHECK(observation.execution_count == 1 && !observation.forward_count);
-    CHECK(!sithCog_IsCoopPrisonReset(&master, SITH_MESSAGE_PULSE));
+    current_case = "Loadout timers stay local on a MotS co-op client";
+    sithCog other = {0};
+    static const struct { SithCogScript* script; int timer, local; } timers[] = {
+        {&kyle_start, 0, 1}, {&mara_start, 8, 1}, {&mara_start, 3, 0}, {&prison, 0, 1}, {&force_well, 0, 0},
+    };
+    for (unsigned i = 0; i < sizeof(timers) / sizeof(timers[0]); ++i)
+    for (int role = 0; role < 2; ++role)
+    for (int extended = 0; extended < 2; ++extended) {
+        sithNet_isMulti = Main_bMotsCompat = 1;
+        sithNet_isServer = role;
+        sithMulti_multiModeFlags = MULTIMODEFLAG_COOP;
+        timers[i].script->numHandlers = 1;
+        timers[i].script->aHandlers[0].trigId = current_message = SITH_MESSAGE_TIMER;
+        sithCog master = { .pScript = timers[i].script };
+        sithCog_g_pMasterCog = &master;
+        const int timer = timers[i].timer;
+        CHECK(sithCog_IsCoopLoadoutTimer(&master, SITH_MESSAGE_TIMER, timer) == (!role && timers[i].local));
+        memset(&observation, 0, sizeof(observation));
+        if (extended)
+            sithCog_SendMessageEx(&master, SITH_MESSAGE_TIMER, 0, 0, 0, 0, timer, 0, 0, 0, 0);
+        else
+            sithCog_SendMessage(&master, SITH_MESSAGE_TIMER, 0, 0, 0, 0, timer);
+        CHECK(observation.execution_count == (unsigned)(role || timers[i].local));
+        CHECK(!observation.forward_count); /* nobody is told of a timer */
+
+        sithNet_isServer = 0;
+        CHECK(!sithCog_IsCoopLoadoutTimer(&master, SITH_MESSAGE_PULSE, timer));
+        sithCog_g_pMasterCog = &other;
+        CHECK(!sithCog_IsCoopLoadoutTimer(&master, SITH_MESSAGE_TIMER, timer));
+        sithCog_g_pMasterCog = &master;
+        Main_bMotsCompat = 0;
+        CHECK(!sithCog_IsCoopLoadoutTimer(&master, SITH_MESSAGE_TIMER, timer));
+        Main_bMotsCompat = 1;
+        sithMulti_multiModeFlags = 0;
+        CHECK(!sithCog_IsCoopLoadoutTimer(&master, SITH_MESSAGE_TIMER, timer));
+    }
     sithCog_g_pMasterCog = NULL;
-    CHECK(!sithCog_IsCoopPrisonReset(&master, SITH_MESSAGE_TIMER));
+
+    current_case = "The Force well works as in single player";
+    sithCog well = { .pScript = &force_well, .trigId = SITH_MESSAGE_PULSE };
+    for (int role = 0; role < 2; ++role) {
+        sithNet_isServer = role;
+        sithMulti_multiModeFlags = MULTIMODEFLAG_COOP;
+        sithCogFunction_IsMulti(&well);
+        CHECK(multi_value == 0);
+        sithMulti_multiModeFlags = 0;
+        sithCogFunction_IsMulti(&well);
+        CHECK(multi_value == 1);
+        sithMulti_multiModeFlags = MULTIMODEFLAG_COOP;
+        Main_bMotsCompat = 0;
+        sithCogFunction_IsMulti(&well);
+        CHECK(multi_value == 1);
+        Main_bMotsCompat = 1;
+    }
 }
 
 int main(void)

@@ -60,6 +60,7 @@ enum {
     SITHBIN_BACTATANK = 40,
     SITHBIN_FIELDLIGHT = 42,
     SITHBIN_SHIELDS = 60,
+    SITHBIN_PLAYER_SEX = 67,
     SITHBIN_MAXMANA = 69,
     SITHBIN_CARBPELLETS = 90,
     SITHBIN_EWEB_ROUNDS = 92,
@@ -528,11 +529,40 @@ static uint32_t sithMulti_msecQuitGameTime;
 static void jkDSS_SendSetSaberInfo2(SithThing* thing) { (void)thing; }
 static void jkDSS_SendSetSaberInfo(SithThing* thing) { (void)thing; }
 #include "actual_campaign.inc"
-typedef struct sithCog { uint32_t flags, trigId; } sithCog;
+typedef struct SithCogScript { const char* name; } SithCogScript;
+typedef struct sithCog { uint32_t flags, trigId, senderId; const SithCogScript* pScript; } sithCog;
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wparentheses" // the engine's own sithThing_CanSync
 #include "actual_startup_things.inc"
 #pragma GCC diagnostic pop
+
+/* A level's scripts, and the few numbers one of them hands to SetInv. */
+static SithCogScript levelScripts[] = {{"s1l1_endlevel.cog"}, {"s1l2_endlevel.cog"}, {"s2l1_endlevel.cog"}, {"s2l4_endlevel.cog"},
+                                       {"force_well.cog"}, {"force_jump.cog"}};
+static int sithCog_g_pHashtable;
+static const sithCog* sithCog_g_pMasterCog;
+static const SithCogScript* stdHashtbl_Find(int table, const char* name)
+{
+    (void)table;
+    for (size_t i = 0; i < sizeof(levelScripts) / sizeof(levelScripts[0]); ++i)
+        if (!strcmp(levelScripts[i].name, name)) return &levelScripts[i];
+    return NULL;
+}
+typedef double cog_flex_t;
+static SithThing* cogThing;
+static uint32_t cogBin;
+static cog_flex_t cogAmount;
+static cog_flex_t sithCogExec_PopFlex(sithCog* cog) { (void)cog; return cogAmount; }
+static int sithCogExec_PopInt(sithCog* cog) { (void)cog; return (int)cogBin; }
+static SithThing* sithCogExec_PopThing(sithCog* cog) { (void)cog; return cogThing; }
+static uint32_t sithInventory_SelectWeaponFollowing(uint32_t bin) { return bin + SITHBIN_MOTS_NONE; }
+static void sithInventory_SetInventory(SithThing* t, int bin, flex_t amount) { t->actorParams.pPlayer->aItems[bin].amount = amount; }
+static flex_t sithInventory_GetInventory(SithThing* t, int bin) { return t->actorParams.pPlayer->aItems[bin].amount; }
+static void jkCoop_SyncGoalBase(int base, int idTo) { (void)base; (void)idTo; }
+static int cogPushed;
+static void sithCogExec_PushInt(sithCog* cog, int value) { (void)cog; cogPushed = value; }
+static int sithCog_IsCoopPlayerInit(const sithCog* cog, int32_t messageType) { (void)cog; (void)messageType; return 0; }
+#include "actual_loadout_timers.inc"
 
 static int sithMessage_ProcessMessages(void)
 {
@@ -1308,6 +1338,13 @@ static void test_join_before_welcome(void)
     CHECK(slot->aItems[SITHBIN_MOTS_FISTS].amount == 1);
     receive_baseline(SITHBIN_F_JUMP, 3);
     CHECK(slot->aItems[SITHBIN_F_JUMP].amount == 3);
+
+    /* Mara after a level as Kyle: this level's script has said whose hands they are. */
+    s_carryoverLoadout.items[SITHBIN_PLAYER_SEX].amount = 0;
+    slot->aItems[SITHBIN_PLAYER_SEX].amount = 1;
+    jkCoop_RestoreCarryoverLoadout(&thing);
+    CHECK(slot->aItems[SITHBIN_PLAYER_SEX].amount == 1);
+    CHECK(slot->aItems[SITHBIN_ENERGY].amount == 7);
     puts("PASS pre-welcome grants, assigned slot, personal ammo and MotS unlocks");
 }
 
@@ -1666,7 +1703,7 @@ static void test_things_made_as_a_level_starts(void)
         memset(&tmpl, 0, sizeof(tmpl));
         tmpl.type = things[i].type;
         tmpl.msecLifeLeft = things[i].life;
-        sithCog level = {0, SITH_MESSAGE_STARTUP}, mine = {SITH_COG_LOCAL, SITH_MESSAGE_STARTUP}, later = {0, SITH_MESSAGE_STARTUP + 1};
+        sithCog level = {0, SITH_MESSAGE_STARTUP, 0, NULL}, mine = {SITH_COG_LOCAL, SITH_MESSAGE_STARTUP, 0, NULL}, later = {0, SITH_MESSAGE_STARTUP + 1, 0, NULL};
         // The host's side of it (sithMulti_Update, stage 3).
         int sent = sithThing_CanSync(&tmpl) && tmpl.type != SITH_THING_WEAPON && tmpl.type != SITH_THING_EXPLOSION;
         CHECK(sent == things[i].sent);
@@ -1691,8 +1728,110 @@ static void test_things_made_as_a_level_starts(void)
     puts("PASS a joiner leaves the things a level starts with to the host");
 }
 
+/* Three MotS levels set up what the player carries on a timer, which only the
+ * host's game runs, for the host's player. A guest's game runs those itself. */
+static void test_loadout_timers(void)
+{
+    enum { KYLE, ORDINARY, MARA, PRISON, NUM_SCRIPTS, OTHER_MESSAGE = SITH_MESSAGE_TIMER + 1 };
+    sithCog cogs[NUM_SCRIPTS];
+    for (int i = 0; i < NUM_SCRIPTS; ++i)
+        cogs[i] = (sithCog){0, SITH_MESSAGE_TIMER, 0, &levelScripts[i]};
+
+    /* A guest in a MotS campaign, the host, a JK campaign, and an ordinary MotS match. */
+    for (int who = 0; who < 4; ++who)
+    {
+        reset_env();
+        sithNet_isMulti = 1;
+        Main_bMotsCompat = who != 2;
+        sithNet_isServer = who == 1;
+        sithMulti_SetCoopMode(who != 3);
+        for (int i = 0; i < NUM_SCRIPTS; ++i)
+        {
+            sithCog_g_pMasterCog = &cogs[i];
+            for (int timer = 0; timer < 10; ++timer)
+            {
+                int own = who == 0 && (i == KYLE || i == PRISON || (i == MARA && timer == 8));
+                CHECK(sithCog_IsCoopLoadoutTimer(&cogs[i], SITH_MESSAGE_TIMER, timer) == own);
+                CHECK(!sithCog_IsCoopLoadoutTimer(&cogs[i], OTHER_MESSAGE, timer));
+            }
+            /* The same script in another place of the level isn't the one that does this. */
+            sithCog copy = cogs[i];
+            CHECK(!sithCog_IsCoopLoadoutTimer(&copy, SITH_MESSAGE_TIMER, 8));
+        }
+        CHECK(!sithCog_IsCoopLoadoutTimer(NULL, SITH_MESSAGE_TIMER, 8));
+    }
+
+    /* Mara's loadout on a guest who comes later: hers in full, but the key the party has found stays. */
+    reset_env();
+    sithNet_isMulti = 1;
+    Main_bMotsCompat = 1;
+    sithMulti_SetCoopMode(1);
+    sithMessage_g_outputstream = 5;
+    SithThing guest = {0};
+    guest.type = SITH_THING_PLAYER;
+    guest.actorParams.pPlayer = &jkPlayer_playerInfos[1];
+    jkPlayer_playerInfos[1].pLocalPlayer = &guest;
+    sithPlayer_g_pLocalPlayerThing = &guest;
+    sithPlayer_g_pLocalPlayer = &jkPlayer_playerInfos[1];
+    SithInventoryItem* items = jkPlayer_playerInfos[1].aItems;
+    items[SITHBIN_KEYIMPERIAL + 3].amount = 1;
+    items[SITHBIN_F_JUMP].amount = 3;
+    items[SITHBIN_MOTS_FISTS + 5].amount = 1;
+    sithCog_g_pMasterCog = &cogs[MARA];
+    cogs[MARA].senderId = 8;
+    cogThing = &guest;
+    const struct { uint32_t bin; double amount, then; } set[] = {
+        {SITHBIN_KEYIMPERIAL + 3, 0, 1}, {SITHBIN_F_JUMP, 1, 1}, {SITHBIN_MOTS_FISTS + 5, 0, 0}, {SITHBIN_ENERGY, 50, 50}};
+    for (size_t i = 0; i < sizeof(set) / sizeof(set[0]); ++i)
+    {
+        cogBin = set[i].bin;
+        cogAmount = set[i].amount;
+        sithCogFunctionThing_SetInventory(&cogs[MARA]);
+        CHECK_NEAR(items[set[i].bin].amount, set[i].then, 1e-6);
+    }
+    CHECK(g_sentMessages == 0);
+
+    /* Used up in a door, the same key goes for everybody, as before. */
+    cogs[MARA].trigId = OTHER_MESSAGE;
+    cogBin = SITHBIN_KEYIMPERIAL + 3;
+    cogAmount = 0;
+    sithCogFunctionThing_SetInventory(&cogs[MARA]);
+    CHECK_NEAR(items[SITHBIN_KEYIMPERIAL + 3].amount, 0, 1e-6);
+    CHECK(g_sentMessages == 1 && g_recipient == sithNet_serverNetId);
+    sithCog_g_pMasterCog = NULL;
+    puts("PASS a guest's game sets up its own player's powers and weapons, and leaves the party's keys");
+}
+
+/* MotS's Force well counts by single player's rules in a campaign, for host and
+ * guest. Every other script, and an ordinary match, still hears of a match. */
+static void test_force_well(void)
+{
+    sithCog well = {0, SITH_MESSAGE_STARTUP, 0, &levelScripts[4]}, jump = {0, SITH_MESSAGE_STARTUP, 0, &levelScripts[5]};
+    for (int mots = 0; mots < 2; ++mots)
+        for (int campaign = 0; campaign < 2; ++campaign)
+            for (int server = 0; server < 2; ++server)
+            {
+                reset_env();
+                Main_bMotsCompat = mots;
+                sithNet_isMulti = 1;
+                sithNet_isServer = server;
+                sithMulti_SetCoopMode(campaign);
+                sithCogFunction_IsMulti(&well);
+                CHECK(cogPushed == !(mots && campaign));
+                sithCogFunction_IsMulti(&jump);
+                CHECK(cogPushed == 1);
+                sithNet_isMulti = 0;
+                sithMulti_SetCoopMode(0);
+                sithCogFunction_IsMulti(&well);
+                CHECK(cogPushed == 0);
+            }
+    puts("PASS the Force well fills by a player's rank in a MotS campaign");
+}
+
 int main(void)
 {
+    test_force_well();
+    test_loadout_timers();
     test_things_made_as_a_level_starts();
     test_campaign_end_level();
     test_jkcp_wire_metadata();

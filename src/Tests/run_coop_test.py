@@ -33,6 +33,8 @@ SOURCE_PATHS = (
     "src/Dss/sithMulti.c",
     "src/Dss/sithDSSThing.c",
     "src/Dss/sithDSS.c",
+    "src/Cog/sithCog.c",
+    "src/Cog/sithCogFunction.c",
     "src/Cog/sithCogFunctionThing.c",
     "src/World/sithThing.c",
 )
@@ -219,6 +221,16 @@ def extract_production(directory: Path) -> dict[str, bytes]:
                       "sithCogFunctionThing_ShouldSkipCoopClientCreate"),
     ]
     (directory / "actual_startup_things.inc").write_text("\n\n".join(startup) + "\n", encoding="utf-8")
+
+    # What a guest's own game does of a level's loadout, how that leaves the party's keys alone, and the Force well.
+    timer = [unique_match(r"^[ \t]*SITH_MESSAGE_TIMER[ \t]*=[ \t]*[0-9]+", enums_src, "SITH_MESSAGE_TIMER")]
+    loadout = ["enum { " + m.group().strip() + " };" for m in timer] + [
+        extract_block(src["src/Cog/sithCog.c"], r"^int sithCog_IsCoopLoadoutTimer\(", "sithCog_IsCoopLoadoutTimer"),
+        extract_block(src["src/Cog/sithCogFunctionThing.c"], r"^void sithCogFunctionThing_SetInventory\(", "sithCogFunctionThing_SetInventory"),
+        extract_block(src["src/Cog/sithCog.c"], r"^int sithCog_IsCoopForceWell\(", "sithCog_IsCoopForceWell"),
+        extract_block(src["src/Cog/sithCogFunction.c"], r"^void sithCogFunction_IsMulti\(", "sithCogFunction_IsMulti"),
+    ]
+    (directory / "actual_loadout_timers.inc").write_text("\n\n".join(loadout) + "\n", encoding="utf-8")
 
     # 8. Campaign cursor lookup and the actual end-level send/receive paths.
     types_src = src["src/types.h"]
