@@ -1,0 +1,15 @@
+# The core of the asteroid: one goes down to the gun, the other waits by the locked door upstairs and switches the power on
+sync
+c+: go 7.50 0.60 -1.00                    # by the locked door (red key)
+h+: sector 431
+h+: break 3337 saber until open 3337      # under the ramp of the control room
+h+: sector 331
+h+: break 3375 until cel 3375 1           # now the blast door in front of the gun stays open
+h+: item 123                              # the red key, for both
+c+: until inv 46 1
+c+: use 3268 until cel 3268 1             # power
+h+: until cel 3268 1
+h+: use 3274 until cel 3274 0             # another target ...
+h+: use 3275 until goal 2                 # ... and fire
+c+: until goal 2
+end

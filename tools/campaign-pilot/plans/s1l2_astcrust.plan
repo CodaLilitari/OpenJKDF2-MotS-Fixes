@@ -1,0 +1,21 @@
+# The crust of the asteroid: a door that shuts at every alarm, the yellow key, a cannon that shoots its own fuel, and down in the air car
+go -3.14 -1.24 -1.58                      # one more step and the alarm shuts the door
+h+: shoot 1.95 3.50 -1.55 until cel 3930 1  # its panel, from out here: now it stays open
+c+: until cel 3930 1
+sync
+sector 334
+h+: item 37                               # the yellow key
+sync
+sector 166                                # down in the niche across from the cannon
+sync
+h+: go -3.12 8.41 -1.43                   # with the tanks between him and the cannon
+until cel 3941 1                          # it hits its own tanks: no more force field
+sector 368
+h+: use 3988 until cel 3988 1             # the air car comes up
+until mover 29 2
+sync
+board 29 2
+h+: usething 29 until moved 29 2
+until mover 29 0
+sector 281
+end

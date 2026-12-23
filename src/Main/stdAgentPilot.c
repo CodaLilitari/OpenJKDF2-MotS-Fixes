@@ -2094,7 +2094,9 @@ static int handle_door(int m, const rdVector3* beyond)
         return 1;
     }
     if (!mover_moving(t) && t->trackParams.loadedFrames > 1 && t->curframe == (int)t->trackParams.loadedFrames - 1 && now - moverStill[m & 4095] > 3500 && !is_locked(m) && climb_over(m, beyond)) return 1; /* an open door shuts again before that */
-    if (blockedDoor != m) { blockedDoor = m; doorSince = now; doorTries[m & 4095] = 0; }
+    static uint32_t metAt;
+    if (blockedDoor != m || now - metAt > 1500) { blockedDoor = m; doorSince = now; doorTries[m & 4095] = 0; }
+    metAt = now;
     if (mover_moving(t)) {
         if (now - doorSince > 5000) { doorSince = now; doorTries[m & 4095] += 2; logline("mover %d (%s) in the way, frame %d, moving, at %.2f %.2f %.2f", m, foe_name(m), t->curframe, t->position.x, t->position.y, t->position.z); }
         if (doorTries[m & 4095] < 4) return 1;
@@ -2851,10 +2853,19 @@ static int pick_power(int bin)
 /* 1 at the moment it is used, which is not more often than every so many milliseconds */
 static int use_power(int bin, int aimed, uint32_t every)
 {
-    static uint32_t at;
+    static uint32_t at, since;
+    /* Pull looks for what is meant three times a second while the key is down, and pulls when it is let go. */
+    const uint32_t hold = bin == SITHBIN_F_PULL ? 900 : 0;
+    if (since && held[K_F] && now - since < 6000) {
+        if (!aimed || now - since < hold) { key(K_F); return 0; }
+        since = 0; at = now;
+        return 1;
+    }
+    since = 0;
     if (!pick_power(bin) || !aimed || now - at < every) return 0;
     key(K_F);
     if (!held[K_F]) return 0;
+    if (hold) { since = now; return 0; }
     want[K_F] = 0; at = now;
     return 1;
 }
@@ -2954,6 +2965,17 @@ static int combat(void)
         if (use_weapon(SITHBIN_LIGHTSABER) && r < 0.5f) { wantFire = 1; lastShot = now; }
         return 1;
     }
+    const int guns = !(Main_bMotsCompat && sithInventory_GetInventory(me, 93) > 0) && ((have(SITHBIN_CONCUSSION_RIFLE) > 0 && have(SITHBIN_POWER) >= 8) || (have(SITHBIN_ENERGY) >= 1 && have(SITHBIN_BRYARPISTOL) + have(SITHBIN_STORMTROOPER_RIFLE) > 0));
+    if (Main_bMotsCompat && !guns) { /* nothing but the blade, or his fists: up to him and at him, if there is floor all the way; those out of reach are left alone */
+        const int arm = have(SITHBIN_LIGHTSABER) > 0 ? SITHBIN_LIGHTSABER : SITHBIN_FISTS;
+        const float reach = arm == SITHBIN_LIGHTSABER ? 0.45f : 0.3f, h = hypotf(d.x, d.y);
+        if (h > 2.0f || fabsf(d.z) > 0.4f || (h > reach && !pilot_walk_line(&me->position, me->sector, t->position.x, t->position.y, 0, NULL))) return 0;
+        fighting = 1;
+        const float off = look(yaw_to(t->position.x, t->position.y), atan2f(d.z - me->actorParams.eyeOffset.z, h) * 57.29578f);
+        if (off < 40 && h > reach * 0.6f) { key(K_W); if (h > 0.8f) key(K_SHIFT); }
+        if (use_weapon(arm) && off < 30 && h < reach + 0.1f && now - lastShot > 500) { wantFire = 1; lastShot = now; }
+        return 1;
+    }
     fighting = 1;
     /* The big rifle kicks. Fire it only with floor or a wall behind us. */
     const float back = yaw_to(t->position.x, t->position.y) * 0.0174532925f;
@@ -3049,10 +3071,26 @@ static void compare_views(void)
 /* ---- the allowance ---- */
 
 static uint32_t grantAt;
+/* What he sets out with, once for each level: weapons and Force powers with their ranks. */
+static void list_belongings(void)
+{
+    static int toldFor, calls;
+    if (toldFor == levelsSeen) return;
+    if (++calls < 3) return; /* the scripts have had their say by then */
+    calls = 0; toldFor = levelsSeen;
+    char line[400]; int n = 0;
+    for (int bin = 1; bin < SITHBIN_NUMBINS && n < 360; ++bin) {
+        const int weapon = Main_bMotsCompat ? bin >= SITHBIN_MOTS_FISTS && bin <= SITHBIN_MOTS_CARBO_GUN : bin <= SITHBIN_LIGHTSABER;
+        const float a = sithInventory_GetInventory(me, bin);
+        if (a > 0 && (weapon || (bin >= SITHBIN_FORCEMANA && bin <= SITHBIN_FP_END))) n += snprintf(line + n, sizeof(line) - n, " %d:%.0f", bin, a);
+    }
+    logline("sets out with%s", n ? line : " nothing");
+}
 static void allowance(void)
 {
     if (now - grantAt < 3000) return;
     grantAt = now;
+    list_belongings();
     /* Where Mysteries of the Sith has taken the weapons away, or they do not work, there are none from here either. */
     if (Main_bMotsCompat && (sithInventory_GetInventory(me, 93) > 0 || have(SITHBIN_LIGHTSABER) < 1)) return;
     static const struct { int bin; float floor, to; } G[] = {
@@ -3222,8 +3260,8 @@ static void rebase(const char* why)
         int short_ = 0; /* not past something that is still to be done */
         for (int k = stepIdx; k < tries[i] && !short_; ++k) {
             const Step* q = &steps[k];
-            const int deed = is_deed(q);
-            short_ = (q->verb == V_NEED || (deed && q->until.type && (q->who == role + 1 || (!q->who && !(together && other->step > k))))) && !cond_met(&q->until);
+            const int deed = is_deed(q), passed = together && other->step > k && !q->aside; /* he waited for it */
+            short_ = (q->verb == V_NEED || (deed && q->until.type && (!q->who || q->who == role + 1) && !passed)) && !cond_met(&q->until);
         }
         if (short_ || !reachable(s, from)) continue;
         int to = tries[i];
@@ -3250,6 +3288,13 @@ static void rebase(const char* why)
         detour = -1; leaving = 0;
         set_step(to);
         if (needsHim) quitting = now;
+        return;
+    }
+    /* Beyond everything that is left for him to do, since he came back to life at the other one's side: whatever it was, the other got past it. */
+    if (together && other->step > stepIdx && other->step < numSteps && dist3(&mate->position, &me->position) < 6) {
+        logline("rebase (%s): no way back to step %d from here, on with the other from step %d", why, stepIdx, other->step);
+        detour = -1; leaving = 0;
+        set_step(other->step);
         return;
     }
     logline("rebase (%s): nothing reachable from node %d", why, from);
@@ -3907,7 +3952,9 @@ static void run_plan(void)
     case V_SHOOT: {
         float h = dist2(s->x, s->y), p = atan2f(s->z - me->position.z - me->actorParams.eyeOffset.z, h) * 57.29578f;
         fighting = 1;
-        if (look(yaw_to(s->x, s->y), p) < 2 && fabsf(p - pitch) < 2 && use_weapon(SITHBIN_CONCUSSION_RIFLE)) wantFire = h > 1.5f ? 1 : 2;
+        const float steady = h > 3 ? 6 / h : 2;
+        if (use_weapon(SITHBIN_CONCUSSION_RIFLE) & (look(yaw_to(s->x, s->y), p) < steady) & (fabsf(p - pitch) < steady)) wantFire = h > 1.5f ? 1 : 2;
+        if (s->until.type && s->limit > 0 && age > s->limit * 1000) { logline("gave up: %s", s->text); if (s->back) set_step(stepIdx - s->back); else advance(); break; }
         if (!s->until.type && age > (s->limit > 0 ? s->limit : 2) * 1000) advance();
         break;
     }
@@ -4241,6 +4288,14 @@ static void play(void)
         else {
             look_back();
             run_plan();
+            { /* Up against something too high to step on, on his way to where a jump begins: a hop, and if that is no use, away from there. */
+                static rdVector3 pushAt; static uint32_t pushSince; static int hops;
+                if (!onGround || !want[K_W] || linkState != 1 || dist3(&pushAt, &me->position) > 0.04f) { if (dist3(&pushAt, &me->position) > 0.2f) hops = 0; pushAt = me->position; pushSince = now; }
+                else if (now - pushSince > 1200) {
+                    pushSince = now;
+                    if (++hops % 4) key(K_X); else start_escape();
+                }
+            }
             { /* Whatever holds him, and whatever he has tried: on the same spot for long though he wants to be elsewhere. */
                 static const char* const WAITS[] = {"wait", "until", "sync", "ride", "follow", "wait lift", "after you", "end", "hop", "swim", NULL};
                 static rdVector3 longAt; static uint32_t longSince; int waits = stepArrived || foe >= 0 || quitting != 0;
