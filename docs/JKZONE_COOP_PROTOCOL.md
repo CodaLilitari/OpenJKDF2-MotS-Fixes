@@ -170,7 +170,7 @@ No changes to the `"JKMT"` P2P transfer protocol (`jkzone_xfer.cpp`) are require
 
 - **Transport netcode:** Remains `STDCOMM_JKZONE_NETCODE = 2` so desktop clients can coexist on `jediknight.zone` without splitting the relay infrastructure.
 - **Co-op settings** must be present for the selected room and the live welcome. Both must identify the current game (JK or MotS), protocol version 1 and a difficulty in the range 0–2. The menu disables joining if the listing lacks compatible settings. JK Zone checks the live welcome before content transfer and applies the settings only when content is ready. Neither transport may substitute cached settings from the other. The level loader needs the host difficulty to assign matching object indices.
-- **Extended Co-op DSS packets:** All Co-op gameplay sync packets use IDs `0x4350..0x4358` (`DSS_COOP_CONFIG` through `DSS_COOP_SKILL_TARGET`, ASCII `'C','P'` namespace), strictly above `DSS_MAX` (`66`). Legacy engines ignore unknown message IDs past `DSS_MAX` without crashing or altering `sithMessage_aTypeFuncs[65]`.
+- **Extended Co-op DSS packets:** All Co-op gameplay sync packets use IDs `0x4350..0x4359` (`DSS_COOP_CONFIG` through `DSS_COOP_SEEN`, ASCII `'C','P'` namespace), strictly above `DSS_MAX` (`66`). Legacy engines ignore unknown message IDs past `DSS_MAX` without crashing or altering `sithMessage_aTypeFuncs[65]`.
 
 ### 5.2 Why Hit Rules Default to Classic (HWYS Off) in Co-op
 
@@ -182,6 +182,47 @@ In PvE Co-op:
 - Running HWYS in Co-op adds unnecessary `"JN"` clock-sync ping traffic and could interfere with PvE weapon/saber hit handlers.
 
 Therefore, Co-op sessions hosted over JK Zone **always force `STDCOMM_JKZONE_HITS_CLASSIC`** (`guidInstance.c = "JKHR"`, `guidInstance.d = 0`), leaving the player's normal MP `bClassicHits` preference untouched.
+
+### 5.3 Who May Send What
+
+The host owns the campaign's state. A message that comes from somebody else than the table allows is left out.
+
+| Message | From the host | From a guest |
+| --- | --- | --- |
+| `CONFIG`, `GOAL`, `CUTSCENE`, `LEVEL_VERB` | Taken | Left out |
+| `SHARED_INV`, `CHECKPOINT` | Taken | Only by the host. A guest's `CHECKPOINT` can ask for a warp but not set the party's checkpoint |
+| `SKILL_TARGET` | Never sent | Only by the host. A Force power on an enemy, for the enemy's script |
+| `READY`, `VOTE` | Taken | Taken from players in the session. They are the only Co-op messages read between levels |
+| `SEEN` (`0x4359`) | Never sent | Only by the host. An `int32` with the guid of an enemy that is on the guest's screen for the first time |
+
+An enemy's mind sleeps until it has been on a screen, and only the host's game has their minds. `SEEN` wakes the ones that a guest meets alone. A host that doesn't know the message ignores it.
+
+### 5.4 How a Guest Gets the Level
+
+1. The host sends the changed walls and sectors (eight at a time in Co-op), then every thing. Over direct IP or an open JK Zone data channel a thing goes out every 8 ms while less than 16 KB is waiting to be sent, otherwise every 30 ms. Movers go whole (`DSS_THINGFULLDESC`), with their stops.
+2. Then which of the level's own things are gone, the script states, the walls, lights and pictures that change by themselves (`DSS_SURFACE`), and the party's quest items and goals.
+3. The host has kept a hash of each message so far. It goes over the level a second time, in one frame, and sends only what reads differently by now. Things and closed-off sectors that are gone since are taken back.
+4. For each thing that stands on another, or is held to it by a script: `DSS_SYNCTHINGATTACHMENT`, then `DSS_THINGPOS`.
+5. The keys that are moving things just now (`DSS_SYNCPUPPET`), and the welcome.
+6. From the welcome on, the guest is sent all that everybody hears, though its game says only a moment later that it's there. Only the list of players (`DSS_LEAVEJOIN`) waits for that.
+
+A guest's game runs the level's own start scripts after it has the level. It puts walls, sectors, movers, lights and flags back afterwards as the host sent them, and doesn't make the things again that the host's scripts have made.
+
+Steps 3 and 6 apply to every kind of game, not only Co-op.
+
+### 5.5 Stock Messages That Read Differently
+
+In a campaign:
+
+- `DSS_PATHMOVE` ends with two more `int16`: the stop that the thing is at or has left, and the next one. The guest's thing goes on from there instead of from its own last stop. Move type `3` turns the thing about a stop (the script's `RotatePivot`). A negative speed turns it the other way.
+- `DSS_SURFACE` has the guid of the thing whose light or picture changes in the place of its signature, which is each game's own. The guest keeps the host's number of the animation, by which the host stops it.
+- `DSS_COOP_LEVEL_VERB` no longer has the verbs `2` (`RotatePivot`), `9` (`SurfaceAnim`) and `10` (`SlideWall`), and `7` (`ThingLight`) only sets a light at once. The messages above took their place. Don't use these numbers for anything else.
+
+In every game:
+
+- `DSS_SYNCTHINGATTACHMENT` counts the side that something stands on in the model's faces. Builds before 2026-12-23 wrote too small a number for all but the first.
+
+JKWeb's campaign branch uses the same forms of `DSS_PATHMOVE` and `DSS_SURFACE`. `protocolVersion` is still `1`, so a build without these changes can join one that has them. Its lifts and moving walls can then be somewhere else than the host's. Use the same build on both sides.
 
 ---
 
