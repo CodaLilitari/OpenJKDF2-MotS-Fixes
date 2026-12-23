@@ -4333,6 +4333,21 @@ static void run_plan(void)
             if (held[K_SPACE]) { want[K_SPACE] = 0; stepUsedAt = now; logline("pressed Use %d for: %s", ++stepUses, s->text); if (!s->until.type) advance(); }
             break;
         }
+        if (s->verb == V_USETHING && standing && thing_id(standing) == s->a && onGround) { /* he stands on it: down at his feet, to whichever side nobody is in the way */
+            static int tried, forStep = -1; static uint32_t lookedAt;
+            if (forStep != stepIdx) { forStep = stepIdx; tried = 0; lookedAt = now; }
+            if (tried < 16) {
+                moveNote = "use"; fighting = 1;
+                if (stepUsedAt && now - stepUsedAt < 1500) break;
+                const float from = mate && dist2(mate->position.x, mate->position.y) < 0.4f ? yaw_to(mate->position.x, mate->position.y) + 180 : 0;
+                const float off = look(wrap(from + 45.0f * tried), tried < 8 ? -72.0f : -55.0f);
+                if (off < 3 && use_meets(yaw, pitch, -1, s->a)) {
+                    press_use();
+                    if (held[K_SPACE]) { want[K_SPACE] = 0; stepUsedAt = now; ++tried; ++stepUses; logline("pressed Use %d, at his feet, for: %s", stepUses, s->text); if (s->once || !s->until.type) { tried = 16; advance(); } }
+                } else if (now - lookedAt > 700) { lookedAt = now; ++tried; }
+                break;
+            }
+        }
         int r = walk_to_step(s);
         if (r != 1) break;
         /* Face the spot this node was chosen for, then press. */

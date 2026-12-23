@@ -38,6 +38,7 @@ h+: vault -2.72 7.50 -1.69 hop 1.22 soft 0.15 r 0.1 # aboard, one from each side
 c+: go -2.70 8.95 -1.43
 c+: jumpto -2.55 7.50 -1.69 hop 1.05
 sync
+h+: need near -2.60 7.50 0.7 back 5       # whoever has fallen off comes aboard again first
 h+: usething 29 until moved 29 2
 until mover 29 0
 sector 281
