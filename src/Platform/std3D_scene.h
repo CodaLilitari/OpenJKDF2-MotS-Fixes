@@ -39,7 +39,9 @@ enum std3D_surfaceFlags_t
     STD3D_SURF_FLAG_SABER_BLADE = (1u << 9), /* Active lightsaber blade geometry */
     STD3D_SURF_FLAG_UNLIT       = (1u << 10), /* Skip diffuse lighting */
     STD3D_SURF_FLAG_LIGHT_BLEND = (1u << 11), /* World corners include 70% of point diffuse */
-    STD3D_SURF_FLAG_LIGHT_VERTEX = (1u << 12) /* World corners include all point diffuse */
+    STD3D_SURF_FLAG_LIGHT_VERTEX = (1u << 12), /* World corners include all point diffuse */
+    STD3D_SURF_FLAG_FOG_SKY     = (1u << 13), /* Level fog blends it as sky: its material is in skyMaterials */
+    STD3D_SURF_FLAG_FOG_EXEMPT  = (1u << 14)  /* Level fog leaves it clear: its material is in excludeMaterials */
 };
 
 /* Material bitmask flags */
@@ -193,6 +195,10 @@ typedef struct std3D_sceneFrame_t
     float                  fogStart;
     float                  fogEnd;
     float                  fogDensity;
+    float                  fogMaxOpacity;          /* Most of a surface's colour that fog replaces, 0..1 */
+    float                  fogSkyFactor;           /* Fog blend of sky surfaces and sky materials, 0..1 */
+    float                  fogEmissiveAttenuation; /* Share of glow that complete fog takes away, 0..1 */
+    int                    fogRadial;              /* 1 = distance from the eye, 0 = depth along the view axis */
 
     uint32_t               levelRevision; /* Bumped on level open/close for static BLAS rebuild */
     uint32_t               sceneId;       /* Monotonic captured frame sequence number */

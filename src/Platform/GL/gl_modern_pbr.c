@@ -47,6 +47,7 @@ typedef struct glModernPbr_CameraUbo_t
     float colorAdd[4];
     float fogColor[4];
     float fogParams[4];
+    float fogParams2[4];
     float shadowViewProj[2][16];
     float shadowParams[4];
 } glModernPbr_CameraUbo_t;
@@ -118,6 +119,7 @@ static GLint u_texMode          = -1;
 static GLint u_blendMode        = -1;
 static GLint u_pointShare = -1;
 static GLint u_surfaceClass     = -1;
+static GLint u_fogClass         = -1;
 static GLint u_saberRgbEnabled  = -1;
 static GLint u_saberRgbColor    = -1;
 static GLint u_albedoFactor     = -1;
@@ -320,6 +322,7 @@ static int glModernPbr_EnsureResources(void)
     u_blendMode       = glGetUniformLocation(s_progWorld, "u_blendMode");
     u_pointShare = glGetUniformLocation(s_progWorld, "u_pointShare");
     u_surfaceClass    = glGetUniformLocation(s_progWorld, "u_surfaceClass");
+    u_fogClass        = glGetUniformLocation(s_progWorld, "u_fogClass");
     u_saberRgbEnabled = glGetUniformLocation(s_progWorld, "u_saberRgbEnabled");
     u_saberRgbColor   = glGetUniformLocation(s_progWorld, "u_saberRgbColor");
     u_albedoFactor    = glGetUniformLocation(s_progWorld, "u_albedoFactor");
@@ -562,7 +565,8 @@ int glModernPbr_RenderScene(const std3D_sceneFrame_t* scene,
                                STD3D_SURF_FLAG_SKY | STD3D_SURF_FLAG_SABER_BLADE |
                                STD3D_SURF_FLAG_POV_MODEL | STD3D_SURF_FLAG_WATER |
                                STD3D_SURF_FLAG_METAL | STD3D_SURF_FLAG_FULLBRIGHT |
-                               STD3D_SURF_FLAG_LIGHT_BLEND | STD3D_SURF_FLAG_LIGHT_VERTEX;
+                               STD3D_SURF_FLAG_LIGHT_BLEND | STD3D_SURF_FLAG_LIGHT_VERTEX |
+                               STD3D_SURF_FLAG_FOG_SKY | STD3D_SURF_FLAG_FOG_EXEMPT;
 
     for (uint32_t i = 0; i < triCount; ++i)
     {
@@ -816,8 +820,11 @@ int glModernPbr_RenderScene(const std3D_sceneFrame_t* scene,
     camUbo.fogParams[1]   = (scene->fogMode == 1)
         ? (1.0f / (fogRange > 1e-4f ? fogRange : 1e-4f))
         : scene->fogDensity;
-    camUbo.fogParams[2]   = 1.0f;
-    camUbo.fogParams[3]   = 0.35f;
+    /* The rest of the level's fog file, as the Classic shader gets it (docs/level-fog.md). */
+    camUbo.fogParams[2]   = scene->fogMaxOpacity;
+    camUbo.fogParams[3]   = scene->fogSkyFactor;
+    camUbo.fogParams2[0]  = scene->fogRadial ? 1.0f : 0.0f;
+    camUbo.fogParams2[1]  = scene->fogEmissiveAttenuation;
 
     camUbo.shadowParams[0] = (s_shadowSize > 0) ? (1.0f / (float)s_shadowSize) : (1.0f / 1024.0f);
     camUbo.shadowParams[1] = 0.0018f;
@@ -1035,6 +1042,14 @@ int glModernPbr_RenderScene(const std3D_sceneFrame_t* scene,
             blendMode = 5;
 
         int surfaceClass = (b->surfaceFlags & STD3D_SURF_FLAG_SKY) ? 1 : 0;
+        /* A material that the fog file lists as sky or as exempt changes the fog on its faces and
+         * nothing else, so it has a class of its own. Exclusion wins, and the first-person model
+         * stays clear, as in the Classic renderer. */
+        int fogClass = surfaceClass;
+        if (b->surfaceFlags & (STD3D_SURF_FLAG_FOG_EXEMPT | STD3D_SURF_FLAG_POV_MODEL))
+            fogClass = 2;
+        else if (b->surfaceFlags & STD3D_SURF_FLAG_FOG_SKY)
+            fogClass = 1;
         int isSaber = (b->surfaceFlags & STD3D_SURF_FLAG_SABER_BLADE) ? 1 : 0;
         float saberCol[3] = { albedoFac[0], albedoFac[1], albedoFac[2] };
         if (isSaber && ctx->saberRgbOverride && (b->surfaceFlags & STD3D_SURF_FLAG_POV_MODEL))
@@ -1057,6 +1072,7 @@ int glModernPbr_RenderScene(const std3D_sceneFrame_t* scene,
             glUniform1f(u_pointShare, (b->surfaceFlags & STD3D_SURF_FLAG_LIGHT_VERTEX) ? 0.0f :
                                      (b->surfaceFlags & STD3D_SURF_FLAG_LIGHT_BLEND) ? 0.30f : 1.0f);
         if (u_surfaceClass >= 0)    glUniform1i(u_surfaceClass, surfaceClass);
+        if (u_fogClass >= 0)        glUniform1i(u_fogClass, fogClass);
         if (u_saberRgbEnabled >= 0) glUniform1i(u_saberRgbEnabled, isSaber);
         if (u_saberRgbColor >= 0)   glUniform3f(u_saberRgbColor, saberCol[0], saberCol[1], saberCol[2]);
         if (u_albedoFactor >= 0)    glUniform4f(u_albedoFactor, albedoFac[0], albedoFac[1], albedoFac[2], albedoFac[3]);

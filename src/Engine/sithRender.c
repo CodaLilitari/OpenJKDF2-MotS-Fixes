@@ -502,8 +502,44 @@ int sithRender_bFullbright = 0;
 
 #ifdef JK_HAS_LEVEL_FOG
 static int sithRender_fogActive;
+
+// Added: the modern world pass gets every field of the level's fog that the Classic shader gets.
+static void sithRender_CopyFogToScene(std3D_sceneFrame_t* pScene, const std3DFogParams* pFog)
+{
+    pScene->fogEnabled     = 1;
+    pScene->fogMode        = pFog->mode;
+    pScene->fogColorRGB[0] = pFog->r;
+    pScene->fogColorRGB[1] = pFog->g;
+    pScene->fogColorRGB[2] = pFog->b;
+    pScene->fogStart       = pFog->start;
+    pScene->fogEnd         = pFog->end;
+    pScene->fogDensity     = pFog->density;
+    pScene->fogMaxOpacity  = pFog->maxOpacity;
+    pScene->fogSkyFactor   = pFog->skyFogFactor;
+    pScene->fogEmissiveAttenuation = pFog->emissiveAttenuation;
+    pScene->fogRadial      = pFog->radial;
+}
+
+// Added: a fog file can list a material as sky or as exempt. rdCache.c asks for every face it
+// draws with the Classic shader. The modern scene carries the answer on its triangles.
+static uint32_t sithRender_FogSurfaceFlags(const rdMaterial* pMaterial)
+{
+    if (!sithRender_fogActive)
+        return STD3D_SURF_FLAG_NONE;
+
+    switch (sithFog_GetMaterialFogClass(pMaterial))
+    {
+        case SITH_FOG_SURFACE_EXEMPT:
+            return STD3D_SURF_FLAG_FOG_EXEMPT;
+        case SITH_FOG_SURFACE_SKY:
+            return STD3D_SURF_FLAG_FOG_SKY;
+        default:
+            return STD3D_SURF_FLAG_NONE;
+    }
+}
 #else
 #define sithRender_fogActive 0
+#define sithRender_FogSurfaceFlags(pMaterial) STD3D_SURF_FLAG_NONE
 #endif
 
 int sithRender_Startup()
@@ -1242,6 +1278,7 @@ static void sithRender_CaptureModel3ToSceneInternal(rdThing* pRdThing,
                         if (matId < scene->materialCount && (scene->materials[matId].flags & STD3D_MAT_FLAG_ALPHA_TEST)) {
                             sFlags |= STD3D_SURF_FLAG_ALPHA_TEST;
                         }
+                        sFlags |= sithRender_FogSurfaceFlags(face->material);
 
                         int nVerts = (int)face->numVertices;
                         if (nVerts > 32) nVerts = 32;
@@ -1448,14 +1485,7 @@ static void sithRender_BeginModernSceneFrame(void)
     if (sithRender_fogActive) {
         std3DFogParams fp;
         if (sithFog_GetCurrentParams(&fp) && fp.enabled) {
-            scene->fogEnabled     = 1;
-            scene->fogMode        = fp.mode;
-            scene->fogColorRGB[0] = fp.r;
-            scene->fogColorRGB[1] = fp.g;
-            scene->fogColorRGB[2] = fp.b;
-            scene->fogStart       = fp.start;
-            scene->fogEnd         = fp.end;
-            scene->fogDensity     = fp.density;
+            sithRender_CopyFogToScene(scene, &fp);
         }
     }
 #endif
@@ -1548,6 +1578,7 @@ static void sithRender_CaptureModernSceneGeometryAndLights(void)
                 if (matId < scene->materialCount && (scene->materials[matId].flags & STD3D_MAT_FLAG_ALPHA_TEST)) {
                     sFlags |= STD3D_SURF_FLAG_ALPHA_TEST;
                 }
+                sFlags |= sithRender_FogSurfaceFlags(face->material);
 
                 int nVerts = (int)face->numVertices;
                 if (nVerts > 32) nVerts = 32;
