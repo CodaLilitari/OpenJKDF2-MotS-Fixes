@@ -80,8 +80,8 @@ typedef struct ActorView { volatile int32_t type, dead; volatile float hp, x, y,
 #define NVIEW 2048
 typedef struct PairLink { volatile uint32_t magic; SeatLink seat[2]; volatile int32_t spare[64]; ActorView view[2][NVIEW]; } PairLink;
 
-enum { V_GO, V_SECTOR, V_ITEM, V_USE, V_USETHING, V_BOARD, V_RIDE, V_KILL, V_WAIT, V_LOCK, V_UNLOCK, V_SYNC, V_UNTIL, V_END, V_AVOID, V_HOLD, V_FACE, V_SHOOT, V_JUMPTO, V_CLEAR, V_PRESS, V_MOUNT, V_STAY, V_DISMOUNT, V_CROSS, V_BREAK, V_RESPAWN, V_DASH, V_RUSH, V_CALM, V_MANUAL, V_NOFIRE, V_FIRE, V_NEED, V_LEAP, V_SKIP, V_POST };
-static const char* const VERBS[] = {"go", "sector", "item", "use", "usething", "board", "ride", "kill", "wait", "lock", "unlock", "sync", "until", "end", "avoid", "hold", "face", "shoot", "jumpto", "clear", "press", "mount", "stay", "dismount", "cross", "break", "respawn", "dash", "rush", "calm", "manual", "nofire", "fire", "need", "leap", "skip", "post", NULL};
+enum { V_GO, V_SECTOR, V_ITEM, V_USE, V_USETHING, V_BOARD, V_RIDE, V_KILL, V_WAIT, V_LOCK, V_UNLOCK, V_SYNC, V_UNTIL, V_END, V_AVOID, V_HOLD, V_FACE, V_SHOOT, V_JUMPTO, V_CLEAR, V_PRESS, V_MOUNT, V_STAY, V_DISMOUNT, V_CROSS, V_BREAK, V_RESPAWN, V_DASH, V_RUSH, V_CALM, V_MANUAL, V_NOFIRE, V_FIRE, V_NEED, V_LEAP, V_SKIP, V_POST, V_POWER, V_VAULT, V_HANDS, V_WEAR };
+static const char* const VERBS[] = {"go", "sector", "item", "use", "usething", "board", "ride", "kill", "wait", "lock", "unlock", "sync", "until", "end", "avoid", "hold", "face", "shoot", "jumpto", "clear", "press", "mount", "stay", "dismount", "cross", "break", "respawn", "dash", "rush", "calm", "manual", "nofire", "fire", "need", "leap", "skip", "post", "power", "vault", "hands", "wear", NULL};
 enum { C_NONE, C_MOVER, C_GOAL, C_DEAD, C_GONE, C_INV, C_CEL, C_INSEC, C_MOVED, C_ABOVE, C_BELOW, C_NEAR, C_OPEN, C_WIND, C_MATEIN, C_MATENEAR, C_GUST, C_TURNED, C_SHUT, C_UPRIGHT, C_TILT };
 
 typedef struct Cond { int type, a, b; float f, g, h; } Cond;
@@ -136,7 +136,7 @@ static void logline(const char* fmt, ...)
 
 /* ---- keyboard and mouse ---- */
 
-enum { K_W = 26, K_A = 4, K_S = 22, K_D = 7, K_X = 27, K_C = 6, K_SPACE = 44, K_SHIFT = 225, K_CTRL = 224, K_ENTER = 40, K_ESC = 41, K_RBRACKET = 48, K_CAPS = 57, K_F = 9 };
+enum { K_W = 26, K_A = 4, K_S = 22, K_D = 7, K_X = 27, K_C = 6, K_SPACE = 44, K_SHIFT = 225, K_CTRL = 224, K_ENTER = 40, K_ESC = 41, K_RBRACKET = 48, K_CAPS = 57, K_F = 9, K_E = 8 };
 static uint8_t want[256], held[256];
 static int wantFire, heldFire; /* bit 0 primary, bit 1 secondary */
 static uint32_t lastRefresh;
@@ -2734,6 +2734,7 @@ static int hostile(const SithThing* t)
 #ifdef SITH_DEBUG_STRUCT_NAMES
     if (!strncasecmp(t->aName, "max", 3) || !strncasecmp(t->aName, "jan", 3) || !strncasecmp(t->aName, "8t88", 4)) return 0;
 #endif
+    if (Main_bMotsCompat && (!t->pClass || t->pClass->alignment >= 0)) return 0; /* soldiers of the New Republic, and guests who mind their own business */
     return 1;
 }
 
@@ -2820,6 +2821,24 @@ static int use_weapon(int bin)
     return 0;
 }
 
+/* Force powers go by the two keys that step through them and the one that uses the chosen one. */
+static int pick_power(int bin)
+{
+    static uint32_t at;
+    if (sithInventory_GetCurPower(me) == bin) return 1;
+    if (now - at > 120) { key(K_E); if (held[K_E]) { want[K_E] = 0; at = now; } }
+    return 0;
+}
+/* 1 at the moment it is used, which is not more often than every so many milliseconds */
+static int use_power(int bin, int aimed, uint32_t every)
+{
+    static uint32_t at;
+    if (!pick_power(bin) || !aimed || now - at < every) return 0;
+    key(K_F);
+    if (!held[K_F]) return 0;
+    want[K_F] = 0; at = now;
+    return 1;
+}
 static float have(int bin) { return sithInventory_GetInventory(me, bin_of(bin)); }
 
 /* On the ground a body's momentum turns with it. Swinging round to a target at
@@ -3015,6 +3034,8 @@ static void allowance(void)
 {
     if (now - grantAt < 3000) return;
     grantAt = now;
+    /* Where Mysteries of the Sith has taken the weapons away, or they do not work, there are none from here either. */
+    if (Main_bMotsCompat && (sithInventory_GetInventory(me, 93) > 0 || have(SITHBIN_LIGHTSABER) < 1)) return;
     static const struct { int bin; float floor, to; } G[] = {
         {SITHBIN_RAIL_DETONATOR, 1, 1}, {SITHBIN_CONCUSSION_RIFLE, 1, 1}, {SITHBIN_POWER, 60, 400}, {SITHBIN_RAILCHARGES, 5, 30}, {SITHBIN_ENERGY, 40, 300},
     };
@@ -3074,7 +3095,7 @@ static int load_plan(const char* level)
         s->tries = 6; s->limit = 0; s->on = -1;
         switch (s->verb) {
         case V_MOUNT: case V_CROSS: if (i < n) snprintf(s->what, sizeof(s->what), "%s", tok[i++]); /* fall through */
-        case V_GO: case V_HOLD: case V_FACE: case V_SHOOT: case V_JUMPTO: case V_DISMOUNT: case V_DASH: case V_LEAP:
+        case V_GO: case V_HOLD: case V_FACE: case V_SHOOT: case V_JUMPTO: case V_DISMOUNT: case V_DASH: case V_LEAP: case V_VAULT:
             if (i + 2 < n) { s->x = atof(tok[i]); s->y = atof(tok[i + 1]); s->z = atof(tok[i + 2]); i += 3; }
             break;
         case V_BOARD: case V_RIDE: s->a = atoi(tok[i]); s->b = i + 1 < n ? atoi(tok[i + 1]) : 0; i += 2;
@@ -3084,6 +3105,15 @@ static int load_plan(const char* level)
         case V_UNTIL: case V_NEED: case V_SKIP: i = parse_cond(tok, n, i, &s->until); break;
         case V_SYNC: case V_END: case V_CLEAR: case V_STAY: case V_RESPAWN: case V_RUSH: case V_CALM: case V_NOFIRE: case V_FIRE: break;
         case V_MANUAL: s->a = atoi(tok[i++]); break;
+        case V_POWER: {
+            static const struct { const char* name; int bin; } POWERS[] = {{"jump", SITHBIN_F_JUMP}, {"speed", SITHBIN_F_SPEED}, {"seeing", SITHBIN_F_SEEING}, {"pull", SITHBIN_F_PULL}, {"healing", SITHBIN_F_HEALING}, {"persuasion", SITHBIN_F_PERSUASION}, {"push", SITHBIN_F_PUSH}};
+            for (unsigned k = 0; i < n && k < sizeof(POWERS) / sizeof(POWERS[0]); ++k) if (!strcmp(tok[i], POWERS[k].name)) s->a = POWERS[k].bin;
+            if (!s->a) logline("no such power: %s", copy);
+            ++i;
+            if (i + 3 < n && !strcmp(tok[i], "at")) { s->spot = 1; s->x = atof(tok[i + 1]); s->y = atof(tok[i + 2]); s->z = atof(tok[i + 3]); i += 4; }
+            else if (i + 1 < n && !strcmp(tok[i], "thing")) { s->spot = 2; s->b = atoi(tok[i + 1]); i += 2; }
+            break; }
+        case V_HANDS: break;
         case V_BREAK: if (i < n && !strcmp(tok[i], "thing")) { s->b = 1; ++i; } /* fall through */
         default:
             if (i < n && (s->verb == V_KILL || s->verb == V_ITEM) && !(tok[i][0] >= '0' && tok[i][0] <= '9')) { snprintf(s->what, sizeof(s->what), "%s", tok[i++]); s->a = -1; break; } /* something that is made only later: by its name */
@@ -3156,7 +3186,7 @@ static void set_step(int k)
 /* After a respawn or a dead end, pick up wherever this spot allows. */
 static void start_escape(void);
 static int escapes, escapesAtMove; static uint32_t quitting;
-static int is_deed(const Step* s) { return s->verb == V_USE || s->verb == V_USETHING || s->verb == V_BREAK || s->verb == V_KILL || s->verb == V_ITEM; }
+static int is_deed(const Step* s) { return s->verb == V_USE || s->verb == V_USETHING || s->verb == V_BREAK || s->verb == V_KILL || s->verb == V_ITEM || s->verb == V_POWER || s->verb == V_WEAR; }
 static void rebase(const char* why)
 {
     int from = here();
@@ -3859,6 +3889,58 @@ static void run_plan(void)
         fighting = 1;
         if (look(yaw_to(s->x, s->y), p) < 2 && fabsf(p - pitch) < 2 && use_weapon(SITHBIN_CONCUSSION_RIFLE)) wantFire = h > 1.5f ? 1 : 2;
         if (!s->until.type && age > (s->limit > 0 ? s->limit : 2) * 1000) advance();
+        break;
+    }
+    case V_POWER: { /* a Force power, if need be again and again, with eyes on what it is meant for */
+        moveNote = "switch"; fighting = 1;
+        if (s->until.type && cond_met(&s->until)) { fighting = 0; advance(); break; }
+        rdVector3 at = {s->x, s->y, s->z}; int aimed = 1;
+        if (s->spot == 2 && s->b >= 0 && s->b < (int)W->numThings) at = W->aThings[s->b].position;
+        if (s->spot) {
+            const float h = dist2(at.x, at.y), p = atan2f(at.z - me->position.z - me->actorParams.eyeOffset.z, h) * 57.29578f;
+            aimed = look(yaw_to(at.x, at.y), p) < 2 && fabsf(p - pitch) < 3;
+        }
+        if (use_power(s->a, aimed, 1500)) { ++stepUses; logline("Force power %d, time %d, for: %s", s->a, stepUses, s->text); if (!s->until.type) { fighting = 0; advance(); } }
+        break;
+    }
+    case V_VAULT: { /* a Force jump toward a point, from right here or, with "hop", at a run and this far from there */
+        moveNote = "hop"; fighting = 0; busyMoving = 1;
+        const float h = yaw_to(s->x, s->y), left = dist2(s->x, s->y);
+        if (stepArrived < 2) {
+            const int ready = pick_power(SITHBIN_F_JUMP);
+            const float off = look(h, 0);
+            if (s->hop > 0 && ready && off < 2) { key(K_W); key(K_SHIFT); }
+            if (!onGround || !ready || off > 2 || (s->hop > 0 ? left > s->hop + speed2d * 0.07f : speed2d > 0.05f)) break;
+            key(K_F);
+            if (held[K_F]) { want[K_F] = 0; stepArrived = 2; stepUsedAt = now; logline("a Force jump from %.2f %.2f %.2f", me->position.x, me->position.y, me->position.z); } /* it is the release that lifts him */
+            break;
+        }
+        look(h, 0);
+        if (left > 0.04f) { key(K_W); if (now - stepUsedAt < 300) key(K_SHIFT); }
+        else if (speed2d > 0.15f) brake();
+        if (now - stepUsedAt > 400 && onGround) {
+            const float dz = me->position.z - s->z;
+            logline("lands at %.2f %.2f %.2f, %.2f off", me->position.x, me->position.y, me->position.z, left);
+            if (left < 0.5f && fabsf(dz) < 0.2f) { advance(); break; }
+            static int forStep = -1, misses;
+            if (forStep != levelsSeen * 1000 + stepIdx) { forStep = levelsSeen * 1000 + stepIdx; misses = 0; }
+            if (++misses >= s->tries) { misses = 0; rebase("missed"); break; }
+            forget_path(); set_step(stepIdx > 0 && steps[stepIdx - 1].verb == V_GO ? stepIdx - 1 : stepIdx); /* once more from the same place */
+        }
+        break;
+    }
+    case V_HANDS: /* the weapon put away */
+        moveNote = "until"; fighting = 1;
+        use_weapon(SITHBIN_FISTS);
+        if (s->until.type ? cond_met(&s->until) : weapon_now() == SITHBIN_FISTS) advance();
+        break;
+    case V_WEAR: { /* something from the pockets */
+        static uint32_t at;
+        if (s->until.type ? cond_met(&s->until) : stepUses > 0) { advance(); break; }
+        const int k = sithInventory_GetCurrentItem(me) == s->a ? K_ENTER : K_RBRACKET;
+        if (now - at < 250 || (k == K_ENTER && stepUses && now - at < 3000)) break;
+        key(k);
+        if (held[k]) { want[k] = 0; at = now; if (k == K_ENTER) { ++stepUses; logline("uses item %d", s->a); } }
         break;
     }
     case V_JUMPTO: { /* a hand-placed running jump from here toward a point */
