@@ -4,6 +4,20 @@ This file records behavior, compatibility, build, and validation changes made
 for this fork.  Upstream history remains available in Git; this log describes
 the fork-specific delta and the evidence used to justify it.
 
+## 2026-12-23 · Baked colored light in JK levels, 16-bit cut-outs
+
+- Draw a JK level's `ARCHLIGHTING` records in color, as JKWeb does, and
+  light players, weapons and pickups from the lit floor below them. This
+  is tristamus' `ec0f0401` from the browser build, cherry-picked with its
+  author. Stock JK levels carry no records and draw as before.
+- With texture filtering on, ARGB1555 leaves and grilles no longer get a
+  colored outline from hidden texels, and distant leaves stay solid.
+- The Vulkan scene measures pictures over 256 like the GL renderer does.
+  They used to come out magnified two to eight times.
+- Describe how a large MAT keeps its scale through its smaller sizes.
+- Written for the 16-bit KOTOR Flight School and Naboo Hills ports, which
+  give both engines the same level checksum. [Notes](docs/JK_BAKED_LIGHT.md)
+
 ## 2026-12-20 · Co-op door respawns (`mots-fixes-2026.12.20.2`)
 
 - When respawning beside a teammate, check for solid doors and crates

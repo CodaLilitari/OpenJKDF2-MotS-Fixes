@@ -53,6 +53,8 @@ part of the main game for both Jedi Knight and Mysteries of the Sith.
 
 When it starts, the game asks GitHub whether a newer fork release is out. If one is, a notice in the menus opens the release's page. The console's `update` command gives the same answer. [Release check](docs/RELEASE_CHECK.md)
 
+Jedi Knight levels can carry baked colored light, drawn here as in the browser build. Players and weapons take the light of the floor they stand on. [Baked light in JK levels](docs/JK_BAKED_LIGHT.md)
+
 The native roleplay system includes 16 embedded animations and six optional mapper scripts. It starts enabled and can be toggled with `rp_enabled`. [Roleplay guide](docs/ROLEPLAY_MOD.md)
 
 Developers can use the [Linux agent workspace](docs/AGENT_WORKSPACE.md)

@@ -1,0 +1,55 @@
+# Baked colored light in JK levels, and 16-bit cut-outs
+
+Some converted levels build their world from 3DO Things inside a few large
+sectors, with the original map's light baked into those models. This note
+covers what the fork does with such levels in **JK mode**. MotS keeps its own
+path, described in [the MotS lighting audit](MOTS_LIGHTING_AUDIT.md).
+
+Most of it comes from tristamus' browser build (`web-mp`, commit `ec0f0401`,
+"Baked ARCHLIGHTING in JK levels", author Antonio Aiello), cherry-picked with
+its authorship kept. The desktop game and JKWeb therefore treat the same level
+the same way.
+
+## What a level can carry
+
+`SECTION: ARCHLIGHTING` in the JKL holds one record per lit model: a mono value
+and red, green and blue for every vertex of every mesh. A Thing names its record
+in the last column of its line in `SECTION: THINGS`. Stock JK levels have none
+of this, so they draw exactly as before.
+
+- A Thing with thing flag `0x8` (part of the world) is drawn with its record's
+  color.
+- A Thing without `0x8` also takes its record. That is what see-through models
+  need, because a `0x8` model draws with the solid world.
+- Records only match while the model keeps its mesh and vertex counts. A record
+  that does not fit is ignored and the model's own vertex light is used.
+
+## Players, weapons and pickups
+
+Moving Things used to take the light of their sector. In a level with one huge
+sector that is a single value for the whole map, so a player was equally dark
+under a lamp and in a corner. They now also look at the lit floor below them and
+use whichever is brighter. The floor can be an invisible Thing (`0x10`, no
+collision) that only carries light.
+
+## 16-bit cut-outs with texture filtering
+
+Leaves and grilles stored as 16-bit ARGB1555 MATs had two flaws with filtering
+on:
+
+- A hidden texel still has a color in the file. Filtering mixed it into the
+  edge of the leaf as a bright or dark outline. Hidden texels are now uploaded
+  as black, and the shader divides by coverage, which gives back the color of
+  the solid texels alone.
+- Half-covered edge pixels were blended, so distant leaves turned to mist. A
+  pixel is now solid from half cover up and absent below, the rule the filtered
+  8-bit path already used.
+
+With filtering off nothing changes.
+
+## Large pictures in the Vulkan scene
+
+`std3D_GetValidDimension` caps a picture at 256 units when UVs are normalized
+(see [MAT authoring](mat-authoring.md)). The Vulkan scene capture divided by the
+real size instead, which magnified every MAT over 256 two to eight times. It now
+asks the same function as the GL renderer.
