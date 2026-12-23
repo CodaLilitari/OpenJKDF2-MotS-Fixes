@@ -1903,8 +1903,15 @@ void jkMain_VideoLeave(int a1, int a2)
     }
 }
 
+// Added: a campaign goes from its last level to the credits, and nothing on the
+// way closed its game. The room stayed in the lobby, and the next campaign began
+// with what the player carried at the end of this one. A guest leaves at once,
+// the host some seconds later: the guest has yet to hear that the level is over.
+static uint32_t jkMain_msecCredits;
+
 void jkMain_CreditsShow(int a1, int a2)
 {
+    jkMain_msecCredits = stdPlatform_GetTimeMsec();
     if ( !jkCredits_Show() )
     {
         if ( jkGuiRend_menuNestDepth )
@@ -1916,6 +1923,9 @@ void jkMain_CreditsShow(int a1, int a2)
 
 void jkMain_CreditsTick(int a1)
 {
+    if ( sithNet_isMulti && (!sithNet_isServer || stdPlatform_GetTimeMsec() - jkMain_msecCredits >= 5000) )
+        sithMulti_Shutdown();
+
     if ( jkCredits_Tick() )
     {
         if ( jkGuiRend_menuNestDepth )
@@ -1927,6 +1937,9 @@ void jkMain_CreditsTick(int a1)
 
 void jkMain_CreditsLeave(int a1, int a2)
 {
+    if ( sithNet_isMulti ) // Added: skipped before that
+        sithMulti_Shutdown();
+
     jkCredits_Skip();
 }
 
