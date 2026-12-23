@@ -516,6 +516,9 @@ static void jkCoop_TeleportLocalPlayerTo(SithSector* s, const rdVector3* pos, co
     ++g_teleports;
 }
 
+/* What it keeps of a level is coop_late_join_test's. */
+static void jkCoop_ForgetLevel(void) {}
+
 /* Include extracted real production functions */
 #include "actual_sithmulti_coop.inc"
 #include "actual_jkcoop_core.inc"

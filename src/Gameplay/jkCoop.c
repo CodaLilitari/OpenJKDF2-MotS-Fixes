@@ -108,6 +108,8 @@ static jkCoopReadyState s_ready;
 static jkCoopVoteState s_vote;
 static uint32_t s_lastPumpKeepaliveMs = 0;
 
+static void jkCoop_ForgetLevel(void);
+
 static void (*s_fnRescaleActors)(int numPlayers) = NULL;
 static int (*s_fnUiIntermissionReady)(int bIsHost) = NULL;
 static int (*s_fnUiStoryVote)(void) = NULL;
@@ -226,6 +228,7 @@ void jkCoop_Shutdown(void)
 
 void jkCoop_ResetLevelState(void)
 {
+    jkCoop_ForgetLevel();
     _memset(&s_checkpoint, 0, sizeof(s_checkpoint));
     s_checkpoint.sectorIdx = -1;
     s_lastAutoCheckpointMs = 0;
@@ -960,6 +963,195 @@ void jkCoop_SyncAllSharedStateTo(int idTo)
 }
 
 // ---------------------------------------------------------------------------
+// A level's start, for the host and for a guest
+
+// Every game runs the level's own scripts as the level starts (SITH_MESSAGE_STARTUP).
+// A guest has to as well: the host doesn't send all that they set up. But by then the
+// guest has the level as it is in the host's game, and the scripts begin it over again:
+// doors that stood open were shut, switches unused, forcefields on, lifts at their
+// first stop. One that goes by where a door is now even shut off another room. So a
+// guest puts the level back afterwards as the host sent it. For that to be all of it,
+// the host marks what the scripts changed in its own game, to be sent like the rest.
+//
+// The host keeps the level as it was loaded until it's over. When it goes on from a saved
+// game, that says once more what isn't as it was: single player doesn't mark everything.
+typedef struct jkCoopKeptSurface { rdFace face; uint32_t flags, adjoinFlags; } jkCoopKeptSurface;
+typedef struct jkCoopKeptThing { SithThing* thing; SithThing was; } jkCoopKeptThing;
+static jkCoopKeptSurface* s_keptSurfaces;
+static SithSector* s_keptSectors;
+static jkCoopKeptThing* s_keptThings;
+static int s_numKeptThings;
+static const SithWorld* s_keptWorld;
+
+// Not the guest's own player, nor what the host doesn't send: things in no sector.
+static int jkCoop_IsHostsThing(SithThing* thing)
+{
+    return thing->type != SITH_THING_PLAYER && thing->sector && sithThing_CanSync(thing);
+}
+
+static void jkCoop_ForgetLevel(void)
+{
+    if (s_keptSurfaces) SITH_FREE(s_keptSurfaces);
+    if (s_keptSectors) SITH_FREE(s_keptSectors);
+    if (s_keptThings) SITH_FREE(s_keptThings);
+    s_keptSurfaces = NULL;
+    s_keptSectors = NULL;
+    s_keptThings = NULL;
+    s_numKeptThings = 0;
+    s_keptWorld = NULL;
+}
+
+// Before the scripts start the level.
+void jkCoop_KeepLevel(void)
+{
+    SithWorld* world = sithWorld_g_pCurrentWorld;
+    int things = 0;
+
+    jkCoop_ForgetLevel();
+    if (!sithMulti_IsCoop() || !world)
+        return;
+
+    for (int i = 0; !sithNet_isServer && i <= world->numThings; ++i)
+        things += jkCoop_IsHostsThing(&world->aThings[i]);
+    s_keptSurfaces = (jkCoopKeptSurface*)SITH_ALLOC(sizeof(jkCoopKeptSurface) * (world->numSurfaces + 1));
+    s_keptSectors = (SithSector*)SITH_ALLOC(sizeof(SithSector) * (world->numSectors + 1));
+    s_keptThings = (jkCoopKeptThing*)SITH_ALLOC(sizeof(jkCoopKeptThing) * (things + 1));
+    if (!s_keptSurfaces || !s_keptSectors || !s_keptThings)
+    {
+        jkCoop_ForgetLevel();
+        return;
+    }
+    s_keptWorld = world;
+
+    for (int i = 0; i < (int)world->numSurfaces; ++i)
+    {
+        const SithSurface* surface = &world->surfaces[i];
+        s_keptSurfaces[i].face = surface->surfaceInfo.face;
+        s_keptSurfaces[i].flags = surface->flags;
+        s_keptSurfaces[i].adjoinFlags = surface->pAdjoin ? surface->pAdjoin->flags : 0;
+    }
+    for (int i = 0; i < (int)world->numSectors; ++i)
+        s_keptSectors[i] = world->aSectors[i];
+    for (int i = 0; things && i <= world->numThings; ++i)
+    {
+        if (!jkCoop_IsHostsThing(&world->aThings[i]))
+            continue;
+        s_keptThings[s_numKeptThings].thing = &world->aThings[i];
+        s_keptThings[s_numKeptThings++].was = world->aThings[i];
+    }
+}
+
+// What isn't as it was in the host's level goes to whoever joins.
+static void jkCoop_MarkChanges(SithWorld* world)
+{
+    for (int i = 0; i < (int)world->numSurfaces; ++i)
+    {
+        SithSurface* surface = &world->surfaces[i];
+        const jkCoopKeptSurface* kept = &s_keptSurfaces[i];
+        if (surface->flags != kept->flags || (surface->pAdjoin && surface->pAdjoin->flags != kept->adjoinFlags) ||
+            _memcmp(&surface->surfaceInfo.face, &kept->face, sizeof(kept->face)))
+            surface->flags |= SITH_SURFACE_CHANGED;
+    }
+    for (int i = 0; i < (int)world->numSectors; ++i)
+    {
+        SithSector* sector = &world->aSectors[i];
+        const SithSector* was = &s_keptSectors[i];
+        if (sector->flags != was->flags || sector->colormap != was->colormap || sector->ambientLight != was->ambientLight ||
+            sector->extraLight != was->extraLight || _memcmp(&sector->thrust, &was->thrust, sizeof(was->thrust)) ||
+            _memcmp(&sector->tint, &was->tint, sizeof(was->tint)))
+            sector->flags |= SITH_SECTOR_SYNC;
+    }
+}
+
+// The host has put a saved game's level in place of its own.
+void jkCoop_SettleRestoredLevel(void)
+{
+    if (sithNet_isServer && s_keptSurfaces && s_keptWorld == sithWorld_g_pCurrentWorld)
+        jkCoop_MarkChanges(sithWorld_g_pCurrentWorld);
+}
+
+// After them.
+void jkCoop_SettleLevel(void)
+{
+    SithWorld* world = sithWorld_g_pCurrentWorld;
+    if (!s_keptSurfaces)
+        return;
+    if (sithNet_isServer)
+    {
+        jkCoop_MarkChanges(world);
+        return;
+    }
+
+    // What a shut door hides goes by its walls' flags.
+    for (int i = 0; i < (int)world->numSectors; ++i)
+    {
+        SithSector* sector = &world->aSectors[i];
+        const SithSector* was = &s_keptSectors[i];
+        sector->flags = was->flags;
+        sector->colormap = was->colormap;
+        sector->ambientLight = was->ambientLight;
+        sector->extraLight = was->extraLight;
+        sector->thrust = was->thrust;
+        sector->tint = was->tint;
+    }
+    for (int i = 0; i < (int)world->numSurfaces; ++i)
+    {
+        SithSurface* surface = &world->surfaces[i];
+        surface->surfaceInfo.face = s_keptSurfaces[i].face;
+        surface->flags = s_keptSurfaces[i].flags;
+        if (surface->pAdjoin)
+            surface->pAdjoin->flags = s_keptSurfaces[i].adjoinFlags;
+    }
+    for (int i = 0; i < s_numKeptThings; ++i)
+    {
+        SithThing* thing = s_keptThings[i].thing;
+        const SithThing* was = &s_keptThings[i].was;
+        if (thing->type != was->type || thing->guid != was->guid)
+            continue;
+        if (was->moveType == SITH_MT_PATH && thing->moveType == SITH_MT_PATH)
+        {
+            if ((thing->trackParams.flags & 3) && !(was->trackParams.flags & 3))
+                sithSoundClass_StopMode(thing, SITH_SC_MOVING);
+            thing->trackParams = was->trackParams;
+            thing->field_24C = was->field_24C;
+            thing->field_250 = was->field_250;
+            thing->curframe = was->curframe;
+            thing->field_258 = was->field_258;
+            thing->goalframe = was->goalframe;
+            if (was->sector && (thing->sector != was->sector || _memcmp(&thing->position, &was->position, sizeof(was->position))))
+            {
+                // Hidden for the moment, so that no script hears of it.
+                thing->flags |= SITH_TF_DISABLED;
+                sithThing_SetSector(thing, was->sector, 1);
+                thing->position = was->position;
+                thing->orient = was->orient;
+            }
+        }
+        thing->flags = was->flags;
+        thing->light = was->light;
+    }
+
+    // Walls and skies that move, and lights that flicker: the host sends its own, with
+    // the numbers it stops them by. What these scripts began is the same once more.
+    for (int i = 0; i <= sithSurface_numSurfaces; ++i)
+    {
+        rdSurface* anim = &sithSurface_aSurfaces[i];
+        if (anim->flags && (int)(anim->index >> 16) == playerThingIdx + 1)
+            sithSurface_StopAnim(anim);
+    }
+    for (int i = 0; i <= sithSurface_numSurfaces; ++i)
+    {
+        rdSurface* anim = &sithSurface_aSurfaces[i];
+        if ((anim->flags & 0x120000) == 0x120000 && anim->sithSurfaceParent)
+            anim->sithSurfaceParent->flags |= SITH_SURFACE_SCROLLING;
+        // The next picture of one is due by the host's clock. This one has just begun.
+        if ((anim->flags & 0x200000) && anim->field_30 > sithTime_g_msecGameTime + anim->field_34)
+            anim->field_30 = sithTime_g_msecGameTime + anim->field_34;
+    }
+    jkCoop_ForgetLevel();
+}
+
+// ---------------------------------------------------------------------------
 // SP campaign loadout persistence & kyle/mara init_multi_* guard
 
 void jkCoop_SnapshotCarryoverLoadout(void)
@@ -1299,29 +1491,6 @@ void jkCoop_SendLevelVerbThing(int op, SithThing* pThing, int i0, int i1, flex_t
     NETMSG_START;
     NETMSG_PUSHU8((uint8_t)op);
     NETMSG_PUSHS32((int32_t)pThing->guid);
-    NETMSG_PUSHS32(i0);
-    NETMSG_PUSHS32(i1);
-    NETMSG_PUSHF32((flex32_t)f0);
-    NETMSG_PUSHF32((flex32_t)f1);
-    NETMSG_PUSHVEC3(vec);
-    NETMSG_END(DSS_COOP_LEVEL_VERB);
-    sithComm_SendMsgToPlayer(&sithComm_netMsgTmp, -1, 1, 1);
-}
-
-void jkCoop_SendLevelVerbSurface(int op, SithSurface* pSurf, int i0, int i1, flex_t f0, flex_t f1, const rdVector3* pVec)
-{
-    if (!jkCoop_IsActive() || !sithNet_isServer || !pSurf)
-        return;
-
-    rdVector3 vec;
-    if (pVec)
-        vec = *pVec;
-    else
-        rdVector_Zero3(&vec);
-
-    NETMSG_START;
-    NETMSG_PUSHU8((uint8_t)op);
-    NETMSG_PUSHS32((int32_t)pSurf->index);
     NETMSG_PUSHS32(i0);
     NETMSG_PUSHS32(i1);
     NETMSG_PUSHF32((flex32_t)f0);
@@ -2482,18 +2651,6 @@ static int jkCoop_ProcessLevelVerb(SithMessage* pMsg)
     flex32_t f1 = NETMSG_POPF32();
     rdVector3 vec = NETMSG_POPVEC3();
 
-    if (op == JK_COOP_VERB_SURFACE_ANIM || op == JK_COOP_VERB_SLIDE_WALL)
-    {
-        if (!sithWorld_g_pCurrentWorld || targetId < 0 || targetId >= (int32_t)sithWorld_g_pCurrentWorld->numSurfaces)
-            return 0;
-        SithSurface* pSurf = &sithWorld_g_pCurrentWorld->surfaces[targetId];
-        if (op == JK_COOP_VERB_SURFACE_ANIM)
-            sithSurface_SurfaceAnim(pSurf, (flex_t)f0, (uint16_t)i0);
-        else
-            sithSurface_SlideWall(pSurf, &vec);
-        return 1;
-    }
-
     SithThing* pThing = sithThing_GetGuidThing(targetId);
     if (!pThing)
         return 0;
@@ -2549,13 +2706,7 @@ static int jkCoop_ProcessLevelVerb(SithMessage* pMsg)
                 pThing->physicsParams.flags &= ~(uint32_t)i0;
             return 1;
         case JK_COOP_VERB_THING_LIGHT:
-            if (i0 == 1)
-            {
-                if (vec.x != (flex_t)0.0)
-                    pThing->light = vec.x;
-                sithSurface_SetThingLight(pThing, (flex_t)f0, (flex_t)f1, 1);
-            }
-            else if (f1 == 0.0f)
+            if (f1 == 0.0f)
             {
                 pThing->light = (flex_t)f0;
 #ifndef TARGET_RETRO_HOMEBREW

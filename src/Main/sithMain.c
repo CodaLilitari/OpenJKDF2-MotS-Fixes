@@ -41,6 +41,7 @@
 #include "Cog/sithCog.h"
 #include "Devices/sithComm.h"
 #include "Gameplay/jkRoleplay.h"
+#include "Gameplay/jkCoop.h"
 #include "stdPlatform.h"
 #include "jk.h"
 #ifdef PLATFORM_JKZONE
@@ -584,7 +585,9 @@ void sithOpenPostProcess()
     sithTime_Startup();
     sithInventory_ResetInventory(sithPlayer_g_pLocalPlayerThing);
 
+    jkCoop_KeepLevel(); // Added: in a campaign a guest has the host's level already
     sithCog_BroadcastMessage(SITH_MESSAGE_STARTUP, 0, 0, 0, 0);
+    jkCoop_SettleLevel();
     for (uint32_t v2 = 0; v2 < sithWorld_g_pCurrentWorld->numThingsLoaded; v2++)
     {
         v3 = &sithWorld_g_pCurrentWorld->aThings[v2];
