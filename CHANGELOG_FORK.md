@@ -30,8 +30,8 @@ Playing
 - Lifts, doors, water, sliding floors, flickering lights and conveyors go
   the same way in both games, and stop when the host's do.
 - Enemies that a guest meets away from the host wake up. Guards on their
-  rounds, enemies that a script puts somewhere and bodies are where the
-  host has them.
+  rounds and enemies that a script puts somewhere are where the host has
+  them. So are bodies and dropped items once they've come to rest.
 - Both players see the scenes that a level begins with, such as those
   before Jedi Knight's bosses. They used to stand there and hear them.
 - A level's secrets are counted once for the party. A guest who joins

@@ -84,6 +84,7 @@ SUITES = {
             "void sithDSSThing_Pos(", "int sithDSSThing_ProcessPos(", "void sithDSSThing_UpdateState(", "int sithDSSThing_ProcessStateUpdate(",
             "void sithDSSThing_FullDescription(", "int sithDSSThing_ProcessFullDescription(",
             "void sithDSSThing_DestroyThing(", "int sithDSSThing_ProcessDestroyThing(")),
+        ("Gameplay/jkCoop.c", "int jkCoop_IsLeftToFall("),
         *(("Dss/sithDSS.c", start) for message in ("SurfaceStatus", "SectorStatus", "SectorFlags") for start in (
             f"void sithDSS_{message}(", f"int sithDSS_Process{message}(")),
         ("Dss/sithMulti.c", "void sithMulti_RemoveStaticThing("),
@@ -105,6 +106,13 @@ SUITES = {
         ("Cog/sithCogFunctionThing.c", "void sithCogFunctionThing_CreateThing("),
         ("Cog/sithCogFunctionThing.c", "void sithCogFunctionThing_DestroyThing("),
         ("AI/sithAI.c", "void sithAI_Process("),
+    ]),
+    "coop_bodies_test": (MATH, "bodies.inc", [
+        ("World/sithThing.c", "SithThing* sithThing_GetGuidThing("),
+        *(("Dss/sithDSSThing.c", start) for start in (
+            "static void sithDSSThing_ExtractSentAngles(", "void sithDSSThing_MoveToPos(", "void sithDSSThing_Pos(", "int sithDSSThing_ProcessPos(")),
+        ("Gameplay/jkCoop.c", "int jkCoop_IsLeftToFall("),
+        ("Gameplay/jkCoop.c", "static void jkCoop_SyncFallingThings("),
     ]),
 }
 

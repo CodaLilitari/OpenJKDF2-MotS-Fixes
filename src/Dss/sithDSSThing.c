@@ -19,6 +19,8 @@
 #include "World/sithWeapon.h"
 #include "World/sithTrackThing.h"
 #include "Engine/sithCollision.h"
+#include "Engine/sithPhysics.h"
+#include "Gameplay/jkCoop.h"
 #include "Devices/sithComm.h"
 #include "stdPlatform.h"
 #include "jk.h"
@@ -328,7 +330,21 @@ int sithDSSThing_ProcessPos(SithMessage *pMsg)
         {
             pThing->physicsParams.angularVelocity = NETMSG_POPVEC3();
         }
-        sithDSSThing_MoveToPos(pThing, &pos, pSector);
+        // Added: a body or an item that lies still in a campaign host's game is put where it lies there, and on
+        // what's under it there. Sent on its way like somebody who walks, it would stop short of that.
+        if ( sithMulti_IsCoop() && !sithNet_isServer && jkCoop_IsLeftToFall(pThing) && rdVector_IsZero3(&pThing->physicsParams.vel) )
+        {
+            if ( rdVector_Dist3(&pThing->position, &pos) > 0.0001 )
+            {
+                rdVector_Copy3(&pThing->position, &pos);
+                sithThing_SetSector(pThing, pSector, 0);
+                if ( (pThing->attach_flags & SITH_ATTACH_NOMOVE) == 0 )
+                    sithPhysics_FindFloor(pThing, 1);
+                rdVector_Zero3(&pThing->physicsParams.vel);
+            }
+        }
+        else
+            sithDSSThing_MoveToPos(pThing, &pos, pSector);
     }
     else
     {

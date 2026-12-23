@@ -216,6 +216,7 @@ In a campaign:
 
 - `DSS_PATHMOVE` ends with two more `int16`: the stop that the thing is at or has left, and the next one. The guest's thing goes on from there instead of from its own last stop. Move type `3` turns the thing about a stop (the script's `RotatePivot`). A negative speed turns it the other way.
 - `DSS_SURFACE` has the guid of the thing whose light or picture changes in the place of its signature, which is each game's own. The guest keeps the host's number of the animation, by which the host stops it.
+- `DSS_THINGPOS` also tells of bodies and items, which each game lets fall by itself: up to four times a second while one moves, and once reliably where it has come to rest. A guest's body or item is put exactly there if the message has no velocity.
 - `DSS_COOP_LEVEL_VERB` no longer has the verbs `2` (`RotatePivot`), `9` (`SurfaceAnim`) and `10` (`SlideWall`), and `7` (`ThingLight`) only sets a light at once. The messages above took their place. Don't use these numbers for anything else.
 
 In every game:

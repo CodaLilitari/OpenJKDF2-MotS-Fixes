@@ -24,6 +24,7 @@
 #include "World/sithSoundClass.h"
 #include "World/sithMaterial.h"
 #include "Engine/sithPuppet.h"
+#include "Engine/sithPhysics.h"
 #include "Gameplay/jkCoop.h"
 #include "Win95/stdComm.h"
 #include <math.h>
@@ -146,6 +147,7 @@ void sithThing_SetSector(SithThing* p, SithSector* s, int b) { (void)b; p->secto
 void sithThing_FreeThing(SithThing* p) { p->sector = NULL; p->type = SITH_THING_FREE; p->guid = -1; }
 void sithThing_RemoveThing(SithThing* p) { sithThing_FreeThing(p); }
 void sithThing_DestroyThing(SithThing* p) { sithThing_FreeThing(p); }
+void sithPhysics_FindFloor(SithThing* p, int b) { (void)p; (void)b; } // coop_bodies_test
 void sithCollision_FallHurt(SithThing* p, flex_t speed) { (void)p; (void)speed; CHECK(0, "somebody fell"); }
 sithPlayingSound* sithSoundClass_PlayModeRandom(SithThing* p, uint32_t mode) { (void)p; (void)mode; CHECK(0, "a landing is heard"); return NULL; }
 SithSurface* sithSurface_sub_4E63B0(int i) { return i >= 0 && i < SURFACES ? &sithWorld_g_pCurrentWorld->surfaces[i] : NULL; }

@@ -11,6 +11,7 @@ has: every thing, wall and room, and all that moves or changes by itself.
   saved     the host goes on from a saved game, single player's or Co-op's, and the guest comes
   gear      what the guest carries, whose difficulty counts, and the secrets found
   alone     the guest goes ahead alone, and the enemies there go for the guest as they do in single player
+  bodies    enemies die in a blast that throws them about in the host's game alone, and lie at one place in both
   journey   both go on from level to level as the campaign does, and on Jedi Knight's other way, too
   leaving   the guest or the host leaves: in a level, and just as it ends
   ending    the campaign's last level ends, and the same two play a new one
@@ -185,7 +186,7 @@ def turned(a: dict, b: dict) -> float:
     return max(2 * math.degrees(math.asin(min(1, math.dist(a["way"][k:k + 3], b["way"][k:k + 3]) / 2))) for k in (0, 3))
 
 
-def unlike(a: dict, b: dict, near: float = 0.15) -> dict:
+def unlike(a: dict, b: dict) -> dict:
     """What two copies of a thing differ in, and how."""
     out = {}
     for key in ("type", "template", "stops", "solid", "drawn", "model", "jk", "flags", "keys", "on"):
@@ -193,7 +194,7 @@ def unlike(a: dict, b: dict, near: float = 0.15) -> dict:
             out[key] = f"{key} {a[key]} / {b[key]}"
     # The guest hears of each way a moment later.
     apart = math.dist(a["at"], b["at"])
-    if apart > near * (1 + max(a["speed"], b["speed"])):
+    if apart > 0.15 * (1 + max(a["speed"], b["speed"])):
         out["at"] = f"{apart:.2f} apart" + (f" at a speed of {a['speed']} / {b['speed']}" if a["speed"] or b["speed"] else "")
     if turned(a, b) > 4:
         out["way"] = f"turned {turned(a, b):.0f} degrees"
@@ -230,9 +231,7 @@ def compare(host: Game, guest: Game, looks: int = 7, gap: float = 1.1) -> tuple[
                 continue
             out.append(f"only the {whose} has {TYPES.get(t['type'], t['type'])} {t['template']}#{guid} at {t['at']}")
             continue
-        # What was dropped during the game falls and rolls to a rest in each game by itself.
-        near = 0.6 if guid >> 16 and any(a and a["type"] == 5 for a, b in pairs) else 0.15
-        differ = [unlike(a, b, near) if a and b else {"there": "there / gone"} for a, b in pairs]
+        differ = [unlike(a, b) if a and b else {"there": "there / gone"} for a, b in pairs]
         lights = [{p[k]["light"] for p in pairs if p[k]} for k in (0, 1)]
         for d in differ:
             if all(len(v) > 1 for v in lights):  # it flickers in both
@@ -597,7 +596,30 @@ def alone(party: Party, level: str) -> tuple[str, list[str]]:
     return f"{len(met)} enemies met, {len(fought)} go for a single player and {len(fought_too)} once the guest comes", out
 
 
-LEVEL_TESTS = {"late": late, "together": together, "saved": saved, "gear": gear, "alone": alone}
+def bodies(party: Party, level: str) -> tuple[str, list[str]]:
+    """Up to eight enemies die in a blast that throws them about in the host's game alone. Where do they lie?"""
+    host = party.host(level)
+    host.do("noend 1")
+    guest = party.join(host)
+    time.sleep(1)
+    after_scene(host, guest)
+    alive = [f for f in (line.split("\t") for line in host.ask("things")) if f[1] == "2" and float(f[5]) > 0]
+    thrown = {}
+    for n, f in enumerate(alive[::max(1, len(alive) // 8)][:8]):
+        if host.ask(f"throw {f[0]} {1.5 * math.cos(2.4 * n):.2f} {1.5 * math.sin(2.4 * n):.2f} 2") == ["ok"]:
+            thrown[int(f[2])] = tuple(map(float, f[4].split()))
+    time.sleep(6)
+    ours, theirs = things(host), things(guest)
+    what, out = compare(host, guest, 4, 0.8)
+    lie = {guid: math.dist(ours[guid]["at"], theirs[guid]["at"]) for guid in thrown if guid in ours and guid in theirs}
+    flew = [math.dist(thrown[guid], ours[guid]["at"]) for guid in lie]
+    out += [f"body {ours[guid]['template']}#{guid} lies {far:.2f} apart" for guid, far in lie.items() if far > 0.02]
+    if not lie or max(flew) < 0.2:
+        out.append(f"nobody was thrown far: {flew}")
+    return f"{len(lie)} of {len(thrown)} bodies there, thrown up to {max(flew, default=0):.1f} and at most {max(lie.values(), default=0):.2f} apart; {what}", out
+
+
+LEVEL_TESTS = {"late": late, "together": together, "saved": saved, "gear": gear, "alone": alone, "bodies": bodies}
 PARTY_TESTS = {"journey": journey, "leaving": lambda party, levels: leaving(party, levels[0]), "ending": ending}
 
 

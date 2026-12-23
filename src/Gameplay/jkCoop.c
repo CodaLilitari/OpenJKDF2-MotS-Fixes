@@ -109,6 +109,9 @@ static jkCoopReadyState s_ready;
 static jkCoopVoteState s_vote;
 static uint32_t s_lastPumpKeepaliveMs = 0;
 
+// When the host last told where the thing in each slot is falling, 0 for one at rest.
+static uint32_t s_aFallingMs[SITH_MAX_THINGS];
+
 static void jkCoop_ForgetLevel(void);
 
 static void (*s_fnRescaleActors)(int numPlayers) = NULL;
@@ -241,6 +244,7 @@ void jkCoop_ResetLevelState(void)
     _memset(&s_baselineLoadout, 0, sizeof(s_baselineLoadout));
     _memset(&s_newPlayerGuard, 0, sizeof(s_newPlayerGuard));
     s_newPlayerGuardActive = 0;
+    _memset(s_aFallingMs, 0, sizeof(s_aFallingMs));
 }
 
 void jkCoop_ResetSession(void)
@@ -1950,6 +1954,42 @@ void jkCoop_CheckPartyWipe(void)
     }
 }
 
+// Bodies, from the moment somebody dies, and items: only the game's physics move them.
+int jkCoop_IsLeftToFall(const SithThing* pThing)
+{
+    return pThing->moveType == SITH_MT_PHYSICS && (pThing->type == SITH_THING_CORPSE || pThing->type == SITH_THING_ITEM
+        || (pThing->type == SITH_THING_ACTOR && pThing->actorParams.health <= 0.0));
+}
+
+// They fall and roll in each game by itself, and came to rest somewhere else in each: a soldier thrown by a
+// grenade lay 1.7 units from where the host had him. The host says where one is as it sets off and four times a
+// second on its way, and once for sure where it has come to rest (sithDSSThing_ProcessPos).
+static void jkCoop_SyncFallingThings(void)
+{
+    SithWorld* world = sithWorld_g_pCurrentWorld;
+    const uint32_t nowMs = sithTime_g_msecGameTime;
+
+    for (int i = 0; i <= world->numThings && i < SITH_MAX_THINGS; ++i)
+    {
+        SithThing* thing = &world->aThings[i];
+        if (!jkCoop_IsLeftToFall(thing))
+            continue;
+        if (!rdVector_IsZero3(&thing->physicsParams.vel))
+        {
+            if (!s_aFallingMs[i] || nowMs - s_aFallingMs[i] >= 250)
+            {
+                s_aFallingMs[i] = nowMs ? nowMs : 1;
+                sithDSSThing_Pos(thing, -1, 0);
+            }
+        }
+        else if (s_aFallingMs[i])
+        {
+            s_aFallingMs[i] = 0;
+            sithDSSThing_Pos(thing, -1, 1);
+        }
+    }
+}
+
 void jkCoop_Tick(void)
 {
     if (!jkCoop_IsActive() || !sithWorld_g_pCurrentWorld)
@@ -1957,6 +1997,8 @@ void jkCoop_Tick(void)
 
     if (sithNet_isServer)
     {
+        jkCoop_SyncFallingThings();
+
         // Periodically refresh grounded checkpoint as party explores sectors.
         if (sithTime_g_msecGameTime >= s_lastAutoCheckpointMs + JK_COOP_CHECKPOINT_MIN_MS)
         {

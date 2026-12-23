@@ -269,6 +269,19 @@ static int see(int idx)
     return 1;
 }
 // Things come and go all the time, as scripts make and destroy them. One in eight stays.
+// Somebody dies in a blast that throws the body about in this game alone: every game has its own blasts.
+static int throw_about(int idx, const rdVector3* way, SithThing* me)
+{
+    SithWorld* w = sithWorld_g_pCurrentWorld;
+    if (idx < 0 || idx > w->numThings || w->aThings[idx].type != SITH_THING_ACTOR || w->aThings[idx].moveType != SITH_MT_PHYSICS) return 0;
+    SithThing* t = &w->aThings[idx];
+    sithThing_DamageThing(t, me, (flex_t)1000.0, 1);
+    if ((t->type != SITH_THING_ACTOR && t->type != SITH_THING_CORPSE) || t->actorParams.health > 0 || (t->flags & SITH_TF_DESTROYED)) return 0;
+    sithThing_DetachThing(t);
+    t->physicsParams.vel = *way;
+    return 1;
+}
+
 static int g_churn, g_churned[16];
 static void churn(void)
 {
@@ -452,6 +465,12 @@ static int obey(char* line)
         const int i = atoi(a[1]);
         if (i < 0 || i > sithWorld_g_pCurrentWorld->numThings || !sithWorld_g_pCurrentWorld->aThings[i].type) answer = "no such thing";
         else sithThing_DamageThing(&sithWorld_g_pCurrentWorld->aThings[i], me, (flex_t)atof(a[2]), atoi(a[3]));
+    }
+    else if (IS("throw", 4))
+    {
+        const int i = atoi(a[1]);
+        const rdVector3 way = {(flex_t)atof(a[2]), (flex_t)atof(a[3]), (flex_t)atof(a[4])};
+        answer = throw_about(i, &way, me) ? "ok" : "can't";
     }
     else if (IS("keys", 0)) for (int bin = 43; bin <= 56 && sithNet_isServer; bin++) jkCoop_SyncSharedInv(bin, (flex_t)1.0, 0, 1, -1); // and the party's other quest items
     else if (IS("endlevel", 1)) { if (sithNet_isServer) __real_jkCoop_OnEndLevel(atoi(a[1])); }
