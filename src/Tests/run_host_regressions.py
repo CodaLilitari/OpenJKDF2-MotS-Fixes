@@ -56,7 +56,7 @@ GROUPS = (
     ("coop-menu", "Co-op lobby checks and campaign story choices", []),
     ("coop-core", "Online SP Co-op core metadata, rules, scaling, scoring, respawn, vote and DSS fixes", ["address", "undefined"]),
     ("coop-world", "A Co-op guest's level is its host's", ["address", "undefined"]),
-    ("mots-play", "Things that turn, in both games", ["address", "undefined"]),
+    ("mots-play", "Things that turn and the end of a match, in both games", ["address", "undefined"]),
 )
 SOURCE_RECORDS = (
     "SOURCE_COMMIT.txt", "SOURCE_STATUS_BEFORE_BUILD.txt", "SUBMODULES.txt",
