@@ -100,6 +100,7 @@ enum {
     SITHAI_MODE_MOVING = 0x02,
     SITHAI_MODE_TURNING = 0x04,
     SITHAI_MODE_FLEEING = 0x10,
+    SITHAI_MODE_SLEEPING = 0x1000,
     SITHCOLLISION_THING = 0x1,
     SITHCOLLISION_WORLD = 0x2,
     RAYCAST_1 = 0x1,
@@ -1001,6 +1002,73 @@ static void test_senders(void)
     CHECK(jkCoop_ProcessMessage(&warp) && g_sentMessages == before + 1 && g_recipient == 2);
     reset_env();
     puts("PASS campaign state only from the host, quest items and warps also from joiners");
+}
+
+/* An enemy sleeps until it's on a screen. Only the host's game has their minds: a joiner's says whom it has shown. */
+static void test_seen_enemies(void)
+{
+    enum { MODE = SITHAI_MODE_SLEEPING | SITHAI_MODE_FLEEING };
+    SithSector sector = {0};
+    SithWorld world = {.aSectors = &sector, .numSectors = 1};
+    SithAIControlBlock mind = {.flags = MODE}, other = mind;
+    SithThing enemy = {.type = SITH_THING_ACTOR, .controlType = SITH_CT_AI, .guid = 0x10007, .actor = &mind};
+    SithThing near = enemy, body = enemy, player = {.type = SITH_THING_PLAYER, .guid = 1};
+    near.guid = 40;
+    near.actor = &other;
+    body.guid = 41;
+    body.type = SITH_THING_CORPSE;
+
+    for (int coop = 0; coop <= 1; ++coop)
+    {
+        for (int server = 0; server <= 1; ++server)
+        {
+            reset_env();
+            sithNet_isMulti = 1;
+            sithNet_isServer = server;
+            sithNet_serverNetId = 1;
+            sithMulti_SetCoopMode(coop);
+            jkCoop_ThingSeen(&enemy);
+            CHECK(g_sentMessages == (coop && !server) && mind.flags == MODE);
+            if (coop && !server)
+                CHECK(g_recipient == 1 && sithComm_netMsgTmp.netMsg.cogMsgId == DSS_COOP_SEEN && sithComm_netMsgTmp.netMsg.msg_size == 4);
+            const int sent = g_sentMessages;
+            jkCoop_ThingSeen(&body);
+            jkCoop_ThingSeen(&player);
+            jkCoop_ThingSeen(NULL);
+            CHECK(g_sentMessages == sent);
+        }
+    }
+
+    sithNet_isServer = 0;
+    jkCoop_ThingSeen(&enemy);
+    SithMessage msg = sithComm_netMsgTmp;
+    msg.netMsg.idx = 2;
+    sithWorld_g_pCurrentWorld = &world;
+    g_lookupThings[0] = &near;
+    g_lookupThings[1] = &enemy;
+    g_lookupThings[2] = &body;
+    g_lookupThings[3] = &player;
+    g_lookupCount = 4;
+    CHECK(!jkCoop_ProcessMessage(&msg) && mind.flags == MODE); /* another joiner has no say in it */
+    sithNet_isServer = 1;
+    CHECK(jkCoop_ProcessMessage(&msg) && mind.flags == SITHAI_MODE_FLEEING && other.flags == MODE);
+    CHECK(jkCoop_ProcessMessage(&msg) && mind.flags == SITHAI_MODE_FLEEING);
+    for (int guid = 1; guid <= 42; ++guid) /* nobody, somebody else, a body, nothing */
+    {
+        if (guid == 40) continue;
+        memcpy(msg.pktData, &guid, 4);
+        CHECK(!jkCoop_ProcessMessage(&msg) && other.flags == MODE);
+    }
+    memcpy(msg.pktData, &(int32_t){40}, 4);
+    msg.netMsg.msg_size = 3;
+    CHECK(!jkCoop_ProcessMessage(&msg) && other.flags == MODE);
+    msg.netMsg.msg_size = 4;
+    CHECK(jkCoop_ProcessMessage(&msg) && other.flags == SITHAI_MODE_FLEEING);
+    sithWorld_g_pCurrentWorld = NULL; /* between two levels */
+    CHECK(!jkCoop_ProcessMessage(&msg));
+    g_lookupCount = 0;
+    reset_env();
+    puts("PASS the host wakes the enemies that a joiner sees");
 }
 
 /* A host that goes on from a save reads its own records back. They have no sender. */
@@ -2024,6 +2092,7 @@ int main(void)
     test_sithmulti_iscoop_and_rules();
     test_own_settings();
     test_senders();
+    test_seen_enemies();
     test_saved_state();
     test_left_as_a_level_ends();
     test_scaling_and_scoring();

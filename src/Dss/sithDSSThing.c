@@ -509,6 +509,11 @@ int sithDSSThing_ProcessStateUpdate(SithMessage *pMsg)
     else
         flags &= ~SITH_TF_INVULN;
 
+    // Added: what was on this game's own screen stays marked so. Without that, a campaign's guest
+    // would tell the host of an enemy again after each of these (jkCoop_ThingSeen).
+    if ( sithMulti_IsCoop() )
+        flags |= pThing->flags & SITH_TF_INCAMFOV;
+
     // MoTS added
     if (Main_bMotsCompat)
     {

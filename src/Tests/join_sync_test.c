@@ -521,6 +521,22 @@ static void test_moves(void)
     g_campaign = 0;
 }
 
+// What was on a player's own screen is their game's to know. In a campaign, the host's word on a thing leaves that as it is.
+static void test_own_screen(void)
+{
+    for (g_campaign = 0; g_campaign < 2; ++g_campaign)
+    {
+        new_level();
+        g_joiner.things[3].flags |= SITH_TF_INCAMFOV;
+        g_host.things[4].flags |= SITH_TF_INCAMFOV;
+        join(8, 0, NULL);
+        CHECK(!(g_joiner.things[3].flags & SITH_TF_INCAMFOV) == !g_campaign, "in a campaign: %d", g_campaign);
+        CHECK(g_joiner.things[4].flags & SITH_TF_INCAMFOV, "what the host has seen");
+        CHECK(!(g_joiner.things[5].flags & SITH_TF_INCAMFOV), "what nobody has seen");
+    }
+    g_campaign = 0;
+}
+
 // Some 500 things can be gone from a campaign's level, more than the original game's list holds.
 static void test_long_list(void)
 {
@@ -587,6 +603,7 @@ int main(void)
     test_slot_of_a_thing_gone();
     test_lift_in_a_campaign();
     test_moves();
+    test_own_screen();
     test_long_list();
     test_pace();
     test_notes();

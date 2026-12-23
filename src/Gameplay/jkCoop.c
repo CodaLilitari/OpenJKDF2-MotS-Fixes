@@ -2912,9 +2912,37 @@ static int jkCoop_ProcessSkillTarget(SithMessage* pMsg)
     return 1;
 }
 
+// An enemy sleeps until it's on the screen for the first time (sithRender_RenderThing). Only the
+// host's game has their minds, so the ones that a guest met alone stood there asleep until somebody
+// hurt them. A guest's game says whom it has seen, and the host's wakes them.
+void jkCoop_ThingSeen(const SithThing* pThing)
+{
+    if (!jkCoop_IsActive() || sithNet_isServer || !pThing || pThing->type != SITH_THING_ACTOR || pThing->controlType != SITH_CT_AI)
+        return;
+
+    NETMSG_START;
+    NETMSG_PUSHS32((int32_t)pThing->guid);
+    NETMSG_END(DSS_COOP_SEEN);
+    sithComm_SendMsgToPlayer(&sithComm_netMsgTmp, sithNet_serverNetId, 1, 1);
+}
+
+static int jkCoop_ProcessSeen(SithMessage* pMsg)
+{
+    NETMSG_IN_START(pMsg);
+    if (NETMSG_IN_LEFT(pMsg) < 4 || !sithWorld_g_pCurrentWorld)
+        return 0;
+
+    SithThing* pThing = sithThing_GetGuidThing(NETMSG_POPS32());
+    if (!pThing || pThing->type != SITH_THING_ACTOR || pThing->controlType != SITH_CT_AI || !pThing->actor)
+        return 0;
+    pThing->actor->flags &= ~SITHAI_MODE_SLEEPING;
+    return 1;
+}
+
 // Who may send what. The host owns the campaign's state: a joiner takes it from
 // the host alone, and the host from nobody. Only quest items, warp requests
-// (CHECKPOINT) and Force powers on enemies also go from a joiner to the host.
+// (CHECKPOINT), Force powers on enemies and which enemies they see (SEEN) go
+// from a joiner to the host.
 // READY and VOTE check their senders themselves. A saved game's records have no
 // sender. What comes in from outside always has one (sithMessage_ProcessMessages).
 static int jkCoop_SenderAllowed(const SithMessage* pMsg)
@@ -2934,6 +2962,8 @@ static int jkCoop_SenderAllowed(const SithMessage* pMsg)
         case DSS_COOP_SHARED_INV:
         case DSS_COOP_CHECKPOINT:
             return sithNet_isServer || isFromHost;
+        case DSS_COOP_SEEN:
+            return sithNet_isServer;
         default:
             return 1;
     }
@@ -2955,6 +2985,7 @@ int jkCoop_ProcessMessage(SithMessage* pMsg)
         case DSS_COOP_READY:        return jkCoop_ProcessReady(pMsg);
         case DSS_COOP_VOTE:         return jkCoop_ProcessVote(pMsg);
         case DSS_COOP_SKILL_TARGET: return jkCoop_ProcessSkillTarget(pMsg);
+        case DSS_COOP_SEEN:         return jkCoop_ProcessSeen(pMsg);
         default:                    return 0;
     }
 }
