@@ -171,6 +171,10 @@ int stdComm_DoReceive()
     v1 = 2048;
     do {
         result = DirectPlay_Receive(&v2, (int*)sithComm_netMsgTmp.pktData, &v1);
+        // Added: this empties the queue as a level ends, and somebody can leave just
+        // then. A campaign's party waited for them before the next level, for good.
+        if ( result == 2 && sithMulti_IsCoop() )
+            sithMulti_ProcessPlayerLost(v2);
     }
     while ( result != -1 );
     return result;

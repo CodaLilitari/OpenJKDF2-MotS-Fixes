@@ -38,6 +38,7 @@ SOURCE_PATHS = (
     "src/Cog/sithCogFunction.c",
     "src/Cog/sithCogFunctionThing.c",
     "src/World/sithThing.c",
+    "src/Win95/stdComm.c",
 )
 
 JKCOOP_FUNCTIONS = (
@@ -245,7 +246,11 @@ def extract_production(directory: Path) -> dict[str, bytes]:
     ]
     (directory / "actual_credits.inc").write_text("\n\n".join(credits_parts) + "\n", encoding="utf-8")
 
-    # 8. Campaign cursor lookup and the actual end-level send/receive paths.
+    # 8. Emptying the queue as a level ends, under another name than the harness's double.
+    receive = extract_block(src["src/Win95/stdComm.c"], r"^int stdComm_DoReceive\(", "stdComm_DoReceive")
+    (directory / "actual_doreceive.inc").write_text(receive.replace("stdComm_DoReceive", "actual_DoReceive") + "\n", encoding="utf-8")
+
+    # 9. Campaign cursor lookup and the actual end-level send/receive paths.
     types_src = src["src/types.h"]
     episode_src = src["src/Main/jkEpisode.c"]
     jkdss_src = src["src/Dss/jkDSS.c"]

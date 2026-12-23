@@ -1041,6 +1041,44 @@ static void test_saved_state(void)
     puts("PASS a saved campaign's settings, checkpoint and keys come back to the host");
 }
 
+/* What the network holds: messages, and players it has yet to say are gone, each a digit. */
+static int g_waiting, g_goneIds, g_lostIds, g_lostTimes;
+static int DirectPlay_Receive(int* from, int* msg, int* len)
+{
+    (void)msg;
+    if (g_goneIds)
+    {
+        *from = g_goneIds % 10;
+        *len = 0;
+        g_goneIds /= 10;
+        return 2;
+    }
+    return g_waiting && g_waiting-- ? 0 : -1;
+}
+static void sithMulti_ProcessPlayerLost(int id) { g_lostIds = g_lostIds * 10 + id; ++g_lostTimes; }
+#include "actual_doreceive.inc"
+
+/* The queue is emptied unread as a level ends. In a campaign the party goes on to the
+ * next level together, so who left just then is still heard of, once each. */
+static void test_left_as_a_level_ends(void)
+{
+    for (int campaign = 0; campaign < 2; ++campaign)
+    {
+        reset_env();
+        sithNet_isMulti = 1;
+        sithMulti_SetCoopMode(campaign);
+        g_waiting = 3;
+        g_goneIds = 32;
+        g_lostIds = g_lostTimes = 0;
+        CHECK(actual_DoReceive() == -1 && !g_waiting && !g_goneIds);
+        CHECK(g_lostIds == (campaign ? 23 : 0) && g_lostTimes == 2 * campaign);
+        actual_DoReceive();
+        CHECK(g_lostTimes == 2 * campaign);
+    }
+    reset_env();
+    puts("PASS a campaign hears of who leaves just as a level ends");
+}
+
 static void test_scaling_and_scoring(void)
 {
     reset_env();
@@ -1987,6 +2025,7 @@ int main(void)
     test_own_settings();
     test_senders();
     test_saved_state();
+    test_left_as_a_level_ends();
     test_scaling_and_scoring();
     test_checkpoint_respawn_and_living_fallback();
     test_join_before_welcome();
