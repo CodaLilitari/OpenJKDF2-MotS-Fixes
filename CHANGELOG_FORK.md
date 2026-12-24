@@ -55,14 +55,16 @@ From JKWeb
 - Lit walls and models are a little cheaper to draw.
 
 Checked with the 44 groups of host regressions (new: `jkweb-ports`,
-`gob-handles` and `face-clip`). With this code the two players have gone
-through Mysteries of the Sith from the first level to the credits on one
-connection, and through all 21 light-side levels of Jedi Knight, one at a
-time. The unbroken Jedi Knight runs, light side and dark, were made before
-the entry below was merged in, with some of these fixes. The new lobby
-connection was tried with `jkzone_probe` against a made-up lobby that stops
-answering. Unverified: the real JK Zone, two computers over the Internet,
-and campaigns played by people.
+`gob-handles` and `face-clip`), and with a Windows build after merging main.
+With this code the two players have gone through Mysteries of the Sith and
+through Jedi Knight's light side, each from the first level to the credits
+on one connection. Jedi Knight's dark side was a run of its own, from
+Level 15 and the vote to the credits. All of this was on Easy and at three
+times the speed. The players' ammunition was topped up, and they always had
+the rail detonator and the concussion rifle. The new lobby connection was
+tried with `jkzone_probe` against a made-up lobby that stops answering.
+Unverified: the real JK Zone, two computers over the Internet, and
+campaigns played by people.
 
 ## 2026-12-23 · One level for a co-op host and guest
 
