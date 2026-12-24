@@ -58,6 +58,7 @@ GROUPS = (
     ("coop-world", "A Co-op guest's level is its host's", ["address", "undefined"]),
     ("mots-play", "Things that turn and the end of a match, in both games", ["address", "undefined"]),
     ("gns-connections", "Who comes and goes from one GNS game to the next", ["address", "undefined"]),
+    ("jkweb-ports", "Numbers from other players' games, and shared starting places", ["address", "undefined"]),
     ("gob-handles", "A file replaced by a loose one does not keep its GOB handle", ["address", "undefined"]),
     ("face-clip", "A wall is cut the same wherever it lies in memory", ["address", "undefined"]),
 )
@@ -166,6 +167,7 @@ def command_plan(work, cc, cxx):
         ("coop-core", "coop", ["--sanitize"]),
         ("coop-world", "coop_world", ["--sanitize"]),
         ("mots-play", "mots_play", ["--sanitize"]),
+        ("jkweb-ports", "jkweb_ports", ["--sanitize"]),
         ("gob-handles", "gob_handles", ["--sanitize"]),
         ("face-clip", "face_clip", ["--sanitize"]),
     ):

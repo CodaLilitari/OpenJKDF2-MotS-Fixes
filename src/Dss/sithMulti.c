@@ -114,6 +114,10 @@ int sithMulti_ProcessChat(SithMessage *pMsg)
     int arg1 = NETMSG_POPS32();
     int arg2 = NETMSG_POPS32();
 
+    // Added: the length counts the end of the string, so it's 1 at least, and
+    // the speaker is a player's number, or below 0 for nobody.
+    if ( arg2 < 1 || arg1 >= JKPLAYER_NUM_INFOS )
+        return 0;
     if ( arg2 >= 0x80 )
         arg2 = 128;
     NETMSG_POPSTR(v5, arg2);

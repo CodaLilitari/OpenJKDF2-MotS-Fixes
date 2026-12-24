@@ -37,6 +37,7 @@ The gate preserves the existing tests and their sanitizer settings:
 | Linux agent workspace | ASan + UBSan protocol/session tests; Python staging, client and process-lifecycle tests |
 | Native controls | ASan + UBSan on key capture, presets and restart behavior |
 | Roleplay | ASan + UBSan host behavior and ordinary chat routing |
+| JKWeb ports | ASan + UBSan on chat and saber messages with numbers out of range, messages that only a save holds, and respawn masks on shared starting places |
 | GOB handles | ASan + UBSan on a file found in an archive and then loose on disk |
 | Face clipping | ASan + UBSan on walls cut at the screen's edge, with memory above 2 GB |
 
