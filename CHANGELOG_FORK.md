@@ -14,9 +14,9 @@ requests had that this fork didn't.
 
 Co-op campaigns
 
-- A place becomes the party's checkpoint once a player has stood there
-  unhurt for 2.5 seconds, on something that stays where it is. Some of the
-  old ones were deadly a second later, and the party came back there and
+- A place becomes the party's checkpoint only if it stays where it is, and
+  if the player who stood there goes 2.5 seconds without being hurt. Some of
+  the old ones were deadly a second later, and the party came back there and
   died, over and over.
 - Whoever dies twice in a row right where they came back, with no enemy
   about it, doesn't come back in that room again. Nobody comes back beside
@@ -55,12 +55,14 @@ From JKWeb
 - Lit walls and models are a little cheaper to draw.
 
 Checked with the 44 groups of host regressions (new: `jkweb-ports`,
-`gob-handles` and `face-clip`). With this code the two players have finished
-all 21 light-side levels of Jedi Knight, one at a time. The unbroken runs
-from the first level to the credits, one in each game, were made before the
-entry below was merged in, with most of these fixes. Unverified: the new
-lobby connection on the real JK Zone, two computers over the Internet, and
-campaigns played by people.
+`gob-handles` and `face-clip`). With this code the two players have gone
+through Mysteries of the Sith from the first level to the credits on one
+connection, and through all 21 light-side levels of Jedi Knight, one at a
+time. The unbroken Jedi Knight runs, light side and dark, were made before
+the entry below was merged in, with some of these fixes. The new lobby
+connection was tried with `jkzone_probe` against a made-up lobby that stops
+answering. Unverified: the real JK Zone, two computers over the Internet,
+and campaigns played by people.
 
 ## 2026-12-23 · One level for a co-op host and guest
 
