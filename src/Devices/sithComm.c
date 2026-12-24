@@ -254,6 +254,28 @@ void sithMessage_FileWrite(SithMessage* pMessage)
 }
 
 // MOTS altered
+// Added: these restore a save's own inventory, controls, timers, cameras, screen
+// effects, HUD target and weapon view. No game sends them to another player, and
+// their handlers take the numbers in them on trust.
+static int sithComm_IsSaveOnly(uint32_t cogMsgId)
+{
+    switch ( cogMsgId )
+    {
+        case DSS_INVENTORY:
+        case DSS_ID_1F:
+        case DSS_SYNCEVENTS:
+        case DSS_SYNCCAMERAS:
+        case DSS_SYNCPALEFFECTS:
+        case DSS_ID_32:
+        case DSS_ID_33:
+        case DSS_HUDTARGET:
+        case DSS_ID_36:
+            return 1;
+        default:
+            return 0;
+    }
+}
+
 int sithMessage_ProcessMessages()
 {
     int v1; // eax
@@ -313,6 +335,9 @@ LABEL_22:
                     if ( !sithWorld_g_pCurrentWorld && sithMulti_IsCoop()
                          && v2 != DSS_RESET && v2 != DSS_COOP_READY && v2 != DSS_COOP_VOTE )
                         goto LABEL_25;
+                    // Added: a save's go through sithMessage_Process instead.
+                    if ( sithComm_IsSaveOnly(v2) )
+                        goto LABEL_25;
 #ifdef PLATFORM_JKZONE
                     // Added: JK Zone's Hit what you see: another player's
                     // swing, animation and sound messages wait until this
@@ -352,7 +377,8 @@ LABEL_22:
               || sithComm_netMsgTmp.netMsg.cogMsgId == DSS_JOINREQUEST
               || sithComm_netMsgTmp.netMsg.cogMsgId == DSS_RESET
               || sithComm_netMsgTmp.netMsg.cogMsgId == DSS_LEAVEJOIN
-              || (sithComm_netMsgTmp.netMsg.cogMsgId >= DSS_COOP_MIN && sithComm_netMsgTmp.netMsg.cogMsgId <= DSS_COOP_MAX && sithMulti_IsCoop())
+              // Added: between levels the party isn't in a game yet
+              || ((sithComm_netMsgTmp.netMsg.cogMsgId == DSS_COOP_READY || sithComm_netMsgTmp.netMsg.cogMsgId == DSS_COOP_VOTE) && sithMulti_IsCoop())
               || (g_submodeFlags & 8) != 0 )
             {
                 goto LABEL_14;

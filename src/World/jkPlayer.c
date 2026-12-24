@@ -677,7 +677,7 @@ void jkPlayer_WriteConf(char16_t *name)
     if ( stdConffile_OpenWriteBypass(fpath) )
     {
         stdConffile_Printf("version %d\n", 1);
-        stdConffile_Printf("diff %d\n", jkPlayer_setDiff);
+        stdConffile_Printf("diff %d\n", jkCoop_GetProfileDifficulty());
         jkPlayer_WriteOptionsConf();
         sithWeapon_WriteConf();
         sithControl_WriteConf();
@@ -854,15 +854,17 @@ int jkPlayer_ReadConf(char16_t *name)
     int bReadFirstLine = stdConffile_ReadLine(); // Added: kept for the message below
     if ( bReadFirstLine && _sscanf(jkPlayer_SkipLinePrefix(stdConffile_g_aLine), "version %d", &version) == 1 && version == 1 && stdConffile_ReadLine() ) // Added: jkPlayer_SkipLinePrefix
     {
-        _sscanf(stdConffile_g_aLine, "diff %d", &jkPlayer_setDiff);
-        if ( jkPlayer_setDiff < 0 )
+        int diff = jkCoop_GetProfileDifficulty(); // Added: a campaign plays on its host's
+        _sscanf(stdConffile_g_aLine, "diff %d", &diff);
+        if ( diff < 0 )
         {
-            jkPlayer_setDiff = 0;
+            diff = 0;
         }
-        else if ( jkPlayer_setDiff > 2 )
+        else if ( diff > 2 )
         {
-            jkPlayer_setDiff = 2;
+            diff = 2;
         }
+        jkCoop_SetProfileDifficulty(diff);
         jkPlayer_ReadOptionsConf();
         sithWeapon_ReadConf();
         //jk_printf("%s\n", stdConffile_g_aLine);
@@ -990,7 +992,7 @@ int jkPlayer_ReadConf(char16_t *name)
         }
 
         stdConffile_Close();
-        jkPlayer_setDiff = 1;
+        jkCoop_SetProfileDifficulty(1);
         sithControl_DefaultInit();
         return 0;
     }
@@ -2248,7 +2250,7 @@ LABEL_8:
         if ( stdConffile_OpenWriteBypass(v14) )
         {
             stdConffile_Printf("version %d\n", 1);
-            stdConffile_Printf("diff %d\n", jkPlayer_setDiff);
+            stdConffile_Printf("diff %d\n", jkCoop_GetProfileDifficulty());
             jkPlayer_WriteOptionsConf();
             sithWeapon_WriteConf();
             sithControl_WriteConf();
@@ -2286,10 +2288,6 @@ LABEL_8:
     }
 restoreControls:
     // Duplicate and full lists also pass through here after reading the profile.
-#ifdef QOL_IMPROVEMENTS
-    if ( sithMulti_IsCoop() )
-        jkPlayer_setDiff = jkCoop_GetDifficulty();
-#endif
     if ( wasOpen )
         sithControl_Open();
     return result;

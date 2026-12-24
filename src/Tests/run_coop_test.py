@@ -27,16 +27,26 @@ SOURCE_PATHS = (
     "src/types_enums.h",
     "src/types.h",
     "src/Main/jkEpisode.c",
+    "src/Main/jkMain.c",
     "src/Dss/jkDSS.c",
     "src/Gameplay/jkCoop.h",
     "src/Gameplay/jkCoop.c",
     "src/Dss/sithMulti.c",
     "src/Dss/sithDSSThing.c",
     "src/Dss/sithDSS.c",
+    "src/Cog/sithCog.c",
+    "src/Cog/sithCogFunction.c",
+    "src/Cog/sithCogFunctionThing.c",
+    "src/World/sithThing.c",
+    "src/Win95/stdComm.c",
 )
 
 JKCOOP_FUNCTIONS = (
     ("jkCoop_EnsureInit", r"^static void jkCoop_EnsureInit\("),
+    ("jkCoop_UseSessionDifficulty", r"^void jkCoop_UseSessionDifficulty\("),
+    ("jkCoop_RestoreOwnSettings", r"^static void jkCoop_RestoreOwnSettings\("),
+    ("jkCoop_GetProfileDifficulty", r"^int jkCoop_GetProfileDifficulty\("),
+    ("jkCoop_SetProfileDifficulty", r"^void jkCoop_SetProfileDifficulty\("),
     ("jkCoop_ReadLe16", r"^static uint16_t jkCoop_ReadLe16\("),
     ("jkCoop_ReadLe32", r"^static uint32_t jkCoop_ReadLe32\("),
     ("jkCoop_WriteLe16", r"^static void jkCoop_WriteLe16\("),
@@ -102,6 +112,7 @@ JKCOOP_FUNCTIONS = (
     ("jkCoop_RestoreCarryoverLoadout", r"^void jkCoop_RestoreCarryoverLoadout\("),
     ("jkCoop_IsBaselineRelevantBin", r"^static int jkCoop_IsBaselineRelevantBin\("),
     ("jkCoop_SyncSharedInv", r"^void jkCoop_SyncSharedInv\("),
+    ("jkCoop_SyncGoalBase", r"^void jkCoop_SyncGoalBase\("),
     ("jkCoop_ProcessSharedInv", r"^static int jkCoop_ProcessSharedInv\("),
     ("jkCoop_GetLatestCheckpoint", r"^int jkCoop_GetLatestCheckpoint\("),
     ("jkCoop_SearchRespawnSpot", r"^static int jkCoop_SearchRespawnSpot\("),
@@ -130,6 +141,13 @@ JKCOOP_FUNCTIONS = (
     ("jkCoop_NotifyPlayerCountChanged", r"^void jkCoop_NotifyPlayerCountChanged\("),
     ("jkCoop_ProcessReady", r"^static int jkCoop_ProcessReady\("),
     ("jkCoop_ProcessVote", r"^static int jkCoop_ProcessVote\("),
+    ("jkCoop_ProcessConfig", r"^static int jkCoop_ProcessConfig\("),
+    ("jkCoop_ProcessGoal", r"^static int jkCoop_ProcessGoal\("),
+    ("jkCoop_ProcessCheckpoint", r"^static int jkCoop_ProcessCheckpoint\("),
+    ("jkCoop_ThingSeen", r"^void jkCoop_ThingSeen\("),
+    ("jkCoop_ProcessSeen", r"^static int jkCoop_ProcessSeen\("),
+    ("jkCoop_SenderAllowed", r"^static int jkCoop_SenderAllowed\("),
+    ("jkCoop_ProcessMessage", r"^int jkCoop_ProcessMessage\("),
     ("jkCoop_GetVoteState", r"^void jkCoop_GetVoteState\("),
     ("jkCoop_BroadcastCameraFocus", r"^void jkCoop_BroadcastCameraFocus\("),
     ("jkCoop_BroadcastCurrentCamera", r"^void jkCoop_BroadcastCurrentCamera\("),
@@ -211,6 +229,7 @@ def extract_production(directory: Path) -> dict[str, bytes]:
     lift = unique_match(r"^static struct\n\{[^}]*\} s_oneManLift;", coop_src, "s_oneManLift")
     comeback = unique_match(r"^static struct\n\{[^}]*\} s_comeback;\n(?:static .*;\n){4}", coop_src, "s_comeback")
     coop_parts += [lock_mask.group(), trial.group(), comeback.group(), scene.group(), lift.group()] + coop_decls
+    coop_parts += re.findall(r"^static int s_own[A-Za-z]+ = \d;$", coop_src, re.M)
     for desc, pattern in JKCOOP_FUNCTIONS:
         coop_parts.append(extract_block(coop_src, pattern, desc))
     (directory / "actual_jkcoop_core.inc").write_text("\n\n".join(coop_parts) + "\n", encoding="utf-8")
@@ -225,7 +244,43 @@ def extract_production(directory: Path) -> dict[str, bytes]:
     aistatus = extract_block(dss_src, r"^int sithDSS_ProcessAIStatus\(", "sithDSS_ProcessAIStatus")
     (directory / "actual_aistatus.inc").write_text(aistatus + "\n", encoding="utf-8")
 
-    # 7. Campaign cursor lookup and the actual end-level send/receive paths.
+    # 7. What a joiner's level COGs may make as a level starts, beside the host's own rule for what it sends.
+    enum_consts = [unique_match(rf"^[ \t]*{name}[ \t]*=[ \t]*(0x[0-9a-fA-F]+|[0-9]+)", enums_src, name) for name in (
+        "SITH_COG_LOCAL", "SITH_MESSAGE_STARTUP", "SITH_THING_DEBRIS", "SITH_THING_ITEM",
+        "SITH_THING_EXPLOSION", "SITH_THING_COG", "SITH_THING_GHOST", "SITH_THING_PARTICLE")]
+    startup = ["enum { " + m.group().strip() + " };" for m in enum_consts] + [
+        extract_block(src["src/World/sithThing.c"], r"^int sithThing_CanSync\(", "sithThing_CanSync"),
+        extract_block(src["src/Cog/sithCogFunctionThing.c"], r"^static int sithCogFunctionThing_ShouldSkipCoopClientCreate\(",
+                      "sithCogFunctionThing_ShouldSkipCoopClientCreate"),
+    ]
+    (directory / "actual_startup_things.inc").write_text("\n\n".join(startup) + "\n", encoding="utf-8")
+
+    # What a guest's own game does of a level's loadout, how that leaves the party's keys alone, and the Force well.
+    timer = [unique_match(r"^[ \t]*SITH_MESSAGE_TIMER[ \t]*=[ \t]*[0-9]+", enums_src, "SITH_MESSAGE_TIMER")]
+    loadout = ["enum { " + m.group().strip() + " };" for m in timer] + [
+        extract_block(src["src/Cog/sithCog.c"], r"^int sithCog_IsCoopLoadoutTimer\(", "sithCog_IsCoopLoadoutTimer"),
+        extract_block(src["src/Cog/sithCogFunctionThing.c"], r"^void sithCogFunctionThing_SetInventory\(", "sithCogFunctionThing_SetInventory"),
+        extract_block(src["src/Cog/sithCog.c"], r"^int sithCog_IsCoopForceWell\(", "sithCog_IsCoopForceWell"),
+        extract_block(src["src/Cog/sithCogFunction.c"], r"^void sithCogFunction_IsMulti\(", "sithCogFunction_IsMulti"),
+    ]
+    (directory / "actual_loadout_timers.inc").write_text("\n\n".join(loadout) + "\n", encoding="utf-8")
+
+    # A finished campaign's credits, which close its game.
+    main_src = src["src/Main/jkMain.c"]
+    credits_parts = [
+        extract_block(multi_src, r"^void sithMulti_Shutdown\(", "sithMulti_Shutdown"),
+        unique_match(r"^static uint32_t jkMain_msecCredits;$", main_src, "jkMain_msecCredits").group(),
+        extract_block(main_src, r"^void jkMain_CreditsShow\(", "jkMain_CreditsShow"),
+        extract_block(main_src, r"^void jkMain_CreditsTick\(", "jkMain_CreditsTick"),
+        extract_block(main_src, r"^void jkMain_CreditsLeave\(", "jkMain_CreditsLeave"),
+    ]
+    (directory / "actual_credits.inc").write_text("\n\n".join(credits_parts) + "\n", encoding="utf-8")
+
+    # 8. Emptying the queue as a level ends, under another name than the harness's double.
+    receive = extract_block(src["src/Win95/stdComm.c"], r"^int stdComm_DoReceive\(", "stdComm_DoReceive")
+    (directory / "actual_doreceive.inc").write_text(receive.replace("stdComm_DoReceive", "actual_DoReceive") + "\n", encoding="utf-8")
+
+    # 9. Campaign cursor lookup and the actual end-level send/receive paths.
     types_src = src["src/types.h"]
     episode_src = src["src/Main/jkEpisode.c"]
     jkdss_src = src["src/Dss/jkDSS.c"]

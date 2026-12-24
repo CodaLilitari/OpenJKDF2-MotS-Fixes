@@ -103,7 +103,6 @@ def extract_production(directory):
         ("sithCog_IsCoopForceWell", "int"),
         ("sithCog_IsCoopOwnWeight", "int"),
         ("sithCog_CoopVictim", r"SithThing\*"),
-        ("sithCog_IsCoopEcho", "int"),
         ("sithCog_SendMessage", "void"),
         ("sithCog_SendMessageEx", "cog_flex_t"),
     ):

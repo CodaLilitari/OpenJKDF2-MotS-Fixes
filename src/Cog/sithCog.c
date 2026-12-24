@@ -1219,27 +1219,6 @@ SithThing* sithCog_CoopVictim(const sithCog* cog, SithThing* victim)
     return source->type == SITH_THING_PLAYER ? source : victim;
 }
 
-// Every machine in a co-op game moves the doors and lifts itself, sees them
-// arrive, and sees them blocked. Only what the host's own copy does counts.
-// One more arrival from each client makes a script that steps from arrival to
-// arrival lose its place: the lift in 00_elev_doors.cog then opens the door it
-// has just left, never the next one, and the party cannot get off. The report of
-// a blocked lift comes a moment late as well, when the host's lift may already
-// stand at its stop: 12_slantelev.cog takes that for one that has just set out,
-// and sends it on before anybody can get off.
-int sithCog_IsCoopEcho(const sithCog* cog, int32_t messageType, int32_t senderType, int32_t senderIdx)
-{
-    if (!sithNet_isMulti || sithNet_isServer || !sithMulti_IsCoop() || senderType != SENDERTYPE_THING
-        || !cog || (cog->flags & SITH_COG_LOCAL))
-        return 0;
-    if (messageType == SITH_MESSAGE_ARRIVED)
-        return 1;
-    // An actor that blocks a blow sends the same message; that one still goes out.
-    return messageType == SITH_MESSAGE_BLOCKED && sithWorld_g_pCurrentWorld
-        && senderIdx >= 0 && senderIdx <= sithWorld_g_pCurrentWorld->numThings
-        && sithWorld_g_pCurrentWorld->aThings[senderIdx].moveType == SITH_MT_PATH;
-}
-
 void sithCog_BroadcastMessage(int32_t msgType, int32_t senderType, int32_t senderIdx, int32_t srcType, int32_t srcIdx)
 {
     sithCog_BroadcastMessageEx(msgType, senderType, senderIdx, srcType, srcIdx, 0.0, 0.0, 0.0, 0.0);
@@ -1349,9 +1328,6 @@ void sithCog_SendMessage(sithCog *pCog, int32_t messageType, int32_t senderType,
     }
     
     if (sithCog_IsCoopPlayerInit(pCog, messageType) && pCog != sithPlayer_g_pLocalPlayerThing->pCog)
-        return;
-
-    if (sithCog_IsCoopEcho(pCog, messageType, senderType, senderIdx))
         return;
 
     const int bOwnWeight = sithCog_IsCoopOwnWeight(pCog, messageType);
@@ -1489,9 +1465,6 @@ cog_flex_t sithCog_SendMessageEx(sithCog *pCog, int32_t messageType, int32_t sen
     // Only the local avatar should initialize this player's inventory.
     if (sithCog_IsCoopPlayerInit(pCog, messageType) && pCog != sithPlayer_g_pLocalPlayerThing->pCog)
         return -9999.9873046875;
-
-    if (sithCog_IsCoopEcho(pCog, messageType, senderType, senderIdx))
-        return 0.0;
 
     const int bOwnWeight = sithCog_IsCoopOwnWeight(pCog, messageType);
     if (bOwnWeight && (srcType != SENDERTYPE_THING || !sithPlayer_g_pLocalPlayerThing || srcIdx != sithPlayer_g_pLocalPlayerThing->idx))

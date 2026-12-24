@@ -178,9 +178,10 @@ void sithCogFunction_SurfaceAnim(sithCog *pCog)
     v4 = sithSurface_SurfaceAnim(surface, popFlex, popInt);
     if ( v4 )
     {
+        // With its number, as MaterialAnim below: the guest's stops when this one does.
         if ( sithMulti_IsCoop() && sithNet_isServer && COG_SHOULD_SYNC(ctx_) )
         {
-            jkCoop_SendLevelVerbSurface(JK_COOP_VERB_SURFACE_ANIM, surface, popInt, 0, popFlex, 0.0f, NULL);
+            sithDSS_AnimStatus(v4, -1, 255);
         }
         sithCogExec_PushInt(ctx_, v4->index);
     }

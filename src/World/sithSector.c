@@ -25,6 +25,7 @@
 #include "AI/sithAI.h"
 #include "AI/sithAIClass.h"
 #include "Dss/sithDSS.h"
+#include "Dss/sithMulti.h"
 
 // MOTS altered
 int sithSector_ReadSectorsListText(SithWorld *pWorld, int bSkip)
@@ -217,39 +218,6 @@ int sithSector_GetIdxFromPtr(SithSector *pSector)
     return pSector && pSector->id == pSector - sithWorld_g_pCurrentWorld->aSectors && pSector->id < (unsigned int)sithWorld_g_pCurrentWorld->numSectors;
 }
 
-// Added: late join. A level script shuts the openings of the room behind a
-// closed door when the level starts and opens them with the door. Only rooms
-// that are shut carry a flag. The joiner's own copy of the script has shut them
-// all, so unless he is told of the ones that were opened before he came, he
-// stands in front of an open door and cannot get through.
-static uint8_t* sithSector_aWasOpened;
-static const SithSector* sithSector_pWasOpenedBase;
-
-static void sithSector_RememberOpened(const SithSector *pSector)
-{
-    const SithWorld* pWorld = sithWorld_g_pCurrentWorld;
-    if ( !pWorld || pSector < pWorld->aSectors || pSector >= pWorld->aSectors + pWorld->numSectors )
-        return;
-    if ( sithSector_pWasOpenedBase != pWorld->aSectors )
-    {
-        free(sithSector_aWasOpened);
-        sithSector_aWasOpened = (uint8_t*)calloc(pWorld->numSectors, 1);
-        sithSector_pWasOpenedBase = pWorld->aSectors;
-    }
-    if ( sithSector_aWasOpened )
-        sithSector_aWasOpened[pSector - pWorld->aSectors] = 1;
-}
-
-int sithSector_DiffersFromStart(const SithSector *pSector)
-{
-    if ( (pSector->flags & (SITH_SECTOR_SYNC | SITH_SECTOR_ADJOINSOFF)) != 0 )
-        return 1;
-    const SithWorld* pWorld = sithWorld_g_pCurrentWorld;
-    return pWorld && sithSector_aWasOpened && sithSector_pWasOpenedBase == pWorld->aSectors
-        && pSector >= pWorld->aSectors && pSector < pWorld->aSectors + pWorld->numSectors
-        && sithSector_aWasOpened[pSector - pWorld->aSectors];
-}
-
 void sithSector_ShowSectorAdjoins(SithSector *pSector)
 {
     SithSurfaceAdjoin *i; // esi
@@ -257,8 +225,6 @@ void sithSector_ShowSectorAdjoins(SithSector *pSector)
     for ( i = pSector->adjoins; i; i = i->next )
         sithSurface_ShowSectorAdjoin(i);
     pSector->flags &= ~SITH_SECTOR_ADJOINSOFF;
-    if ( sithNet_isMulti ) // Added
-        sithSector_RememberOpened(pSector);
 }
 
 void sithSector_HideSectorAdjoins(SithSector *pSector)
@@ -321,12 +287,6 @@ void sithSector_FreeWorldSectors(SithWorld *pWorld)
         if ( pWorld->aSectors[i].aVertIdxs )
             SITH_FREE(pWorld->aSectors[i].aVertIdxs);
     }
-    if ( sithSector_pWasOpenedBase == pWorld->aSectors ) // Added
-    {
-        free(sithSector_aWasOpened);
-        sithSector_aWasOpened = NULL;
-        sithSector_pWasOpenedBase = NULL;
-    }
     SITH_FREE(pWorld->aSectors);
     pWorld->aSectors = 0;
     pWorld->numSectors = 0;
@@ -365,10 +325,17 @@ void sithSector_SyncSector(SithSector *pSector, int flags)
     SithSector **v5; // ecx
 
     SITH_ASSERTREL(pSector); // Added: J3D assert
-    if ( flags )
+    // Added: a campaign's host sends a sector that changed to whoever joins later,
+    // also when only its flags did: a door opened, or the water came in.
+    if ( flags || sithMulti_IsCoop() )
     {
         pSector->flags |= SITH_SECTOR_SYNC;
     }
+
+    // Added: in one frame a script can change more than this list holds, such as the
+    // wind in a ship's shafts. A campaign's guests never got the rest.
+    if (sithMessage_g_outputstream && sithSector_numModifiedSectors >= 0x10 && sithMulti_IsCoop())
+        sithSector_SyncSectors();
 
     if (!sithMessage_g_outputstream || sithSector_numModifiedSectors >= 0x10)
         return;

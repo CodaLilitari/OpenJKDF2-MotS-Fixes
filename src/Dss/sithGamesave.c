@@ -433,6 +433,7 @@ skip_dss:
         // Preserve the advertised rules and difficulty across saved DSS config.
         jkCoop_ApplySessionConfig(&hostConfig);
         sithMulti_SetCoopMode(1);
+        jkCoop_SettleRestoredLevel();
         sithMulti_ReconcileRestoredThings();
         jkCoop_SyncAllSharedStateTo(-1);
         sithNet_bSyncScores = 1;

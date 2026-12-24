@@ -30,7 +30,6 @@ void sithSector_FreeWorldSectors(SithWorld *pWorld);
 int sithSector_GetSectorPlayerCount(SithSector *pSector);
 SithSector* sithSector_GetPtrFromIdx(int idx);
 void sithSector_SyncSector(SithSector *pSector, int flags);
-int sithSector_DiffersFromStart(const SithSector *pSector); // Added
 void sithSector_SyncSectors();
 SithSector* sithSector_FindSectorAtPos(SithWorld *pWorld, rdVector3 *pos);
 

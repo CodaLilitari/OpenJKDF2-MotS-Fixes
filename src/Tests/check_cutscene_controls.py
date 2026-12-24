@@ -24,6 +24,7 @@ static int opened, opens, closes, reads, attempts, finishes, openFails, writeFai
 static int sithControl_IsOpen(void) { return opened; }
 static int sithControl_Open(void) { ++opens; opened = 1; return 1; }
 static void sithControl_Close(void) { ++closes; opened = 0; }
+static int jkCoop_GetProfileDifficulty(void) { return jkPlayer_setDiff; }
 static void jkPlayer_ReadConf(const char *name) {
     (void)name;
     if (opened) ++errors;

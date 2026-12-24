@@ -565,7 +565,9 @@ void sithDSS_AnimStatus(rdSurface *pAnim, int idTo, int outstream)
     if (pAnim->flags & 0xC0000)
     {
         NETMSG_PUSHS32(pAnim->parent_thing->idx);
-        NETMSG_PUSHU32(pAnim->signature);
+        // Changed: the thing's place and signature are each game's own. In a campaign its guid goes
+        // along. A saved game (nobody, 0) is for the game that wrote it.
+        NETMSG_PUSHU32(sithMulti_IsCoop() && idTo ? (uint32_t)pAnim->parent_thing->guid : pAnim->signature);
     }
     if (pAnim->flags & 0x20000)
         NETMSG_PUSHU32(pAnim->sithSurfaceParent->index);
@@ -605,10 +607,17 @@ int sithDSS_ProcessAnimStatus(SithMessage *pMsg)
 
     NETMSG_IN_START(pMsg);
 
+    // Added: a campaign's host only gets these from its own saved game, as in single player.
+    const int bCoopGuest = sithMulti_IsCoop() && !sithNet_isServer;
+
     int idx = NETMSG_POPS32();
     rdsurface = sithSurface_GetByIdx(idx);
     if (!rdsurface) {
         rdsurface = sithSurface_Alloc();
+        // Added: a campaign's guest keeps the host's number of it, by which the host
+        // stops it. With one of its own it went on for good.
+        if (rdsurface && bCoopGuest)
+            rdsurface->index = idx;
     }
 
     if (!rdsurface)
@@ -617,19 +626,37 @@ int sithDSS_ProcessAnimStatus(SithMessage *pMsg)
     }
 
 
-    rdsurface->flags = NETMSG_POPU32();
-    if (!rdsurface->flags )
+    // Changed: stopped before its flags are gone, by which a sliding floor lets go.
+    uint32_t flags = NETMSG_POPU32();
+    if (!flags)
     {
         sithSurface_StopAnim(rdsurface);
         return 1;
     }
+    rdsurface->flags = flags;
     
     if (rdsurface->flags & 0xC0000)
     {
         rdsurface->parent_thing = sithThing_GetThingByIndex(NETMSG_POPS32());
+        rdsurface->signature = NETMSG_POPU32();
+        if ( bCoopGuest )
+        {
+            SithThing* thing = sithThing_GetGuidThing((int)rdsurface->signature);
+            if ( !thing )
+            {
+                sithSurface_StopAnim(rdsurface);
+                return 1;
+            }
+            rdsurface->parent_thing = thing;
+            rdsurface->signature = thing->signature;
+            if ( (rdsurface->flags & 0x40000) != 0 ) // as sithSurface_SetThingLight
+            {
+                thing->flags |= SITH_TF_EMITLIGHT;
+                thing->bExplicitThingLight = 1;
+            }
+        }
         if ( rdsurface->parent_thing && rdsurface->parent_thing->renderData.type == RD_THING_SPRITE3 )
             rdsurface->material = rdsurface->parent_thing->renderData.sprite3->face.material;
-        rdsurface->signature = NETMSG_POPU32();
     }
 
     if (rdsurface->flags & 0x20000)
@@ -653,6 +680,10 @@ int sithDSS_ProcessAnimStatus(SithMessage *pMsg)
         rdsurface->field_30 = NETMSG_POPU32();
         rdsurface->field_34 = NETMSG_POPU32();
         rdsurface->wallCel = NETMSG_POPU32();
+        // Added: the next step comes at a time on the host's clock, which can be
+        // minutes ahead of a guest's who joined later. It is one step away at most.
+        if ( bCoopGuest && rdsurface->field_30 > sithTime_g_msecGameTime + rdsurface->field_34 )
+            rdsurface->field_30 = sithTime_g_msecGameTime + rdsurface->field_34;
     }
 
     if (rdsurface->flags & 0x400000)
@@ -1146,6 +1177,11 @@ int sithDSS_ProcessPuppetStatus(SithMessage *pMsg)
                 _memset(&rdpuppet->aTracks[i], 0, sizeof(rdpuppet->aTracks[i]));
                 continue;
             }
+
+            // Added: the number that the host's game stops this key by (sithPuppet_PlayKey). Without it
+            // Jerec would go on meditating for a guest who comes while he does.
+            if ( thing->type != SITH_THING_PLAYER && sithMulti_IsCoop() )
+                rdpuppet->aTracks[i].field_130 = (1 << 16) | (i + 1);
 
             // Added: Fix lingering animations?
             if ( rdpuppet->aTracks[i].status & 8) {

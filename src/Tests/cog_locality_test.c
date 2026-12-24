@@ -50,7 +50,6 @@ typedef struct
     sithCog *pCog;
     uint32_t flags;
     int32_t idx;
-    int32_t moveType;
     int32_t type;
 } SithThing;
 
@@ -72,9 +71,7 @@ static int sithMulti_multiModeFlags;
 static int sithNet_serverNetId = 123;
 static sithCog *sithCog_g_pMasterCog;
 static SithThing *sithPlayer_g_pLocalPlayerThing;
-/* 98 is a lift, 97 an actor. */
-static SithThing level_things[100] = {[97] = {.idx = 97, .moveType = 1}, [98] = {.idx = 98, .moveType = SITH_MT_PATH}};
-static SithWorld level = {99, level_things};
+static SithWorld level;
 static SithWorld *sithWorld_g_pCurrentWorld = &level;
 static sithCog *loaded_cog;
 
@@ -194,7 +191,7 @@ static int bind_class(SithThing *pThing, CogArgument *arg)
     return result;
 }
 
-static SithCogScript kyle, mara, prison, kylesFirst, marasFirst, forceWell, shaft;
+static SithCogScript kyle, mara, kyle_start, mara_start, prison, force_well, shaft;
 static void* sithCog_g_pHashtable;
 static int multi_value;
 
@@ -203,10 +200,10 @@ static void* stdHashtbl_Find(void* table, const char* name)
     (void)table;
     if (strcmp(name, "kyle_m.cog") == 0) return &kyle;
     if (strcmp(name, "mara_m.cog") == 0) return &mara;
+    if (strcmp(name, "s1l1_endlevel.cog") == 0) return &kyle_start;
+    if (strcmp(name, "s2l1_endlevel.cog") == 0) return &mara_start;
     if (strcmp(name, "s2l4_endlevel.cog") == 0) return &prison;
-    if (strcmp(name, "s1l1_endlevel.cog") == 0) return &kylesFirst;
-    if (strcmp(name, "s2l1_endlevel.cog") == 0) return &marasFirst;
-    if (strcmp(name, "force_well.cog") == 0) return &forceWell;
+    if (strcmp(name, "force_well.cog") == 0) return &force_well;
     if (strcmp(name, "s4l1_fly.cog") == 0) return &shaft;
     return NULL;
 }
@@ -222,7 +219,6 @@ static void sithCogExec_PushInt(sithCog* cog, int value)
 #include "sithCog_IsCoopForceWell.inc"
 #include "sithCog_IsCoopOwnWeight.inc"
 #include "sithCog_CoopVictim.inc"
-#include "sithCog_IsCoopEcho.inc"
 #include "sithCogFunction_IsMulti.inc"
 #include "sithCog_SendMessage.inc"
 #include "sithCog_SendMessageEx.inc"
@@ -698,52 +694,6 @@ static void test_coop_semantics(void)
                 "dm-client-loading", mots, 0, 0, 0, 0,
                 SITH_MESSAGE_LOADING, 0, 0, &local_player, extended_api, FORWARD);
 
-            /* A door or lift arrives on every machine, but only the host's own
-               arrival reaches a level script. A client's copy of a local
-               script still hears of its own. */
-            run_coop_dispatch_case(
-                "coop-client-arrived-echo", mots, 0, 1, 0, 0,
-                SITH_MESSAGE_ARRIVED, SENDERTYPE_THING, 99,
-                &local_player, extended_api, DROP);
-            run_coop_dispatch_case(
-                "coop-server-arrived", mots, 1, 1, 0, 0,
-                SITH_MESSAGE_ARRIVED, SENDERTYPE_THING, 99,
-                &local_player, extended_api, EXECUTE);
-            run_coop_dispatch_case(
-                "coop-client-arrived-local", mots, 0, 1,
-                SITH_COG_CLASS | SITH_COG_LOCAL, 0,
-                SITH_MESSAGE_ARRIVED, SENDERTYPE_THING, 99,
-                &local_player, extended_api, EXECUTE);
-            run_coop_dispatch_case(
-                "dm-client-arrived", mots, 0, 0, 0, 0,
-                SITH_MESSAGE_ARRIVED, SENDERTYPE_THING, 99,
-                &local_player, extended_api, FORWARD);
-
-            /* Nor does a client's copy of a lift report that somebody is in its
-               way. An actor that blocks a blow sends the same message, and that
-               one still reaches the host. */
-            run_coop_dispatch_case(
-                "coop-client-lift-blocked-echo", mots, 0, 1, 0, 0,
-                SITH_MESSAGE_BLOCKED, SENDERTYPE_THING, 98,
-                &local_player, extended_api, DROP);
-            run_coop_dispatch_case(
-                "coop-client-actor-blocks", mots, 0, 1, 0, 0,
-                SITH_MESSAGE_BLOCKED, SENDERTYPE_THING, 97,
-                &local_player, extended_api, FORWARD);
-            run_coop_dispatch_case(
-                "coop-server-lift-blocked", mots, 1, 1, 0, 0,
-                SITH_MESSAGE_BLOCKED, SENDERTYPE_THING, 98,
-                &local_player, extended_api, EXECUTE);
-            run_coop_dispatch_case(
-                "coop-client-lift-blocked-local", mots, 0, 1,
-                SITH_COG_CLASS | SITH_COG_LOCAL, 0,
-                SITH_MESSAGE_BLOCKED, SENDERTYPE_THING, 98,
-                &local_player, extended_api, EXECUTE);
-            run_coop_dispatch_case(
-                "dm-client-lift-blocked", mots, 0, 0, 0, 0,
-                SITH_MESSAGE_BLOCKED, SENDERTYPE_THING, 98,
-                &local_player, extended_api, FORWARD);
-
             /* Deathmatch client KILLED keeps original locality routing. */
             run_coop_dispatch_case(
                 "dm-client-killed-local-other", mots, 0, 0,
@@ -824,40 +774,61 @@ static void test_campaign_spawn(void)
         }
     }
     sithPlayer_g_pLocalPlayerThing = NULL;
-    current_case = "what a MotS level hands its hero on a timer, a co-op client's game hands its own player";
-    sithNet_isMulti = Main_bMotsCompat = 1;
-    sithNet_isServer = 0;
-    sithMulti_multiModeFlags = MULTIMODEFLAG_COOP;
-    SithCogScript other = {0};
-    SithCogScript* const scripts[] = {&prison, &kylesFirst, &marasFirst, &other};
-    for (int which = 0; which < 4; ++which)
-    for (int timer = 7; timer < 10; ++timer) {
-        const int own = which == 2 ? timer == 8 : which < 2; /* Mara's first level has a second timer, for a goal */
-        scripts[which]->numHandlers = 1;
-        scripts[which]->aHandlers[0].trigId = SITH_MESSAGE_TIMER;
-        sithCog master = { .pScript = scripts[which] };
+    current_case = "Loadout timers stay local on a MotS co-op client";
+    sithCog other = {0};
+    static const struct { SithCogScript* script; int timer, local; } timers[] = {
+        {&kyle_start, 0, 1}, {&mara_start, 8, 1}, {&mara_start, 3, 0}, {&prison, 0, 1}, {&force_well, 0, 0},
+    };
+    for (unsigned i = 0; i < sizeof(timers) / sizeof(timers[0]); ++i)
+    for (int role = 0; role < 2; ++role)
+    for (int extended = 0; extended < 2; ++extended) {
+        sithNet_isMulti = Main_bMotsCompat = 1;
+        sithNet_isServer = role;
+        sithMulti_multiModeFlags = MULTIMODEFLAG_COOP;
+        timers[i].script->numHandlers = 1;
+        timers[i].script->aHandlers[0].trigId = current_message = SITH_MESSAGE_TIMER;
+        sithCog master = { .pScript = timers[i].script };
         sithCog_g_pMasterCog = &master;
+        const int timer = timers[i].timer;
+        CHECK(sithCog_IsCoopLoadoutTimer(&master, SITH_MESSAGE_TIMER, timer) == (!role && timers[i].local));
         memset(&observation, 0, sizeof(observation));
-        sithCog_SendMessage(&master, SITH_MESSAGE_TIMER, 0, 0, 0, 0, timer);
-        CHECK(observation.execution_count == (unsigned)own && !observation.forward_count);
-        CHECK(!sithCog_IsCoopLoadoutTimer(&master, SITH_MESSAGE_PULSE, timer));
-        sithNet_isServer = 1;
-        CHECK(!sithCog_IsCoopLoadoutTimer(&master, SITH_MESSAGE_TIMER, timer));
+        if (extended)
+            sithCog_SendMessageEx(&master, SITH_MESSAGE_TIMER, 0, 0, 0, 0, timer, 0, 0, 0, 0);
+        else
+            sithCog_SendMessage(&master, SITH_MESSAGE_TIMER, 0, 0, 0, 0, timer);
+        CHECK(observation.execution_count == (unsigned)(role || timers[i].local));
+        CHECK(!observation.forward_count); /* nobody is told of a timer */
+
         sithNet_isServer = 0;
-        sithCog_g_pMasterCog = NULL;
+        CHECK(!sithCog_IsCoopLoadoutTimer(&master, SITH_MESSAGE_PULSE, timer));
+        sithCog_g_pMasterCog = &other;
+        CHECK(!sithCog_IsCoopLoadoutTimer(&master, SITH_MESSAGE_TIMER, timer));
+        sithCog_g_pMasterCog = &master;
+        Main_bMotsCompat = 0;
+        CHECK(!sithCog_IsCoopLoadoutTimer(&master, SITH_MESSAGE_TIMER, timer));
+        Main_bMotsCompat = 1;
+        sithMulti_multiModeFlags = 0;
         CHECK(!sithCog_IsCoopLoadoutTimer(&master, SITH_MESSAGE_TIMER, timer));
     }
-    current_case = "the Force well counts as in single player in a MotS campaign alone";
-    sithCog well = { .pScript = &forceWell }, power = { .pScript = &other };
-    for (int coop = 0; coop < 2; ++coop)
-    for (int mots = 0; mots < 2; ++mots) {
-        sithMulti_multiModeFlags = coop ? MULTIMODEFLAG_COOP : 0;
-        Main_bMotsCompat = mots;
+    sithCog_g_pMasterCog = NULL;
+
+    current_case = "The Force well works as in single player";
+    sithCog well = { .pScript = &force_well, .trigId = SITH_MESSAGE_PULSE };
+    for (int role = 0; role < 2; ++role) {
+        sithNet_isServer = role;
+        sithMulti_multiModeFlags = MULTIMODEFLAG_COOP;
         sithCogFunction_IsMulti(&well);
-        CHECK(multi_value == !(coop && mots));
-        sithCogFunction_IsMulti(&power);
+        CHECK(multi_value == 0);
+        sithMulti_multiModeFlags = 0;
+        sithCogFunction_IsMulti(&well);
         CHECK(multi_value == 1);
+        sithMulti_multiModeFlags = MULTIMODEFLAG_COOP;
+        Main_bMotsCompat = 0;
+        sithCogFunction_IsMulti(&well);
+        CHECK(multi_value == 1);
+        Main_bMotsCompat = 1;
     }
+    SithCogScript any = {0};
     current_case = "in the shafts of the escort ship everyone's own script minds his own weight";
     SithThing self = { .idx = 10 };
     sithPlayer_g_pLocalPlayerThing = &self;
@@ -869,7 +840,7 @@ static void test_campaign_spawn(void)
     for (int msg = 0; msg < 2; ++msg)
     for (int extended = 0; extended < 2; ++extended) {
         const int message = msg ? SITH_MESSAGE_ENTERED : SITH_MESSAGE_CROSSED;
-        SithCogScript* script = which ? &other : &shaft;
+        SithCogScript* script = which ? &any : &shaft;
         script->numHandlers = 1;
         script->aHandlers[0].trigId = message;
         sithCog line = { .pScript = script };
@@ -887,7 +858,6 @@ static void test_campaign_spawn(void)
     current_case = "a script that hurts the player hurts the one who set it off";
     SithThing things[4] = {0};
     for (int i = 0; i < 4; ++i) { things[i].idx = i; things[i].type = i < 3 ? SITH_THING_PLAYER : SITH_THING_ACTOR; }
-    SithThing* const levelThings = level.aThings; const int levelCount = level.numThings;
     level.aThings = things; level.numThings = 3;
     sithPlayer_g_pLocalPlayerThing = &things[0];
     const int SETS_OFF[] = { SITH_MESSAGE_TOUCHED, SITH_MESSAGE_CROSSED, SITH_MESSAGE_ENTERED, SITH_MESSAGE_PULSE, SITH_MESSAGE_TIMER, SITH_MESSAGE_DAMAGED };
@@ -897,7 +867,7 @@ static void test_campaign_spawn(void)
     for (int msg = 0; msg < 6; ++msg)
     for (int who = -1; who < 5; ++who)
     for (int victim = 0; victim < 4; ++victim) {
-        sithCog fan = { .pScript = &other, .flags = local ? SITH_COG_LOCAL : 0, .trigId = SETS_OFF[msg], .sourceType = SENDERTYPE_THING, .sourceIdx = who };
+        sithCog fan = { .pScript = &any, .flags = local ? SITH_COG_LOCAL : 0, .trigId = SETS_OFF[msg], .sourceType = SENDERTYPE_THING, .sourceIdx = who };
         sithMulti_multiModeFlags = coop ? MULTIMODEFLAG_COOP : 0;
         sithNet_isServer = role;
         const int moves = coop && role && !local && msg < 3 && victim == 0 && (who == 1 || who == 2);
@@ -907,7 +877,6 @@ static void test_campaign_spawn(void)
         CHECK(sithCog_CoopVictim(NULL, &things[victim]) == &things[victim]);
         CHECK(sithCog_CoopVictim(&fan, NULL) == NULL);
     }
-    level.aThings = levelThings; level.numThings = levelCount;
     sithPlayer_g_pLocalPlayerThing = NULL;
 }
 

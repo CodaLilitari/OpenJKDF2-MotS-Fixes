@@ -4,6 +4,69 @@ This file records behavior, compatibility, build, and validation changes made
 for this fork.  Upstream history remains available in Git; this log describes
 the fork-specific delta and the evidence used to justify it.
 
+## 2026-12-23 · One level for a co-op host and guest
+
+A campaign's guest now has the level that the host has. Part of this comes
+from JKWeb's campaign branch. The rest turned up when two copies of the
+desktop game were compared, level by level. Everyone needs the same build:
+the co-op protocol is still version 1, but some messages read differently
+([protocol](docs/JKZONE_COOP_PROTOCOL.md#55-stock-messages-that-read-differently)).
+
+Joining
+
+- A guest gets the level as it is by then. Doors, forcefields, switches
+  and lifts no longer start over in their game, what the host's scripts
+  have made isn't made twice, and whoever stands on a lift goes with it.
+- What changes while a guest is being sent the level, or in the moment
+  after their welcome, reaches them too. That goes for late joiners in
+  every kind of game.
+- Over a direct link the level arrives in some 1 to 5 seconds. At the old
+  pace the first Jedi Knight level alone took 11.
+- In Mysteries of the Sith a guest starts with the hero's Force powers,
+  weapons and mana.
+
+Playing
+
+- Lifts, doors, water, sliding floors, flickering lights and conveyors go
+  the same way in both games, and stop when the host's do.
+- Enemies that a guest meets away from the host wake up. Guards on their
+  rounds and enemies that a script puts somewhere are where the host has
+  them. So are bodies and dropped items once they've come to rest.
+- Both players see the scenes that a level begins with, such as those
+  before Jedi Knight's bosses. They used to stand there and hear them.
+- A level's secrets are counted once for the party. A guest who joins
+  late keeps the ones that were found.
+- A campaign no longer saves the host's difficulty in a guest's profile.
+
+Leaving
+
+- A finished campaign closes its game during the credits. The room stayed
+  in the lobby, and the next campaign began with this one's equipment.
+- Hosting another game over direct IP right after a player left could
+  hang the host. That could happen in every kind of game.
+- A player who leaves just as a level ends no longer holds up the others.
+
+Also in single player and matches
+
+- Doors, lifts and other things that point straight up keep their roll as
+  they move, and in what other players are told of them.
+- In Mysteries of the Sith a door that swings about a post no longer jumps
+  onto it. Only levels made by players have such doors.
+- After a Mysteries of the Sith match the next level starts by itself
+  instead of waiting at the single-player score screen.
+
+Checked with the 41 groups of host regressions (new: `coop-world`,
+`mots-play` and `gns-connections`), and with
+`src/Tests/run_coop_world_e2e_test.py`. That plays with two real games
+without windows over direct IP on one Linux machine and compares every
+thing, wall and room. All 25 Jedi Knight and all 14 Mysteries of the Sith
+levels passed for a guest who comes late, for one who is there from the
+start, and from level to level as each campaign goes
+([all results](docs/COOP_LEVEL_COMPARISON.md)). Unverified: JK Zone's
+public lobby, two computers over the Internet, Windows and macOS beyond
+compiling, the picture on the screen, and a campaign played through by
+people.
+
 ## Unreleased · The campaign in co-op, played by two pilots
 
 - Two pilots inside the engine play the Jedi Knight campaign as an ordinary

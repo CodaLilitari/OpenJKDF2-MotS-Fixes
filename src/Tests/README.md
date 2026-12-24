@@ -37,8 +37,10 @@ The gate preserves the existing tests and their sanitizer settings:
 | Linux agent workspace | ASan + UBSan protocol/session tests; Python staging, client and process-lifecycle tests |
 | Native controls | ASan + UBSan on key capture, presets and restart behavior |
 | Roleplay | ASan + UBSan host behavior and ordinary chat routing |
-| Opened rooms | ASan + UBSan on what a late co-op joiner is told about rooms behind doors |
 | Campaign pilot | Level and script reader on a made-up level, plan syntax, and the rules for what counts as a playthrough |
+| JKWeb ports | ASan + UBSan on chat and saber messages with numbers out of range, messages that only a save holds, and respawn masks on shared starting places |
+| GOB handles | ASan + UBSan on a file found in an archive and then loose on disk |
+| Face clipping | ASan + UBSan on walls cut at the screen's edge, with memory above 2 GB |
 
 The complete gate has a 15-minute deadline and a 5-minute limit per outer
 command; individual existing runners retain their shorter internal limits.
