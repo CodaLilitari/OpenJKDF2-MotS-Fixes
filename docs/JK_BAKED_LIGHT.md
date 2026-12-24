@@ -73,10 +73,14 @@ Checked before the merge:
 
 - the host regression gate, the ARCH scope test with sanitizers, the cache tests
   and `ctest`;
-- full Linux and Windows x64 builds;
+- the Linux build and the smaller Windows x64 build, which has no networking;
 - 51 views of 11 stock JK levels against the previous main, with filtering off and
   on ([how](OFFSCREEN_CAPTURE.md#compare-two-builds));
 - the KOTOR Flight School and Naboo Hills ports, on a software GL driver.
+
+The full Windows x64 build, which releases use, had been broken since 21 December
+for another reason and stopped before it finished. It passes from `2298fca1` on,
+with this change in it.
 
 Not checked: a physical graphics card, macOS, and MotS levels in pictures. The
 light on players returns early in MotS mode, and the gate's MotS lighting tests
