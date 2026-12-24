@@ -37,6 +37,7 @@ The gate preserves the existing tests and their sanitizer settings:
 | Linux agent workspace | ASan + UBSan protocol/session tests; Python staging, client and process-lifecycle tests |
 | Native controls | ASan + UBSan on key capture, presets and restart behavior |
 | Roleplay | ASan + UBSan host behavior and ordinary chat routing |
+| GOB handles | ASan + UBSan on a file found in an archive and then loose on disk |
 
 The complete gate has a 15-minute deadline and a 5-minute limit per outer
 command; individual existing runners retain their shorter internal limits.
