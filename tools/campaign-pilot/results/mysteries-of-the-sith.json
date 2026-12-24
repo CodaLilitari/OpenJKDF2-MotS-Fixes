@@ -1,0 +1,97 @@
+{
+ "levels": {
+  "host": [
+   "s1l1_rebelbase",
+   "s1l2_astcrust",
+   "s1l3_astcore",
+   "s1l4_astdestruct",
+   "s2l1_palace",
+   "s2l2a_katraasii",
+   "s2l2b_katraasii",
+   "s2l4_stronghold",
+   "s4l1_escortship",
+   "s4l2_shipyards",
+   "s4l3_kaerobanibase",
+   "s5l2_darkswamp",
+   "s5l3_uppersith",
+   "s5l4_lowersith",
+   "credits"
+  ],
+  "client": [
+   "s1l1_rebelbase",
+   "s1l2_astcrust",
+   "s1l3_astcore",
+   "s1l4_astdestruct",
+   "s2l1_palace",
+   "s2l2a_katraasii",
+   "s2l2b_katraasii",
+   "s2l4_stronghold",
+   "s4l1_escortship",
+   "s4l2_shipyards",
+   "s4l3_kaerobanibase",
+   "s5l2_darkswamp",
+   "s5l3_uppersith",
+   "s5l4_lowersith",
+   "credits"
+  ]
+ },
+ "test_starts": 0,
+ "allowance": {
+  "7": 6,
+  "9": 6,
+  "12": 11,
+  "15": 7,
+  "11": 3
+ },
+ "lightsaber_given": 0,
+ "deaths": {
+  "host": 39,
+  "client": 15
+ },
+ "game_seconds": {
+  "host": 5812,
+  "client": 5655
+ },
+ "events": {
+  "host": {
+   "menu": 69,
+   "mouse": 137598,
+   "key": 37236,
+   "button": 2281,
+   "point": 14
+  },
+  "client": {
+   "menu": 180,
+   "mouse": 91336,
+   "key": 25036,
+   "button": 1435,
+   "point": 14
+  }
+ },
+ "passed": true,
+ "ending": "both reached the credits",
+ "wall_seconds": 1989,
+ "speed": 3,
+ "lag": 0,
+ "side": "mots",
+ "split_vote": false,
+ "engine_sha256": "b003fc1b3635482e2b539d4fe61b24eb39f653ec205c3ec88610e9a5ea4fb50c",
+ "commit": "17f93953d39c304e33199b5af7899c04bc06a052",
+ "changed_files": [
+  ""
+ ],
+ "plans_sha256": "e005f1f4893b8e2760c795199c1170158b7404093db9b331ddee7335d1a22a5f",
+ "arguments": [
+  "campaign",
+  "--engine",
+  "build/openjkdf2-c120",
+  "--game",
+  "mots",
+  "--work",
+  "cq",
+  "--trace",
+  "1",
+  "--run",
+  "runs/mots-6"
+ ]
+}

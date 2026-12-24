@@ -1,0 +1,88 @@
+{
+ "levels": {
+  "host": [
+   "15maw",
+   "16bescapeship",
+   "17bsarris",
+   "18ascend",
+   "19a",
+   "19b",
+   "20bboc",
+   "21bjerec",
+   "credits"
+  ],
+  "client": [
+   "15maw",
+   "16bescapeship",
+   "17bsarris",
+   "18ascend",
+   "19a",
+   "19b",
+   "20bboc",
+   "21bjerec",
+   "credits"
+  ]
+ },
+ "test_starts": 0,
+ "allowance": {
+  "7": 2,
+  "9": 5,
+  "12": 4,
+  "15": 2
+ },
+ "lightsaber_given": 2,
+ "deaths": {
+  "host": 27,
+  "client": 19
+ },
+ "game_seconds": {
+  "host": 1994,
+  "client": 1928
+ },
+ "events": {
+  "host": {
+   "mouse": 34679,
+   "button": 487,
+   "key": 11042,
+   "menu": 36
+  },
+  "client": {
+   "menu": 80,
+   "mouse": 31119,
+   "key": 10018,
+   "button": 415
+  }
+ },
+ "passed": true,
+ "ending": "both reached the credits",
+ "wall_seconds": 684,
+ "speed": 3,
+ "lag": 0,
+ "side": "dark",
+ "split_vote": false,
+ "engine_sha256": "b39fb8d42e3c17c9ff1eada16b6a0f7baa6bdc8b07e1b9dcf43bf044ed0b23a9",
+ "commit": "e7b62817c6fa02fd3fe6367b5a5d5542aec96f6a",
+ "changed_files": [
+  "M src/Main/stdAgentPilot.c"
+ ],
+ "plans_sha256": "4f2a801c63eb11dbc0dca9411ac033bb533566b475e2af39d71735474e67c8b0",
+ "arguments": [
+  "play",
+  "15maw",
+  "--levels",
+  "9",
+  "--side",
+  "dark",
+  "--pictures",
+  "--engine",
+  "build/openjkdf2-c20",
+  "--game",
+  "jk",
+  "--work",
+  "cp",
+  "--trace",
+  "1",
+  "--run",
+  "runs/dark-2"
+ ]
+}

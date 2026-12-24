@@ -25,6 +25,7 @@ h+: kill 162                              # the cannon
 c+: until gone 162
 c+: go -2.70 8.95 -1.43                   # out of the way: the other needs all the floor for his run
 h+: go -1.15 8.60 -1.43
+h+: need gone 162 back 4                # not under its fire, if he has died since
 h+: until sinking 165 -1.60 0.50          # when it has come down all the way,
 h+: until rising 165 -2.75 -2.40          # it next comes up no farther than here, in two seconds
 h+: jumpto -1.93 6.90 -1.74 hop 1.13
