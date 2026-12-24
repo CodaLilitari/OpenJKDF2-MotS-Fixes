@@ -20,7 +20,9 @@ To test newer co-op code, merge it into this branch. The pilots only touch
 ## Starting on a new machine
 
 1. Build and prepare as [the guide](../../docs/CAMPAIGN_PILOT.md#running-it) says. Mapping
-   all 39 levels takes some hours on two cores, once. Keep the work folder.
+   all 39 levels takes some hours on two cores, once. The maps of December 23 are kept on
+   Andrei's PC, in two archives with a README (`red-pilot-kit`), because they come from the
+   game's files. Unpacked in the work folder, they save those hours.
 2. `play 07yun` is the quickest test: half a minute. Then `play s1l1_rebelbase` for
    Mysteries of the Sith.
 3. `workbench/farm.py` with `jk` plays all light-side levels, and with `mots` those of
@@ -57,4 +59,5 @@ A level that fails now and then at one of these isn't a co-op bug:
 ## Left for later
 
 - Medium and Hard, three or four players, `--lag` over a whole campaign, lost packets.
-- The four levels of the dark path (`16b`, `17b`, `20b`, `21b`) have been played once.
+- The four levels of the dark path (`16b`, `17b`, `20b`, `21b`) have been played twice,
+  the others many times.

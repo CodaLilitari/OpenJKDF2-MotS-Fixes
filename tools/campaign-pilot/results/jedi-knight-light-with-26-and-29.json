@@ -1,0 +1,110 @@
+{
+ "levels": {
+  "host": [
+   "01narshadda",
+   "02narshadda",
+   "03katarn",
+   "04escapehouse",
+   "06abarons",
+   "06bbarons",
+   "07yun",
+   "08escape88",
+   "09fuelstation",
+   "10cargo",
+   "11gorc",
+   "12escape",
+   "14tower",
+   "15maw",
+   "16aescapeship",
+   "17asarris",
+   "18ascend",
+   "19a",
+   "19b",
+   "20aboc",
+   "21ajerec",
+   "credits"
+  ],
+  "client": [
+   "01narshadda",
+   "02narshadda",
+   "03katarn",
+   "04escapehouse",
+   "06abarons",
+   "06bbarons",
+   "07yun",
+   "08escape88",
+   "09fuelstation",
+   "10cargo",
+   "11gorc",
+   "12escape",
+   "14tower",
+   "15maw",
+   "16aescapeship",
+   "17asarris",
+   "18ascend",
+   "19a",
+   "19b",
+   "20aboc",
+   "21ajerec",
+   "credits"
+  ]
+ },
+ "test_starts": 0,
+ "allowance": {
+  "7": 2,
+  "9": 12,
+  "12": 11,
+  "15": 2
+ },
+ "lightsaber_given": 0,
+ "deaths": {
+  "host": 49,
+  "client": 30
+ },
+ "game_seconds": {
+  "host": 7138,
+  "client": 7085
+ },
+ "events": {
+  "host": {
+   "menu": 95,
+   "mouse": 122144,
+   "key": 50072,
+   "button": 2151,
+   "point": 1
+  },
+  "client": {
+   "menu": 121,
+   "mouse": 112759,
+   "key": 44630,
+   "button": 1733,
+   "point": 1
+  }
+ },
+ "passed": true,
+ "ending": "both reached the credits",
+ "wall_seconds": 2429,
+ "speed": 3,
+ "lag": 0,
+ "side": "light",
+ "split_vote": false,
+ "engine_sha256": "e8fa8ede0b6f1f829ebcae621abbed5d107b76dce28dcfe47e0b120f5a1e0e85",
+ "commit": "8d0e7b7bc11c950a58d529c74ec42df6b19e7427",
+ "changed_files": [
+  ""
+ ],
+ "plans_sha256": "12a6576e06744ce1514da12f4ce7fe8b55d4a654efbac3a586721b5d29b18eea",
+ "arguments": [
+  "campaign",
+  "--engine",
+  "build/openjkdf2-c135",
+  "--game",
+  "jk",
+  "--work",
+  "cq",
+  "--trace",
+  "1",
+  "--run",
+  "runs/campaign-11"
+ ]
+}

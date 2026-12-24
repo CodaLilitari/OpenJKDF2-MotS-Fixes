@@ -22,15 +22,14 @@ these is one connection of two players, without a break
 
 - **Jedi Knight, light side:** Level 1 to the credits, 21 levels in two hours of
   game time.
-- **Jedi Knight, dark side:** Level 15, the vote and the dark path to the credits.
-- **Mysteries of the Sith:** all 14 levels to the credits, in an hour and a half of
-  game time.
+- **Jedi Knight, dark side:** Level 15, the vote and the dark path to the credits, in
+  half an hour.
+- **Mysteries of the Sith:** all 14 levels to the credits, in two hours.
 
-Since then this branch has the co-op fixes of the pull requests
-[#26](https://github.com/CodaLilitari/OpenJKDF2-MotS-Fixes/pull/26) and
-[#29](https://github.com/CodaLilitari/OpenJKDF2-MotS-Fixes/pull/29). With them the pair has
-gone through Mysteries of the Sith in one go once more, and through all 21 light-side
-levels of Jedi Knight, one at a time.
+They have done each of these twice. The second time was with the co-op fixes of the
+pull requests [#26](https://github.com/CodaLilitari/OpenJKDF2-MotS-Fixes/pull/26) and
+[#29](https://github.com/CodaLilitari/OpenJKDF2-MotS-Fixes/pull/29), which this branch has:
+those are the results named `with-26-and-29`.
 
 Not tried yet: Medium and Hard, more than two players, and a line that loses packets.
 [The handoff note](../tools/campaign-pilot/HANDOFF.md) says how to go on.
