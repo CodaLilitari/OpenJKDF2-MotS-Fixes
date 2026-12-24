@@ -4552,7 +4552,7 @@ static void run_plan(void)
                 moveNote = "until"; busyMoving = 0;
                 static uint32_t toldAt;
                 if (now - toldAt > 20000) { toldAt = now; logline("cannot jump that high: %s", s->text); }
-                if (mate && other->alive && other->level == mine->level && other->step > stepIdx) { logline("rejoining the other, who could"); quitting = now; }
+                if (!quitting && mate && other->alive && other->level == mine->level && other->step > stepIdx) { logline("rejoining the other, who could"); quitting = now; }
                 break;
             }
             const int ready = pick_power(SITHBIN_F_JUMP) && have(SITHBIN_FORCEMANA) >= 20;
