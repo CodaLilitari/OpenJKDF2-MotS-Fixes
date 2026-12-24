@@ -59,6 +59,7 @@ GROUPS = (
     ("mots-play", "Things that turn and the end of a match, in both games", ["address", "undefined"]),
     ("gns-connections", "Who comes and goes from one GNS game to the next", ["address", "undefined"]),
     ("gob-handles", "A file replaced by a loose one does not keep its GOB handle", ["address", "undefined"]),
+    ("face-clip", "A wall is cut the same wherever it lies in memory", ["address", "undefined"]),
 )
 SOURCE_RECORDS = (
     "SOURCE_COMMIT.txt", "SOURCE_STATUS_BEFORE_BUILD.txt", "SUBMODULES.txt",
@@ -166,6 +167,7 @@ def command_plan(work, cc, cxx):
         ("coop-world", "coop_world", ["--sanitize"]),
         ("mots-play", "mots_play", ["--sanitize"]),
         ("gob-handles", "gob_handles", ["--sanitize"]),
+        ("face-clip", "face_clip", ["--sanitize"]),
     ):
         commands[group] = [python + [f"src/Tests/run_{stem}_test.py", "--cc", cc, *extra]]
     commands["coop-menu"].append(python + ["src/Tests/run_shared_lobby_test.py", "--cxx", cxx])

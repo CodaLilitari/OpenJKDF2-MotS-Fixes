@@ -38,6 +38,7 @@ The gate preserves the existing tests and their sanitizer settings:
 | Native controls | ASan + UBSan on key capture, presets and restart behavior |
 | Roleplay | ASan + UBSan host behavior and ordinary chat routing |
 | GOB handles | ASan + UBSan on a file found in an archive and then loose on disk |
+| Face clipping | ASan + UBSan on walls cut at the screen's edge, with memory above 2 GB |
 
 The complete gate has a 15-minute deadline and a 5-minute limit per outer
 command; individual existing runners retain their shorter internal limits.
