@@ -33,6 +33,29 @@ domain. This source-derived prediction has not been accepted as a reproduced
 runtime defect. Use one stored mip for the initial oversized-MAT control and
 test distance/motion before promising release quality.
 
+## Large MATs with several stored sizes
+
+*Added 2026-12-23. This settles the prediction above for the GL path.*
+
+A 512 or 1024 MAT with ordinary smaller sizes does change its mapping with
+distance. `rdCache.c` measures each stored size as its own width, capped at 256,
+shifted left by the number of the size. A 1024 MAT therefore spans 256 units at
+size 0, 512 at size 1 and 1024 from size 2 on: the picture turns twice as large,
+then four times, as the player walks away. It is easy to see on a floor with a
+regular pattern.
+
+Repeating the picture inside the smaller sizes cancels this. For a 1024 MAT,
+store at size 1 (512 texels) a 2x2 block of the picture at 256, at size 2 (256
+texels) a 4x4 block at 64, and at size 3 (128 texels) a 4x4 block at 32. Every
+size then covers 256 units per copy. This works for pictures that tile. The
+KOTOR Flight School and Naboo Hills ports use it for floors and walls, in this
+fork and in JKWeb.
+
+MipMap Distances in the JKL header are multiplied by the window width divided by
+640, and then by 2. At 1920 wide, a first distance of 0.5 switches at 3 JKU. The
+number of stored sizes decides which distances count: with two sizes only the
+second distance is used, with three the first two, with four the first three.
+
 ## What the ordinary MAT loader accepts here
 
 `rdMaterial_LoadEntry` reads the texture header dimensions and stored mip count,
