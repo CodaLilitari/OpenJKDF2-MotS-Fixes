@@ -253,7 +253,6 @@ void sithMessage_FileWrite(SithMessage* pMessage)
     stdConffile_Write((const char*)&pMessage->pktData[0], pMessage->netMsg.msg_size);
 }
 
-// MOTS altered
 // Added: these restore a save's own inventory, controls, timers, cameras, screen
 // effects, HUD target and weapon view. No game sends them to another player, and
 // their handlers take the numbers in them on trust.
@@ -276,6 +275,7 @@ static int sithComm_IsSaveOnly(uint32_t cogMsgId)
     }
 }
 
+// MOTS altered
 int sithMessage_ProcessMessages()
 {
     int v1; // eax
