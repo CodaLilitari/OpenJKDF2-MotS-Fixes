@@ -141,6 +141,8 @@ def prepare(work):
     write('actual_clip_buffers.inc', between(clips, '#else // RDCLIP_WORK_BUFFERS_IN_STACK_MEM\n',
                                             '// TODO: Non-GT versions...?').rsplit('#endif', 1)[0])
     cache = extract_block(src[PATHS[1]], r'^int rdCache_SendFaceListToHardware\(', 'hardware cache')
+    write('actual_light_channel.inc', extract_block(src[PATHS[1]], r'^static inline flex_t rdCache_LightChannel\(',
+                                                 'light clamp'))
     normalize = between(cache, '\nsolid_tri:\n', '\nLABEL_232:\n')
     encode = between(cache, '            if ( lighting_capability == 0) // Added: v137 nullptr check\n',
                      '\nskip_colormap_deref:\n')

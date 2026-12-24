@@ -24,6 +24,11 @@ In co-op both players now have the same level. Lifts, doors, enemies and
 everything else are where the host's game has them, also for a player who
 joins late. Enemies wake up for a guest who goes ahead alone, and both see
 the scenes before a boss. Everyone needs the same build.
+
+Both campaigns can be finished by two. Two scripted players, who only press
+keys and move the mouse, have gone from the first level to the credits. What
+stopped them on the way is fixed: for one, the party no longer comes back to
+life over and over in a place that kills it.
 [What changed and how it was checked](CHANGELOG_FORK.md)
 
 ### Also included from 2026.12.19.4

@@ -314,6 +314,7 @@ void sithCogFunctionThing_DamageThing(sithCog *pCog)
     int a4 = sithCogExec_PopInt(pCog);
     cog_flex_t a5 = sithCogExec_PopFlex(pCog);
     SithThing* pThing2 = sithCogExec_PopThing(pCog);
+    pThing2 = sithCog_CoopVictim(pCog, pThing2); // Added: Co-op
 
     if ( a5 > 0.0 && pThing2 )
     {
@@ -353,9 +354,10 @@ void sithCogFunctionThing_GetHealth(sithCog *pCog)
         // Added: Co-op boss/endlevel softlock guard — in server non-local SP level COGs,
         // if GetThingHealth queries host while host is dead and a teammate is alive,
         // return the living teammate's health so killing a boss never softlocks.
+        // A teammate who has come back to life counts as alive as well.
         if ( sithMulti_IsCoop() && sithNet_isServer
             && pCog && !(pCog->flags & SITH_COG_LOCAL)
-            && pThing == sithPlayer_g_pLocalPlayerThing
+            && pThing->type == SITH_THING_PLAYER
             && (health <= 0.0 || (pThing->flags & (SITH_TF_DEAD | SITH_TF_DESTROYED))) )
         {
             flex_t fallback = jkCoop_GetPartyAliveHealthFallback(pThing);

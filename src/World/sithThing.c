@@ -1749,6 +1749,8 @@ static void sithThing_AddSharedStarts(SithWorld *pWorld, int from)
 #endif
         numCopies++;
     }
+    if ( numCopies )
+        pWorld->numStartsBeforeSharing = numStarts;
     stdPlatform_Printf("OpenJKDF2: The level has %d starting places; %d players share them.\n",
                        numStarts, numCopies);
 }
@@ -1913,6 +1915,7 @@ int sithThing_ReadStaticThingsListText(SithWorld *pWorld, int bSkip)
         }
     }
 #ifdef QOL_IMPROVEMENTS
+    pWorld->numStartsBeforeSharing = 0;
     if ( numSharedRoom )
         sithThing_AddSharedStarts(sithWorld_g_pCurrentWorld, numLevelThings);
 #endif

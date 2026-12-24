@@ -165,6 +165,9 @@ public:
     void RtcMapInbound(uint32_t fromPeer, const std::string& frame);
     void RtcSignal(uint32_t to, const std::string& jsonUtf8);
     void RtcLinkChanged(uint32_t peer, bool up);
+    // The direct link to the host has dropped, so the lobby had better be there:
+    // asks it now instead of at the next keepalive.
+    void CheckLobby();
     // The link to `peer` (generation gen) came up: its switch goes through
     // the lobby after everything sent that way, then packets take the link.
     void RtcLinkUp(uint32_t peer, uint32_t gen);

@@ -50,7 +50,14 @@ typedef struct
     sithCog *pCog;
     uint32_t flags;
     int32_t idx;
+    int32_t type;
 } SithThing;
+
+typedef struct
+{
+    int32_t numThings;
+    SithThing *aThings;
+} SithWorld;
 
 typedef struct
 {
@@ -64,6 +71,8 @@ static int sithMulti_multiModeFlags;
 static int sithNet_serverNetId = 123;
 static sithCog *sithCog_g_pMasterCog;
 static SithThing *sithPlayer_g_pLocalPlayerThing;
+static SithWorld level;
+static SithWorld *sithWorld_g_pCurrentWorld = &level;
 static sithCog *loaded_cog;
 
 static int sithMulti_IsCoop(void)
@@ -182,7 +191,7 @@ static int bind_class(SithThing *pThing, CogArgument *arg)
     return result;
 }
 
-static SithCogScript kyle, mara, kyle_start, mara_start, prison, force_well;
+static SithCogScript kyle, mara, kyle_start, mara_start, prison, force_well, shaft;
 static void* sithCog_g_pHashtable;
 static int multi_value;
 
@@ -195,6 +204,7 @@ static void* stdHashtbl_Find(void* table, const char* name)
     if (strcmp(name, "s2l1_endlevel.cog") == 0) return &mara_start;
     if (strcmp(name, "s2l4_endlevel.cog") == 0) return &prison;
     if (strcmp(name, "force_well.cog") == 0) return &force_well;
+    if (strcmp(name, "s4l1_fly.cog") == 0) return &shaft;
     return NULL;
 }
 
@@ -207,6 +217,8 @@ static void sithCogExec_PushInt(sithCog* cog, int value)
 #include "sithCog_IsCoopPlayerInit.inc"
 #include "sithCog_IsCoopLoadoutTimer.inc"
 #include "sithCog_IsCoopForceWell.inc"
+#include "sithCog_IsCoopOwnWeight.inc"
+#include "sithCog_CoopVictim.inc"
 #include "sithCogFunction_IsMulti.inc"
 #include "sithCog_SendMessage.inc"
 #include "sithCog_SendMessageEx.inc"
@@ -816,6 +828,56 @@ static void test_campaign_spawn(void)
         CHECK(multi_value == 1);
         Main_bMotsCompat = 1;
     }
+    SithCogScript any = {0};
+    current_case = "in the shafts of the escort ship everyone's own script minds his own weight";
+    SithThing self = { .idx = 10 };
+    sithPlayer_g_pLocalPlayerThing = &self;
+    Main_bMotsCompat = 1;
+    for (int coop = 0; coop < 2; ++coop)
+    for (int role = 0; role < 2; ++role)
+    for (int which = 0; which < 2; ++which)
+    for (int thing = 10; thing < 12; ++thing)
+    for (int msg = 0; msg < 2; ++msg)
+    for (int extended = 0; extended < 2; ++extended) {
+        const int message = msg ? SITH_MESSAGE_ENTERED : SITH_MESSAGE_CROSSED;
+        SithCogScript* script = which ? &any : &shaft;
+        script->numHandlers = 1;
+        script->aHandlers[0].trigId = message;
+        sithCog line = { .pScript = script };
+        sithMulti_multiModeFlags = coop ? MULTIMODEFLAG_COOP : 0;
+        sithNet_isServer = role;
+        const int own = coop && !which && !msg;
+        memset(&observation, 0, sizeof(observation));
+        if (extended)
+            sithCog_SendMessageEx(&line, message, SENDERTYPE_SURFACE, 3, SENDERTYPE_THING, thing, 0, 0, 0, 0, 0);
+        else
+            sithCog_SendMessage(&line, message, SENDERTYPE_SURFACE, 3, SENDERTYPE_THING, thing, 0);
+        CHECK(observation.execution_count == (unsigned)(own ? thing == self.idx : role));
+        CHECK(observation.forward_count == (unsigned)(own ? 0 : !role));
+    }
+    current_case = "a script that hurts the player hurts the one who set it off";
+    SithThing things[4] = {0};
+    for (int i = 0; i < 4; ++i) { things[i].idx = i; things[i].type = i < 3 ? SITH_THING_PLAYER : SITH_THING_ACTOR; }
+    level.aThings = things; level.numThings = 3;
+    sithPlayer_g_pLocalPlayerThing = &things[0];
+    const int SETS_OFF[] = { SITH_MESSAGE_TOUCHED, SITH_MESSAGE_CROSSED, SITH_MESSAGE_ENTERED, SITH_MESSAGE_PULSE, SITH_MESSAGE_TIMER, SITH_MESSAGE_DAMAGED };
+    for (int coop = 0; coop < 2; ++coop)
+    for (int role = 0; role < 2; ++role)
+    for (int local = 0; local < 2; ++local)
+    for (int msg = 0; msg < 6; ++msg)
+    for (int who = -1; who < 5; ++who)
+    for (int victim = 0; victim < 4; ++victim) {
+        sithCog fan = { .pScript = &any, .flags = local ? SITH_COG_LOCAL : 0, .trigId = SETS_OFF[msg], .sourceType = SENDERTYPE_THING, .sourceIdx = who };
+        sithMulti_multiModeFlags = coop ? MULTIMODEFLAG_COOP : 0;
+        sithNet_isServer = role;
+        const int moves = coop && role && !local && msg < 3 && victim == 0 && (who == 1 || who == 2);
+        CHECK(sithCog_CoopVictim(&fan, &things[victim]) == &things[moves ? who : victim]);
+        fan.sourceType = SENDERTYPE_SURFACE;
+        CHECK(sithCog_CoopVictim(&fan, &things[victim]) == &things[victim]);
+        CHECK(sithCog_CoopVictim(NULL, &things[victim]) == &things[victim]);
+        CHECK(sithCog_CoopVictim(&fan, NULL) == NULL);
+    }
+    sithPlayer_g_pLocalPlayerThing = NULL;
 }
 
 int main(void)

@@ -253,6 +253,28 @@ void sithMessage_FileWrite(SithMessage* pMessage)
     stdConffile_Write((const char*)&pMessage->pktData[0], pMessage->netMsg.msg_size);
 }
 
+// Added: these restore a save's own inventory, controls, timers, cameras, screen
+// effects, HUD target and weapon view. No game sends them to another player, and
+// their handlers take the numbers in them on trust.
+static int sithComm_IsSaveOnly(uint32_t cogMsgId)
+{
+    switch ( cogMsgId )
+    {
+        case DSS_INVENTORY:
+        case DSS_ID_1F:
+        case DSS_SYNCEVENTS:
+        case DSS_SYNCCAMERAS:
+        case DSS_SYNCPALEFFECTS:
+        case DSS_ID_32:
+        case DSS_ID_33:
+        case DSS_HUDTARGET:
+        case DSS_ID_36:
+            return 1;
+        default:
+            return 0;
+    }
+}
+
 // MOTS altered
 int sithMessage_ProcessMessages()
 {
@@ -312,6 +334,9 @@ LABEL_22:
                     // against the old map's freed things, surfaces or COGs.
                     if ( !sithWorld_g_pCurrentWorld && sithMulti_IsCoop()
                          && v2 != DSS_RESET && v2 != DSS_COOP_READY && v2 != DSS_COOP_VOTE )
+                        goto LABEL_25;
+                    // Added: a save's go through sithMessage_Process instead.
+                    if ( sithComm_IsSaveOnly(v2) )
                         goto LABEL_25;
 #ifdef PLATFORM_JKZONE
                     // Added: JK Zone's Hit what you see: another player's

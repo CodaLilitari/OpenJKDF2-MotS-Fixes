@@ -90,17 +90,32 @@ JKCOOP_FUNCTIONS = (
     ("jkCoop_GetAnyLivingPlayerThing", r"^SithThing\* jkCoop_GetAnyLivingPlayerThing\("),
     ("jkCoop_HasAnyLivingPlayer", r"^int jkCoop_HasAnyLivingPlayer\("),
     ("jkCoop_GetPartyAliveHealthFallback", r"^flex_t jkCoop_GetPartyAliveHealthFallback\("),
+    ("jkCoop_IsSinkhole", r"^static int jkCoop_IsSinkhole\("),
+    ("jkCoop_IsDeadlyRoom", r"^static int jkCoop_IsDeadlyRoom\("),
+    ("jkCoop_AddDeadlyRoom", r"^static void jkCoop_AddDeadlyRoom\("),
+    ("jkCoop_KeepOldCheckpoint", r"^static void jkCoop_KeepOldCheckpoint\("),
+    ("jkCoop_GetUsableCheckpoint", r"^static const jkCoopCheckpoint\* jkCoop_GetUsableCheckpoint\("),
+    ("jkCoop_NoteLocalDeath", r"^void jkCoop_NoteLocalDeath\("),
+    ("jkCoop_JudgeComeback", r"^static void jkCoop_JudgeComeback\("),
     ("jkCoop_IsGroundedSafeThing", r"^static int jkCoop_IsGroundedSafeThing\("),
     ("jkCoop_FindOffsetAroundSpot", r"^static int jkCoop_FindOffsetAroundSpot\("),
     ("jkCoop_RecordCheckpoint", r"^void jkCoop_RecordCheckpoint\("),
+    ("jkCoop_HasLastingFooting", r"^static int jkCoop_HasLastingFooting\("),
     ("jkCoop_RecordCheckpointFromThing", r"^void jkCoop_RecordCheckpointFromThing\("),
+    ("jkCoop_TickCheckpoint", r"^static void jkCoop_TickCheckpoint\("),
+    ("jkCoop_GetScriptMover", r"^static SithThing\* jkCoop_GetScriptMover\("),
+    ("jkCoop_IsSomebodyOnLift", r"^static int jkCoop_IsSomebodyOnLift\("),
+    ("jkCoop_MoveToFrame", r"^static void jkCoop_MoveToFrame\("),
+    ("jkCoop_TickOneManLift", r"^static void jkCoop_TickOneManLift\("),
     ("jkCoop_ApplyBaselineGrant", r"^static void jkCoop_ApplyBaselineGrant\("),
+    ("jkCoop_SnapshotCarryoverLoadout", r"^void jkCoop_SnapshotCarryoverLoadout\("),
     ("jkCoop_RestoreCarryoverLoadout", r"^void jkCoop_RestoreCarryoverLoadout\("),
     ("jkCoop_IsBaselineRelevantBin", r"^static int jkCoop_IsBaselineRelevantBin\("),
     ("jkCoop_SyncSharedInv", r"^void jkCoop_SyncSharedInv\("),
     ("jkCoop_SyncGoalBase", r"^void jkCoop_SyncGoalBase\("),
     ("jkCoop_ProcessSharedInv", r"^static int jkCoop_ProcessSharedInv\("),
     ("jkCoop_GetLatestCheckpoint", r"^int jkCoop_GetLatestCheckpoint\("),
+    ("jkCoop_SearchRespawnSpot", r"^static int jkCoop_SearchRespawnSpot\("),
     ("jkCoop_FindSafeRespawnSpot", r"^int jkCoop_FindSafeRespawnSpot\("),
     ("jkCoop_OnActorKilled", r"^void jkCoop_OnActorKilled\("),
     ("jkCoop_GetPendingEndLevelPath", r"^int jkCoop_GetPendingEndLevelPath\("),
@@ -134,6 +149,12 @@ JKCOOP_FUNCTIONS = (
     ("jkCoop_SenderAllowed", r"^static int jkCoop_SenderAllowed\("),
     ("jkCoop_ProcessMessage", r"^int jkCoop_ProcessMessage\("),
     ("jkCoop_GetVoteState", r"^void jkCoop_GetVoteState\("),
+    ("jkCoop_BroadcastCameraFocus", r"^void jkCoop_BroadcastCameraFocus\("),
+    ("jkCoop_BroadcastCurrentCamera", r"^void jkCoop_BroadcastCurrentCamera\("),
+    ("jkCoop_ApplyActorLockFlagsLocally", r"^static void jkCoop_ApplyActorLockFlagsLocally\("),
+    ("jkCoop_BroadcastActorLockFlags", r"^void jkCoop_BroadcastActorLockFlags\("),
+    ("jkCoop_BroadcastMotsCutscene", r"^void jkCoop_BroadcastMotsCutscene\("),
+    ("jkCoop_TickScene", r"^static void jkCoop_TickScene\("),
 )
 
 
@@ -173,6 +194,7 @@ def extract_production(directory: Path) -> dict[str, bytes]:
     for marker, desc in (
         (r"^typedef struct jkCoopSessionConfig\b", "jkCoopSessionConfig"),
         (r"^typedef struct jkCoopCheckpoint\b", "jkCoopCheckpoint"),
+        (r"^typedef enum jkCoopCutsceneOp\b", "jkCoopCutsceneOp"),
         (r"^typedef enum jkCoopIntermissionStage\b", "jkCoopIntermissionStage"),
         (r"^typedef enum jkCoopStoryVoteChoice\b", "jkCoopStoryVoteChoice"),
         (r"^typedef struct jkCoopVoteState\b", "jkCoopVoteState"),
@@ -200,7 +222,13 @@ def extract_production(directory: Path) -> dict[str, bytes]:
         "SithThing* jkCoop_GetAnyLivingPlayerThing(void);",
         "int jkCoop_StoryVoteResolve(int lightVotes, int darkVotes, int hostVote);",
     ]
-    coop_parts = re.findall(r"^#define JK_COOP_INV_FLAG_.*$", coop_src, re.M) + coop_decls
+    coop_parts = re.findall(r"^#define JK_COOP_(?:INV_FLAG|CHECKPOINT|DEADLY|LIFT)_.*$", coop_src, re.M)
+    lock_mask = unique_match(r"^#define JK_COOP_ACTOR_LOCK_MASK \\\n.*$", coop_src, "JK_COOP_ACTOR_LOCK_MASK")
+    trial = unique_match(r"^static struct\n\{[^}]*\} s_checkpointTrial;", coop_src, "s_checkpointTrial")
+    scene = unique_match(r"^static struct\n\{[^}]*\} s_scene;", coop_src, "s_scene")
+    lift = unique_match(r"^static struct\n\{[^}]*\} s_oneManLift;", coop_src, "s_oneManLift")
+    comeback = unique_match(r"^static struct\n\{[^}]*\} s_comeback;\n(?:static .*;\n){4}", coop_src, "s_comeback")
+    coop_parts += [lock_mask.group(), trial.group(), comeback.group(), scene.group(), lift.group()] + coop_decls
     coop_parts += re.findall(r"^static int s_own[A-Za-z]+ = \d;$", coop_src, re.M)
     for desc, pattern in JKCOOP_FUNCTIONS:
         coop_parts.append(extract_block(coop_src, pattern, desc))
@@ -218,7 +246,7 @@ def extract_production(directory: Path) -> dict[str, bytes]:
 
     # 7. What a joiner's level COGs may make as a level starts, beside the host's own rule for what it sends.
     enum_consts = [unique_match(rf"^[ \t]*{name}[ \t]*=[ \t]*(0x[0-9a-fA-F]+|[0-9]+)", enums_src, name) for name in (
-        "SITH_COG_LOCAL", "SITH_MESSAGE_STARTUP", "SITH_THING_WEAPON", "SITH_THING_DEBRIS", "SITH_THING_ITEM",
+        "SITH_COG_LOCAL", "SITH_MESSAGE_STARTUP", "SITH_THING_DEBRIS", "SITH_THING_ITEM",
         "SITH_THING_EXPLOSION", "SITH_THING_COG", "SITH_THING_GHOST", "SITH_THING_PARTICLE")]
     startup = ["enum { " + m.group().strip() + " };" for m in enum_consts] + [
         extract_block(src["src/World/sithThing.c"], r"^int sithThing_CanSync\(", "sithThing_CanSync"),

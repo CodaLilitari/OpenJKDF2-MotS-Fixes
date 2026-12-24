@@ -114,6 +114,10 @@ int sithMulti_ProcessChat(SithMessage *pMsg)
     int arg1 = NETMSG_POPS32();
     int arg2 = NETMSG_POPS32();
 
+    // Added: the length counts the end of the string, so it's 1 at least, and
+    // the speaker is a player's number, or below 0 for nobody.
+    if ( arg2 < 1 || arg1 >= JKPLAYER_NUM_INFOS )
+        return 0;
     if ( arg2 >= 0x80 )
         arg2 = 128;
     NETMSG_POPSTR(v5, arg2);
@@ -383,7 +387,16 @@ int sithMulti_GetSpawnIdx(SithThing *pPlayerThing)
     v5 = pPlayerThing->actorParams.pPlayer->respawnMask;
     for (v3 = 0; v3 < spawnCount; v3++)
     {
-        if ( jkPlayer_playerInfos[v3].pInSector && (((1u << v3) & (uint32_t)v5) == 0) )
+        uint32_t bits = 1u << v3;
+#ifdef QOL_IMPROVEMENTS
+        // Added: a copy goes by its own slot and by the start that it shares
+        // (sithThing_AddSharedStarts). A CTF lobby's mask, for example, leaves out
+        // the bases and doesn't know of the slots that were added.
+        const uint32_t numStarts = sithWorld_g_pCurrentWorld->numStartsBeforeSharing;
+        if ( numStarts && v3 >= numStarts )
+            bits |= 1u << (v3 % numStarts);
+#endif
+        if ( jkPlayer_playerInfos[v3].pInSector && ((bits & (uint32_t)v5) == 0) )
         {
             *v4 = v3;
             ++v2;
