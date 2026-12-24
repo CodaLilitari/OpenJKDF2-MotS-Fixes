@@ -26,7 +26,7 @@ The gate preserves the existing tests and their sanitizer settings:
 | MotS lighting, JK four-channel levels and placed-thing loader | ASan + UBSan |
 | POV lighting | ASan + UBSan |
 | Item take behavior | ASan + UBSan |
-| Capture contract and UI stubs | ASan + UBSan; no window system linked |
+| Capture contract and UI stubs | ASan + UBSan; no window system linked; the [two-build picture comparison](../../docs/OFFSCREEN_CAPTURE.md#compare-two-builds) with stand-in engines |
 | Render-probe options | ASan + UBSan |
 | Model texture preloads | ASan + UBSan on solid, shared and full-cache cases |
 | Replacement signatures | ASan + UBSan on registration and selection |

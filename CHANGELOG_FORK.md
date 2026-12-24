@@ -4,6 +4,16 @@ This file records behavior, compatibility, build, and validation changes made
 for this fork.  Upstream history remains available in Git; this log describes
 the fork-specific delta and the evidence used to justify it.
 
+## Unreleased · The campaign pilot (only on this branch)
+
+- Two pilots inside the engine play both campaigns as an ordinary two-player
+  co-op game, with key presses and mouse movement only. They have finished
+  Mysteries of the Sith and both sides of Jedi Knight.
+  [How it works, how to run it and what it proves](docs/CAMPAIGN_PILOT.md),
+  [handoff note](tools/campaign-pilot/HANDOFF.md)
+- What they found is fixed in the two entries below.
+- Only Linux builds with `OPENJKDF2_AGENT_HOOKS` contain it.
+
 ## 2026-12-23 · What playing both campaigns through turned up
 
 Two scripted players, who can only press keys and move the mouse, went
@@ -129,64 +139,36 @@ public lobby, two computers over the Internet, Windows and macOS beyond
 compiling, the picture on the screen, and a campaign played through by
 people.
 
-## Unreleased · The campaign in co-op, played by two pilots
+## 2026-12-23 · Full Windows build
 
-- Two pilots inside the engine play the Jedi Knight campaign as an ordinary
-  two-player co-op game, with key presses and mouse movement only. Where it
-  stands: the pair has finished every light side level from that level's own
-  start, and the dark side from Level 15 to the credits on one connection.
-  **An unbroken run from Level 1 to the credits has not succeeded yet**, and
-  no level of Mysteries of the Sith has been finished by the pair.
-  How it works, how to run it, what it proves and what it does not:
-  [Campaign pilot](docs/CAMPAIGN_PILOT.md). Only Linux builds with
-  `OPENJKDF2_AGENT_HOOKS` contain it.
+- Let the bundled zlib target name its own headers. The JK Zone spectator
+  feed has included `zlib.h` since 21 December, and the full Windows x64
+  build, which releases use, stopped there. Linux and macOS builds went on
+  with the system's header, which can be another version than the bundled
+  library. They now use the bundled one too.
 
-It found a fault that is not about co-op at all:
+## 2026-12-23 · Players lit by the floor in JK levels with baked light, 16-bit cut-outs
 
-- **Levels without their scripts late in a long session.** A file that exists
-  in the `resource` folder was opened twice, and the first copy never closed.
-  A game archive can have 16 files open at once. Where the movies are not
-  installed, the game asks for the CD's marker file `jk_.cd` at each missing
-  movie, and that used up one place each time. After 15 of them the next level
-  took the last place itself, and its own scripts could not be opened any more:
-  the first lift of *The Valley Tower Ascent* never moved, and whoever had come
-  there in one sitting was stuck. Now the replaced copy is closed. By the look
-  of the code, on Windows the same double look also read each installed movie
-  into memory and never gave that back (closed too, not measured there).
-
-And these faults in the co-op mode. All are fixed here. The archive's open
-files, the checkpoints, the lifts and the opened rooms have host regression
-tests:
-
-- **Late arrivals.** The state of a level goes to a joining player piece by
-  piece, which takes several seconds. Whatever changed after its turn stayed
-  as it had been in his game: an enemy killed in the meantime stood there
-  alive and could not be hurt, a lift was in the wrong place. The host now
-  sends everything that changed along with the welcome, and once more when it
-  is answered.
-- **Doors opened before he came.** Many scripts shut the openings of a room
-  behind a closed door when a level starts and open them with the door. A
-  joiner was never told that they were open again, and stood before a hatch
-  that everybody else could walk through (8t88's cargo ship).
-- **Lifts with two doors.** Every client's own copy of a lift also reported
-  its arrival to the host. The host's script then lost its place, and the
-  upper door never opened (the garage lift on the way out of Kyle's home).
-- **Lifts sent off too early.** A client also reported every time his own copy
-  of a lift was held up. The host sees that for himself, and the report came a
-  moment late. If the lift stood at its stop by then, some scripts took it for
-  one that was blocked on its way down and sent it off again. With two players
-  in the game, the slanting lift of *Escape with the Map* never waited at its
-  middle stop, and whoever rode it could not get off there. Like arrivals, only
-  what holds up the host's own lift counts now.
-- **Respawn points.** The party's checkpoint could lie on a moving lift, on a
-  belt or in a pit that kills by script, and everybody died there again and
-  again. A place now counts only after a few unhurt seconds on lasting ground.
-- **Leaning players.** Joining, respawning and being placed cleared the flag
-  that keeps a player upright. Where the start position leans, as on the
-  falling ship, he stayed tilted by 45 degrees and slid off slopes he can
-  stand on in single player.
-- **Host crash after a boss.** When somebody respawned after one of two dark
-  Jedi had died, the boss's script dressed a thing that was gone.
+- In a JK level with `ARCHLIGHTING` records, light players, weapons and
+  pickups from the lit floor below them. They took one value for the whole
+  sector before and stood nearly black in the sun. See-through world models
+  take their record too. Solid ones already did, in color. This is
+  tristamus' `ec0f0401` from the browser build, cherry-picked with its
+  author. Stock JK levels carry no records and draw as before.
+- With texture filtering on, ARGB1555 leaves and grilles no longer get a
+  colored outline from hidden texels, and distant leaves stay solid.
+- The Vulkan scene shows 16-bit pictures with red and blue in the right
+  places, and measures pictures over 256 like the GL renderer does. They
+  used to come out magnified two to eight times. It still draws the
+  horizon sky as a flat picture; OpenGL projects it.
+- Describe how a large MAT keeps its scale through its smaller sizes.
+- Written for the 16-bit KOTOR Flight School and Naboo Hills ports, which
+  give both engines the same level checksum. [Notes and handoff](docs/JK_BAKED_LIGHT.md)
+- Add `scripts/compare_captures.py`, which draws the same Jedi Knight views
+  with two builds and reports what changed. [Guide](docs/OFFSCREEN_CAPTURE.md#compare-two-builds)
+- Evidence: 51 views of 11 stock JK levels are identical to the previous main
+  with filtering off. With filtering on 50 are, and the other differs along
+  one cut-out edge.
 
 ## 2026-12-20 · Co-op door respawns (`mots-fixes-2026.12.20.2`)
 

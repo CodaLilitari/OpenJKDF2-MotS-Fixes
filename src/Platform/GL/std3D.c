@@ -4382,8 +4382,17 @@ int std3D_AddToTextureCache(tVBuffer *vbuf, rdDDrawSurface *texture, int is_alph
 #if 1
         if (!is_alpha_tex)
             glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB8, width, height, 0,  GL_RGB, GL_UNSIGNED_SHORT_5_6_5_REV, image_8bpp);
-        else
+        else {
+            // Added: a see-through texel carries no color, whatever the MAT stored there, so that
+            // a filtered edge holds only the solid texels' color (see default_f.glsl).
+            for (uint32_t j = 0; j < height; j++) {
+                uint16_t* row = (uint16_t*)(image_8bpp + (size_t)j * vbuf->sdlSurface->pitch);
+                for (uint32_t i = 0; i < width; i++) {
+                    if (!(row[i] & 0x8000)) row[i] = 0;
+                }
+            }
             glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, width, height, 0,  GL_RGBA, GL_UNSIGNED_SHORT_1_5_5_5_REV, image_8bpp);
+        }
 #endif
         if (aniso > 0)
         {
