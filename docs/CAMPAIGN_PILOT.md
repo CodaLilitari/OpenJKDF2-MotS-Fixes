@@ -29,7 +29,9 @@ these is one connection of two players, without a break
 They have done each of these twice. The second time was with the co-op fixes of the
 pull requests [#26](https://github.com/CodaLilitari/OpenJKDF2-MotS-Fixes/pull/26) and
 [#29](https://github.com/CodaLilitari/OpenJKDF2-MotS-Fixes/pull/29), which this branch has:
-those are the results named `with-26-and-29`.
+those are the results named `with-26-and-29`. The fork's main of December 23 was merged in
+after that. With it they have played the first three levels of Mysteries of the Sith and
+the first four of Jedi Knight.
 
 Not tried yet: Medium and Hard, more than two players, and a line that loses packets.
 [The handoff note](../tools/campaign-pilot/HANDOFF.md) says how to go on.
