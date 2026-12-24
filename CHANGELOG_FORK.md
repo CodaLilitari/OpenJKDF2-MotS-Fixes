@@ -4,6 +4,14 @@ This file records behavior, compatibility, build, and validation changes made
 for this fork.  Upstream history remains available in Git; this log describes
 the fork-specific delta and the evidence used to justify it.
 
+## 2026-12-23 · Full Windows build
+
+- Let the bundled zlib target name its own headers. The JK Zone spectator
+  feed has included `zlib.h` since 21 December, and the full Windows x64
+  build, which releases use, stopped there. Linux and macOS builds went on
+  with the system's header, which can be another version than the bundled
+  library. They now use the bundled one too.
+
 ## 2026-12-23 · Players lit by the floor in JK levels with baked light, 16-bit cut-outs
 
 - In a JK level with `ARCHLIGHTING` records, light players, weapons and
