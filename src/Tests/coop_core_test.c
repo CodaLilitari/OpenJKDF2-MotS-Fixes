@@ -1534,6 +1534,15 @@ static void test_checkpoint_respawn_and_living_fallback(void)
     peer.actorParams.health = 0.0;
     peer.flags = SITH_TF_DEAD;
     CHECK_NEAR(jkCoop_GetPartyAliveHealthFallback(&host), 0.0, 1e-6);
+    /* The peer's own copy: dead is dead, but once he is back the 0 of that death no longer counts */
+    CHECK_NEAR(jkCoop_GetPartyAliveHealthFallback(&peer), 0.0, 1e-6);
+    peer.flags = SITH_TF_INVULN;
+    peer.actorParams.maxHealth = 120.0;
+    CHECK_NEAR(jkCoop_GetPartyAliveHealthFallback(&peer), 120.0, 1e-6);
+    peer.actorParams.maxHealth = 0.0;
+    CHECK_NEAR(jkCoop_GetPartyAliveHealthFallback(&peer), 100.0, 1e-6);
+    peer.actorParams.health = 40.0;
+    CHECK_NEAR(jkCoop_GetPartyAliveHealthFallback(&peer), 40.0, 1e-6);
 
     /* 4. Double-trigger jkEndLevel debounce */
     CHECK(jkCoop_ShouldAcceptEndLevel(1) == 1);

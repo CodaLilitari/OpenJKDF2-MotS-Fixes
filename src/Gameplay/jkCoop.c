@@ -821,6 +821,14 @@ flex_t jkCoop_GetPartyAliveHealthFallback(const SithThing* pQueriedThing)
         if (pAlive)
             return (pAlive->actorParams.health > (flex_t)0.0) ? pAlive->actorParams.health : (flex_t)100.0;
     }
+
+    // A teammate's copy keeps the 0 of the first death: a respawn doesn't say how
+    // much there is again. To a dark Jedi's script that teammate was dead from then
+    // on. It let go of him at once and never pulled the weapon out of his hand.
+    if (pQueriedThing != sithPlayer_g_pLocalPlayerThing && pQueriedThing->actorParams.health <= (flex_t)0.0
+        && jkCoop_IsThingAlivePlayer(pQueriedThing))
+        return (pQueriedThing->actorParams.maxHealth > (flex_t)0.0) ? pQueriedThing->actorParams.maxHealth : (flex_t)100.0;
+
     return pQueriedThing->actorParams.health;
 }
 
