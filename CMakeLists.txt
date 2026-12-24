@@ -518,6 +518,12 @@ if(TARGET_USE_JKZONE AND (TARGET_LINUX OR TARGET_MACOS OR TARGET_WIN32))
         endif()
     endforeach()
 
+    # When a lobby that has stopped answering is given up on
+    add_executable(jkzone_lobbywatch_test ${JKZONE_DIR}/test/jkzone_lobbywatch_test.cpp)
+    if(TARGET_BUILD_TESTS)
+        add_test(NAME jkzone_lobbywatch COMMAND jkzone_lobbywatch_test)
+    endif()
+
     add_executable(jkzone_feed_test
         ${JKZONE_DIR}/test/jkzone_feed_test.cpp
         ${JKZONE_DIR}/jkzone_feed.cpp
