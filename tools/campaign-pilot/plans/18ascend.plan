@@ -3,6 +3,7 @@ avoid 431                        # not down the pit under the big lift: it comes
 sector 399                       # through the door at the foot of the ramp and up to the ledge
 sync
 h: use 221 until cel 221 1       # the force field in front of the big lift
+c: sector 29                     # the belts at the top. He goes first: no button calls the lift to its third stop
 h+: break 4767 saber                   # grates off the walkway at the lift's third stop
 h+: break 4761 saber
 h+: go -0.25 -7.36 -7.48 r 0.12  # the brink of the crate shaft: things fall slowly in there
@@ -12,9 +13,8 @@ h+: use 5191 until cel 5191 1    # crates come up from here on
 h+: mount 18crate -0.31 -7.77 -11.75 r 0.6
 h+: stay until above -7.60 limit 20
 h+: dismount -0.30 -7.36 -7.48
-c+: sector 29                    # the belts at the top
 h+: sector 29
-h+: need cel 5191 1 back 11      # without crates there is no way on
+h+: need cel 5191 1 back 10      # without crates there is no way on
 sync
 h: go 0.44 -5.80 -3.58 r 0.05    # beside the belt, which takes along whoever stands on it
 h: mount 18crate 0.17 -5.9 -3.7 r 0.5

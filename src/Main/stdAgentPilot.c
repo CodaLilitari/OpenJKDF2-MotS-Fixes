@@ -432,7 +432,7 @@ static const SwitchDoor* switch_door(int t)
 typedef struct LiftGo { int mover, from, to, n, surf[8]; float secs; } LiftGo;
 static LiftCall liftCalls[160]; static int numLiftCalls;
 static LiftGo liftGos[160]; static int numLiftGos;
-static uint32_t callDead[4096]; /* no way to its switch until then */
+static uint32_t callDead[4096][16]; /* no way to the switch that brings it to that stop until then */
 /* Crates a script keeps sending along the frames of an invisible marker. */
 typedef struct Spawner { int ghost; rdVector3 half; } Spawner;
 static Spawner spawners[64]; static int numSpawners;
@@ -440,7 +440,7 @@ static uint8_t manualLift[4096]; /* takes two, or good timing: never part of a w
 static const LiftCall* lift_call(int mover, int frame)
 {
     if (manualLift[mover & 4095]) return NULL;
-    if (mover < 0 || callDead[mover & 4095] > now) return NULL;
+    if (mover < 0 || callDead[mover & 4095][frame & 15] > now) return NULL;
     for (int i = 0; i < numLiftCalls; ++i) if (liftCalls[i].mover == mover && liftCalls[i].frame == frame) {
         /* One that comes by itself does so while it is running. Once it has come
            to rest somewhere else it waits there for a passenger. */
@@ -1962,7 +1962,7 @@ static int detour_needed(void)
 static void end_detour(int failed)
 {
     if (failed) {
-        if (detourFrame < 0) { locked[detour] = 1; lockedAt[detour] = now; } else callDead[detour & 4095] = now + 12000;
+        if (detourFrame < 0) { locked[detour] = 1; lockedAt[detour] = now; } else callDead[detour & 4095][detourFrame & 15] = now + 12000;
     }
     detour = -1; forget_path(); replanAt = now;
 }
@@ -2042,9 +2042,9 @@ static int run_detour(void)
         for (int i = 0; i < n; ++i) add_use_spots(surf[i], -1, -1);
         for (int i = 0; i < numAims; ++i) stamp_goal(aims[i].node);
         uint8_t was = locked[detour]; locked[detour] = 1;
-        uint32_t dead = callDead[detour & 4095]; callDead[detour & 4095] = now + 1;
+        uint32_t* const dead = detourFrame < 0 ? NULL : &callDead[detour & 4095][detourFrame & 15]; const uint32_t wasDead = dead ? *dead : 0; if (dead) *dead = now + 1;
         int ok = numAims && find_path(here(), NULL, 0, 40);
-        locked[detour] = was; callDead[detour & 4095] = dead;
+        locked[detour] = was; if (dead) *dead = wasDead;
         if (!ok) { logline("no way to a switch for mover %d", detour); end_detour(1); return 0; }
         if (detourBy == detourSince + 25000) detourBy += pathN * 120; /* it may be a long way off */
         pathAt = 0; linkState = 0;
@@ -2168,6 +2168,14 @@ static int handle_door(int m, const rdVector3* beyond)
         return 1;
     }
     moveNote = "door";
+    if (getenv("OPENJKDF2_PILOT_TRACE")) {
+        static uint32_t told;
+        if (now - told > 1000) {
+            told = now;
+            logline("door %d: frame %d of %d to %d, next %d, flags %x, left %.2f at %.2f, blocked %d, at %.3f %.3f %.3f", m, t->curframe, (int)t->trackParams.loadedFrames, t->goalframe, t->field_258,
+                (unsigned)t->trackParams.flags, (float)t->trackParams.field_1C, (float)t->trackParams.moveVel, (int)t->field_250, (float)t->position.x, (float)t->position.y, (float)t->position.z);
+        }
+    }
     if (switch_door(m)) {
         if (door_shut(m)) start_detour(m, -1);
         else if (!mover_moving(t)) steer(beyond->x, beyond->y, 0); /* its open wing sticks out a little: along it */
@@ -3813,6 +3821,9 @@ static void at_the_end(void)
         since = now;
         if (k >= 0) { logline("the level does not end: once more from step %d", k); set_step(k); return; }
     }
+    /* A grate cut from under his feet still holds whoever stands quite still on it. */
+    static uint32_t hopped;
+    if (now - since > 4000 && now - hopped > 5000 && onGround && !standing) { key(K_X); if (held[K_X]) { want[K_X] = 0; hopped = now; } }
     if (dist3(&place, &me->position) > 0.8f || pathN) keep_near(&place, 0.3f);
 }
 
@@ -3926,6 +3937,7 @@ static int run_errand(void)
         if (t->type != SITH_THING_ITEM || (t->flags & (SITH_TF_DISABLED | SITH_TF_DESTROYED)) || now - errandSince > 9000 || (errandKind == 1 && me->actorParams.health > 95)) {
             errandSkip[errand & 4095] = now + 30000; errand = -1; forget_path(); return 0;
         }
+        if (detour >= 0 && run_detour()) return 1; /* a door on the way there wants its switch */
         int f = pathN ? follow() : -1;
         if (f == 1) { steer(t->position.x, t->position.y, 0); if (dist2(t->position.x, t->position.y) < 0.04f) { errandSkip[errand & 4095] = now + 30000; errand = -1; forget_path(); } }
         else if (f < 0) {
