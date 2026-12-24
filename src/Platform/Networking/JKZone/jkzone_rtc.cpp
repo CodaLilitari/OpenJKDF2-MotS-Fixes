@@ -687,6 +687,7 @@ void Offer(uint32_t id, Out& out)
 void HostLinkDownLocked(const char* why, Out& out)
 {
     ClosePeerLocked(1, out, why);
+    Net::Get().CheckLobby();
     int n = S.hostTries < 4 ? S.hostTries : 4;
     uint64_t wait = kHostRetryMs[n];
     S.hostTries++;
