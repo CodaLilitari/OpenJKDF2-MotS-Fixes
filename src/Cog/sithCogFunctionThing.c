@@ -314,6 +314,7 @@ void sithCogFunctionThing_DamageThing(sithCog *pCog)
     int a4 = sithCogExec_PopInt(pCog);
     cog_flex_t a5 = sithCogExec_PopFlex(pCog);
     SithThing* pThing2 = sithCogExec_PopThing(pCog);
+    pThing2 = sithCog_CoopVictim(pCog, pThing2); // Added: Co-op
 
     if ( a5 > 0.0 && pThing2 )
     {

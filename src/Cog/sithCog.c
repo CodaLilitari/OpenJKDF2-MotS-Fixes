@@ -1191,6 +1191,34 @@ int sithCog_IsCoopForceWell(const sithCog* cog)
         && cog->pScript == stdHashtbl_Find(sithCog_g_pHashtable, "force_well.cog");
 }
 
+// Whoever goes into a shaft of the escort ship is weightless there, and gets his
+// weight back on the way out. The script does that to the player at its own
+// machine. With the host's copy alone at work he was left hanging in the air
+// when a guest went in, and the guest never got up. So everyone's own copy sees
+// to its own player, and nobody's to another.
+int sithCog_IsCoopOwnWeight(const sithCog* cog, int32_t messageType)
+{
+    return messageType == SITH_MESSAGE_CROSSED && Main_bMotsCompat && sithMulti_IsCoop() && cog && cog->pScript
+        && cog->pScript == stdHashtbl_Find(sithCog_g_pHashtable, "s4l1_fly.cog");
+}
+
+// A campaign script that hurts "the player" means the one who has just touched the
+// fan or stepped into the current. It runs on the host, for which the player is
+// its own: he died of it, wherever he was, and the guest rode on the fan.
+SithThing* sithCog_CoopVictim(const sithCog* cog, SithThing* victim)
+{
+    if (!sithMulti_IsCoop() || !sithNet_isServer || !cog || (cog->flags & SITH_COG_LOCAL) || !victim || victim != sithPlayer_g_pLocalPlayerThing)
+        return victim;
+    if (cog->trigId != SITH_MESSAGE_TOUCHED && cog->trigId != SITH_MESSAGE_CROSSED && cog->trigId != SITH_MESSAGE_ENTERED)
+        return victim;
+    if (cog->sourceType != SENDERTYPE_THING)
+        return victim;
+    if (!sithWorld_g_pCurrentWorld || (int32_t)cog->sourceIdx < 0 || (int32_t)cog->sourceIdx > sithWorld_g_pCurrentWorld->numThings)
+        return victim;
+    SithThing* source = &sithWorld_g_pCurrentWorld->aThings[cog->sourceIdx];
+    return source->type == SITH_THING_PLAYER ? source : victim;
+}
+
 void sithCog_BroadcastMessage(int32_t msgType, int32_t senderType, int32_t senderIdx, int32_t srcType, int32_t srcIdx)
 {
     sithCog_BroadcastMessageEx(msgType, senderType, senderIdx, srcType, srcIdx, 0.0, 0.0, 0.0, 0.0);
@@ -1302,12 +1330,16 @@ void sithCog_SendMessage(sithCog *pCog, int32_t messageType, int32_t senderType,
     if (sithCog_IsCoopPlayerInit(pCog, messageType) && pCog != sithPlayer_g_pLocalPlayerThing->pCog)
         return;
 
+    const int bOwnWeight = sithCog_IsCoopOwnWeight(pCog, messageType);
+    if (bOwnWeight && (srcType != SENDERTYPE_THING || !sithPlayer_g_pLocalPlayerThing || srcIdx != sithPlayer_g_pLocalPlayerThing->idx))
+        return;
+
     // LOADING binds local resources (e.g. the cargo ship's power core).
     // In co-op it runs before the next map has accepted this client's slot.
     // Forwarding it as a trigger here can cause a pre-join ejection.
     if (messageType == SITH_MESSAGE_STARTUP || messageType == SITH_MESSAGE_SHUTDOWN
         || (messageType == SITH_MESSAGE_LOADING && sithMulti_IsCoop()) || !sithNet_isMulti
-        || sithNet_isServer || (pCog->flags & SITH_COG_LOCAL) || sithCog_IsCoopLoadoutTimer(pCog, messageType, linkId))
+        || sithNet_isServer || (pCog->flags & SITH_COG_LOCAL) || sithCog_IsCoopLoadoutTimer(pCog, messageType, linkId) || bOwnWeight)
     {
         pCog->params[0] = 0.0;
         pCog->senderId = linkId;
@@ -1434,9 +1466,13 @@ cog_flex_t sithCog_SendMessageEx(sithCog *pCog, int32_t messageType, int32_t sen
     if (sithCog_IsCoopPlayerInit(pCog, messageType) && pCog != sithPlayer_g_pLocalPlayerThing->pCog)
         return -9999.9873046875;
 
+    const int bOwnWeight = sithCog_IsCoopOwnWeight(pCog, messageType);
+    if (bOwnWeight && (srcType != SENDERTYPE_THING || !sithPlayer_g_pLocalPlayerThing || srcIdx != sithPlayer_g_pLocalPlayerThing->idx))
+        return 0.0;
+
     if ( messageType == SITH_MESSAGE_STARTUP || messageType == SITH_MESSAGE_SHUTDOWN
         || (messageType == SITH_MESSAGE_LOADING && sithMulti_IsCoop()) || !sithNet_isMulti || sithNet_isServer || (v13 & 0x40) != 0
-        || sithCog_IsCoopLoadoutTimer(pCog, messageType, linkId) )
+        || sithCog_IsCoopLoadoutTimer(pCog, messageType, linkId) || bOwnWeight )
     {
         pCog->senderId = linkId;
         pCog->senderRef = senderIdx;
