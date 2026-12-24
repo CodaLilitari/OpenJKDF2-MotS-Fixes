@@ -30,6 +30,7 @@ c+: until dead 318 limit 12      # clear the ledge across, or they push him off
 c+: until dead 319 limit 12
 c+: until dead 374 limit 12
 c+: sector 770
+c+: need insec 770 back 12       # he may have died on the way across and come back below, beside the other
 c: use 3112 until mover 17 1     # and lets the other in by the walkway
 c: use 3118 until mover 18 1
 c: use 3120 until mover 258 1    # the way back up for whoever falls off it

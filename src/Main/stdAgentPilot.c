@@ -3589,7 +3589,8 @@ static void rebase(const char* why)
     /* Beyond everything that is left for him to do, since he came back to life at the other one's side: whatever it was, the other got past it. */
     int owed = 0; /* unless it is his own part that is still undone: the other one did not need to get past that */
     for (int k = stepIdx; k < other->step && k < numSteps; ++k) if (steps[k].who == role + 1 && is_deed(&steps[k]) && !(steps[k].until.type && cond_met(&steps[k].until)) && !seen_done(k)) owed = 1;
-    if (together && !owed && other->step > stepIdx && other->step < numSteps && dist3(&mate->position, &me->position) < 6) {
+    const rdVector3 his = {other->x, other->y, other->z}; /* where he is, or was: he may have died at the same moment */
+    if (mate && other->level == mine->level && !owed && other->step > stepIdx && other->step < numSteps && dist3(&his, &me->position) < 6) {
         logline("rebase (%s): no way back to step %d from here, on with the other from step %d", why, stepIdx, other->step);
         detour = -1; leaving = 0;
         set_step(other->step);
@@ -4516,6 +4517,11 @@ static void run_plan(void)
             if (k >= 0 && steps[k].verb == V_GO && (!steps[k].who || steps[k].who == role + 1)) { logline("no longer in his place for: %s", s->text); fighting = 0; set_step(k); break; }
         }
         if (onGround && !s->spot && dist2(stood.x, stood.y) > 0.07f && dist2(stood.x, stood.y) < 0.6f) settle(stood.x, stood.y, 0.04f);
+        if (s->until.type && s->spot && stepUses >= 8) { /* it does nothing from here: once more from the place the plan has picked for it */
+            int k = stepIdx - 1;
+            while (k >= 0 && k > stepIdx - 9 && !(steps[k].verb == V_GO && (!steps[k].who || steps[k].who == role + 1))) --k;
+            if (k >= 0 && steps[k].verb == V_GO && (!steps[k].who || steps[k].who == role + 1)) { logline("does nothing from here: %s", s->text); fighting = 0; set_step(k); break; }
+        }
         rdVector3 at = {s->x, s->y, s->z}; int aimed = 1;
         /* A fight may have carried him off. */
         if (s->spot == 1 && dist2(s->x, s->y) > 1.3f && stepIdx > 0 && steps[stepIdx - 1].verb == V_GO && dist2(steps[stepIdx - 1].x, steps[stepIdx - 1].y) > 0.4f) { fighting = 0; set_step(stepIdx - 1); break; }
@@ -4899,7 +4905,7 @@ static void play(void)
     if (!logFile) { if (!sithNet_isMulti) return; open_files(); }
     const int inWorld = jkMain_bLevelActive && sithWorld_g_pCurrentWorld && sithWorld_bLoaded && sithPlayer_g_pLocalPlayerThing && sithPlayer_g_pLocalPlayerThing->sector && !(g_submodeFlags & 8u);
     if (!inWorld || jkGuiRend_IsMenuActive() || jkSmack_currentGuiState != 5) {
-        if (!inWorld) { lastWorld = NULL; ready = 0; }
+        if (!inWorld) { lastWorld = NULL; ready = 0; if (shared) { mine->level = 0; mine->atSync = 0; } } /* or a level that begins again would take his step from before for the one he is at */
         memset(want, 0, sizeof(want)); push_inputs();
         run_menus();
         return;

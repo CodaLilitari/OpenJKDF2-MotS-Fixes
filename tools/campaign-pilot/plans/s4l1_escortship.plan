@@ -5,13 +5,17 @@ c+: go -0.44 9.425 -3.03 r 0.03
 sync
 h+: use 271 until cel 271 1               # the lift to the hangar comes up once and never again, and its door stays open for a second and a half
 h+: go -0.60 9.425 -3.03 r 0.02           # it is no wider than one of them, so in single file
-until mover 3 1
+h+: until mover 3 1
+c+: until mover 3 1 limit 25
 h+: dash -1.14 9.425 -3.00 limit 3
 c+: dash -1.04 9.425 -3.00 limit 3
 until mover 2 1
+c+: skip below -3.4 past 1
+c+: respawn                               # it went down without him
 sector 48                                 # down in the hangar
 go -1.10 10.31 -4.88                      # before the window: the lever behind it comes when it is called
 sync
+h+: go -1.06 10.28 -4.88 r 0.04           # any closer and the sill is in the way
 h+: power pull thing 220 until moved 221 0
 c+: until moved 221 0
 until gone 5                              # the last fighter is off
@@ -138,6 +142,7 @@ float -1.45 24.95 -3.15
 float -1.45 24.95 -2.05
 float -1.03 24.80 -2.05
 float -1.03 24.31 -1.70 saber until open 3410
+float -1.03 24.34 -1.68                    # through the hole, also for whoever finds the grate cut already
 float -1.45 24.21 -1.75                   # into the shaft of the lift, and down
 float -1.45 24.21 -3.90
 sync
