@@ -56,4 +56,5 @@ goes wrong.
 | Pictures | `map` `drawmap` `sheet` |
 | Two surveys compared | `nearpt` `cmpdeck` `twoway` |
 | Runs | `farm` `log` `names` |
+| A guest who cancels and joins again | `cancel_join` |
 | Read by the others | `jkl` (level files), `nav` (maps), `where` (folders) |

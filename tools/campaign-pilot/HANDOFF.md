@@ -4,6 +4,42 @@ December 23, 2026. This branch keeps the two scripted players in case they are n
 again. It isn't meant to be merged. The fixes they led to have pull requests of their
 own.
 
+## Paused: the check of #26 and #29
+
+Andrei paused this late on December 23, 2026. All of the engine code that
+[#26](https://github.com/CodaLilitari/OpenJKDF2-MotS-Fixes/pull/26) and
+[#29](https://github.com/CodaLilitari/OpenJKDF2-MotS-Fixes/pull/29) change has been read.
+**Both should wait for the first fix below**, although `main` has that bug as well.
+
+1. **A guest who presses Cancel at "Synchronizing" and joins again at once gets only the
+   rest of the level.** Seen with two real games, and not fixed yet. On Jedi Knight 2, 43
+   things and walls were different afterwards, among them five enemies that only the host
+   had. With a later Cancel, the guest's list of players had unreadable names. If nobody
+   joins again, the host sends the level to the end and then keeps a place for a guest
+   who is gone.
+   - Why: only players who are in already are reported as gone, in
+     `OnSteamNetConnectionStatusChanged` (`stdComm_GNS.cpp`) and in `PeerLeft`
+     (`stdComm_JKZone.cpp`). `sithMulti_ProcessPlayerLost` would stop the sending, but
+     never hears of it, and the next one to connect gets the same id.
+   - Planned fix: report the one who is being sent the level as well
+     (`sithNet_bNeedsFullThingSyncForLeaveJoin` and `sithMulti_newPlayerId`), and don't
+     send "cancelled" in `sithMulti_ProcessPlayerLost`, because whoever has the id by then
+     would get it.
+   - To see it: `workbench/cancel_join.py`. The test driver has a new order for it,
+     `cancel MS`. After the fix, this belongs in `run_coop_world_e2e_test.py`.
+2. **The loop in `sithMulti_Update` that sends the level goes on after the welcome**, with
+   player number 0. This is from reading the code only. Show it in `join_sync_test.c`
+   first, then end the loop once `sithNet_bNeedsFullThingSyncForLeaveJoin` is 0.
+3. The protocol version, which #26 asks about, is for Andrei to decide.
+
+Passed before the pause, with both pull requests and `main` merged: the seven scenarios
+of `run_coop_e2e_test.py`, and of `run_coop_world_e2e_test.py` the tests `late` and
+`together` on Jedi Knight 1 and 2, and `leaving`.
+
+To go on: fix both on `fix/coop-guest-world`, merge that into `red/coop-fixes` and then
+into this branch, run the comparison for both games and an ordinary multiplayer game, and
+look at the Windows builds.
+
 ## Which branch has what
 
 | Branch | What | Where it goes |

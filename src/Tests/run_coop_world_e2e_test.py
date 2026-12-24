@@ -45,7 +45,8 @@ from run_coop_e2e_test import DEFAULT_BUILD_DIR, DEFAULT_JK1_ROOT, DEFAULT_MOTS_
 SOURCE = Path(__file__).with_name("coop_world_e2e.c")
 # Screens that wait for a player's click, and the end of a level, go by the driver.
 WRAPPED = ("jkGuiMain_Show", "jkGuiMultiTally_Show", "jkCredits_Show", "jkCredits_Tick", "jkCredits_Skip",
-           "jkGuiDialog_ErrorDialog", "jkCoop_OnEndLevel", "jkMain_EndLevel", "stdReleaseCheck_Start")
+           "jkGuiDialog_ErrorDialog", "jkGuiRend_DisplayAndReturnClicked", "sithMessage_ProcessMessages", "jkCoop_OnEndLevel",
+           "jkMain_EndLevel", "stdReleaseCheck_Start")
 GAMES = {"jk": ("JK1", ("jk1.gob",)), "mots": ("JKM", ("jkm.goo", "jkm.gob"))}
 GAMEPLAY, MENU, CREDITS = 5, 3, 13
 
