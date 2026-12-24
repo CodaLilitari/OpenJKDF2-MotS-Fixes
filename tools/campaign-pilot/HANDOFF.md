@@ -12,7 +12,7 @@ own.
 | `red/coop-fixes` | Only the fixes, without the pilots | [#29](https://github.com/CodaLilitari/OpenJKDF2-MotS-Fixes/pull/29), on top of [#26](https://github.com/CodaLilitari/OpenJKDF2-MotS-Fixes/pull/26) |
 | `red/upstream-lit-face-clip` | The crash at a lit wall | [shinyquagsire23/OpenJKDF2#571](https://github.com/shinyquagsire23/OpenJKDF2/pull/571) |
 | `red/upstream-archive-handles` | The archive that runs out of handles | [shinyquagsire23/OpenJKDF2#572](https://github.com/shinyquagsire23/OpenJKDF2/pull/572) |
-| `red/jkweb-lit-face-clip` | Both of these for JKWeb's desktop builds | [tristamus/OpenJKDF2#246](https://github.com/tristamus/OpenJKDF2/pull/246) |
+| `red/jkweb-lit-face-clip` | The crash at a lit wall, for JKWeb's desktop builds | [tristamus/OpenJKDF2#246](https://github.com/tristamus/OpenJKDF2/pull/246) |
 
 To test newer co-op code, merge it into this branch. The pilots only touch
 `src/Main/stdAgent*.c`, the places in the engine that call them, and `tools/campaign-pilot`.
