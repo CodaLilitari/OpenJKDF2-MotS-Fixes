@@ -224,6 +224,7 @@ static void calculate_model(rdMesh* pCurMesh) {
 
 static struct { flex_t lightLevel; } rdCache_aHWVertices[1];
 static int rdCache_totalVerts;
+#include "actual_light_channel.inc"
 // The wrapper preserves every production statement in both contiguous blocks,
 // including the Gouraud branch, scalar fallback and goto join point.
 static rdColor24 solid(rdProcEntry* active_6c, int lighting_capability, flex_t v148, unsigned solidColor) {
