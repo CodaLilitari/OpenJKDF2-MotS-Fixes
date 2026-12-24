@@ -11,7 +11,7 @@ go 19.66 -18.12 -0.33
 vault 19.86 -17.85 -0.13 r 0.1 soft 0.15  # round the corner, onto a ledge no wider than a foot
 sector 259                                # along it and down behind the first gates
 sync
-go 22.11 -15.18 -2.53
+go 22.06 -15.12 -2.53 r 0.03              # any closer and he hits his head on it
 vault 22.11 -15.45 -1.68                  # the balcony beside the next gates
 sector 557
 go 28.45 -20.85 -2.53
