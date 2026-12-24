@@ -13,6 +13,7 @@
 #include "Gameplay/sithPlayer.h"
 #include "Gameplay/sithTime.h"
 #include "General/stdConffile.h"
+#include "General/stdHashtbl.h"
 #include "General/stdMath.h"
 #include "General/stdString.h"
 #include "Main/jkCutscene.h"
@@ -66,6 +67,10 @@ static void jkCoop_SleepMs(uint32_t ms)
 
 #define JK_COOP_WIPE_DELAY_MS       (2500u)
 #define JK_COOP_CHECKPOINT_MIN_MS   (5000u)
+#define JK_COOP_CHECKPOINT_PROOF_MS (2500u)
+#define JK_COOP_CHECKPOINT_MAX_OLD  (8)
+#define JK_COOP_DEADLY_ROOM_MS      (15000u)
+#define JK_COOP_DEADLY_ROOM_MAX     (16)
 
 typedef struct jkCoopSharedBinEntry
 {
@@ -92,11 +97,55 @@ static char s_selectedSkinSnd[32] = "ky.snd";
 
 static jkCoopCheckpoint s_checkpoint;
 static uint32_t s_lastAutoCheckpointMs = 0;
+// The place that becomes the next checkpoint once it has proved safe
+static struct
+{
+    int valid;
+    int32_t thingIdx;
+    int32_t sectorIdx;
+    rdVector3 pos;
+    rdVector3 pyr;
+    flex_t health;
+    uint32_t startedMs;
+} s_checkpointTrial;
+
+// Rooms that kill whoever comes back to life in them, see jkCoop_JudgeComeback,
+// and the checkpoints before the latest one, for when that lies in such a room
+static struct
+{
+    int bCameBack;       // by a co-op respawn, and where and when
+    int32_t sectorIdx;
+    rdVector3 pos;
+    uint32_t atMs;
+    int deaths;          // in a row, each right where he had come back
+    int bDied;           // since then, when, and whether an enemy did it
+    int bByEnemy;
+    uint32_t diedMs;
+} s_comeback;
+static int32_t s_aDeadlyRooms[JK_COOP_DEADLY_ROOM_MAX];
+static int s_numDeadlyRooms = 0;
+static jkCoopCheckpoint s_aOldCheckpoints[JK_COOP_CHECKPOINT_MAX_OLD];
+static int s_numOldCheckpoints = 0;
+
+// A lift that takes one person and never comes back, see jkCoop_TickOneManLift.
+static struct
+{
+    uint32_t emptySinceMs;
+    int comingBack;
+} s_oneManLift;
 static uint32_t s_wipeDetectedAtMs = 0;
 static int s_wipeReloadSent = 0;
 
 static int s_endLevelAccepted = 0;
 static int s_pendingEndLevelPath = 1;
+
+// The scene the level's scripts are playing, as far as the guests were told
+static struct
+{
+    uint32_t locks;
+    int bRunning;
+    int bHostDied;
+} s_scene;
 
 static jkCoopSharedBinEntry s_sharedBins[SITHBIN_NUMBINS];
 
@@ -237,10 +286,16 @@ void jkCoop_ResetLevelState(void)
     _memset(&s_checkpoint, 0, sizeof(s_checkpoint));
     s_checkpoint.sectorIdx = -1;
     s_lastAutoCheckpointMs = 0;
+    s_checkpointTrial.valid = 0;
+    _memset(&s_comeback, 0, sizeof(s_comeback));
+    s_numDeadlyRooms = 0;
+    s_numOldCheckpoints = 0;
+    _memset(&s_oneManLift, 0, sizeof(s_oneManLift));
     s_wipeDetectedAtMs = 0;
     s_wipeReloadSent = 0;
     s_endLevelAccepted = 0;
     s_pendingEndLevelPath = 1;
+    _memset(&s_scene, 0, sizeof(s_scene));
     _memset(s_sharedBins, 0, sizeof(s_sharedBins));
     _memset(&s_baselineLoadout, 0, sizeof(s_baselineLoadout));
     _memset(&s_newPlayerGuard, 0, sizeof(s_newPlayerGuard));
@@ -1250,6 +1305,11 @@ void jkCoop_RestoreCarryoverLoadout(SithThing* pPlayerThing)
             if (i == SITHBIN_PLAYER_SEX)
                 continue;
             pPlr->aItems[i] = s_carryoverLoadout.items[i];
+            // As sithInventory_ResetInventory does at any change of level: nothing is
+            // in use any more, and the time until which a power has to rest was
+            // one on the old level's clock. The new one starts at zero again.
+            pPlr->aItems[i].state &= ~SITHINVENTORY_ITEM_ACTIVATED;
+            pPlr->aItems[i].binWait = -1.0;
         }
         pPlr->curWeaponID = s_carryoverLoadout.curWeaponID;
         pPlr->curItemID = s_carryoverLoadout.curItemID;
@@ -1474,6 +1534,7 @@ void jkCoop_BroadcastActorLockFlags(uint32_t lockFlags, int bClear)
     if (!jkCoop_IsActive() || !sithNet_isServer || !masked)
         return;
 
+    s_scene.locks = bClear ? (s_scene.locks & ~masked) : (s_scene.locks | masked);
     jkCoop_ApplyActorLockFlagsLocally(masked, bClear);
 
     NETMSG_START;
@@ -1511,11 +1572,40 @@ void jkCoop_BroadcastMotsCutscene(int bBegin, int bStartup)
     if (!jkCoop_IsActive() || !sithNet_isServer || !jkCoop_IsCutsceneSyncEnabled())
         return;
 
+    s_scene.bRunning = bBegin ? 1 : 0;
+
     NETMSG_START;
     NETMSG_PUSHU8((uint8_t)(bBegin ? JK_COOP_CUT_MOTS_BEGIN : JK_COOP_CUT_MOTS_END));
     NETMSG_PUSHU8((uint8_t)(bStartup ? 1 : 0));
     NETMSG_END(DSS_COOP_CUTSCENE);
     sithComm_SendMsgToPlayer(&sithComm_netMsgTmp, -1, 1, 1);
+}
+
+// A scene that ends with the host's death never gets to the line of its script
+// that lets go: the rancor of MotS "The Stronghold" eats him, and that is that.
+// Respawning frees him. The guests, who were held and shown the same, stayed
+// held for the rest of the level, looking at where he was eaten.
+static void jkCoop_TickScene(void)
+{
+    SithThing* pHost = sithPlayer_g_pLocalPlayerThing;
+    if (!pHost || (!s_scene.locks && !s_scene.bRunning))
+    {
+        s_scene.bHostDied = 0;
+        return;
+    }
+    if ((pHost->flags & SITH_TF_DEAD) || pHost->actorParams.health <= (flex_t)0.0)
+    {
+        s_scene.bHostDied = 1;
+        return;
+    }
+    if (!s_scene.bHostDied)
+        return;
+
+    s_scene.bHostDied = 0;
+    s_scene.bRunning = 0;
+    jkCoop_BroadcastActorLockFlags(JK_COOP_ACTOR_LOCK_MASK, 1);
+    jkCoop_BroadcastCurrentCamera(0);
+    jkCoop_BroadcastCameraFocus(0, pHost);
 }
 
 void jkCoop_SendLevelVerbThing(int op, SithThing* pThing, int i0, int i1, flex_t f0, flex_t f1, const rdVector3* pVec)
@@ -1608,13 +1698,105 @@ void jkCoop_SendSkillTarget(SithThing* pTarget, SithThing* pSender, int skillId,
 // ---------------------------------------------------------------------------
 // Checkpoints, teammate-safe respawn, Classic Wipe & /warp
 
+// A sinkhole: water that pulls whoever is in it down to the bottom and holds him
+// there. Whoever came back beside him would drown as well, and then the other
+// one beside him, and so on for ever.
+static int jkCoop_IsSinkhole(const SithSector* pSector)
+{
+    const uint32_t pulls = SITH_SECTOR_UNDERWATER | SITH_SECTOR_USETHRUST;
+    return (pSector->flags & pulls) == pulls && pSector->thrust.z < (flex_t)-0.05;
+}
+
+static int jkCoop_IsDeadlyRoom(int32_t sectorIdx)
+{
+    for (int i = 0; i < s_numDeadlyRooms; ++i)
+        if (s_aDeadlyRooms[i] == sectorIdx)
+            return 1;
+    return 0;
+}
+
+static void jkCoop_AddDeadlyRoom(int32_t sectorIdx)
+{
+    if (sectorIdx < 0 || jkCoop_IsDeadlyRoom(sectorIdx) || s_numDeadlyRooms >= JK_COOP_DEADLY_ROOM_MAX)
+        return;
+    s_aDeadlyRooms[s_numDeadlyRooms++] = sectorIdx;
+}
+
+// Called before another checkpoint takes the latest one's place
+static void jkCoop_KeepOldCheckpoint(int32_t newSectorIdx)
+{
+    if (!s_checkpoint.valid || s_checkpoint.sectorIdx == newSectorIdx)
+        return;
+    if (s_numOldCheckpoints == JK_COOP_CHECKPOINT_MAX_OLD)
+    {
+        for (int i = 1; i < s_numOldCheckpoints; ++i)
+            s_aOldCheckpoints[i - 1] = s_aOldCheckpoints[i];
+        --s_numOldCheckpoints;
+    }
+    s_aOldCheckpoints[s_numOldCheckpoints++] = s_checkpoint;
+}
+
+// The latest checkpoint that is not in a room known to kill
+static const jkCoopCheckpoint* jkCoop_GetUsableCheckpoint(void)
+{
+    if (!s_checkpoint.valid)
+        return NULL;
+    if (!jkCoop_IsDeadlyRoom(s_checkpoint.sectorIdx))
+        return &s_checkpoint;
+    for (int i = s_numOldCheckpoints - 1; i >= 0; --i)
+        if (!jkCoop_IsDeadlyRoom(s_aOldCheckpoints[i].sectorIdx))
+            return &s_aOldCheckpoints[i];
+    return NULL;
+}
+
+// The local player died. Scripts that hurt whoever stands in a room name a player,
+// the room itself or nobody as the source; an enemy, or his shot, is an actor's.
+void jkCoop_NoteLocalDeath(const SithThing* pKiller)
+{
+    s_comeback.bDied = 1;
+    s_comeback.diedMs = sithTime_g_msecGameTime;
+    s_comeback.bByEnemy = pKiller && (pKiller->type == SITH_THING_ACTOR || pKiller->type == SITH_THING_WEAPON);
+}
+
+// A floor that burns again after the few seconds in which it seemed safe, or the
+// bottom of a pit with something in it: whoever comes back to life there dies, the
+// other one comes back beside him and dies as well, and then he beside the other,
+// for ever. Two deaths in a row right where one had come back, with no enemy
+// about it, and nobody comes back in that room again.
+static void jkCoop_JudgeComeback(const SithThing* pDeadPlayer)
+{
+    if (!s_comeback.bDied)
+        return;
+    s_comeback.bDied = 0;
+    if (!s_comeback.bCameBack || !pDeadPlayer->sector)
+        return;
+
+    rdVector3 away;
+    rdVector_Sub3(&away, &pDeadPlayer->position, &s_comeback.pos);
+    const int bRightThere = !s_comeback.bByEnemy
+        && s_comeback.diedMs - s_comeback.atMs < JK_COOP_DEADLY_ROOM_MS
+        && !(pDeadPlayer->sector->flags & SITH_SECTOR_FALLDEATH)
+        && fabs((double)away.z) < 0.4
+        && away.x * away.x + away.y * away.y < (flex_t)(1.5 * 1.5);
+    if (!bRightThere)
+    {
+        s_comeback.deaths = 0;
+        return;
+    }
+    if (++s_comeback.deaths < 2)
+        return;
+    s_comeback.deaths = 0;
+    jkCoop_AddDeadlyRoom(s_comeback.sectorIdx);
+    jkCoop_AddDeadlyRoom((int32_t)pDeadPlayer->sector->id);
+}
+
 static int jkCoop_IsGroundedSafeThing(const SithThing* pThing)
 {
     if (!jkCoop_IsThingAlivePlayer(pThing))
         return 0;
     if (!pThing->sector)
         return 0;
-    if ((pThing->sector->flags & SITH_SECTOR_FALLDEATH) != 0)
+    if ((pThing->sector->flags & SITH_SECTOR_FALLDEATH) != 0 || jkCoop_IsSinkhole(pThing->sector) || jkCoop_IsDeadlyRoom((int32_t)pThing->sector->id))
         return 0;
     if (pThing->moveType == SITH_MT_PHYSICS)
     {
@@ -1741,6 +1923,7 @@ void jkCoop_RecordCheckpoint(SithSector* pSector, const rdVector3* pPos, const r
     if ((pSector->flags & SITH_SECTOR_FALLDEATH) != 0)
         return;
 
+    jkCoop_KeepOldCheckpoint((int32_t)pSector->id);
     s_checkpoint.valid = 1;
     s_checkpoint.sectorIdx = pSector->id;
     s_checkpoint.pos = *pPos;
@@ -1763,9 +1946,29 @@ void jkCoop_RecordCheckpoint(SithSector* pSector, const rdVector3* pPos, const r
     }
 }
 
+// A checkpoint outlives the moment it is taken. A lift that has moved on, or
+// the top of a jump, would drop the next respawn into an open shaft.
+static int jkCoop_HasLastingFooting(const SithThing* pThing)
+{
+    if ((pThing->sector->flags & SITH_SECTOR_UNDERWATER) != 0 || pThing->moveType != SITH_MT_PHYSICS)
+        return 1;
+    if (!pThing->attach_flags)
+        return 0;
+    if ((pThing->attach_flags & (SITH_ATTACH_THING | SITH_ATTACH_THINGFACE)) != 0)
+    {
+        const SithThing* pBase = pThing->attachedThing;
+        if (pBase && pBase->moveType == SITH_MT_PATH && pBase->trackParams.loadedFrames > 0)
+            return 0;
+    }
+    /* A running conveyor belt carries whoever wakes up on it into whatever is at its end. */
+    if ((pThing->attach_flags & SITH_ATTACH_SURFACE) != 0 && pThing->attachedSurface && (pThing->attachedSurface->flags & SITH_SURFACE_SCROLLING) != 0)
+        return 0;
+    return 1;
+}
+
 void jkCoop_RecordCheckpointFromThing(SithThing* pThing)
 {
-    if (!jkCoop_IsGroundedSafeThing(pThing))
+    if (!jkCoop_IsGroundedSafeThing(pThing) || !jkCoop_HasLastingFooting(pThing))
         return;
     rdVector3 pyr;
     rdMatrix_ExtractAngles34(&pThing->orient, &pyr);
@@ -1780,11 +1983,8 @@ int jkCoop_GetLatestCheckpoint(jkCoopCheckpoint* pOut)
     return s_checkpoint.valid != 0;
 }
 
-int jkCoop_FindSafeRespawnSpot(SithThing* pDeadPlayer, SithSector** ppOutSector, rdVector3* pOutPos, rdVector3* pOutPyr)
+static int jkCoop_SearchRespawnSpot(SithThing* pDeadPlayer, SithSector** ppOutSector, rdVector3* pOutPos, rdVector3* pOutPyr)
 {
-    if (!ppOutSector || !pOutPos || !pOutPyr)
-        return 0;
-
     // 1. Prefer a validated safe spot near a living, grounded teammate.
     // Simultaneous respawns happen locally before the other position arrives.
     // Reserve a shared start's center for the lowest dead slot and count only
@@ -1820,12 +2020,13 @@ int jkCoop_FindSafeRespawnSpot(SithThing* pDeadPlayer, SithSector** ppOutSector,
     }
 
     // 2. Latest validated checkpoint, or start 0 (the real level entrance).
-    SithSector* pBase = s_checkpoint.valid && sithWorld_g_pCurrentWorld
-        ? sithSector_GetPtrFromIdx(s_checkpoint.sectorIdx) : NULL;
+    const jkCoopCheckpoint* pCheckpoint = jkCoop_GetUsableCheckpoint();
+    SithSector* pBase = pCheckpoint && sithWorld_g_pCurrentWorld
+        ? sithSector_GetPtrFromIdx(pCheckpoint->sectorIdx) : NULL;
     if (pBase && !(pBase->flags & SITH_SECTOR_FALLDEATH))
     {
-        *pOutPos = s_checkpoint.pos;
-        *pOutPyr = s_checkpoint.pyr;
+        *pOutPos = pCheckpoint->pos;
+        *pOutPyr = pCheckpoint->pyr;
     }
     else
     {
@@ -1840,6 +2041,27 @@ int jkCoop_FindSafeRespawnSpot(SithThing* pDeadPlayer, SithSector** ppOutSector,
     *ppOutSector = pBase;
     if (sharedRank)
         jkCoop_FindOffsetAroundSpot(pDeadPlayer, pBase, pOutPos, pOutPos, ppOutSector, sharedRank);
+    return 1;
+}
+
+int jkCoop_FindSafeRespawnSpot(SithThing* pDeadPlayer, SithSector** ppOutSector, rdVector3* pOutPos, rdVector3* pOutPyr)
+{
+    if (!ppOutSector || !pOutPos || !pOutPyr)
+        return 0;
+
+    // The same search serves /warp, which is no comeback.
+    const int bComeback = pDeadPlayer && pDeadPlayer == sithPlayer_g_pLocalPlayerThing && s_comeback.bDied;
+    if (bComeback)
+        jkCoop_JudgeComeback(pDeadPlayer);
+    if (!jkCoop_SearchRespawnSpot(pDeadPlayer, ppOutSector, pOutPos, pOutPyr))
+        return 0;
+    if (bComeback)
+    {
+        s_comeback.bCameBack = 1;
+        s_comeback.sectorIdx = (int32_t)(*ppOutSector)->id;
+        s_comeback.pos = *pOutPos;
+        s_comeback.atMs = sithTime_g_msecGameTime;
+    }
     return 1;
 }
 
@@ -1864,7 +2086,8 @@ static void jkCoop_TeleportLocalPlayerTo(SithSector* pSector, const rdVector3* p
     sithThing_EnterSector(pPlr, pSector, 1, 0);
     if (pPlr->moveType == SITH_MT_PHYSICS)
     {
-        pPlr->physicsParams.flags &= ~(SITH_PF_CROUCHING | SITH_PF_NOTHRUST | SITH_PF_800 | SITH_PF_100);
+        // SITH_PF_800 (stands upright) is his by the template and stays, see sithPlayer_NewPlayer.
+        pPlr->physicsParams.flags &= ~(SITH_PF_CROUCHING | SITH_PF_NOTHRUST | SITH_PF_100);
         pPlr->physicsParams.flags |= (SITH_PF_USEGRAVITY | SITH_PF_USETHRUST);
         sithPhysics_ResetThingMovement(pPlr);
     }
@@ -2000,6 +2223,123 @@ static void jkCoop_SyncFallingThings(void)
     }
 }
 
+// Refresh the checkpoint as the party explores. Whether a spot is safe only
+// shows with time: a script may hurt whoever stands there once a second, and a
+// player who fell into such a pit looks fine until it does. A respawn there
+// would kill the party over and over, so a new spot counts only after its
+// player has lived through the next few seconds unhurt.
+static void jkCoop_TickCheckpoint(void)
+{
+    const uint32_t nowMs = sithTime_g_msecGameTime;
+    SithThing* pLead = jkCoop_GetAnyLivingPlayerThing();
+
+    if (s_checkpointTrial.valid)
+    {
+        if (!pLead || pLead->idx != s_checkpointTrial.thingIdx || pLead->actorParams.health < s_checkpointTrial.health - (flex_t)0.5)
+            s_checkpointTrial.valid = 0;
+        else if (nowMs - s_checkpointTrial.startedMs >= JK_COOP_CHECKPOINT_PROOF_MS)
+        {
+            s_checkpointTrial.valid = 0;
+            s_lastAutoCheckpointMs = nowMs;
+            jkCoop_RecordCheckpoint(sithSector_GetPtrFromIdx(s_checkpointTrial.sectorIdx), &s_checkpointTrial.pos, &s_checkpointTrial.pyr);
+        }
+        else if (pLead->actorParams.health > s_checkpointTrial.health)
+            s_checkpointTrial.health = pLead->actorParams.health;
+        return;
+    }
+
+    if (nowMs < s_lastAutoCheckpointMs + JK_COOP_CHECKPOINT_MIN_MS - JK_COOP_CHECKPOINT_PROOF_MS)
+        return;
+    if (!pLead || !jkCoop_IsGroundedSafeThing(pLead) || !jkCoop_HasLastingFooting(pLead))
+        return;
+    if (s_checkpoint.valid && s_checkpoint.sectorIdx == (int32_t)pLead->sector->id)
+        return;
+    s_checkpointTrial.valid = 1;
+    s_checkpointTrial.thingIdx = pLead->idx;
+    s_checkpointTrial.sectorIdx = (int32_t)pLead->sector->id;
+    s_checkpointTrial.pos = pLead->position;
+    rdMatrix_ExtractAngles34(&pLead->orient, &s_checkpointTrial.pyr);
+    s_checkpointTrial.health = pLead->actorParams.health;
+    s_checkpointTrial.startedMs = nowMs;
+}
+
+// The secret lift of the upper temple (s5l3_secretelev.cog) is as wide as one
+// player. Its door shuts behind whoever steps in, it goes down with him and stays
+// there, so his partner could never follow, and nobody could if it left empty. In
+// co-op it comes up again and opens, once nobody is on it any more.
+#define JK_COOP_LIFT_REST_MS 2000
+
+// The path mover that a script was given for one of its symbols, counted in the
+// order in which the script declares them.
+static SithThing* jkCoop_GetScriptMover(const sithCog* pCog, uint32_t symbol)
+{
+    if (symbol >= pCog->pScript->numSymbolRefs)
+        return NULL;
+    const int32_t idx = (int32_t)pCog->pSymbolTable->aSymbols[pCog->pScript->aSymRefs[symbol].hash].val.data[0];
+    if (idx < 0 || idx > sithWorld_g_pCurrentWorld->numThings)
+        return NULL;
+    SithThing* pThing = &sithWorld_g_pCurrentWorld->aThings[idx];
+    return pThing->type && pThing->moveType == SITH_MT_PATH && pThing->trackParams.loadedFrames > 1 ? pThing : NULL;
+}
+
+static int jkCoop_IsSomebodyOnLift(const SithThing* pFloor)
+{
+    for (uint32_t i = 0; i < jkPlayer_maxPlayers && i < 32; ++i)
+    {
+        const SithThing* pPlayer = jkPlayer_playerInfos[i].pLocalPlayer;
+        if ((jkPlayer_playerInfos[i].flags & 1) == 0 || !jkCoop_IsThingAlivePlayer(pPlayer))
+            continue;
+        const double dx = (double)(pPlayer->position.x - pFloor->position.x), dy = (double)(pPlayer->position.y - pFloor->position.y);
+        const double dz = (double)(pPlayer->position.z - pFloor->position.z);
+        if (fabs(dx) < 0.25 && fabs(dy) < 0.25 && dz > -0.1 && dz < 0.6)
+            return 1;
+    }
+    return 0;
+}
+
+static void jkCoop_MoveToFrame(SithThing* pThing, int frame, flex_t speed)
+{
+    sithTrackThing_MoveToFrame(pThing, frame, speed);
+    sithDSSThing_PathMove(pThing, (int16_t)frame, speed, 0, -1, 255);
+}
+
+static void jkCoop_TickOneManLift(void)
+{
+    const SithCogScript* pScript = sithCog_g_pHashtable ? stdHashtbl_Find(sithCog_g_pHashtable, "s5l3_secretelev.cog") : NULL;
+    if (!pScript)
+        return;
+    for (int32_t i = 0; i < sithWorld_g_pCurrentWorld->numCogs; ++i)
+    {
+        const sithCog* pCog = &sithWorld_g_pCurrentWorld->aCogs[i];
+        if (pCog->pScript != pScript)
+            continue;
+        // sector vator, sector boo, thing elev1, thing elev2, thing door
+        SithThing* pFloor = jkCoop_GetScriptMover(pCog, 2);
+        SithThing* pRoof = jkCoop_GetScriptMover(pCog, 3);
+        SithThing* pDoor = jkCoop_GetScriptMover(pCog, 4);
+        if (!pFloor || !pRoof || !pDoor || pFloor->trackParams.flags)
+            return;
+        if (pFloor->curframe == 0)
+        {
+            if (s_oneManLift.comingBack)
+                jkCoop_MoveToFrame(pDoor, 0, (flex_t)0.8);
+            s_oneManLift.comingBack = 0;
+            s_oneManLift.emptySinceMs = 0;
+        }
+        else if (jkCoop_IsSomebodyOnLift(pFloor))
+            s_oneManLift.emptySinceMs = 0;
+        else if (!s_oneManLift.emptySinceMs)
+            s_oneManLift.emptySinceMs = sithTime_g_msecGameTime | 1;
+        else if (sithTime_g_msecGameTime - s_oneManLift.emptySinceMs >= JK_COOP_LIFT_REST_MS)
+        {
+            s_oneManLift.comingBack = 1;
+            jkCoop_MoveToFrame(pFloor, 0, (flex_t)0.8);
+            jkCoop_MoveToFrame(pRoof, 0, (flex_t)0.8);
+        }
+        return;
+    }
+}
+
 void jkCoop_Tick(void)
 {
     if (!jkCoop_IsActive() || !sithWorld_g_pCurrentWorld)
@@ -2008,20 +2348,9 @@ void jkCoop_Tick(void)
     if (sithNet_isServer)
     {
         jkCoop_SyncFallingThings();
-
-        // Periodically refresh grounded checkpoint as party explores sectors.
-        if (sithTime_g_msecGameTime >= s_lastAutoCheckpointMs + JK_COOP_CHECKPOINT_MIN_MS)
-        {
-            SithThing* pLead = jkCoop_GetAnyLivingPlayerThing();
-            if (pLead && jkCoop_IsGroundedSafeThing(pLead))
-            {
-                if (!s_checkpoint.valid || s_checkpoint.sectorIdx != (int32_t)pLead->sector->id)
-                {
-                    s_lastAutoCheckpointMs = sithTime_g_msecGameTime;
-                    jkCoop_RecordCheckpointFromThing(pLead);
-                }
-            }
-        }
+        jkCoop_TickCheckpoint();
+        jkCoop_TickScene();
+        jkCoop_TickOneManLift();
         jkCoop_CheckPartyWipe();
     }
 }
@@ -2571,6 +2900,7 @@ static int jkCoop_ProcessCheckpoint(SithMessage* pMsg)
         rdVector3 pos = NETMSG_POPVEC3();
         rdVector3 pyr = NETMSG_POPVEC3();
         uint32_t seq = NETMSG_POPU32();
+        jkCoop_KeepOldCheckpoint(secIdx);
         s_checkpoint.valid = 1;
         s_checkpoint.sectorIdx = secIdx;
         s_checkpoint.pos = pos;
