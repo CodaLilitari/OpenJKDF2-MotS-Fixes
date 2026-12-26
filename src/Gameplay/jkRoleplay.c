@@ -2683,22 +2683,41 @@ static void rp_cmd_flourish(SithThing* actor)
     rp_notify_local("Flourish started. Move or use /flourish again to cancel.");
 }
 
-static sithSound* rp_taunt_voice(const char* model, unsigned int index)
+/* A separate grip mesh can share a skin's voice and rotation. Only follow
+ * one explicit alias, never infer identity from similar model filenames. */
+static int rp_taunt_clips(char model[32], char clips[3][32])
 {
-    if (!model || !*model || index >= 3 || !sithSound_hashtable ||
-        !stdConffile_Open("misc\\taunts.dat")) return NULL;
-    sithSound* result = NULL;
-    for (int i = 0; i < 256 && stdConffile_ReadLine(); ++i) {
-        char actor[32], clips[3][32], rest;
-        if (sscanf(stdConffile_g_aLine, "%31s %31s %31s %31s %c",
-                   actor, clips[0], clips[1], clips[2], &rest) != 4 || __strcmpi(model, actor)) continue;
-        sithSound* sound = (sithSound*)stdHashtbl_Find(sithSound_hashtable, clips[index]);
-        if (sound && sound->id != (uint32_t)-1 && (sound->id & 0x8000) && sithSound_GetFromIdx(sound->id) == sound)
-            result = sound;
-        break;
+    if (!*model) return 0;
+    for (int pass = 0; pass < 2; ++pass) {
+        if (!stdConffile_Open("misc\\taunts.dat")) return 0;
+        int found = 0, alias = 0;
+        for (int i = 0; i < 256 && stdConffile_ReadLine(); ++i) {
+            char actor[32], rest;
+            int fields = sscanf(stdConffile_g_aLine, "%31s %31s %31s %31s %c",
+                                actor, clips[0], clips[1], clips[2], &rest);
+            if (fields == 4 && !__strcmpi(model, actor)) {
+                found = 1;
+                break;
+            }
+            if (!pass && fields == 2 && actor[0] == '@' && !__strcmpi(model, actor + 1)) {
+                strcpy(model, clips[0]);
+                alias = 1;
+                break;
+            }
+        }
+        stdConffile_Close();
+        if (!alias) return found;
     }
-    stdConffile_Close();
-    return result;
+    return 0;
+}
+
+static sithSound* rp_taunt_voice(const char* clip)
+{
+    if (!clip || !*clip || !sithSound_hashtable) return NULL;
+    sithSound* sound = (sithSound*)stdHashtbl_Find(sithSound_hashtable, clip);
+    if (!sound || sound->id == (uint32_t)-1 || !(sound->id & 0x8000)
+        || sithSound_GetFromIdx(sound->id) != sound) return NULL;
+    return sound;
 }
 
 static const char* const rp_tauntKeys[3] = {
@@ -2735,8 +2754,11 @@ static void rp_cmd_taunt(SithThing* actor)
     uint32_t now = sithTime_g_msecGameTime;
     if (s_rp.tauntUsed && now - s_rp.tauntStart < 2500u) return;
     if (s_rp.pose != JKRP_POSE_NONE || rp_performance_busy(actor)) return;
-    const char* model = rp_get_model_name(actor);
-    if (!model) return;
+    const char* name = rp_get_model_name(actor);
+    if (!name || strlen(name) >= sizeof(s_rp.tauntModel)) return;
+    char model[32], clips[3][32];
+    strcpy(model, name);
+    int voiced = rp_taunt_clips(model, clips);
     unsigned int index = __strcmpi(model, s_rp.tauntModel) ? 0 : s_rp.tauntIndex;
     rdKeyframe* key = sithPuppet_pKeyHashtable
         ? (rdKeyframe*)stdHashtbl_Find(sithPuppet_pKeyHashtable, rp_tauntKeys[index]) : NULL;
@@ -2762,7 +2784,7 @@ static void rp_cmd_taunt(SithThing* actor)
             break;
         }
     }
-    sithSound* voice = rp_taunt_voice(model, index);
+    sithSound* voice = voiced ? rp_taunt_voice(clips[index]) : NULL;
     if (voice) {
         int flags = SITHSOUNDFLAG_FOLLOWSTHING;
         sithPlayingSound* playing = sithSoundMixer_PlaySoundThing(voice, actor, 1.0f, 0.5f, 2.5f, flags);
@@ -2776,8 +2798,6 @@ static void rp_cmd_taunt(SithThing* actor)
     s_rp.tauntStart = now;
     s_rp.tauntUsed = 1;
 }
-
-
 
 static void rp_print_help(void)
 {

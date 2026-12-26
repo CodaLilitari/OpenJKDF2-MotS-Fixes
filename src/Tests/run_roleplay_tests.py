@@ -65,7 +65,7 @@ def main() -> int:
                 "rp_performance_busy", "rp_flourish_active", "rp_flourish_fx_load", "rp_flourish_fx_stage",
                 "rp_flourish_swing_load", "rp_flourish_swing_tick", "rp_flourish_fx_tick",
                 "rp_update_flourish", "rp_flourish_key", "rp_cmd_flourish",
-                "rp_taunt_voice", "rp_update_taunt", "rp_cmd_taunt", "rp_performance_controls",
+                "rp_taunt_clips", "rp_taunt_voice", "rp_update_taunt", "rp_cmd_taunt", "rp_performance_controls",
             ],
             "Dss/sithDSSThing.c": ["sithDSSThing_ProcessStopKey"],
         }

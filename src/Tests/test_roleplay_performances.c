@@ -188,12 +188,16 @@ int main(void) {
     jkQuakeConsole_bOpen = 0;
     assert(routed[0] == 1 && routed[1] == 1);
 
-    tables[0] = "HERO.3do one.wav two.wav three.wav\n"
+    tables[0] = "@grip.3do hero.3do\n"
+                "@cycle.3do cycle.3do\n"
+                "HERO.3do one.wav two.wav three.wav\n"
                 "other.3do three.wav missing.wav one.wav\n"
                 "bad.3do invalid.wav dynamic.wav absent.wav";
     sithTime_g_msecGameTime = UINT32_MAX - 100;
     for (int i = 0; i < 4; ++i) {
+        player.model = (i == 1 || i == 2) ? "GRIP.3do" : "hero.3do";
         rp_cmd_taunt(&player);
+        assert(!strcasecmp(s_rp.tauntModel, "hero.3do"));
         assert(played == i + 1 && sent == played && last == &voices[i % 3]);
         assert(s_rp.tauntKey == &keys[3 + i % 3] && s_rp.pose == JKRP_POSE_EMOTE);
         assert(puppet.aTracks[0].keyframe == s_rp.tauntKey);
@@ -240,7 +244,11 @@ int main(void) {
     assert(stopped == 3 && !fallback && !s_rp.pose && !s_rp.tauntKey);
     stopped = 0;
     player.model = "other.3do";
-    for (unsigned i = 0; i < 3; ++i) assert(!rp_taunt_voice("bad.3do", i));
+    char model[32] = "bad.3do", clips[3][32];
+    assert(rp_taunt_clips(model, clips));
+    for (unsigned i = 0; i < 3; ++i) assert(!rp_taunt_voice(clips[i]));
+    strcpy(model, "cycle.3do");
+    assert(!rp_taunt_clips(model, clips) && !cursor);
     tables[1] = "10 * idle.key\n10 default.pup staff.key\n10 @hero.3do spin.key\n"
                 "11 * dynamic.key\n12 * invalid.key";
     assert(rp_flourish_key(&player, 10) == &keys[1]);

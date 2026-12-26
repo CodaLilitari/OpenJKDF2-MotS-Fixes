@@ -88,6 +88,7 @@ Use the same pack on every machine. The sender chooses a preloaded static sound 
 | Optional pack file | Example row | Meaning |
 | --- | --- | --- |
 | `misc/taunts.dat` | `hero.3do one.wav two.wav three.wav` | One row per model, up to 256 rows. Preload all three sounds in the static world. |
+| `misc/taunts.dat` | `@grip.3do hero.3do` | An optional grip model shares the named skin’s clips and cycle. Each alias points directly to a voice row. The first matching row wins. |
 | `misc/flourish.dat` | `10 @hero.3do spin.key` | Up to 128 rows. For the bin, `@model.3do` wins over a matching `class.pup`, then `*`. First valid match at the winning specificity wins. |
 | `misc/flourishfx.dat` | `spin.key 18 4 1` | KEY, frame, operation and stage. Use `6 0` for off, `4 1` and `5 2` for successive display stages. Start and end off, with at least three strictly increasing cues. |
 | `misc/flourishsnd.dat` | `spin.key 18 2` | KEY, frame and sample index 0–3. Leave at least 18 frames between sound cues. |
