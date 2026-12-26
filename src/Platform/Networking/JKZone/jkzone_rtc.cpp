@@ -111,6 +111,7 @@ static struct Api
     decltype(&rtcCreatePeerConnection) fCreatePeerConnection = nullptr;
     decltype(&rtcClosePeerConnection) fClosePeerConnection = nullptr;
     decltype(&rtcDeletePeerConnection) fDeletePeerConnection = nullptr;
+    decltype(&rtcDeleteDataChannel) fDeleteDataChannel = nullptr;
     decltype(&rtcSetUserPointer) fSetUserPointer = nullptr;
     decltype(&rtcSetLocalDescriptionCallback) fSetLocalDescriptionCallback = nullptr;
     decltype(&rtcSetLocalCandidateCallback) fSetLocalCandidateCallback = nullptr;
@@ -211,6 +212,7 @@ static bool Load()
     JKZ_SYM(fCreatePeerConnection, "rtcCreatePeerConnection");
     JKZ_SYM(fClosePeerConnection, "rtcClosePeerConnection");
     JKZ_SYM(fDeletePeerConnection, "rtcDeletePeerConnection");
+    JKZ_SYM(fDeleteDataChannel, "rtcDeleteDataChannel");
     JKZ_SYM(fSetUserPointer, "rtcSetUserPointer");
     JKZ_SYM(fSetLocalDescriptionCallback, "rtcSetLocalDescriptionCallback");
     JKZ_SYM(fSetLocalCandidateCallback, "rtcSetLocalCandidateCallback");
@@ -306,6 +308,22 @@ struct Ev
     std::string a, b;
 };
 
+// libdatachannel tracks channel handles separately from their peer. Forget
+// both kinds on every reconnect, including a failed, partially opened link.
+struct Retired
+{
+    int pc, dc, mc, pos;
+
+    void Dispose() const
+    {
+        A.fClosePeerConnection(pc);
+        for (int ch : {dc, mc, pos})
+            if (ch >= 0)
+                A.fDeleteDataChannel(ch);
+        A.fDeletePeerConnection(pc);
+    }
+};
+
 struct State
 {
     std::mutex lock;      // the state below; never held while calling Net
@@ -320,7 +338,7 @@ struct State
     uint32_t myId = 0;
     uint32_t nextGen = 1;
     std::map<uint32_t, std::unique_ptr<Peer>> peers;
-    std::vector<int> toDelete;
+    std::vector<Retired> toDelete;
 
     bool wantHostOffer = false;
     uint64_t hostOfferAskedAt = 0;
@@ -446,6 +464,8 @@ void Push(Ev&& ev)
 {
     {
         std::lock_guard<std::mutex> g(S.qlock);
+        if (S.workerQuit)
+            return;
         S.q.push_back(std::move(ev));
     }
     S.qcv.notify_one();
@@ -580,7 +600,7 @@ void ClosePeerLocked(uint32_t id, Out& out, const char* why)
         out.deliveries.push_back({id, std::move(d), false, 0, false});
     p->held.clear();
     if (p->pc >= 0)
-        S.toDelete.push_back(p->pc);
+        S.toDelete.push_back({p->pc, p->dc, p->mc, p->pos});
     if (p->wasUp && why)
         out.notes.push_back("JKZone: direct link to player " + std::to_string(id) + " is down (" + why + "), using the lobby");
     S.peers.erase(it);
@@ -609,7 +629,12 @@ Peer* NewPeer(uint32_t id, Out& out)
     std::unique_ptr<Peer> up(new Peer());
     Peer* p = up.get();
     p->id = id;
-    p->gen = (S.nextGen++ & 0xFFFFFF) | 1;
+    // The low 16 bits of Token are the player ID. Do not OR the low
+    // generation bit with 1: that assigned the same tag to adjacent links.
+    constexpr uint32_t mask = sizeof(uintptr_t) > 4 ? 0xFFFFFFu : 0xFFFFu;
+    do
+        p->gen = S.nextGen++ & mask;
+    while (!p->gen);
     p->pc = pc;
     S.peers[id] = std::move(up);
 
@@ -1015,23 +1040,22 @@ void WorkerMain()
             evs.swap(S.q);
         }
 
-        std::vector<int> dead;
-        Out out;
-        std::lock_guard<std::mutex> d(S.deliver);
+        std::vector<Retired> dead;
         {
-            std::lock_guard<std::mutex> g(S.lock);
-            for (Ev& e : evs)
-                HandleEvent(e, out);
-            Timers(out);
-            dead.swap(S.toDelete);
+            Out out;
+            std::lock_guard<std::mutex> d(S.deliver);
+            {
+                std::lock_guard<std::mutex> g(S.lock);
+                for (Ev& e : evs)
+                    HandleEvent(e, out);
+                Timers(out);
+                dead.swap(S.toDelete);
+            }
+            Flush(out);
         }
-        Flush(out);
-        // Out of our locks: closing calls its channels back (they only queue).
-        for (int pc : dead)
-        {
-            A.fClosePeerConnection(pc);
-            A.fDeletePeerConnection(pc);
-        }
+        // Closing can call the channels back. Hold neither lock here.
+        for (const auto& link : dead)
+            link.Dispose();
     }
 }
 
@@ -1305,10 +1329,22 @@ void Shutdown()
     {
         std::lock_guard<std::mutex> g(S.qlock);
         S.workerQuit = true;
+        S.q.clear();
     }
     S.qcv.notify_one();
     if (S.worker.joinable())
         S.worker.join();
+
+    // End() retires the live links. The worker can see the quit flag before
+    // its next timer pass. Do not leave these for static destruction in the
+    // library after this module's callback state has gone away.
+    std::vector<Retired> dead;
+    {
+        std::lock_guard<std::mutex> g(S.lock);
+        dead.swap(S.toDelete);
+    }
+    for (const auto& link : dead)
+        link.Dispose();
 }
 
 } // namespace rtc
