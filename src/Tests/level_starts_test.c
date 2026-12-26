@@ -20,7 +20,7 @@ uint32_t jkPlayer_maxPlayers = 4;
 int sithNet_MultiModeFlags;
 const rdVector3 rdroid_zeroVector3 = {0};
 static SithSector room;
-static unsigned sent;
+static unsigned sent, positions;
 static int campaign;
 static flex_t roll;
 
@@ -41,6 +41,13 @@ void sithDSSThing_Attachment(SithThing* p, int to, int output, int flags)
     assert(p->attachedThing == &starts[0]);
     assert(!(sent & (1u << (p - starts))));
     sent |= 1u << (p - starts);
+}
+
+void sithDSSThing_Pos(SithThing* p, int to, int flags)
+{
+    unsigned bit = 1u << (p - starts);
+    assert(to == 15 && flags == 1 && (sent & bit) && !(positions & bit));
+    positions |= bit;
 }
 
 #include "starts.inc"
@@ -83,13 +90,16 @@ int main(void)
     jkPlayer_playerInfos[1].flags = 1;
     jkPlayer_playerInfos[2].flags = 2;
     starts[3].actorParams.pPlayer = NULL;
+    starts[3].moveType = SITH_MT_PHYSICS;
     starts[4].type = SITH_THING_EXPLOSION;
     starts[5].flags = SITH_TF_DISABLED;
     starts[5].attachedThing = NULL;
     starts[6].flags = 0;
     starts[7].type = SITH_THING_ITEM;
+    starts[7].moveType = SITH_MT_PHYSICS;
     sithMulti_CoopSyncAttachments(15);
     assert(sent == ((1u << 2) | (1u << 3) | (1u << 7)));
+    assert(positions == ((1u << 3) | (1u << 7)));
     puts("PASS walkplayer attachments, active players, holes, shared starts and high respawn bits");
     return 0;
 }

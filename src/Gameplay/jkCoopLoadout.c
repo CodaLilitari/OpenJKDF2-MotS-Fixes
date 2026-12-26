@@ -440,8 +440,8 @@ void jkCoopLoadout_Bring(SithThing* pPlayer)
     for (int i = 0; i < SITHBIN_NUMBINS; ++i)
     {
         // MotS chooses the character (and weapon hands) for each mission.
-        if (i == SITHBIN_PLAYER_SEX || jkCoop_IsSharedQuestBin(i) || jkCoopLoadout_IsBoost(i)
-            || (Main_bMotsCompat && i == SITHBIN_MOTS_EWEB)
+        if (jkCoop_IsSharedQuestBin(i) || jkCoopLoadout_IsBoost(i)
+            || (Main_bMotsCompat && (i == SITHBIN_PLAYER_SEX || i == SITHBIN_MOTS_EWEB))
             || (sithInventory_g_aTypes[i].flags & SITHINVENTORY_TYPE_NOT_CARRIED_BETWEEN_LEVELS) != 0)
             continue;
         if (s_kept == KEPT_MISSION)
