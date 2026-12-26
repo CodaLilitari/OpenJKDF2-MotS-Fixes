@@ -55,7 +55,9 @@ When it starts, the game asks GitHub whether a newer fork release is out. If one
 
 Jedi Knight levels can carry baked colored light, drawn here as in the browser build. Players and weapons take the light of the floor they stand on. [Baked light in JK levels](docs/JK_BAKED_LIGHT.md)
 
-The native roleplay system includes 16 embedded animations and six optional mapper scripts. It starts enabled and can be toggled with `rp_enabled`. [Roleplay guide](docs/ROLEPLAY_MOD.md)
+The engine includes 19 roleplay animations and six optional mapper scripts. Single player starts with roleplay enabled. Use `rp_enabled` to toggle it. In multiplayer, the host controls access.
+
+In **Setup → Controls**, assign **Taunt (Roleplay)** and **Flourish (Roleplay)** to separate keys or mouse buttons. Both start unassigned. Each press triggers one action. You can also type `/taunt` or `/flourish` in game chat. Taunts play a gesture and an optional voice line without posting a chat message. [Roleplay guide](docs/ROLEPLAY_MOD.md)
 
 Developers can use the [Linux agent workspace](docs/AGENT_WORKSPACE.md)
 and [local MCP server](docs/OPENJKDF2_MCP.md) to inspect an isolated game
@@ -63,7 +65,7 @@ or test co-op and multiplayer with a host and client on the same machine.
 These tools require a separate opt-in Linux build. Player builds keep the
 agent hooks off.
 
-For competitive multiplayer, the JK Zone connection lets desktop players join and host [jediknight.zone](https://jediknight.zone) games, playing alongside the browser players there. It brings the site's lobby and room chat into the game, gets each host's level and mod, and makes direct WebRTC links. It also supports the browser build's optional hit rules, Hit what you see. [JK Zone guide](docs/JKZONE.md) · [Joining step by step](docs/JKZONE_JOINING.md)
+For competitive multiplayer, the JK Zone connection lets desktop players join and host [jediknight.zone](https://jediknight.zone) games, playing alongside the browser players there. It brings the site's lobby and room chat into the game, gets each host's level and mod, and makes [direct WebRTC links](docs/JKZONE.md#direct-links). It also supports the browser build's optional hit rules, Hit what you see. [JK Zone guide](docs/JKZONE.md) · [Joining step by step](docs/JKZONE_JOINING.md)
 
 ## Original fork fixes and credit
 
