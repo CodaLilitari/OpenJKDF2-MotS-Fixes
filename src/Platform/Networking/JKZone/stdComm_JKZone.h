@@ -65,6 +65,7 @@ void stdComm_JKZone_SetSessionDesc(const char* pJklFname, DWORD maxPlayers);
 BOOL stdComm_JKZone_SetSessionFlagidk(int bJoinable);
 int stdComm_JKZone_Receive(int* pIdOut, int* pMsgIdOut, int* pLenOut);
 BOOL stdComm_JKZone_Send(DPID idFrom, DPID idTo, void* lpData, DWORD dwDataSize);
+int stdComm_JKZone_JoinerIntervalMs(int id);
 DPID stdComm_JKZone_CreatePlayer(char16_t* pwName);
 void stdComm_JKZone_EnumPlayers();
 int stdComm_JKZone_IdkSessionDesc(jkMultiEntry* pEntry);

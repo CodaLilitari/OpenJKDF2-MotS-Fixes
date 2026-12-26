@@ -134,7 +134,7 @@ MSGS 176          # <--- DON'T FORGET TO UPDATE THIS COUNT
    "GUIEXT_COOP_NO_GAMES"           0 "No Co-op games found"
    "GUIEXT_COOP_DIRECT_ADDR"        0 "Direct IP:Port / Relay:"
    "GUIEXT_COOP_WARP_TEAM"          0 "Warp to Host / Teammate"
-   "GUIEXT_COOP_READY_TITLE"        0 "Mission Complete - Party Ready"
+   "GUIEXT_COOP_READY_TITLE"        0 "Mission Complete"
    "GUIEXT_COOP_READY_BTN"          0 "Ready"
    "GUIEXT_COOP_UNREADY_BTN"        0 "Not Ready"
    "GUIEXT_COOP_FORCE_BTN"          0 "Jedi Powers"

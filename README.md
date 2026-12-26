@@ -18,6 +18,14 @@ positions. Campaign co-op remains experimental.
 The developer kit follows the current map on both seats and can compare
 renderer settings and frames during a paired session.
 
+### In the source, for the next release
+
+In co-op both players now have the same level. Lifts, doors, enemies and
+everything else are where the host's game has them, also for a player who
+joins late. Enemies wake up for a guest who goes ahead alone, and both see
+the scenes before a boss. Everyone needs the same build.
+[What changed and how it was checked](CHANGELOG_FORK.md)
+
 ### Also included from 2026.12.19.4
 
 A player joining immediately as JK Zone confirms a room can now receive

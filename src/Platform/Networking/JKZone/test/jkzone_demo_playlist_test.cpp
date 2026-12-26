@@ -389,6 +389,7 @@ void OfferHost() {}
 bool Open(uint32_t) { return false; }
 bool SendMap(uint32_t, const void*, size_t) { return false; }
 size_t MapBacklog(uint32_t) { return 0; }
+size_t Backlog(uint32_t) { return 0; }
 std::string Describe() { return "off"; }
 } // namespace rtc
 

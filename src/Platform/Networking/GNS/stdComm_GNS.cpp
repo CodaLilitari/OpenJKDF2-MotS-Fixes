@@ -488,6 +488,18 @@ public:
         return 1;
     }
 
+    // What has been sent to a client and isn't there yet, in bytes.
+    int Backlog(uint32_t idTo)
+    {
+        SteamNetConnectionRealTimeStatus_t status;
+        for ( auto &c: m_mapClients )
+        {
+            if ( c.second.m_id == idTo && m_pInterface->GetConnectionRealTimeStatus( c.first, &status, 0, nullptr ) == k_EResultOK )
+                return status.m_cbPendingReliable + status.m_cbSentUnackedReliable;
+        }
+        return 0;
+    }
+
     uint32_t id;
 private:
 
@@ -562,15 +574,12 @@ private:
             {
                 // Ignore if they were not previously connected.  (If they disconnected
                 // before we accepted the connection.)
-                if ( pInfo->m_eOldState == k_ESteamNetworkingConnectionState_Connected )
+                // Fixed: nor are they there if they were in the last game and left just as it was closed. That's
+                // told only once the next game looks. Only an assert stood against it, which a release build
+                // doesn't have: the host then took out a client who isn't there, and hung as the new level loaded.
+                auto itClient = m_mapClients.find( pInfo->m_hConn );
+                if ( itClient != m_mapClients.end() )
                 {
-
-                    // Locate the client.  Note that it should have been found, because this
-                    // is the only codepath where we remove clients (except on shutdown),
-                    // and connection change callbacks are dispatched in queue order.
-                    auto itClient = m_mapClients.find( pInfo->m_hConn );
-                    assert( itClient != m_mapClients.end() );
-
                     // Select appropriate log messages
                     const char *pszDebugLogAction;
                     if ( pInfo->m_info.m_eState == k_ESteamNetworkingConnectionState_ProblemDetectedLocally )
@@ -609,10 +618,6 @@ private:
 
                     availableIds &= ~(1ULL << (itClient->second.m_id-1));
                     m_mapClients.erase( itClient );
-                }
-                else
-                {
-                    assert( pInfo->m_eOldState == k_ESteamNetworkingConnectionState_Connecting );
                 }
 
                 // Clean up the connection.  This is important!
@@ -1068,7 +1073,8 @@ private:
 
     void OnSteamNetConnectionStatusChanged( SteamNetConnectionStatusChangedCallback_t *pInfo )
     {
-        if (m_hConnection == k_HSteamNetConnection_Invalid )
+        // Fixed: or if it's about the last game's connection, whose host closed it just as we left. That ended the new one.
+        if ( m_hConnection == k_HSteamNetConnection_Invalid || pInfo->m_hConn != m_hConnection )
             return;
 
         // What's the state of the connection?
@@ -1283,6 +1289,18 @@ BOOL DirectPlay_Send(DPID idFrom, DPID idTo, void *lpData, DWORD dwDataSize)
     }
 
     return 1;
+}
+
+// 30 ms after each thing takes 11 s for a campaign level's 340, at every change of level,
+// and joiners are let in one after the other. Over a direct link they come at up to 125 a
+// second, some 40 KB/s, unless they start to pile up: a host's slow upload isn't filled
+// with them while others play. Through JK Zone's lobby they come as before.
+int stdComm_GNS_JoinerIntervalMs(int id)
+{
+    JKZONE_FORWARD(stdComm_JKZone_JoinerIntervalMs(id));
+    if (stdComm_GNS_bForceStubs || !stdComm_bIsServer)
+        return MULTI_BIG_UPDATE_INTERVAL_MS;
+    return server.Backlog((uint32_t)id) > 16384 ? MULTI_BIG_UPDATE_INTERVAL_MS : 8;
 }
 
 int stdComm_OpenConnection(void* a)

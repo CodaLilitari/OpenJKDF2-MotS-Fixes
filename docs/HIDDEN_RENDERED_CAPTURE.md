@@ -184,5 +184,7 @@ use `-capture -autostart -mp -motsCompat -noHUD -episode JKM -map s1l1_rebelbase
 on a GNS build. Omit the character override. This loads the campaign using
 co-op rules with the local transport stub. Require `coopHost` and
 `isMultiplayer` in the receipt. Use the two-process test in
-`src/Tests/run_coop_e2e_test.py` separately for actual host/client traffic.
+`src/Tests/run_coop_e2e_test.py` separately for actual host/client traffic,
+or `src/Tests/run_coop_world_e2e_test.py` to compare what a host and a guest
+have of each campaign level.
 Neither setting affects ordinary gameplay. Unset both for regular inspections.

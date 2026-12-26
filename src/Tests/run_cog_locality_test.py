@@ -99,7 +99,8 @@ def extract_production(directory):
     cog = source["src/Cog/sithCog.c"]
     for name, return_type in (
         ("sithCog_IsCoopPlayerInit", "int"),
-        ("sithCog_IsCoopPrisonReset", "int"),
+        ("sithCog_IsCoopLoadoutTimer", "int"),
+        ("sithCog_IsCoopForceWell", "int"),
         ("sithCog_SendMessage", "void"),
         ("sithCog_SendMessageEx", "cog_flex_t"),
     ):

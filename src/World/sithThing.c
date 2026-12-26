@@ -448,7 +448,11 @@ SithThing* sithThing_GetGuidThing(int guid)
     if ( (guid & 0xFFFF0000) == 0 && guid < sithWorld_g_pCurrentWorld->numThingsLoaded )
     {
         result = &sithWorld_g_pCurrentWorld->aThings[guid];
-        if ( result->type )
+        // Fixed: whatever was in the slot was taken for the level's own thing,
+        // also what got the slot once that was gone. A joiner is told last what
+        // is gone from the level, and lost the guns that lay in the slots of
+        // enemies whose bodies had vanished.
+        if ( result->type && result->guid == guid )
             return result;
     }
 
@@ -1824,7 +1828,7 @@ int sithThing_ReadStaticThingsListText(SithWorld *pWorld, int bSkip)
     sithNet_thingsIdx = 0;
 #ifdef QOL_IMPROVEMENTS
     if ( sithMulti_IsCoop() )
-        jkPlayer_setDiff = jkCoop_GetDifficulty();
+        jkCoop_UseSessionDifficulty();
     v20 = 0x1000 << jkPlayer_setDiff;
     if ( (g_submodeFlags & 1) != 0 && !sithMulti_IsCoop() )
         v20 |= 0x8000u;

@@ -1178,6 +1178,124 @@ static int sithMulti_FindJoinSlot(void)
     return -1;
 }
 
+// Added: what changes in the level while a joiner is being sent it. It goes a
+// thing at a time (sithMulti_Update), for seconds, and they get nothing else
+// before their welcome. So whatever changed after its turn stayed as it was in
+// their game: an enemy killed by then stood there alive for good, an item
+// that had been taken was still there, one that was dropped was missing, and
+// a lift that had set off never arrived. Now what they're sent is noted (a hash
+// of each message), and right before the welcome the level is gone over again,
+// all at once: only what reads differently by then goes to them again.
+#define JOINER_NOTES (0x2000) // a power of two; a level takes two for each thing
+static uint64_t sithMulti_aJoinerNotes[JOINER_NOTES];
+static int sithMulti_numJoinerNotes = 0;
+// What the level as it is by then doesn't tell: the things made since it
+// started, which may be gone, and the sectors closed off, which may be open.
+static int32_t sithMulti_aJoinerThings[0x400];
+static int sithMulti_numJoinerThings = 0;
+static int16_t sithMulti_aJoinerSectors[0x400];
+static int sithMulti_numJoinerSectors = 0;
+static int sithMulti_bJoinerAgain = 0; // the second look: leave out what they have
+
+static void sithMulti_SendLevel(int idTo);
+
+static void sithMulti_JoinerStart(void)
+{
+    _memset(sithMulti_aJoinerNotes, 0, sizeof(sithMulti_aJoinerNotes));
+    sithMulti_numJoinerNotes = 0;
+    sithMulti_numJoinerThings = 0;
+    sithMulti_numJoinerSectors = 0;
+    sithMulti_bJoinerAgain = 0;
+}
+
+// Whether a message (its ids, then its data) to the joiner being sent the level
+// can be left out, for stdComm_SendToPlayer. Notes it if they don't have it.
+int sithMulti_JoinerHas(int idTo, const void* pData, uint32_t len)
+{
+    if ( !sithNet_bNeedsFullThingSyncForLeaveJoin || !sithMulti_newPlayerId || idTo != sithMulti_newPlayerId || len < 4 )
+        return 0;
+
+    // FNV-1a, but for the number that a message is resent under (msgId).
+    const uint8_t* p = (const uint8_t*)pData;
+    uint64_t hash = 0xCBF29CE484222325ull;
+    for ( uint32_t i = 0; i < len; i++ )
+    {
+        if ( i != 2 && i != 3 )
+            hash = (hash ^ p[i]) * 0x100000001B3ull;
+    }
+    if ( !hash )
+        hash = 1;
+
+    uint32_t at = (uint32_t)hash & (JOINER_NOTES - 1);
+    for ( ; sithMulti_aJoinerNotes[at]; at = (at + 1) & (JOINER_NOTES - 1) )
+    {
+        if ( sithMulti_aJoinerNotes[at] == hash )
+            return sithMulti_bJoinerAgain;
+    }
+    // One that doesn't fit is sent twice, no more.
+    if ( sithMulti_numJoinerNotes < JOINER_NOTES * 3 / 4 )
+    {
+        sithMulti_aJoinerNotes[at] = hash;
+        sithMulti_numJoinerNotes++;
+    }
+
+    uint16_t id = 0;
+    _memcpy(&id, p, sizeof(id));
+    // Its idx, type and template (2 bytes each) and signature (4), then its guid.
+    if ( id == DSS_THINGFULLDESC && len >= 4 + 14 && sithMulti_numJoinerThings < 0x400 )
+        _memcpy(&sithMulti_aJoinerThings[sithMulti_numJoinerThings++], p + 4 + 10, 4);
+    if ( id == DSS_SECTORFLAGS && len >= 4 + 2 && sithMulti_numJoinerSectors < 0x400 )
+        _memcpy(&sithMulti_aJoinerSectors[sithMulti_numJoinerSectors++], p + 4, 2);
+    return 0;
+}
+
+// The second look. The welcome follows in the same frame, so nothing changes
+// between the two.
+static void sithMulti_JoinerCatchUp(void)
+{
+    int idTo = sithMulti_newPlayerId;
+    int numNotes = sithMulti_numJoinerNotes, numThings = sithMulti_numJoinerThings, numSectors = sithMulti_numJoinerSectors;
+
+    for ( int i = 0; i < numThings; i++ )
+    {
+        if ( !sithThing_GetGuidThing(sithMulti_aJoinerThings[i]) )
+            sithDSSThing_DestroyThing(sithMulti_aJoinerThings[i], idTo);
+    }
+    for ( int i = 0; i < numSectors; i++ )
+    {
+        SithSector* pSector = sithSector_GetPtrFromIdx(sithMulti_aJoinerSectors[i]);
+        if ( pSector && !(pSector->flags & (SITH_SECTOR_SYNC | SITH_SECTOR_ADJOINSOFF)) )
+            sithDSS_SectorFlags(pSector, idTo, 1);
+    }
+
+    sithMulti_bJoinerAgain = 1;
+    sithMulti_SendLevel(idTo);
+    sithMulti_bJoinerAgain = 0;
+
+    // A campaign's lifts were sent whole, and nothing stands on a new one. So now that they're all there: who and
+    // what stands on each, or is held to it by a script. How fast it goes by itself comes after that.
+    SithWorld* pWorld = sithWorld_g_pCurrentWorld;
+    for ( int i = 0; sithMulti_IsCoop() && i <= pWorld->numThings; i++ )
+    {
+        SithThing* pThing = &pWorld->aThings[i];
+        if ( !sithThing_CanSync(pThing) || !(pThing->attach_flags & (SITH_ATTACH_THING | SITH_ATTACH_THINGFACE)) )
+            continue;
+        sithDSSThing_Attachment(pThing, idTo, 1, 1);
+        sithDSSThing_Pos(pThing, idTo, 0);
+    }
+    sithMulti_verbosePrintf("Joiner %x: %d messages, then %d for what changed meanwhile\n", idTo, numNotes, sithMulti_numJoinerNotes - numNotes);
+}
+
+// Added: whether the player of a slot has had the welcome and is on their way in. Their game leaves the
+// waiting screen, starts the level, and only then says that it's there (sithMulti_ProcessWelcome). What the
+// host told everybody in that moment passed them by: a crate made then never was in their game, and one that
+// was destroyed stayed there for good. Now it's sent to them as well (stdComm_SendToPlayer), and waits
+// behind the welcome until their game goes on.
+int sithMulti_IsComingIn(uint32_t slot)
+{
+    return sithNet_isServer && jkPlayer_playerInfos[slot].playerNetId && (jkPlayer_playerInfos[slot].flags & 1) == 0;
+}
+
 int sithMulti_ProcessJoinRequest(SithMessage *pMsg)
 {
     int v1; // esi
@@ -1314,6 +1432,7 @@ int sithMulti_ProcessJoinRequest(SithMessage *pMsg)
             sithMulti_SyncPlayers(v1, 0);
             sithNet_bNeedsFullThingSyncForLeaveJoin = 1;
             sithMulti_newPlayerId = v1;
+            sithMulti_JoinerStart(); // Added
             stdComm_currentBigSyncStage = 2;
             stdComm_dword_832208 = 0;
             stdComm_dword_832200 = 0;
@@ -1478,26 +1597,38 @@ void sithMulti_Update(int msecDeltaTime)
             }
             else
             {
-                uint32_t update_steps = (sithMulti_msecWelcomeUpdateInterval + msecDeltaTime) / MULTI_BIG_UPDATE_INTERVAL_MS;
-                sithMulti_msecWelcomeUpdateInterval = (sithMulti_msecWelcomeUpdateInterval + msecDeltaTime) - MULTI_BIG_UPDATE_INTERVAL_MS * update_steps;
+#ifdef PLATFORM_GNS
+                const uint32_t interval = stdComm_GNS_JoinerIntervalMs(sithMulti_newPlayerId); // Added
+#else
+                const uint32_t interval = MULTI_BIG_UPDATE_INTERVAL_MS;
+#endif
+                uint32_t update_steps = (sithMulti_msecWelcomeUpdateInterval + msecDeltaTime) / interval;
+                sithMulti_msecWelcomeUpdateInterval = (sithMulti_msecWelcomeUpdateInterval + msecDeltaTime) - interval * update_steps;
                 //printf("steps %x %x %x\n", update_steps, stdComm_currentBigSyncStage, stdComm_dword_832208);
+                // Added: a campaign's joiner gets eight changed walls or sectors at a time, some 100
+                // bytes each. One by one, as in other games, a level's start alone took seconds.
+                const int batch = sithMulti_IsCoop() ? 8 : 1;
+                int numLeft;
                 for (int i = 0; i < update_steps; i++)
                 {
                     switch ( stdComm_currentBigSyncStage )
                     {
                     case 1:
+                        numLeft = batch;
                         while (stdComm_dword_832208 < sithWorld_g_pCurrentWorld->numSectors)
                         {
                             v11 = &sithWorld_g_pCurrentWorld->aSectors[stdComm_dword_832208++];
                             if (v11->flags & SITH_SECTOR_SYNC )
                             {
                                 sithDSS_SectorStatus(v11, sithMulti_newPlayerId, 1);
-                                break;
+                                if ( !--numLeft )
+                                    break;
                             }
                             else if (v11->flags & SITH_SECTOR_ADJOINSOFF)
                             {
                                 sithDSS_SectorFlags(v11, sithMulti_newPlayerId, 1);
-                                break;
+                                if ( !--numLeft )
+                                    break;
                             }
                         }
 
@@ -1510,13 +1641,15 @@ void sithMulti_Update(int msecDeltaTime)
                         ++stdComm_dword_832210;
                         continue;
                     case 2:
+                        numLeft = batch;
                         while (stdComm_dword_832208 < sithWorld_g_pCurrentWorld->numSurfaces)
                         {
                             v8 = &sithWorld_g_pCurrentWorld->surfaces[stdComm_dword_832208++];
                             if (v8->flags & SITH_SURFACE_CHANGED)
                             {
                                 sithDSS_SurfaceStatus(v8, sithMulti_newPlayerId, 1);
-                                break;
+                                if ( !--numLeft )
+                                    break;
                             }
                         }
                         
@@ -1586,9 +1719,12 @@ void sithMulti_Update(int msecDeltaTime)
                                     if ( (pCog->flags & SITH_COG_LOCAL) == 0 )
                                         sithDSSCog_SyncCogState(pCog, sithMulti_newPlayerId, 1);
                                 }
-                                sithSurface_SyncFull(1);
+                                sithSurface_SyncFullTo(sithMulti_newPlayerId, 1);
                                 jkCoop_SyncAllSharedStateTo(sithMulti_newPlayerId);
                             }
+                            sithMulti_JoinerCatchUp(); // Added
+                            // Last, for the joiner's game stands still until it's in.
+                            jkCoop_SendRunningKeysTo(sithMulti_newPlayerId);
                             if ( (sithNet_MultiModeFlags & MULTIMODEFLAG_TEAMS) != 0 && (sithNet_MultiModeFlags & MULTIMODEFLAG_100) != 0 )
                                 jkPlayer_playerInfos[sithMulti_curWelcomePlayerNum].teamNum = (sithMulti_curWelcomePlayerNum & 1) + 1;
                             sithMulti_verbosePrintf("Last sync %x %x\n", sithMulti_newPlayerId, sithMulti_curWelcomePlayerNum);
@@ -1622,6 +1758,53 @@ void sithMulti_Update(int msecDeltaTime)
             }
         }
     }
+}
+
+// All of the level that isn't as it was loaded, as the big sync above sends it to a player
+// joining now, but at once: for the feed's keyframes, and for a joiner's second look.
+static void sithMulti_SendLevel(int idTo)
+{
+    SithWorld* pWorld = sithWorld_g_pCurrentWorld;
+    if (!pWorld)
+        return;
+
+    for (int i = 0; i < pWorld->numSurfaces; i++)
+    {
+        SithSurface* pSurf = &pWorld->surfaces[i];
+        if (pSurf->flags & SITH_SURFACE_CHANGED)
+            sithDSS_SurfaceStatus(pSurf, idTo, 1);
+    }
+
+    for (int i = 0; i < pWorld->numSectors; i++)
+    {
+        SithSector* pSector = &pWorld->aSectors[i];
+        if (pSector->flags & SITH_SECTOR_SYNC)
+            sithDSS_SectorStatus(pSector, idTo, 1);
+        else if (pSector->flags & SITH_SECTOR_ADJOINSOFF)
+            sithDSS_SectorFlags(pSector, idTo, 1);
+    }
+
+    // numThings is the highest thing index in use, as in stage 3.
+    for (int i = 0; i <= pWorld->numThings; i++)
+    {
+        SithThing* pThing = &pWorld->aThings[i];
+        if (!sithThing_CanSync(pThing) || pThing->type == SITH_THING_WEAPON || pThing->type == SITH_THING_EXPLOSION)
+            continue;
+        // A campaign's lifts and other movers with their way there, as above.
+        if ((pThing->guid & 0xFFFF0000) != 0 || (sithMulti_IsCoop() && pThing->moveType == SITH_MT_PATH))
+            sithDSSThing_FullDescription(pThing, idTo, 1);
+        else
+            sithDSSThing_UpdateState(pThing, idTo, 1);
+        sithDSSThing_Pos(pThing, idTo, 0);
+        // How a body lies. A campaign's joiner got the living as well, and gets them as they are by now.
+        if ((pThing->type == SITH_THING_CORPSE || ((pThing->type == SITH_THING_ACTOR || pThing->type == SITH_THING_PLAYER)
+                && ((pThing->flags & SITH_TF_DEAD) || (sithMulti_bJoinerAgain && sithMulti_IsCoop()))))
+            && pThing->renderData.puppet)
+            sithDSS_PuppetStatus(pThing, idTo, 255);
+    }
+
+    for (uint32_t i = 0; i < sithMulti_numRemovedStaticThings; i++)
+        sithDSSThing_DestroyThing(sithMulti_aRemovedStaticThingsExt[i], idTo); // Fixed: the short list ends at 256
 }
 
 #ifdef PLATFORM_JKZONE
@@ -1669,45 +1852,10 @@ static void sithMulti_FeedPlayerPose(SithThing* player, int idTo)
 // player has, which stdComm_JKZone_Send hands to the feed instead of the network).
 void sithMulti_FeedKeyframe(int idTo)
 {
-    SithWorld* pWorld = sithWorld_g_pCurrentWorld;
-    if (!pWorld)
+    if (!sithWorld_g_pCurrentWorld)
         return;
 
-    for (int i = 0; i < pWorld->numSurfaces; i++)
-    {
-        SithSurface* pSurf = &pWorld->surfaces[i];
-        if (pSurf->flags & SITH_SURFACE_CHANGED)
-            sithDSS_SurfaceStatus(pSurf, idTo, 1);
-    }
-
-    for (int i = 0; i < pWorld->numSectors; i++)
-    {
-        SithSector* pSector = &pWorld->aSectors[i];
-        if (pSector->flags & SITH_SECTOR_SYNC)
-            sithDSS_SectorStatus(pSector, idTo, 1);
-        else if (pSector->flags & SITH_SECTOR_ADJOINSOFF)
-            sithDSS_SectorFlags(pSector, idTo, 1);
-    }
-
-    // numThings is the highest thing index in use, as in stage 3.
-    for (int i = 0; i <= pWorld->numThings; i++)
-    {
-        SithThing* pThing = &pWorld->aThings[i];
-        if (!sithThing_CanSync(pThing) || pThing->type == SITH_THING_WEAPON || pThing->type == SITH_THING_EXPLOSION)
-            continue;
-        if ((pThing->guid & 0xFFFF0000) != 0)
-            sithDSSThing_FullDescription(pThing, idTo, 1);
-        else
-            sithDSSThing_UpdateState(pThing, idTo, 1);
-        sithDSSThing_Pos(pThing, idTo, 0);
-        if ((pThing->type == SITH_THING_CORPSE || ((pThing->type == SITH_THING_ACTOR || pThing->type == SITH_THING_PLAYER) && (pThing->flags & SITH_TF_DEAD)))
-            && pThing->renderData.puppet)
-            sithDSS_PuppetStatus(pThing, idTo, 255);
-    }
-
-    for (uint32_t i = 0; i < sithMulti_numRemovedStaticThings; i++)
-        sithDSSThing_DestroyThing(sithMulti_aRemovedStaticThings[i], idTo);
-
+    sithMulti_SendLevel(idTo);
     sithMulti_SyncPlayers(idTo, 1);
 
     // And how each player looks, plus persistent roleplay poses.
