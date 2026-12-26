@@ -1,6 +1,7 @@
 // Direct WebRTC links for the JK Zone connection (jkzone_rtc.h).
 
 #include "jkzone_rtc.h"
+#include "jkzone_recovery.h"
 #include "jkzone_json.h"
 #include "jkzone_net.h"
 #include "jkzone_util.h"
@@ -9,6 +10,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include <atomic>
 #include <condition_variable>
 #include <deque>
 #include <map>
@@ -25,8 +27,6 @@ namespace rtc {
 
 // The links' own frames (jkzone_rtc.h): message id 0x4C4A, then type and
 // version, two zero bytes, the key.
-static const uint8_t kLinkSwitch = 2;
-
 bool IsLinkFrame(const void* pData, size_t len)
 {
     const uint8_t* b = (const uint8_t*)pData;
@@ -50,7 +50,8 @@ void SetMyId(uint32_t) {}
 void OfferHost() {}
 void OnSignal(uint32_t, const std::string&) {}
 void OnRelayLinkFrame(uint32_t, const void*, size_t) {}
-bool Send(uint32_t, const void*, size_t, bool, uint32_t) { return false; }
+SendResult Send(uint32_t, const void*, size_t, bool, uint32_t) { return SendResult::Relay; }
+std::vector<std::string> Resume(uint32_t) { return {}; }
 bool SendMap(uint32_t, const void*, size_t) { return false; }
 size_t MapBacklog(uint32_t) { return 0; }
 bool Open(uint32_t) { return false; }
@@ -111,6 +112,7 @@ static struct Api
     decltype(&rtcCreatePeerConnection) fCreatePeerConnection = nullptr;
     decltype(&rtcClosePeerConnection) fClosePeerConnection = nullptr;
     decltype(&rtcDeletePeerConnection) fDeletePeerConnection = nullptr;
+    decltype(&rtcDeleteDataChannel) fDeleteDataChannel = nullptr;
     decltype(&rtcSetUserPointer) fSetUserPointer = nullptr;
     decltype(&rtcSetLocalDescriptionCallback) fSetLocalDescriptionCallback = nullptr;
     decltype(&rtcSetLocalCandidateCallback) fSetLocalCandidateCallback = nullptr;
@@ -211,6 +213,7 @@ static bool Load()
     JKZ_SYM(fCreatePeerConnection, "rtcCreatePeerConnection");
     JKZ_SYM(fClosePeerConnection, "rtcClosePeerConnection");
     JKZ_SYM(fDeletePeerConnection, "rtcDeletePeerConnection");
+    JKZ_SYM(fDeleteDataChannel, "rtcDeleteDataChannel");
     JKZ_SYM(fSetUserPointer, "rtcSetUserPointer");
     JKZ_SYM(fSetLocalDescriptionCallback, "rtcSetLocalDescriptionCallback");
     JKZ_SYM(fSetLocalCandidateCallback, "rtcSetLocalCandidateCallback");
@@ -253,6 +256,8 @@ std::string LoadError()
 
 namespace {
 
+const uint8_t kLinkSwitch = 2;
+const uint8_t kLinkGot = 3;
 const uint64_t kHoldMs = 3000;
 const uint64_t kUpWithinMs = 15000;
 const uint64_t kTurnWaitMs = 2000;
@@ -277,6 +282,11 @@ struct Peer
     uint64_t holdSince = 0;
     uint64_t offeredAt = 0;
     bool offerer = false;
+    bool counts = false;
+    bool failedSend = false;
+    recovery::History history;
+
+    bool CanRecover() const { return counts && sw && key && wasUp; }
 };
 
 // What libdatachannel's callbacks hand the worker (they only queue: the
@@ -306,6 +316,22 @@ struct Ev
     std::string a, b;
 };
 
+// libdatachannel tracks channel handles separately from their peer. Forget
+// both kinds on every reconnect, including a failed, partially opened link.
+struct Retired
+{
+    int pc, dc, mc, pos;
+
+    void Dispose() const
+    {
+        A.fClosePeerConnection(pc);
+        for (int ch : {dc, mc, pos})
+            if (ch >= 0)
+                A.fDeleteDataChannel(ch);
+        A.fDeletePeerConnection(pc);
+    }
+};
+
 struct State
 {
     std::mutex lock;      // the state below; never held while calling Net
@@ -317,10 +343,11 @@ struct State
     std::thread worker;
     bool workerQuit = false;
     bool session = false, isHost = false;
-    uint32_t myId = 0;
+    std::atomic<uint32_t> myId{0};
     uint32_t nextGen = 1;
     std::map<uint32_t, std::unique_ptr<Peer>> peers;
-    std::vector<int> toDelete;
+    std::vector<Retired> toDelete;
+    std::map<uint32_t, recovery::Wait> waiting;
 
     bool wantHostOffer = false;
     uint64_t hostOfferAskedAt = 0;
@@ -347,6 +374,7 @@ struct Out
     std::vector<std::pair<uint32_t, uint32_t>> linkUps;   // (peer, gen) to switch to
     std::vector<std::pair<uint32_t, bool>> events;        // (peer, up) for the log
     std::vector<std::string> notes;
+    std::vector<uint32_t> resume;
 };
 
 void* Token(uint32_t id, uint32_t gen)
@@ -428,6 +456,8 @@ void Flush(Out& out)
         Net::Get().RtcLinkChanged(e.first, e.second);
     for (auto& sg : out.signals)
         Net::Get().RtcSignal(sg.first, sg.second);
+    for (auto peer : out.resume)
+        Net::Get().RtcResume(peer);
     for (auto& l : out.linkUps)
         Net::Get().RtcLinkUp(l.first, l.second);
     for (auto& d : out.deliveries)
@@ -446,6 +476,8 @@ void Push(Ev&& ev)
 {
     {
         std::lock_guard<std::mutex> g(S.qlock);
+        if (S.workerQuit)
+            return;
         S.q.push_back(std::move(ev));
     }
     S.qcv.notify_one();
@@ -569,18 +601,26 @@ int NewChannel(Peer* p, const char* label, uint16_t stream, bool fast)
     return ch;
 }
 
-void ClosePeerLocked(uint32_t id, Out& out, const char* why)
+void BeginRecovery(Peer* p)
+{
+    if (p->CanRecover() && !S.waiting.count(p->id))
+        S.waiting.emplace(p->id, recovery::Wait(std::move(p->history), p->key, NowMs()));
+}
+
+void ClosePeerLocked(uint32_t id, Out& out, const char* why, bool dropped = false)
 {
     auto it = S.peers.find(id);
     if (it == S.peers.end())
         return;
     Peer* p = it->second.get();
+    if (dropped)
+        BeginRecovery(p);
     // What came over it and waited for its switch is taken now.
     for (std::string& d : p->held)
         out.deliveries.push_back({id, std::move(d), false, 0, false});
     p->held.clear();
     if (p->pc >= 0)
-        S.toDelete.push_back(p->pc);
+        S.toDelete.push_back({p->pc, p->dc, p->mc, p->pos});
     if (p->wasUp && why)
         out.notes.push_back("JKZone: direct link to player " + std::to_string(id) + " is down (" + why + "), using the lobby");
     S.peers.erase(it);
@@ -588,7 +628,7 @@ void ClosePeerLocked(uint32_t id, Out& out, const char* why)
 
 Peer* NewPeer(uint32_t id, Out& out)
 {
-    ClosePeerLocked(id, out, nullptr);
+    ClosePeerLocked(id, out, nullptr, true);
 
     std::vector<std::string> urls = IceUrls();
     std::vector<const char*> ptrs;
@@ -609,7 +649,12 @@ Peer* NewPeer(uint32_t id, Out& out)
     std::unique_ptr<Peer> up(new Peer());
     Peer* p = up.get();
     p->id = id;
-    p->gen = (S.nextGen++ & 0xFFFFFF) | 1;
+    // The low 16 bits of Token are the player ID. Do not OR the low
+    // generation bit with 1: that assigned the same tag to adjacent links.
+    constexpr uint32_t mask = sizeof(uintptr_t) > 4 ? 0xFFFFFFu : 0xFFFFu;
+    do
+        p->gen = S.nextGen++ & mask;
+    while (!p->gen);
     p->pc = pc;
     S.peers[id] = std::move(up);
 
@@ -638,10 +683,10 @@ Peer* NewPeer(uint32_t id, Out& out)
 }
 
 // What this game adds to its offer or answer (net.extras): the fast lane
-// and the switch.
+// the switch and the ordered receive count on loss.
 std::string Extras(uint32_t key)
 {
-    std::string x = "{\"pos\":1,\"sw\":1";
+    std::string x = "{\"pos\":1,\"sw\":1,\"got\":1";
     if (key)
         x += ",\"k\":" + std::to_string(key);
     return x + "}";
@@ -659,6 +704,7 @@ void ExtraChannels(Peer* p, const json::Value& x)
             A.fSetMessageCallback(p->pos, CbPosMessage);
         }
     }
+    p->counts = x["got"].Bool();
     if (x["sw"].Bool())
         p->sw = true;
 }
@@ -685,7 +731,7 @@ void Offer(uint32_t id, Out& out)
 // offered again after a while (net.hostLinkDown).
 void HostLinkDownLocked(const char* why, Out& out)
 {
-    ClosePeerLocked(1, out, why);
+    ClosePeerLocked(1, out, why, true);
     int n = S.hostTries < 4 ? S.hostTries : 4;
     uint64_t wait = kHostRetryMs[n];
     S.hostTries++;
@@ -728,7 +774,7 @@ void Update(Peer* p, Out& out)
         if (!S.isHost && p->id == 1)
             HostLinkDownLocked(why, out);
         else
-            ClosePeerLocked(p->id, out, why);
+            ClosePeerLocked(p->id, out, why, true);
     }
     else if (!p->open && was)
     {
@@ -860,15 +906,39 @@ void HandleEvent(Ev& e, Out& out)
     }
     if (e.kind == EV_RELAY_LINK)
     {
-        // A switch through the lobby from player e.from, for the link that's
-        // up. (Hellos from other joiners, for links between joiners, aren't
-        // answered: without ours, they never offer one.)
+        // The relay supplies the sender. Only the negotiated link key can
+        // switch or finish a pending handover for that sender.
         const uint8_t* b = (const uint8_t*)e.a.data();
         uint32_t key;
         memcpy(&key, b + 16, 4);
-        if (b[13] != 1 || b[12] != kLinkSwitch || !key)
+        if (b[13] != 1 || !key || !S.session)
             return;
         auto it = S.peers.find(e.from);
+        if (b[12] == kLinkGot && e.a.size() == 24)
+        {
+            uint32_t to, count;
+            memcpy(&to, b + 4, 4);
+            memcpy(&count, b + 20, 4);
+            if (to != S.myId || e.from == S.myId)
+                return;
+            // The other end may have noticed the loss first. A late report
+            // for the old key must never tear down a replacement link.
+            if (it != S.peers.end() && it->second->key == key && it->second->CanRecover()
+                && !it->second->failedSend && count <= it->second->history.sent)
+            {
+                const char* reason = "dropped at the other end";
+                if (!S.isHost && e.from == 1)
+                    HostLinkDownLocked(reason, out);
+                else
+                    ClosePeerLocked(e.from, out, reason, true);
+            }
+            auto w = S.waiting.find(e.from);
+            if (w != S.waiting.end())
+                w->second.Accept(key, count, NowMs());
+            return;
+        }
+        if (b[12] != kLinkSwitch)
+            return;
         if (it != S.peers.end() && it->second->sw && it->second->key == key)
             Release(it->second.get(), out);
         return;
@@ -923,8 +993,9 @@ void HandleEvent(Ev& e, Out& out)
             Update(p, out);
             break;
         case EV_DC_MESSAGE:
-            if (p->dc != e.id)
+            if (p->dc != e.id || p->failedSend)
                 return;
+            ++p->history.received;
             Stamp(p->id, e.a);
             TakeLinkPacket(p, std::move(e.a), false, 0, out);
             break;
@@ -962,7 +1033,10 @@ void HandleEvent(Ev& e, Out& out)
 void Timers(Out& out)
 {
     uint64_t now = NowMs();
-    if (S.session && !S.isHost)
+    for (const auto& kv : S.waiting)
+        if (kv.second.Due(now))
+            out.resume.push_back(kv.first);
+    if (S.session && !S.isHost && !S.waiting.count(1))
     {
         if (S.wantHostOffer && !S.peers.count(1))
         {
@@ -1015,23 +1089,22 @@ void WorkerMain()
             evs.swap(S.q);
         }
 
-        std::vector<int> dead;
-        Out out;
-        std::lock_guard<std::mutex> d(S.deliver);
+        std::vector<Retired> dead;
         {
-            std::lock_guard<std::mutex> g(S.lock);
-            for (Ev& e : evs)
-                HandleEvent(e, out);
-            Timers(out);
-            dead.swap(S.toDelete);
+            Out out;
+            std::lock_guard<std::mutex> d(S.deliver);
+            {
+                std::lock_guard<std::mutex> g(S.lock);
+                for (Ev& e : evs)
+                    HandleEvent(e, out);
+                Timers(out);
+                dead.swap(S.toDelete);
+            }
+            Flush(out);
         }
-        Flush(out);
-        // Out of our locks: closing calls its channels back (they only queue).
-        for (int pc : dead)
-        {
-            A.fClosePeerConnection(pc);
-            A.fDeletePeerConnection(pc);
-        }
+        // Closing can call the channels back. Hold neither lock here.
+        for (const auto& link : dead)
+            link.Dispose();
     }
 }
 
@@ -1074,6 +1147,7 @@ void Begin(bool isHost, uint32_t myId)
         S.hostRetryAt = 0;
         S.hostTries = 0;
         S.seqFrom.clear();
+        S.waiting.clear();
     }
     Flush(out);
     S.qcv.notify_one();
@@ -1095,6 +1169,7 @@ void End()
                 ClosePeerLocked(id, out, nullptr);
             out.deliveries.clear(); // the session's over: nothing to take
             S.session = false;
+            S.waiting.clear();
             S.wantHostOffer = false;
             S.hostRetryAt = 0;
         }
@@ -1105,7 +1180,8 @@ void End()
 
 void SetMyId(uint32_t myId)
 {
-    std::lock_guard<std::mutex> g(S.lock);
+    // A seat arrives with the network lock held. The RTC worker can read
+    // Net while holding S.lock, so never acquire S.lock in the reverse order.
     S.myId = myId;
 }
 
@@ -1146,28 +1222,95 @@ void OnRelayLinkFrame(uint32_t from, const void* pData, size_t len)
     Push(std::move(e));
 }
 
-bool Send(uint32_t peer, const void* pData, size_t len, bool fast, uint32_t seq)
+SendResult Send(uint32_t peer, const void* pData, size_t len, bool fast, uint32_t seq)
 {
     if (!A.loaded)
-        return false;
+        return SendResult::Relay;
     std::lock_guard<std::mutex> g(S.lock);
+    auto w = S.waiting.find(peer);
+    if (w != S.waiting.end() && !recovery::IsPlayerPosition(pData, len))
+        return w->second.Hold(pData, len) ? SendResult::Queued : SendResult::Full;
     auto it = S.peers.find(peer);
     if (it == S.peers.end() || !it->second->usable)
-        return false;
+        return SendResult::Relay;
     Peer* p = it->second.get();
     if (fast && p->pos >= 0 && p->posOpen)
     {
         // Behind a backlog it'd be out of date by the time it got there; the
         // next one will do.
         if (A.fGetBufferedAmount(p->pos) > kFastBacklog)
-            return true;
+            return SendResult::Direct;
         std::string framed(4 + len, '\0');
         memcpy(&framed[0], &seq, 4);
         memcpy(&framed[4], pData, len);
         if (A.fSendMessage(p->pos, framed.data(), (int)framed.size()) >= 0)
-            return true;
+            return SendResult::Direct;
     }
-    return A.fSendMessage(p->dc, (const char*)pData, (int)len) >= 0;
+    if (A.fSendMessage(p->dc, (const char*)pData, (int)len) >= 0)
+    {
+        if (p->CanRecover())
+            p->history.OnSend(pData, len, NowMs());
+        return SendResult::Direct;
+    }
+    if (!p->CanRecover())
+        return SendResult::Relay;
+    // A failed write may precede the close callback. Stop taking messages
+    // from this generation at the count we are about to report.
+    p->usable = false;
+    p->failedSend = true;
+    BeginRecovery(p);
+    CbDcClosed(p->dc, Token(peer, p->gen));
+    if (recovery::IsPlayerPosition(pData, len))
+        return SendResult::Relay;
+    return S.waiting.at(peer).Hold(pData, len) ? SendResult::Queued : SendResult::Full;
+}
+
+std::vector<std::string> Resume(uint32_t peer)
+{
+    // The worker holds S.deliver, Net holds sendLock. Drop S.lock for the
+    // socket write. S.deliver excludes concurrent replacement and teardown.
+    std::unique_lock<std::mutex> g(S.lock);
+    auto it = S.waiting.find(peer);
+    if (it == S.waiting.end())
+        return {};
+    auto& w = it->second;
+    uint64_t now = NowMs();
+    if (!w.reported && now >= w.nextReport && now - w.started < recovery::WaitMs)
+    {
+        uint8_t frame[24] = {};
+        uint32_t me = S.myId;
+        memcpy(frame, &me, 4);
+        memcpy(frame + 4, &peer, 4);
+        frame[8] = 0x4A;
+        frame[9] = 0x4C;
+        frame[12] = kLinkGot;
+        frame[13] = 1;
+        memcpy(frame + 16, &w.key, 4);
+        memcpy(frame + 20, &w.prior.received, 4);
+        g.unlock();
+        bool sent = Net::Get().SendRelayRaw(frame, sizeof(frame));
+        g.lock();
+        w.reported = sent;
+        w.nextReport = now + 500;
+    }
+    if ((!w.reported || !w.replied) && now - w.started < recovery::WaitMs)
+        return {};
+    // If both transports went away just after we sent our count, allow
+    // the lobby a chance to reconnect before releasing the queued events.
+    if (now - w.started < recovery::WaitMs)
+    {
+        auto p = S.peers.find(peer);
+        if (p == S.peers.end() || !p->second->usable)
+        {
+            g.unlock();
+            if (!Net::Get().RelayOpen())
+                return {};
+            g.lock();
+        }
+    }
+    auto batch = w.Drain();
+    S.waiting.erase(it);
+    return batch;
 }
 
 bool SendMap(uint32_t peer, const void* pData, size_t len)
@@ -1221,6 +1364,11 @@ void Close(uint32_t peer)
         {
             std::lock_guard<std::mutex> g(S.lock);
             ClosePeerLocked(peer, out, "the player left");
+            S.waiting.erase(peer);
+            for (auto& kv : S.peers)
+                kv.second->history.Forget(peer);
+            for (auto& kv : S.waiting)
+                kv.second.Forget(peer);
             out.deliveries.clear();
         }
         Flush(out);
@@ -1250,7 +1398,11 @@ bool SendRaw(uint32_t peer, const void* pData, size_t len)
     auto it = S.peers.find(peer);
     if (it == S.peers.end() || it->second->dc < 0)
         return false;
-    return A.fSendMessage(it->second->dc, (const char*)pData, (int)len) >= 0;
+    if (A.fSendMessage(it->second->dc, (const char*)pData, (int)len) < 0)
+        return false;
+    if (it->second->CanRecover())
+        it->second->history.OnSend(pData, len, NowMs(), true);
+    return true;
 }
 
 uint32_t PeerSwitchKey(uint32_t peer, uint32_t gen, bool* pSw)
@@ -1268,7 +1420,6 @@ uint32_t PeerSwitchKey(uint32_t peer, uint32_t gen, bool* pSw)
 
 uint32_t MyId()
 {
-    std::lock_guard<std::mutex> g(S.lock);
     return S.myId;
 }
 
@@ -1305,10 +1456,22 @@ void Shutdown()
     {
         std::lock_guard<std::mutex> g(S.qlock);
         S.workerQuit = true;
+        S.q.clear();
     }
     S.qcv.notify_one();
     if (S.worker.joinable())
         S.worker.join();
+
+    // End() retires the live links. The worker can see the quit flag before
+    // its next timer pass. Do not leave these for static destruction in the
+    // library after this module's callback state has gone away.
+    std::vector<Retired> dead;
+    {
+        std::lock_guard<std::mutex> g(S.lock);
+        dead.swap(S.toDelete);
+    }
+    for (const auto& link : dead)
+        link.Dispose();
 }
 
 } // namespace rtc

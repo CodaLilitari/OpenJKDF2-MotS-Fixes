@@ -168,6 +168,7 @@ public:
     // The link to `peer` (generation gen) came up: its switch goes through
     // the lobby after everything sent that way, then packets take the link.
     void RtcLinkUp(uint32_t peer, uint32_t gen);
+    void RtcResume(uint32_t peer);
     std::string IceServersJson();
     // TURN credentials that haven't run out.
     bool HaveTurn();
@@ -183,6 +184,7 @@ public:
     struct Impl;
 
 private:
+    bool SendPacketLocked(const void* pBytes, size_t len, uint32_t to, bool ownPos, bool hasSeq, uint32_t seq);
     Net();
     ~Net();
     Impl* m;

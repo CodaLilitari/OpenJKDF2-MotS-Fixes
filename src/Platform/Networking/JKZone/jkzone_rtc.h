@@ -21,12 +21,19 @@
 //   - A switch frame is a game packet the engine never sees: idFrom, idTo,
 //     then 4A 4C 00 00 (message id 0x4C4A, past DSS_MAX, no resend id), type
 //     2, version 1, two zero bytes, the key (u32).
+//   - With "got" and "sw" on both ends, type 3 carries the link key and a
+//     u32 count of ordered packets received. This lets a survivor resend the
+//     missing events over the lobby before sending new ones on that route.
 //   - The host stamps idFrom on what comes over a link (it knows who's on the
 //     other end) and passes on what's meant for another joiner, fast lane
 //     updates with their own numbers.
 //   - A joiner's link to its host is offered once it has TURN credentials
 //     (2 s at most), and again after 1, 3, 9, 27 s, then every minute, if it
 //     isn't up 15 s after an offer or drops.
+//
+//   - Both ends advertising "got" with "sw" exchange a type 3 receive count
+//     on a dropped link. Missing ordered events go before new reliable traffic.
+//     Player positions, the fast lane and map transfers are never replayed.
 //
 // Not here (the browser build has them, and only uses them with an end that
 // says so): links between joiners, the measurements' channel ("ns") and the
@@ -39,6 +46,7 @@
 #include <stddef.h>
 #include <stdint.h>
 #include <string>
+#include <vector>
 
 namespace jkzone {
 namespace rtc {
@@ -64,7 +72,7 @@ void OfferHost();
 // A signal line's JSON from player `from`.
 void OnSignal(uint32_t from, const std::string& json);
 
-// A link frame that came through the lobby from player `from` (a switch).
+// A link frame that came through the lobby from a player (a switch or a receive count).
 void OnRelayLinkFrame(uint32_t from, const void* pData, size_t len);
 
 // Whether a packet (8-byte header included) is one of the links' own frames.
@@ -72,8 +80,12 @@ bool IsLinkFrame(const void* pData, size_t len);
 
 // Sends a game packet (8-byte header included) over the link to `peer`.
 // fast: on the fast lane with this sequence number, if it's open.
-// false if the link isn't up (the caller sends it through the lobby).
-bool Send(uint32_t peer, const void* pData, size_t len, bool fast, uint32_t seq);
+// If a link just dropped, new reliable packets may have to wait for its count.
+enum class SendResult { Relay, Direct, Queued, Full };
+SendResult Send(uint32_t peer, const void* pData, size_t len, bool fast, uint32_t seq);
+
+// Called by Net with the send lock held, on the worker thread.
+std::vector<std::string> Resume(uint32_t peer);
 
 // A level or mod transfer frame over the "jk-map" channel.
 bool SendMap(uint32_t peer, const void* pData, size_t len);

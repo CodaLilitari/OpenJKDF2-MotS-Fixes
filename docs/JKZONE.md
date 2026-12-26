@@ -104,6 +104,23 @@ position goes to the others five times a second, a limit the browser build
 also applies through the lobby. If the WebRTC library is missing, JK Zone
 still plays, through the lobby only.
 
+If a direct link drops, two peers that negotiated ordered recovery exchange
+receive counts through the lobby. Each side replays the missing tail of
+game events before sending newer events for that route. Player positions
+keep moving through the lobby. For each other moving object, only its
+latest unnumbered position is retained per recipient.
+
+Recovery is limited to the last 20 seconds, 8,000 messages or 4 MiB per
+link, whichever comes first. The queue for new events has separate limits
+of 8,000 messages and 4 MiB. If the other end doesn't report a count in
+10 seconds, new traffic resumes without guessing which events to replay.
+A peer without this feature falls back to the lobby immediately. This
+doesn't change the campaign protocol or recover map transfers.
+
+The handshake follows [the public JKWeb recovery proposal](https://github.com/tristamus/OpenJKDF2/pull/242)
+by Red. Run `python3 src/Tests/run_shared_lobby_test.py` for the offline
+queue, position, departure, timeout and limit tests.
+
 ### Hit rules: Classic or Hit what you see
 
 A JK Zone host picks the game's hit rules on the host screen. The choice is
