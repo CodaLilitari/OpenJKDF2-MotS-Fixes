@@ -4,6 +4,22 @@ This file records behavior, compatibility, build, and validation changes made
 for this fork.  Upstream history remains available in Git; this log describes
 the fork-specific delta and the evidence used to justify it.
 
+## 2026-12-26 · Positional audio
+
+- Use the game's distance fade once. Credit to [smsithlord's OpenJKDF2
+  PR #556](https://github.com/shinyquagsire23/OpenJKDF2/pull/556) and
+  co-author Claude Opus 5.5. This removes the extra OpenAL rolloff while
+  retaining source direction and the game's inner and outer radii.
+- Start positioned sounds at their world coordinates and remember Doppler
+  velocity before a source exists. Adapted from [Claude's change in Trist's
+  OpenJKDF2 fork](https://github.com/tristamus/OpenJKDF2/commit/137087fc88fcce9e34121e55db04af08a93105c5).
+  Local sounds continue to use listener-relative panning.
+- Tested JK and MotS on Linux with 48 kHz stereo OpenAL Soft output.
+  In JK level 18, all 50 traced third-person footsteps started at the
+  player's position. With only the distance fix, all 49 control steps
+  started listener-relative at zero. This addresses initial placement.
+  The historical report about changing floor materials remains separate.
+
 ## 2026-12-25 · Mono sound placement
 
 - Honor the pan value passed to OpenAL by PlaySoundLocal and the software
