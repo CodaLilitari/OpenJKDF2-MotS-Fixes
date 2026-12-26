@@ -36,6 +36,9 @@ static struct {
     char tauntModel[32];
     int holstered, tauntUsed, flourishing, flourishUsed, flourishBin, flourishGuid;
     int emoteTrack, emoteTrackGuid, pose, activeEmoteId;
+    int tauntGuid, tauntBin;
+    rdKeyframe *tauntKey;
+    void *tauntClass;
     rdKeyframe *flourishKey;
     void *flourishClass;
     int fanCount, fanStage, swingCount, nextSwing;
@@ -44,6 +47,7 @@ static struct {
 } s_rp;
 static rdKeyframe keys[] = {
     {"idle.key", 0x8000, 100}, {"staff.key", 0x8001, 100}, {"spin.key", 0x8002, 100},
+    {"rp_taunt1.key", 0x8003, 27}, {"rp_taunt2.key", 0x8004, 29}, {"rp_taunt3.key", 0x8005, 30},
     {"dynamic.key", 0x01, 100}, {"invalid.key", UINT32_MAX, 100}, {NULL, 0, 0}
 };
 static rdKeyframe classes[] = {{"default.pup", 0, 0}, {NULL, 0, 0}};
@@ -59,7 +63,7 @@ static void *stdHashtbl_Find(void *table, const char *name) {
     return NULL;
 }
 static rdKeyframe *sithKeyFrame_GetByIdx(unsigned id) {
-    assert((id ^ 0x8000) < 3);
+    assert((id ^ 0x8000) < 6);
     return &keys[id ^ 0x8000];
 }
 static sithSound *sithSound_GetFromIdx(unsigned id) {
@@ -104,7 +108,7 @@ static SithInventoryType inventory = {&control};
 #define rp_is_in_duel(a) (duel)
 #define sithWeapon_GetCurWeaponMode() (weaponMode)
 #define sithInventory_GetCurrentWeapon(a) (selectedBin)
-#define rp_notify_local(msg) ((void)(msg))
+#define rp_notify_local(msg) ((void)(msg), ++fallback)
 #define rp_notify(msg, flag) (++fallback)
 #define NETMSG_IN_START(m) int position = 0
 #define NETMSG_POPS32() (position++ ? pMsg->guid : pMsg->actor)
@@ -152,28 +156,90 @@ static void rp_stop_track(SithThing *a, int *slot, int *guid, float fade) {
     ++stopped;
 }
 
+enum { INPUT_FUNC_RP_TAUNT, INPUT_FUNC_RP_FLOURISH };
+static int jkHud_bChatOpen, jkQuakeConsole_bOpen, presses[2], routed[2];
+static int sithControl_GetKey(int key, int *out)
+{
+    *out = presses[key];
+    return 1; /* Key stays down past the cooldown. Only count actual presses. */
+}
+static int jkRoleplay_TrySlashChat(const char *cmd)
+{
+    assert(!strcmp(cmd, "/taunt") || !strcmp(cmd, "/flourish"));
+    ++routed[!strcmp(cmd, "/flourish")];
+    return 1;
+}
+static const char *const rp_tauntKeys[] = {"rp_taunt1.key", "rp_taunt2.key", "rp_taunt3.key"};
 #include "roleplay_performances.inc"
 
 int main(void) {
+    presses[0] = 1;
+    rp_performance_controls();
+    presses[0] = 0;
+    for (int i = 0; i < 360; ++i) rp_performance_controls();
+    presses[1] = 1;
+    rp_performance_controls();
+    jkHud_bChatOpen = 1;
+    rp_performance_controls();
+    jkHud_bChatOpen = 0;
+    jkQuakeConsole_bOpen = 1;
+    presses[0] = 1;
+    rp_performance_controls();
+    jkQuakeConsole_bOpen = 0;
+    assert(routed[0] == 1 && routed[1] == 1);
+
     tables[0] = "HERO.3do one.wav two.wav three.wav\n"
                 "other.3do three.wav missing.wav one.wav\n"
                 "bad.3do invalid.wav dynamic.wav absent.wav";
     sithTime_g_msecGameTime = UINT32_MAX - 100;
     for (int i = 0; i < 4; ++i) {
-        rp_cmd_taunt(&player, "tester");
+        rp_cmd_taunt(&player);
         assert(played == i + 1 && sent == played && last == &voices[i % 3]);
+        assert(s_rp.tauntKey == &keys[3 + i % 3] && s_rp.pose == JKRP_POSE_EMOTE);
+        assert(puppet.aTracks[0].keyframe == s_rp.tauntKey);
+        rp_update_taunt(&player, 0);
+        assert(s_rp.tauntKey);
+        puppet.aTracks[0].status = 0;
+        rp_update_taunt(&player, 0);
+        assert(!s_rp.tauntKey && !s_rp.pose);
         sithTime_g_msecGameTime += 2499;
-        rp_cmd_taunt(&player, "tester");
+        rp_cmd_taunt(&player);
         assert(played == i + 1 && !fallback);
         ++sithTime_g_msecGameTime;
     }
     player.model = "other.3do";
     sithMessage_g_outputstream = 0;
-    rp_cmd_taunt(&player, "tester");
+    rp_cmd_taunt(&player);
     assert(last == &voices[2] && sent == 4 && played == 5);
+    assert(s_rp.tauntKey == &keys[3]);
+    player.physicsParams.vel.x = 1;
+    rp_update_taunt(&player, 0);
+    assert(!s_rp.tauntKey && !s_rp.pose && stopped == 1);
+    player.physicsParams.vel.x = 0;
     sithTime_g_msecGameTime += 2500;
-    rp_cmd_taunt(&player, "tester");
-    assert(fallback == 1 && played == 5 && sent == 4);
+    rp_cmd_taunt(&player);
+    assert(!fallback && played == 5 && sent == 4 && s_rp.tauntKey == &keys[4]);
+    puppet.aTracks[0].keyframe = &keys[0]; /* same slot and guid, different KEY */
+    rp_update_taunt(&player, 0);
+    assert(stopped == 1 && puppet.aTracks[0].status && !s_rp.tauntKey && !s_rp.pose);
+    player.model = "unlisted.3do";
+    sithTime_g_msecGameTime += 2500;
+    for (int i = 0; i < RDPUPPET_MAX_TRACKS; ++i) puppet.aTracks[i].status = 1;
+    rp_cmd_taunt(&player);
+    assert(!s_rp.tauntKey && stopped == 1 && !fallback);
+    memset(&puppet, 0, sizeof(puppet));
+    rp_cmd_taunt(&player);
+    assert(s_rp.tauntKey == &keys[3] && !fallback && sent == 4 && played == 5);
+    weaponMode = 1;
+    rp_update_taunt(&player, 0);
+    assert(!s_rp.tauntKey && stopped == 2);
+    weaponMode = -1;
+    sithTime_g_msecGameTime += 2500;
+    rp_cmd_taunt(&player);
+    rp_update_taunt(&player, 1);
+    assert(stopped == 3 && !fallback && !s_rp.pose && !s_rp.tauntKey);
+    stopped = 0;
+    player.model = "other.3do";
     for (unsigned i = 0; i < 3; ++i) assert(!rp_taunt_voice("bad.3do", i));
     tables[1] = "10 * idle.key\n10 default.pup staff.key\n10 @hero.3do spin.key\n"
                 "11 * dynamic.key\n12 * invalid.key";

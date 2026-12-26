@@ -48,6 +48,9 @@ EXPECTED_KEYS = [
     "3do\\key\\rp_smoke.key",
     "3do\\key\\rp_cheer.key",
     "3do\\key\\rp_clap.key",
+    "3do\\key\\rp_taunt1.key",
+    "3do\\key\\rp_taunt2.key",
+    "3do\\key\\rp_taunt3.key",
 ]
 
 EXPECTED_COGS = [

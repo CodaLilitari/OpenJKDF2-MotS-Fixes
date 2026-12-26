@@ -32,6 +32,7 @@
 #include "Main/Main.h"
 #include "Main/jkDev.h"
 #include "Main/jkHud.h"
+#include "Main/jkQuakeConsole.h"
 #include "Main/sithCommand.h"
 #include "Main/sithCvar.h"
 #include "Primitives/rdMatrix.h"
@@ -129,6 +130,9 @@ static struct {
     struct { int frame, sample; } swing[32];
     struct { int frame, stage; } fanCue[64];
     int tauntUsed;
+    int tauntGuid, tauntBin;
+    rdKeyframe* tauntKey;
+    SithPuppetClass* tauntClass;
     unsigned int tauntIndex;
     char tauntModel[32];
     int emoteTrackGuid;            /* DSS track GUID */
@@ -473,6 +477,11 @@ static void rp_stop_track(SithThing* pThing, int* pTrack, int* pGuid, flex_t fad
                 sithDSSThing_StopKey(pThing, *pGuid, fadeSecs, -1, 255);
             }
         }
+    }
+    /* A replacement emote can immediately reuse both the slot and the GUID. */
+    if (pTrack == &s_rp.emoteTrack) {
+        s_rp.tauntKey = NULL;
+        s_rp.tauntClass = NULL;
     }
     *pTrack = -1;
     if (pGuid) *pGuid = 0;
@@ -1752,10 +1761,24 @@ int jkRoleplay_UpdateOrbitCamera(SithCamera* pCamera, SithThing* pFocusThing)
     return 1;
 }
 
+/* Use the rising edge, even when a held key spans several cooldowns.
+ * Route through the slash handler for the same host and spectator checks. */
+static void rp_performance_controls(void)
+{
+    int taunt = 0, flourish = 0;
+    sithControl_GetKey(INPUT_FUNC_RP_TAUNT, &taunt);
+    sithControl_GetKey(INPUT_FUNC_RP_FLOURISH, &flourish);
+    if (jkHud_bChatOpen || jkQuakeConsole_bOpen) return;
+    if (taunt > 0) jkRoleplay_TrySlashChat("/taunt");
+    else if (flourish > 0) jkRoleplay_TrySlashChat("/flourish");
+}
+
 int jkRoleplay_HandlePlayerControls(SithThing* pPlayer, flex_t deltaSecs)
 {
     if (!jkRoleplay_IsOn() || !pPlayer || pPlayer != rp_get_local_player())
         return 0;
+
+    rp_performance_controls();
 
     /* Orbit camera mouse/turn control */
     if (s_rp.orbitCam) {
@@ -2678,17 +2701,67 @@ static sithSound* rp_taunt_voice(const char* model, unsigned int index)
     return result;
 }
 
-static void rp_cmd_taunt(SithThing* actor, const char* name)
+static const char* const rp_tauntKeys[3] = {
+    "rp_taunt1.key", "rp_taunt2.key", "rp_taunt3.key"
+};
+
+/* The gesture owns only its emote track. Movement and combat always win.
+ * Do not cancel a replacement track, even if the puppet reused the slot. */
+static void rp_update_taunt(SithThing* actor, int forceStop)
+{
+    if (!s_rp.tauntKey) return;
+    int slot = s_rp.emoteTrack;
+    rdPuppet* pup = actor ? actor->renderData.puppet : NULL;
+    if (s_rp.emoteTrackGuid == s_rp.tauntGuid) {
+        if (pup && slot >= 0 && slot < RDPUPPET_MAX_TRACKS && pup->aTracks[slot].status
+            && pup->aTracks[slot].keyframe == s_rp.tauntKey
+            && pup->aTracks[slot].field_130 == s_rp.tauntGuid) {
+            if (!forceStop && rp_is_player_alive(actor) && !rp_is_in_duel(actor)
+                && !rp_performance_busy(actor) && actor->pPuppetClass == s_rp.tauntClass
+                && sithInventory_GetCurrentWeapon(actor) == s_rp.tauntBin) return;
+            rp_stop_track(actor, &s_rp.emoteTrack, &s_rp.emoteTrackGuid, 0.08f);
+        }
+        s_rp.emoteTrack = -1;
+        s_rp.emoteTrackGuid = 0;
+        if (s_rp.pose == JKRP_POSE_EMOTE) s_rp.pose = JKRP_POSE_NONE;
+    }
+    s_rp.tauntKey = NULL;
+    s_rp.tauntClass = NULL;
+}
+
+static void rp_cmd_taunt(SithThing* actor)
 {
     if (!rp_is_player_alive(actor) || rp_is_in_duel(actor)) return;
     uint32_t now = sithTime_g_msecGameTime;
-    if (s_rp.tauntUsed && now - s_rp.tauntStart < 2500u) {
-        rp_notify_local("Give the last taunt a moment to finish.");
-        return;
-    }
+    if (s_rp.tauntUsed && now - s_rp.tauntStart < 2500u) return;
+    if (s_rp.pose != JKRP_POSE_NONE || rp_performance_busy(actor)) return;
     const char* model = rp_get_model_name(actor);
     if (!model) return;
     unsigned int index = __strcmpi(model, s_rp.tauntModel) ? 0 : s_rp.tauntIndex;
+    rdKeyframe* key = sithPuppet_pKeyHashtable
+        ? (rdKeyframe*)stdHashtbl_Find(sithPuppet_pKeyHashtable, rp_tauntKeys[index]) : NULL;
+    /* A taunt is optional. Never evict a combat, stance or locomotion track. */
+    rdPuppet* pup = actor->renderData.puppet;
+    int track = -1;
+    if (pup && key && key->id != (uint32_t)-1 && (key->id & 0x8000)
+        && sithKeyFrame_GetByIdx(key->id) == key) {
+        for (int i = 0; i < RDPUPPET_MAX_TRACKS; ++i) {
+            if (pup->aTracks[i].status) continue;
+            int guid = 0;
+            track = rp_play_keyframe_on_thing(actor, key, 6, 8, 0x28, -1, &guid);
+            if (track >= 0) {
+                s_rp.emoteTrack = track;
+                s_rp.emoteTrackGuid = s_rp.tauntGuid = guid;
+                s_rp.tauntKey = key;
+                s_rp.tauntBin = sithInventory_GetCurrentWeapon(actor);
+                s_rp.tauntClass = actor->pPuppetClass;
+                s_rp.pose = JKRP_POSE_EMOTE;
+                s_rp.poseStartMs = now;
+                s_rp.activeEmoteId = JKRP_EMOTE_NONE;
+            }
+            break;
+        }
+    }
     sithSound* voice = rp_taunt_voice(model, index);
     if (voice) {
         int flags = SITHSOUNDFLAG_FOLLOWSTHING;
@@ -2696,14 +2769,8 @@ static void rp_cmd_taunt(SithThing* actor, const char* name)
         if (sithMessage_g_outputstream)
             sithDSSThing_PlaySound(actor, &actor->position, voice, 0.5f, 2.5f,
                 flags, playing ? playing->refid : -1, -1, 255);
-    } else {
-        static const char* const lines[] = {
-            "Is that your best?", "You're making this too easy.", "Ready for another round?"
-        };
-        char text[192];
-        snprintf(text, sizeof(text), "* %.86s taunts, \"%s\" *", name, lines[index]);
-        rp_notify(text, 1);
     }
+    if (!voice && track < 0) return;
     snprintf(s_rp.tauntModel, sizeof(s_rp.tauntModel), "%.31s", model);
     s_rp.tauntIndex = (index + 1u) % 3u;
     s_rp.tauntStart = now;
@@ -2714,7 +2781,7 @@ static void rp_cmd_taunt(SithThing* actor, const char* name)
 
 static void rp_print_help(void)
 {
-    rp_notify_local("/taunt cycles three lines. /flourish performs a saber display. Move or repeat to stop.");
+    rp_notify_local("/taunt challenges. /flourish performs a saber display. Move to stop either.");
     rp_notify_local("RP Poses: /sit /sitground /sleep /stand /bow /wave /salute /drink /smoke /cheer /clap /dance /meditate /kneel /lean /surrender");
     rp_notify_local("RP Chat/Utility: /me /ooc /say /w /shout /pa /roll [NdM] /rpname /rptitle /walk /holster /peace /cam /photo /lock /unlock /knock /skin /credits /pay /time /spawnprop /delprop /rpbinds");
 }
@@ -2733,15 +2800,12 @@ static int rp_execute_parsed(const jkRpSlashParsed* p)
     rp_get_display_name(nameBuf, sizeof(nameBuf));
 
     switch (p->cmdId) {
-        case JKRP_CMD_FLOURISH:
         case JKRP_CMD_TAUNT:
-            if (p->args[0]) {
-                rp_notify_local("Use /taunt or /flourish without arguments.");
-            } else if (p->cmdId == JKRP_CMD_TAUNT) {
-                rp_cmd_taunt(pPlayer, nameBuf);
-            } else {
-                rp_cmd_flourish(pPlayer);
-            }
+            if (!p->args[0]) rp_cmd_taunt(pPlayer);
+            return 1;
+        case JKRP_CMD_FLOURISH:
+            if (p->args[0]) rp_notify_local("Use /flourish without arguments.");
+            else rp_cmd_flourish(pPlayer);
             return 1;
 
         case JKRP_CMD_SIT:
@@ -3015,7 +3079,8 @@ int jkRoleplay_TrySlashChat(const char* pText)
         || stdComm_WSRelay_bViewer
 #endif
     ) {
-        if (parsed.cmdId == JKRP_CMD_FLOURISH || parsed.cmdId == JKRP_CMD_TAUNT) {
+        if (parsed.cmdId == JKRP_CMD_TAUNT) return 1;
+        if (parsed.cmdId == JKRP_CMD_FLOURISH) {
             rp_notify_local("This action requires an active roleplay session.");
             return 1;
         }
@@ -3226,6 +3291,13 @@ void jkRoleplay_PreloadStaticKeyframes(void)
         sithWorld_g_pStaticWorld->numKeyframes < sithWorld_g_pStaticWorld->sizeKeyframes) {
         sithKeyFrame_LoadEntry(JKRP_KEY_SIT_ARMED);
     }
+    /* Append after the existing 16 keys so their network IDs stay stable.
+     * All three are embedded, including when a mod supplies no voice table. */
+    for (int i = 0; i < 3; ++i) {
+        if (sithWorld_g_pStaticWorld->numKeyframes >= sithWorld_g_pStaticWorld->sizeKeyframes) break;
+        if (!sithPuppet_pKeyHashtable || !stdHashtbl_Find(sithPuppet_pKeyHashtable, rp_tauntKeys[i]))
+            sithKeyFrame_LoadEntry(rp_tauntKeys[i]);
+    }
     sithWorld_g_pLastLoadedWorld = prevLast;
 }
 
@@ -3329,6 +3401,7 @@ void jkRoleplay_OnPlayerDeath(SithThing* pPlayer)
 {
     if (!pPlayer || pPlayer != rp_get_local_player()) return;
     rp_update_flourish(pPlayer, 1);
+    rp_update_taunt(pPlayer, 1);
     rp_stop_track(pPlayer, &s_rp.emoteTrack, &s_rp.emoteTrackGuid, 0.0f);
     rp_stop_track(pPlayer, &s_rp.poseTrack, &s_rp.poseTrackGuid, 0.0f);
 
@@ -3365,6 +3438,7 @@ void jkRoleplay_OnPlayerRespawn(SithThing* pPlayer)
 static void rp_release_overrides(void)
 {
     rp_update_flourish(rp_get_local_player(), 1);
+    rp_update_taunt(rp_get_local_player(), 1);
     // The pose owns real physics, camera and render state until released.
     SithThing* player = rp_get_local_player();
     if (player) {
@@ -3390,6 +3464,7 @@ void jkRoleplay_Tick(flex_t deltaSecs)
     }
 
     rp_update_flourish(rp_get_local_player(), 0);
+    rp_update_taunt(rp_get_local_player(), 0);
     /* Keep credits synced with loaded global CVAR */
     if (s_rp.credits.balance != s_cvarCredits && s_cvarCredits >= 0) {
         s_rp.credits.balance = s_cvarCredits;

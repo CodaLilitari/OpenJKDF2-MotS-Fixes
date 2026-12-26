@@ -1,4 +1,4 @@
-MSGS 176          # <--- DON'T FORGET TO UPDATE THIS COUNT
+MSGS 178          # <--- DON'T FORGET TO UPDATE THIS COUNT
 
 #  "<key>"     <unused number>   "<string>"
 
@@ -239,6 +239,8 @@ MSGS 176          # <--- DON'T FORGET TO UPDATE THIS COUNT
    "GAMERECORD"      0 "Game Record"
    "DEBUG"           0 "Debug"
    "USELASTSELECTED" 0 "Use Selected Skill/Item"
+   "RP_TAUNT"        0 "Taunt (Roleplay)"
+   "RP_FLOURISH"     0 "Flourish (Roleplay)"
 
 
 END

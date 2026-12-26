@@ -331,9 +331,10 @@ static const char *sithControl_aFunctionStrs[INPUT_FUNC_MAX+1] =
     "ACTIVATE29",
     "ACTIVATE30",
     "ACTIVATE31",
-#ifdef QOL_IMPROVEMENTS
-    "USELASTSELECTED", // Common button for both items and force power usage for controllers
-#endif // QOL_IMPROVEMENTS
+    "USELASTSELECTED", // Inactive slots stay unbindable with a zero control type.
+    "", // Duel slot reserved for browser profiles
+    "RP_TAUNT",
+    "RP_FLOURISH",
     "INPUT_FUNC_MAX"
 };
 
@@ -518,6 +519,8 @@ void sithControl_RegisterControlFunctions()
 #ifdef QOL_IMPROVEMENTS
     sithControl_inputFuncToControlType[INPUT_FUNC_USELASTSELECTED] = 4 | 1;
 #endif
+    sithControl_inputFuncToControlType[INPUT_FUNC_RP_TAUNT] = 4 | 1;
+    sithControl_inputFuncToControlType[INPUT_FUNC_RP_FLOURISH] = 4 | 1;
 }
 
 // MOTS altered
@@ -860,7 +863,7 @@ int sithControl_ReadConf()
         {
             v0 = _atoi(stdConffile_g_entry.aArgs[1].value);
             v1 = v0;
-            if ( v0 <= 0x4A && (sithControl_inputFuncToControlType[v0] & 1) != 0 && _sscanf(stdConffile_g_entry.aArgs[3].value, "%x", &v19) == 1 )
+            if ( v0 < INPUT_FUNC_MAX && (sithControl_inputFuncToControlType[v0] & 1) != 0 && _sscanf(stdConffile_g_entry.aArgs[3].value, "%x", &v19) == 1 )
             {
                 dxKeyNum = _atoi(stdConffile_g_entry.aArgs[2].value);
                 dxKeyNum_ = dxKeyNum;

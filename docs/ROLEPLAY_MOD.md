@@ -16,22 +16,22 @@ An **OpenJKDF2-native Roleplay Mod** for *Star Wars Jedi Knight: Dark Forces II*
 
 Because the universal map-agnostic features rely on C hooks (Activate fallback, Geoset-0 3DO geometry solver, slash-command chat intercept, `rp_sit_armed.key` lower-body layering + `sithActor_SetHeadPYR` torso yaw, and 13 new `rp*` COG verbs), **`rp_mod.gob` is NOT a standalone drop-in mod for unmodified retail JK 1.01, unmodified upstream OpenJKDF2, or unmodified upstream JKDF2Web.** Here is the exact breakdown:
 
-| Client / Target | Universal Engine RP Features (`/sit`, Activate furniture, seated gunplay, `/me`, `/time`, 13 `rp*` verbs) | Pure Stock-JK Assets in `rp_mod.gob` (`rp_jukebox.cog`, `rp_wardrobe.cog`, 16 `rp_*.key` files) | Multiplayer Cross-Play With `feat/roleplay-mod` Peers |
+| Client / Target | Universal Engine RP Features (`/sit`, Activate furniture, seated gunplay, `/me`, `/time`, 13 `rp*` verbs) | Pure Stock-JK Assets in `rp_mod.gob` (`rp_jukebox.cog`, `rp_wardrobe.cog`, 19 `rp_*.key` files) | Multiplayer Cross-Play With `feat/roleplay-mod` Peers |
 | :--- | :--- | :--- | :--- |
 | **`OpenJKDF2-MotS-Fixes` (fork main — Windows, Linux, macOS)** | **Full support** (Windows x64 MinGW & Linux x64 Release verified; 0 warnings, 16/16 host regressions pass) | **Full support** (auto-mounted via `mods/rp_mod.gob` or `-path`) | Uses existing multiplayer messages. Live two-client whisper and duel acceptance remains open. |
 | **JKDF2Web / Emscripten WASM compiled *from* `feat/roleplay-mod`** | **Portable C support** (`jkRoleplay*.c` uses zero Win32/POSIX-only APIs; WASM build from this branch is not yet live smoke-tested) | **Full support** (when `rp_mod.gob` / keys are bundled in virtual FS) | **Full parity** when running the `feat/roleplay-mod` WASM build |
-| **Unmodified upstream OpenJKDF2 / upstream JKDF2Web** | **Not active** (C hooks & `rp*` verbs are absent; `mods/rp_mod.gob` mounts harmlessly without crashing) | **Reusable** — `rp_jukebox.cog`, `rp_wardrobe.cog`, and all 16 `rp_*.key` files work if referenced by a map/JKL | **Safe partial cross-play** — RP chat (`/me`, `/ooc`, `/roll`, `/pa`), positions, and seated blaster projectiles (`DSS_FIRE`) work cleanly; `sithKeyFrame_GetByIdx()` safely returns `NULL` on unknown static `rp_*.key` IDs (no crash, remote peers just stay in stock standing pose) |
-| **Vanilla / Retail `JediKnight.EXE` 1.01** | **Not compatible** (requires `feat/roleplay-mod` engine binary; the 4 `rp*`-verb toolkit COGs require OpenJKDF2) | **Reusable** — `rp_jukebox.cog` & `rp_wardrobe.cog` compile with 0 errors/0 warnings in strict retail JK mode; all 16 `rp_*.key` files use standard 18-node `ky.3do` `.KEY` syntax if wired in a retail JKL | **Safe partial cross-play** (via `jk-cross-server` / DirectPlay): sees RP chat lines and gunfire cleanly; unknown static `DSS_PLAYKEY` indices are safely ignored |
+| **Unmodified upstream OpenJKDF2 / upstream JKDF2Web** | **Not active** (C hooks & `rp*` verbs are absent; `mods/rp_mod.gob` mounts harmlessly without crashing) | **Reusable** — `rp_jukebox.cog`, `rp_wardrobe.cog`, and all 19 `rp_*.key` files work if referenced by a map/JKL | **Safe partial cross-play** — RP chat (`/me`, `/ooc`, `/roll`, `/pa`), positions, and seated blaster projectiles (`DSS_FIRE`) work cleanly; `sithKeyFrame_GetByIdx()` safely returns `NULL` on unknown static `rp_*.key` IDs (no crash, remote peers just stay in stock standing pose) |
+| **Vanilla / Retail `JediKnight.EXE` 1.01** | **Not compatible** (requires `feat/roleplay-mod` engine binary; the 4 `rp*`-verb toolkit COGs require OpenJKDF2) | **Reusable** — `rp_jukebox.cog` & `rp_wardrobe.cog` compile with 0 errors/0 warnings in strict retail JK mode; all 19 `rp_*.key` files use standard 18-node `ky.3do` `.KEY` syntax if wired in a retail JKL | **Safe partial cross-play** (via `jk-cross-server` / DirectPlay): sees RP chat lines and gunfire cleanly; unknown static `DSS_PLAYKEY` indices are safely ignored |
 
 ### Why Core RP Lives in OpenJKDF2 C
 Classic JKDF2 RP maps frequently ship custom `cog/kyle.cog` files (for example, Drazen Isle adds 8 treasure-map `SetInvFlags` lines to `cog/kyle.cog`, and JKLE HQ ships its own `kyle.cog`). Overriding `kyle.cog` in a global mod GOB breaks map-specific scripts and still hits retail JK's 4-track puppet limit, tight JKL keyframe tables, lack of chat/input hooks, and split-body dummy hacks (like JKLE HQ's `-52.6 JKU` `sit_dummy.3do` workaround).
 
 Instead, the OpenJKDF2 Roleplay Mod splits cleanly into two layers:
 1. **Native Engine Subsystem (`src/Gameplay/jkRoleplay.c`, `jkRoleplayPure.c`)**: Universal Activate-to-sit/sleep, weapon-aware seated gunplay with ±90° upper-body aim swivel, 15 pose/emote states, RP slash & console commands, walk/holster/peace modes, 3rd-person orbit & photo camera, universal door locks, dynamic time-of-day lighting, credit wallet, live skin switcher, prop spawner, HUD prompts, and 13 new COG verbs.
-2. **Companion Asset Pack (`rp_mod.gob` / `mods/roleplay/`)**: 16 custom `3do\key\rp_*.key` animations for the stock 18-node `ky.3do` rig (compatible with all 28 `misc/models.dat` multiplayer skins), 6 drop-in mapper toolkit COGs (`cog\rp_*.cog`), and ergonomic keybind presets (`rp_binds.cfg`).
+2. **Companion Asset Pack (`rp_mod.gob` / `mods/roleplay/`)**: 19 custom `3do\key\rp_*.key` animations for the stock 18-node `ky.3do` rig (compatible with all 28 `misc/models.dat` multiplayer skins), 6 drop-in mapper toolkit COGs (`cog\rp_*.cog`), and ergonomic keybind presets (`rp_binds.cfg`).
 
 ### Installing & Running
-- **Players:** Start the engine with your licensed game data. The build embeds all 16 KEY animations. Mappers can build the optional `mods/roleplay/rp_mod.gob` and place it in the game’s `mods/` directory to load the six toolkit COGs.
+- **Players:** Start the engine with your licensed game data. The build embeds all 19 KEY animations. Mappers can build the optional `mods/roleplay/rp_mod.gob` and place it in the game’s `mods/` directory to load the six toolkit COGs.
 - **Loose development folder (`-path`):** Pass `-path mods/roleplay` (pointing to the folder containing `3do/key/rp_*.key` and `cog/rp_*.cog`).
 - **Disabling at runtime:** Run `rp_enabled 0` in the console (`~`) or set `"rp_enabled": false` in `openjkdf2_cvars.json`.
 - **Quick-bind RP hotkeys in-game:** Press `T` (chat) and type `/rpbinds` (or open the Quake console with `~` and type `rp_binds`).
@@ -78,7 +78,9 @@ Type `/command` in **in-game chat (`T`)** (works in both single-player and multi
 
 Use these commands in a session with Roleplay enabled by the host. Type the slash form in chat or use the console binding. Neither command can start while dead or in a duel.
 
-* **`/taunt`** or **`rp_taunt`** cycles through three clips for the current model, with 2.5 seconds between calls. Changing models starts a fresh cycle on the next eligible call. A character without a matching clip uses a text emote.
+* **`/taunt`** or **`rp_taunt`** cycles through a chin lift, a dismissive turn and a double challenge. The current skin can add a three-clip voice cycle. Unvoiced skins gesture silently. Taunts produce no chat, local echo or cooldown messages. Wait 2.5 seconds between calls. A new skin starts its own cycle on the next eligible call.
+* In **Setup → Controls**, bind **Taunt (Roleplay)** and **Flourish (Roleplay)** separately. Both start unassigned. Press once per action. Holding a button does not repeat it. The multiplayer host must enable Roleplay. Chat and the console take priority over both buttons.
+* Stand still with your weapon ready. Movement, combat and weapon changes interrupt the gesture. Only the torso, neck and head are keyed, preserving both hands on two-handed weapons. If all puppet tracks are busy, the voice can still play. Use matching builds on all peers for the new animations.
 * **`/flourish`** or **`rp_flourish`** plays the move for the equipped weapon. Stand still with a free animation track. Move, change equipment or repeat the command to cancel. Allow 1.25 seconds between starts. The display does no saber damage. A mod without a matching move reports that locally.
 
 Use the same pack on every machine. The sender chooses a preloaded static sound or KEY and uses the existing sound or animation messages. The tables do not transfer assets or introduce a new packet type. Use space-separated rows, one per line, and filenames of at most 31 characters including the extension. Examples for a mod with a saber in inventory bin 10 follow.
@@ -161,7 +163,7 @@ Running `/rpbinds` (or `rp_binds` in console) replaces any custom bindings on th
 
 ## 5. Custom `.KEY` Animation Suite (`3do\key\rp_*.key`)
 
-All 16 animations target the stock **18-node `ky.3do` hierarchy** (nodes `0..17`, zero slot-18+ collisions) and work across all **28 stock `misc/models.dat` player skins**. They preload deterministically into reserved static-world slots (`0x8000 | idx`, with standalone `rdKeyframe_LoadEntry` fallback) so they work on **every map** regardless of JKL `sizeKeyframes` limits and replicate in multiplayer via `DSS_PLAYKEY`.
+All 19 animations target the stock **18-node `ky.3do` hierarchy** (nodes `0..17`, zero slot-18+ collisions) and work across all **28 stock `misc/models.dat` player skins**. They preload deterministically into reserved static-world slots (`0x8000 | idx`, with standalone `rdKeyframe_LoadEntry` fallback) so they work on **every map** regardless of JKL `sizeKeyframes` limits and replicate in multiplayer via `DSS_PLAYKEY`.
 
 ### Lower-Body Layered Armed Sit (`TYPE 0x0070`, Priority `2` / HighPri `6`, Flag `0x04`)
 - `3do\key\rp_sit_armed.key` — Keys only root/hip/leg nodes (`0, 2, 3, 4, 8, 9, 10, 14`) at `SIT_HIP_BOTTOM_Z = -0.040 JKU`, leaving `node 1`, `k_torso`, arms, neck, and head free for stock `kystand2.key`, `kydrawgn.key`, and `kyfire.key`/`kyfirebg.key` so seated players can aim ±90° and fire guns on a single `SithThing` with zero waist gap or leg pop.
@@ -187,6 +189,8 @@ These animate upper-body joints only so they **layer cleanly over `rp_sit.key`**
 - `3do\key\rp_smoke.key` — Cantina puff gesture
 - `3do\key\rp_cheer.key` — Double-arm celebratory cheer
 - `3do\key\rp_clap.key` — Enthusiastic clapping
+
+The three `rp_taunt*.key` gestures use upper-body priorities 6 and 8. They animate nodes 15–17 without keying the arms or weapon.
 
 ---
 
@@ -255,7 +259,7 @@ Six clean, modular, `jk-mots-cog-workshop`-compliant COGs are included in `mods/
 Use the deterministic packager [`mods/roleplay/build_rp_gob.py`](../mods/roleplay/build_rp_gob.py):
 
 ```bash
-# Full reproducible build (requires all 16 3do/key/rp_*.key + 6 cog/rp_*.cog)
+# Full reproducible build (requires all 19 3do/key/rp_*.key + 6 cog/rp_*.cog)
 python3 mods/roleplay/build_rp_gob.py --manifest mods/roleplay/rp_mod.gob.manifest.json
 
 # Verify an existing GOB (checks GOB v0x14 header, canonical backslash paths,

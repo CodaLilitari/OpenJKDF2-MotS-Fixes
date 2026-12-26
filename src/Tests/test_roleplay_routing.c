@@ -28,7 +28,8 @@ static unsigned sends;
 static uint32_t recipient;
 static char sent[128];
 
-static void rp_notify_local(const char* text) { (void)text; }
+static int notices;
+static void rp_notify_local(const char* text) { (void)text; ++notices; }
 static void sithMulti_SendChatTo(const char* text, int team, int raw, uint32_t id)
 {
     assert(team == -1 && raw == -1);
@@ -79,6 +80,10 @@ static void rp_update_flourish(SithThing* p, int forceStop)
 {
     assert(p == &thing && forceStop);
 }
+static void rp_update_taunt(SithThing* p, int forceStop)
+{
+    assert(p == &thing && forceStop);
+}
 #include "roleplay_routing.inc"
 
 static int rp_execute_parsed(const jkRpSlashParsed* parsed)
@@ -103,7 +108,10 @@ int main(void)
     jkPlayer_playerInfos[3].flags = 0;
     s_cvarEnabled = 0;
     assert(jkRoleplay_TrySlashChat("/w Mara Jade: disabled"));
+    int before = notices;
     assert(jkRoleplay_TrySlashChat("/taunt"));
+    assert(jkRoleplay_TrySlashChat("  /Taunt"));
+    assert(notices == before && sends == 1);
     assert(jkRoleplay_TrySlashChat("/flourish"));
     assert(!jkRoleplay_TrySlashChat("/unrecognized"));
     assert(jkRoleplay_TrySlashChat("/dance"));

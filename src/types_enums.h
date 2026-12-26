@@ -792,10 +792,11 @@ enum INPUT_FUNC
 
 #ifdef QOL_IMPROVEMENTS
     INPUT_FUNC_USELASTSELECTED = 74,
-    INPUT_FUNC_MAX = 75,
-#else
-    INPUT_FUNC_MAX = 74,
 #endif
+    // Keep 74 (selected item) and 75 (web duel) stable across player profiles.
+    INPUT_FUNC_RP_TAUNT = 76,
+    INPUT_FUNC_RP_FLOURISH = 77,
+    INPUT_FUNC_MAX = 78,
 
 };
 
