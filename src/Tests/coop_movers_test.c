@@ -52,7 +52,7 @@ int sithNet_isMulti, sithNet_isServer, sithComm_version = 6, g_submodeFlags = 8,
 int32_t Main_bMotsCompat;
 int sithMessage_g_outputstream = 1;
 uint32_t jkPlayer_currentTickIdx, sithTime_g_msecGameTime = 7000;
-static int s_bLevelStarts; // while the level's scripts start it (jkCoop_KeepLevel)
+static int s_bLevelStarts; // while the level's scripts start it (jkCoopStart_Begin)
 static SithCamera g_camera;
 SithCamera* sithCamera_g_pCurCamera = &g_camera;
 jkPlayerMpcInfo jkGuiMultiplayer_mpcInfo;
@@ -147,6 +147,14 @@ void* _memset(void* to, int v, size_t n) { return memset(to, v, n); }
 int _atoi(const char* s) { return atoi(s); }
 int _sscanf(const char* s, const char* f, ...) { (void)s; (void)f; CHECK(0); return 0; }
 char* _strncpy(char* to, const char* from, size_t n) { for (size_t i = 0; i < n; ++i) if (!(to[i] = from[i])) break; return to; }
+
+SithSector* sithCollision_FindSectorInRadius(SithSector* s, const rdVector3* from, rdVector3* to, flex_t r) { return s; }
+const char* jkCoopLook_GetModelToTell(const SithThing* t) { return t->renderData.model3 ? t->renderData.model3->filename : ""; }
+rdModel3* jkCoopLook_LoadChange(SithThing* t, const char* m) { return sithModel_Load(m, 1); }
+#include "Gameplay/jkCoop.h"
+int jkCoopStart_IsCatchingUp(void) { return 0; }
+int jkCoopShow_IsHumming(const SithThing* t) { return 0; }
+void sithThing_TakeThingIndex(int idx) {}
 
 #include "movers.inc"
 
@@ -253,6 +261,7 @@ static void run(int ticks)
             {
                 Mail* m = &g_mail[g_nextMail];
                 if (m->isEvent) run_script(thing_of(game, m->thing), m->event);
+                else if (m->msg.netMsg.cogMsgId == DSS_COOP_LEVEL_VERB) CHECK(sithDSSThing_ProcessPivot(&m->msg) == 1);
                 else CHECK(m->msg.netMsg.cogMsgId == DSS_PATHMOVE && sithDSSThing_ProcessPathMove(&m->msg) == 1);
             }
             if (game == GUEST && g_guestSkips && g_now % g_guestSkips) continue;
@@ -421,6 +430,7 @@ static void test_swinging(void)
     call(sithCogFunctionThing_RotatePivot, GATE, 0, 1);
     run(12);
     CHECK(thing_of(GUEST, GATE)->position.y != 0 && apart(GATE) > 0);
+    CHECK(g_mail[g_nextMail-1].msg.netMsg.cogMsgId == DSS_COOP_LEVEL_VERB);
     // A slow game never gets to the end of a turn.
     g_guestSkips = 3;
     run(400);
@@ -620,6 +630,26 @@ static void test_stops(void)
 }
 
 // Every other game: the same messages in the same order as always, and the same moves.
+static void test_v2_without_extensions(void)
+{
+    g_who = "previous v2 host";
+    new_level(1, 1);
+    call(sithCogFunctionThing_MoveToFrame, WATER, 3, 5);
+    call(sithCogFunctionThing_RotatePivot, GATE, 0, 1);
+    CHECK(g_numMail == 2);
+    be(GUEST);
+    SithMessage* move = &g_mail[0].msg;
+    SithMessage* pivot = &g_mail[1].msg;
+    CHECK(move->netMsg.msg_size == 48 && pivot->netMsg.msg_size == 45);
+    move->netMsg.msg_size = 44; // no stops
+    CHECK(sithDSSThing_ProcessPathMove(move) == 1 && thing_of(GUEST, WATER)->trackParams.flags);
+    pivot->netMsg.msg_size = 33;
+    CHECK(!sithDSSThing_ProcessPivot(pivot) && !thing_of(GUEST, GATE)->trackParams.flags);
+    memset((char*)pivot->pktData + 9, 0, 4); // old verb had no sector or angles
+    CHECK(sithDSSThing_ProcessPivot(pivot) == 1 && thing_of(GUEST, GATE)->trackParams.flags);
+    puts("PASS v2 movers with and without optional stops and pivot alignment");
+}
+
 static void test_other_games(void)
 {
     g_who = "other games";
@@ -651,7 +681,7 @@ static void test_other_games(void)
     thing_of(GUEST, WATER)->curframe = 1;
     thing_of(GUEST, WATER)->position = stop_at(1);
     CHECK(sithDSSThing_ProcessPathMove(&g_mail[0].msg) == 1 && thing_of(GUEST, WATER)->curframe == 1 && thing_of(GUEST, WATER)->field_258 == 2);
-    CHECK(sithDSSThing_ProcessPathMove(&g_mail[1].msg) == 1 && !thing_of(GUEST, GATE)->trackParams.flags);
+    CHECK(!sithDSSThing_ProcessPivot(&g_mail[1].msg) && !thing_of(GUEST, GATE)->trackParams.flags);
 
     new_level(0, 0); // single player
     g_script = water_rises;
@@ -673,6 +703,7 @@ int main(void)
     test_angles();
     test_joiner();
     test_stops();
+    test_v2_without_extensions();
     test_other_games();
     new_level(1, 1);
     for (int g = 0; g < NUM_GAMES; ++g) for (int i = 0; i < PLAYER; ++i) free(g_games[g].things[i].trackParams.aFrames);

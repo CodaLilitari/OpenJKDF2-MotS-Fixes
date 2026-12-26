@@ -175,7 +175,7 @@ void sithCogFunctionSurface_SlideWall(sithCog *pCog)
         {
             sithSurface_SyncSurface(v4);
             if ( sithMulti_IsCoop() && sithNet_isServer )
-                sithDSS_AnimStatus(v5, -1, 255); // with its number, for when it stops
+                sithDSS_AnimStatus(v5, -1, 255); // include the host's scroll vector and animation number
         }
         sithCogExec_PushInt(pCog, v5->index);
     }

@@ -34,6 +34,7 @@ static flex_t roll;
 #define sithCollision_SearchForCollisions(...) ((void)0)
 #define sithCollision_PopStack() NULL
 #define sithCollision_DecreaseStackLevel() ((void)0)
+static uint32_t sithNet_MultiModeFlags;
 #include "starts.inc"
 
 static void load(int count, int share)

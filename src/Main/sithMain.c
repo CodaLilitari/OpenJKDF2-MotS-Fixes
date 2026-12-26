@@ -41,6 +41,7 @@
 #include "Cog/sithCog.h"
 #include "Devices/sithComm.h"
 #include "Gameplay/jkRoleplay.h"
+#include "Gameplay/jkCoopStart.h"
 #include "Gameplay/jkCoop.h"
 #include "stdPlatform.h"
 #include "jk.h"
@@ -586,9 +587,11 @@ void sithOpenPostProcess()
     sithInventory_ResetInventory(sithPlayer_g_pLocalPlayerThing);
 
     SithThing* pFocusWas = sithCamera_g_pCurCamera ? sithCamera_g_pCurCamera->pPrimaryFocusThing : NULL;
-    jkCoop_KeepLevel(); // Added: in a campaign a guest has the host's level already
+    jkCoop_KeepLevel();
+    jkCoopStart_Begin(); // Added
     sithCog_BroadcastMessage(SITH_MESSAGE_STARTUP, 0, 0, 0, 0);
-    jkCoop_SettleLevel();
+    jkCoop_SettleRestoredLevel();
+    jkCoopStart_ScriptsRan(); // Added
     for (uint32_t v2 = 0; v2 < sithWorld_g_pCurrentWorld->numThingsLoaded; v2++)
     {
         v3 = &sithWorld_g_pCurrentWorld->aThings[v2];
@@ -604,6 +607,7 @@ void sithOpenPostProcess()
             sithActor_SetDifficulty(v3);
         }
     }
+    jkCoopStart_End(); // Added
 
     if ( sithNet_isMulti )
     {

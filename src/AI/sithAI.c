@@ -29,6 +29,8 @@
 #include "Dss/sithDSS.h"
 #include "Dss/sithMulti.h"
 #include "Gameplay/jkCoop.h"
+#include "Gameplay/jkCoopFoes.h"
+#include "Gameplay/jkCoopVerbs.h"
 #include "jk.h"
 
 // Added: Turbo Mode cheat state.
@@ -66,10 +68,6 @@ int sithAI_inittedActors = 0;
 SithThing* sithAI_pDistractor = NULL;
 
 flex_t sithAI_FLOAT_005a79d8 = 1.0;
-
-// Added: Co-op per-actor throttled network sync timestamps (ms)
-static uint32_t sithAI_aLastPosSyncMs[SITHAI_MAX_ACTORS] = {0};
-static uint32_t sithAI_aLastStateSyncMs[SITHAI_MAX_ACTORS] = {0};
 
 int sithAI_Startup()
 {
@@ -110,8 +108,6 @@ int sithAI_Startup()
 
     // TODO: what is this inline?
     stdPlatform_Memzero32(sithAI_actors, sizeof(SithAIControlBlock) * SITHAI_MAX_ACTORS); // Added: word-safe
-    _memset(sithAI_aLastPosSyncMs, 0, sizeof(sithAI_aLastPosSyncMs));
-    _memset(sithAI_aLastStateSyncMs, 0, sizeof(sithAI_aLastStateSyncMs));
 
     v1 = SITHAI_MAX_ACTORS-1;
     v2 = sithAI_actorInitted;
@@ -182,9 +178,7 @@ void sithAI_Shutdown()
 
     // This is also in a different part
     // MoTS Added
-    sithAI_pDistractor = NULL;
-    _memset(sithAI_aLastPosSyncMs, 0, sizeof(sithAI_aLastPosSyncMs));
-    _memset(sithAI_aLastStateSyncMs, 0, sizeof(sithAI_aLastStateSyncMs));
+    SithThing* sithAI_pDistractor = NULL;
 
     sithAI_FLOAT_005a79d8 = 1.0;
 }
@@ -198,12 +192,7 @@ int sithAI_Open()
         return 0;
 
     sithAI_FLOAT_005a79d8 = 1.0; // MoTS added
-    _memset(sithAI_aLastPosSyncMs, 0, sizeof(sithAI_aLastPosSyncMs));
-    _memset(sithAI_aLastStateSyncMs, 0, sizeof(sithAI_aLastStateSyncMs));
-    {
-        extern void sithActor_ResetCoopScalingState(void);
-        sithActor_ResetCoopScalingState();
-    }
+    sithActor_ResetScoredKills(); // Added: a campaign's
     sithAI_bOpened = 1;
     return 1;
 }
@@ -299,10 +288,6 @@ void sithAI_Create(SithThing *pThing)
 
             // MOTS Added
             actor->pInterest = NULL;
-
-            // Added: Co-op reset sync timestamps
-            sithAI_aLastPosSyncMs[v3] = 0;
-            sithAI_aLastStateSyncMs[v3] = 0;
         }
         else
         {
@@ -336,8 +321,6 @@ void sithAI_Free(SithThing *pThing)
     }
 
     stdPlatform_Memzero32(&sithAI_actors[v2], sizeof(SithAIControlBlock)); // Added: word-safe
-    sithAI_aLastPosSyncMs[v2] = 0;
-    sithAI_aLastStateSyncMs[v2] = 0;
     if (v2 == sithAI_inittedActors)
     {
         v3 = v2 - 1;
@@ -365,11 +348,14 @@ void sithAI_Process()
     SithAIControlBlock *actor; // esi
 
     // Added: Co-op AI instincts run authoritatively on server only.
-    if (sithNet_isMulti && !sithNet_isServer) {
+    if (sithMulti_IsCoop() && !sithNet_isServer) {
         return;
     }
 
     int bCoopServer = sithMulti_IsCoop() && sithNet_isServer;
+    if (bCoopServer)
+        jkCoopFoes_Begin();
+    int bExperimentalCoop = sithNet_isMulti && !sithMulti_IsCoop() && (sithNet_MultiModeFlags & MULTIMODEFLAG_COOP);
 
     v0 = 0;
     for ( actor = sithAI_actors; v0 <= sithAI_inittedActors; ++actor )
@@ -392,6 +378,10 @@ void sithAI_Process()
                 if (actor->nextUpdate <= sithTime_g_msecGameTime) {
                     sithAI_InstinctUpdate(actor);
                     bRanInstinct = 1;
+
+                    if (bExperimentalCoop) {
+                        sithThing_SyncThing(actor->thing, THING_SYNC_ALL); // Added
+                    }
                 }
             }
         }
@@ -405,57 +395,16 @@ void sithAI_Process()
             {
                 sithAI_InstinctUpdate(actor);
                 bRanInstinct = 1;
-            }
-        }
 
-        // Added: Co-op throttled Pos/State sync (never THING_SYNC_ALL / FULL).
-        if (bCoopServer
-            && actor->pClass
-            && actor->thing
-            && (actor->thing->flags & (SITH_TF_DEAD|SITH_TF_DESTROYED)) == 0
-            && actor->thing->actorParams.health > 0.0
-            && (actor->flags & SITHAI_MODE_SLEEPING) == 0)
-        {
-            int bMovingOrTurning = (actor->flags & (SITHAI_MODE_MOVING|SITHAI_MODE_TURNING)) != 0
-                || (actor->thing->moveType == SITH_MT_PHYSICS && !rdVector_IsZero3(&actor->thing->physicsParams.vel));
-            int bActive = (actor->flags & SITHAI_MODE_ACTIVE) != 0;
-            int bDisabled = (actor->flags & SITHAI_MODE_DISABLED) != 0;
-
-            // Scripts switch an actor's own mind off and send it where they want it: guards on
-            // their rounds, people in a scene. Guests see it go there, and hear once where it stops.
-            if (bDisabled && !bMovingOrTurning && sithAI_aLastPosSyncMs[v0])
-            {
-                sithAI_aLastPosSyncMs[v0] = 0;
-                sithThing_SyncThing(actor->thing, SITHTHING_SYNC_POS);
-            }
-
-            if (bMovingOrTurning || (!bDisabled && (bRanInstinct || bActive)))
-            {
-                uint32_t nowMs = sithTime_g_msecGameTime;
-                uint32_t posIntervalMs = bMovingOrTurning ? 100u : 250u;
-                int syncFlags = 0;
-
-                if (sithAI_aLastPosSyncMs[v0] == 0
-                    || (uint32_t)(nowMs - sithAI_aLastPosSyncMs[v0]) >= posIntervalMs)
-                {
-                    syncFlags |= SITHTHING_SYNC_POS;
-                    sithAI_aLastPosSyncMs[v0] = nowMs ? nowMs : 1u;
-                }
-
-                if (bRanInstinct
-                    && (sithAI_aLastStateSyncMs[v0] == 0
-                        || (uint32_t)(nowMs - sithAI_aLastStateSyncMs[v0]) >= 500u))
-                {
-                    syncFlags |= SITHTHING_SYNC_STATE;
-                    sithAI_aLastStateSyncMs[v0] = nowMs ? nowMs : 1u;
-                }
-
-                if (syncFlags)
-                {
-                    sithThing_SyncThing(actor->thing, syncFlags);
+                if (bExperimentalCoop) {
+                    sithThing_SyncThing(actor->thing, THING_SYNC_ALL); // Added
                 }
             }
         }
+
+        // Added: a campaign's host tells the others what it's doing.
+        if (bCoopServer)
+            jkCoopFoes_Look(actor, bRanInstinct);
 
         ++v0;
     }
@@ -792,7 +741,7 @@ void sithAI_CreateAIFramesFomMarker(SithThing *pNewThing, SithThing *pMarker, rd
 void sithAI_Tick(SithThing *thing, flex_t deltaSeconds)
 {
     // Added: Co-op clients never simulate AI turning/movement locally.
-    if (sithNet_isMulti && !sithNet_isServer)
+    if (sithMulti_IsCoop() && !sithNet_isServer)
         return;
 
     if ( thing->type == SITH_THING_ACTOR && thing->actor && thing->actorParams.health > 0.0 )
@@ -1549,7 +1498,7 @@ int sithAI_FireWeapon(SithAIControlBlock *actor, flex_t minDistToFire, flex_t ma
         sithPuppet_PlayMode(v9, v20, 0);
 
         // Added: co-op
-        if (sithMulti_IsCoop() && sithNet_isServer) {
+        if (sithNet_isMulti && sithNet_MultiModeFlags & MULTIMODEFLAG_COOP) {
             sithThing_SyncThing(actor->thing, THING_SYNC_PUPPET);
         }
         return 1;
@@ -1750,13 +1699,20 @@ int sithAI_CanDetectSightThing(SithAIControlBlock *actor, SithThing *targetThing
 void sithAI_SetDistractor(SithThing *pDistractor)
 {
     SithThing *pPlayer;
+    const int coop = sithMulti_IsCoop();
 
     pPlayer = sithPlayer_g_pLocalPlayerThing;
     if (sithAI_pDistractor) 
     {
         for (int i = 0; i < SITHAI_MAX_ACTORS; i++) {
             if (sithAI_actors[i].pDistractor == sithAI_pDistractor) {
-                SithThing *pFallback = sithNet_isMulti ? sithAICmd_NearestPlayer(&sithAI_actors[i]) : pPlayer;
+                if (!coop) {
+                    sithAI_actors[i].pDistractor = pPlayer;
+                    continue;
+                }
+
+                // Added: Co-op, back to the nearest of the party
+                SithThing *pFallback = sithAICmd_NearestPlayer(&sithAI_actors[i]);
                 sithAI_actors[i].pDistractor = pFallback;
                 if (sithAI_actors[i].pMoveThing == sithAI_pDistractor) {
                     sithAI_actors[i].pMoveThing = pFallback;
@@ -1768,15 +1724,21 @@ void sithAI_SetDistractor(SithThing *pDistractor)
     }
 
     sithAI_pDistractor = pDistractor;
-    if (pDistractor) 
+    if (pDistractor && !coop)
     {
         for (int i = 0; i < SITHAI_MAX_ACTORS; i++) {
+            if (sithAI_actors[i].pDistractor == pPlayer) {
+                sithAI_actors[i].pDistractor = pDistractor;
+            }
+        }
+    }
+    else if (pDistractor)
+    {
+        // Added: Co-op, where every player may be targeted, so the host
+        // needs to consider all actors.
+        for (int i = 0; i < SITHAI_MAX_ACTORS; i++) {
             SithThing *pCur = sithAI_actors[i].pDistractor;
-            if (!pCur)
-                continue;
-
-            int bMatchesPlayer = sithNet_isMulti ? sithAICmd_IsAnyPlayerThing(pCur) : (pCur == pPlayer);
-            if (bMatchesPlayer) {
+            if (pCur && sithAICmd_IsAnyPlayerThing(pCur)) {
                 sithAI_actors[i].pDistractor = pDistractor;
                 if (sithAI_actors[i].pMoveThing == pCur) {
                     sithAI_actors[i].pMoveThing = pDistractor;
@@ -2138,7 +2100,7 @@ SithThing* sithAI_FUN_00539a60(SithAIControlBlock *pThing)
                     else {
                         fVar2 = 0.0;
                         if (arg8->type == SITH_THING_PLAYER) {
-                            if (sithNet_isMulti) {
+                            if (sithMulti_IsCoop()) {
                                 SithPlayer* pPlr = arg8->actorParams.pPlayer;
                                 if (!pPlr || !(pPlr->flags & 1))
                                     goto next_thing;
@@ -2147,7 +2109,7 @@ SithThing* sithAI_FUN_00539a60(SithAIControlBlock *pThing)
                                 if ((arg8->actorParams.flags & SITH_AF_INVISIBLE) && !(a3->actorParams.flags & SITH_AF_SEEINVISIBLE))
                                     goto next_thing;
                             }
-                            fVar2 = sithAI_FLOAT_005a79d8;
+                            fVar2 = jkCoopVerbs_SideOf(arg8);
                         }
                     }
                     if (((fVar2 != 0.0) && (psVar1 = pThing->pClass, fVar2 < 0.0 != psVar1->alignment < 0.0))

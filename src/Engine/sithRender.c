@@ -33,7 +33,7 @@
 #include "World/jkPlayer.h"
 #include "Gameplay/sithPlayer.h"
 #include "Gameplay/jkSaber.h"
-#include "Gameplay/jkCoop.h"
+#include "Gameplay/jkCoopAlert.h"
 #include "World/sithSector.h"
 #include "World/sithWorld.h"
 #include "World/sithArchLighting.h"
@@ -4537,6 +4537,19 @@ void sithRender_RenderThings()
     
 }
 
+void sithRender_FirstSight(SithThing *pThing)
+{
+    if (pThing->flags & SITH_TF_CAPTURED) {
+        sithCog_ThingSendMessage(pThing, 0, SITH_MESSAGE_SIGHTED);
+    }
+
+    if (pThing->controlType == SITH_CT_AI && pThing->actor)
+    {
+        pThing->actor->flags &= ~SITHAI_MODE_SLEEPING;
+    }
+    pThing->flags |= SITH_TF_INCAMFOV;
+}
+
 int sithRender_RenderThing(SithThing *pThing)
 {
     int ret;
@@ -4546,16 +4559,8 @@ int sithRender_RenderThing(SithThing *pThing)
 
     if (!(pThing->flags & SITH_TF_INCAMFOV) && !(g_debugmodeFlags & DEBUGFLAG_NOCLIP)) // Added: don't send sighted stuff in noclip
     {
-        if (pThing->flags & SITH_TF_CAPTURED) {
-            sithCog_ThingSendMessage(pThing, 0, SITH_MESSAGE_SIGHTED);
-        }
-
-        if (pThing->controlType == SITH_CT_AI && pThing->actor)
-        {
-            pThing->actor->flags &= ~SITHAI_MODE_SLEEPING;
-        }
-        jkCoop_ThingSeen(pThing); // Added: in a campaign the host's game has the enemies' minds
-        pThing->flags |= SITH_TF_INCAMFOV;
+        sithRender_FirstSight(pThing);
+        jkCoopAlert_Saw(pThing); // Added
     }
 
     pThing->renderFrame = jkPlayer_currentTickIdx;

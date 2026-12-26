@@ -236,7 +236,17 @@ file(GLOB ENGINE_SOURCE_FILES ${PROJECT_SOURCE_DIR}/src/*.c
                        ${PROJECT_SOURCE_DIR}/src/Platform/Common/*.cpp)
 list(APPEND ENGINE_SOURCE_FILES
     ${PROJECT_SOURCE_DIR}/src/Gameplay/jkCoop.c
-    ${PROJECT_SOURCE_DIR}/src/Gui/jkGUICoop.c
+    ${PROJECT_SOURCE_DIR}/src/Gameplay/jkCoopActor.c
+    ${PROJECT_SOURCE_DIR}/src/Gameplay/jkCoopAlert.c
+    ${PROJECT_SOURCE_DIR}/src/Gameplay/jkCoopEntry.c
+    ${PROJECT_SOURCE_DIR}/src/Gameplay/jkCoopFoes.c
+    ${PROJECT_SOURCE_DIR}/src/Gameplay/jkCoopLoadout.c
+    ${PROJECT_SOURCE_DIR}/src/Gameplay/jkCoopLook.c
+    ${PROJECT_SOURCE_DIR}/src/Gameplay/jkCoopReached.c
+    ${PROJECT_SOURCE_DIR}/src/Gameplay/jkCoopShow.c
+    ${PROJECT_SOURCE_DIR}/src/Gameplay/jkCoopStart.c
+    ${PROJECT_SOURCE_DIR}/src/Gameplay/jkCoopVerbs.c
+    ${PROJECT_SOURCE_DIR}/src/Main/jkHudNames.c
 )
 list(REMOVE_DUPLICATES ENGINE_SOURCE_FILES)
 

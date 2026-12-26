@@ -199,12 +199,27 @@ static void level_scripts_start(void)
     g_things[BOX].position.z = 9; // JumpToFrame
     g_things[BOX].sector = &g_sectors[HALL];
 }
-// What such a script moves goes by the host's game, but not while the scripts start the level.
-static int goes_on_by_the_hosts_game(void)
-{
-    static sithCog cog = {.trigId = SITH_MESSAGE_STARTUP};
-    return jkCoop_GoesOnFromStart(&cog);
-}
+// Use the actual campaign queue when the guest comes in. This fixture sends
+// its snapshot in one tick so no time elapses between the queued messages.
+static int goes_on_by_the_hosts_game(void);
+#undef SITH_REALLOC
+#define SITH_REALLOC realloc
+#undef _memcpy
+#define _memcpy memcpy
+#define stdPlatform_GetTimeMsec() 1000u
+void* stdHashtbl_Find(tHashTable* table, const char* name) { return NULL; }
+void sithThing_LoadPostProcess(void) {}
+void sithThing_TakeThingIndex(int index) { CHECK(index >= 0 && index < NUM_THINGS); }
+int jkCoopShow_IsLasting(const SithMessage* message) { return 0; }
+void jkCoopShow_Reset(void) {}
+void jkCoopActor_Reset(void) {}
+void jkCoopVerbs_Reset(void) {}
+void jkCoopVerbs_ShareOut(void) {}
+static void jkCoopStart_MoveOn(uint32_t msec) { CHECK(!msec); }
+static void jkCoopStart_EndScene(void) { CHECK(0); }
+int g_submodeFlags;
+tHashTable* sithCog_g_pHashtable;
+
 void sithCog_BroadcastMessage(int32_t msg, int32_t a, int32_t b, int32_t c, int32_t d)
 {
     (void)a; (void)b; (void)c; (void)d;
@@ -218,7 +233,14 @@ void sithCog_BroadcastMessage(int32_t msg, int32_t a, int32_t b, int32_t c, int3
     CHECK(!goes_on_by_the_hosts_game());
 }
 
+void sithMessage_Dispatch(SithMessage* m);
+
+void jkCoop_SendLevelVerbSurface(int op, SithSurface* t, int i, int j, flex_t a, flex_t b, const rdVector3* vec) {}
+void jkCoop_SendLevelVerbThing(int op, SithThing* t, int i, int j, flex_t a, flex_t b, const rdVector3* vec) {}
+
 #include "late-join.inc"
+
+static int goes_on_by_the_hosts_game(void) { return !s_bLevelStarts && sithMulti_IsCoop(); }
 
 // The level as the file has it.
 static void new_level(void)
@@ -338,31 +360,72 @@ static int send_level(SithMessage* out)
         if (g_surfaces[i].flags & SITH_SURFACE_CHANGED) sithDSS_SurfaceStatus(&g_surfaces[i], 7, 1);
     for (int i = 0; i < NUM_SECTORS; ++i)
         if (g_sectors[i].flags & SITH_SECTOR_SYNC) sithDSS_SectorStatus(&g_sectors[i], 7, 1);
-        else if (g_sectors[i].flags & SITH_SECTOR_ADJOINSOFF) sithDSS_SectorFlags(&g_sectors[i], 7, 1);
-    sithSurface_SyncFullTo(7, 1);
+        else if (g_sectors[i].flags & (SITH_SECTOR_ADJOINSOFF | SITH_SECTOR_COOP_CHANGED)) sithDSS_SectorFlags(&g_sectors[i], 7, 1);
+    sithSurface_CoopSyncTo(7);
     CHECK(g_sentTo == 7 && g_numSent <= 32);
     memcpy(out, g_sent, sizeof(SithMessage) * g_numSent);
     return g_numSent;
 }
+static const Level* g_snapshot;
+
+void sithMessage_Dispatch(SithMessage* m)
+{
+    int id = m->netMsg.cogMsgId;
+    switch (id)
+    {
+    case DSS_SURFACESTATUS: CHECK(sithDSS_ProcessSurfaceStatus(m) == 1); break;
+    case DSS_SECTORSTATUS: CHECK(sithDSS_ProcessSectorStatus(m) == 1); break;
+    case DSS_SECTORFLAGS: CHECK(sithDSS_ProcessSectorFlags(m) == 1); break;
+    case DSS_SURFACE: CHECK(sithDSS_ProcessAnimStatus(m) == 1); break;
+    case DSS_COOP_LEVEL_VERB:
+        CHECK(m->netMsg.msg_size == 2 && ((const uint8_t*)m->pktData)[0] == JK_COOP_VERB_ANIM_SYNC);
+        if (((const uint8_t*)m->pktData)[1]) sithSurface_CoopSyncBegin();
+        else sithSurface_CoopSyncEnd();
+        break;
+    case DSS_THINGFULLDESC:
+    {
+        // Stand in for the full description with its first field, the index.
+        int16_t i;
+        memcpy(&i, m->pktData, sizeof(i));
+        CHECK(g_snapshot && i >= 0 && i < NUM_THINGS && jkCoopStart_IsCatchingUp());
+        int signature = g_things[i].signature;
+        if (g_things[i].trackParams.flags && !g_snapshot->things[i].trackParams.flags)
+            sithSoundClass_StopMode(&g_things[i], SITH_SC_MOVING);
+        g_things[i] = g_snapshot->things[i];
+        g_things[i].signature = signature;
+        break;
+    }
+    default: CHECK(0);
+    }
+}
+
 static void take(const SithMessage* in, int n)
 {
     for (int i = 0; i < n; ++i)
     {
         SithMessage m = in[i];
-        int id = m.netMsg.cogMsgId;
-        CHECK((id == DSS_SURFACESTATUS ? sithDSS_ProcessSurfaceStatus : id == DSS_SECTORSTATUS ? sithDSS_ProcessSectorStatus : id == DSS_SECTORFLAGS ? sithDSS_ProcessSectorFlags : sithDSS_ProcessAnimStatus)(&m) == 1);
+        CHECK(!jkCoopStart_Hold(&m));
+        sithMessage_Dispatch(&m);
     }
 }
+
 static void take_level(const SithMessage* in, int n, const Level* host)
 {
-    take(in, n);
-    for (int i = 0; i < NUM_THINGS; ++i)
+    g_snapshot = host;
+    g_submodeFlags |= 8;
+    for (int i = 0; i < n; ++i)
+        CHECK(jkCoopStart_Hold(&in[i]));
+    for (int16_t i = 0; i < NUM_THINGS; ++i)
     {
         if (i == PLAYER || i == GONE || !host->things[i].sector) continue;
-        int signature = g_things[i].signature;
-        g_things[i] = host->things[i];
-        g_things[i].signature = signature;
+        SithMessage m = {0};
+        m.netMsg.cogMsgId = DSS_THINGFULLDESC;
+        m.netMsg.msg_size = sizeof(i);
+        memcpy(m.pktData, &i, sizeof(i));
+        CHECK(jkCoopStart_Hold(&m));
     }
+    CHECK(s_keptUsed);
+    g_submodeFlags &= ~8;
 }
 
 static void test_guest(void)
@@ -382,7 +445,7 @@ static void test_guest(void)
     for (int i = 0; i < NUM_SECTORS; ++i) CHECK(!!(g_sectors[i].flags & SITH_SECTOR_SYNC) == !same_room(i, &file));
     for (int i = 0; i < NUM_SURFACES; ++i) CHECK(same_wall(i, &file) == (i == SWITCH || i == WATERFALL || i == PASSAGE_SIDE));
     for (int i = 0; i < NUM_SECTORS; ++i) CHECK(same_room(i, &file) == (i == FLOODED || i == ROOM || i == PASSAGE));
-    CHECK(s_keptWorld == &g_world && !s_numKeptThings); // for a saved game
+    CHECK(s_keptWorld == &g_world); // for a saved game
     CHECK(goes_on_by_the_hosts_game());
     play_level();
     sithTime_g_msecGameTime = 600000; // ten minutes later
@@ -424,7 +487,7 @@ static void test_guest(void)
     for (int i = 0; i <= sithSurface_numSurfaces; ++i)
         if (sithSurface_aSurfaces[i].flags & 0x200000) CHECK(sithSurface_aSurfaces[i].field_30 <= sithTime_g_msecGameTime + 100);
     CHECK(g_surfaces[CONVEYOR].flags & SITH_SURFACE_SCROLLING);
-    CHECK(!s_keptSurfaces && !s_keptSectors && !s_keptThings && goes_on_by_the_hosts_game());
+    CHECK(!s_keptSurfaces && !s_keptSectors && goes_on_by_the_hosts_game());
     // And when the host stops the conveyor, the guest's lets go as well.
     CHECK(sithDSS_ProcessAnimStatus(&stop) == 1);
     CHECK(anims_of(CONVEYOR, HOST_SLOT) == 0 && anims_of(WATERFALL, HOST_SLOT) == 1 && !(g_surfaces[CONVEYOR].flags & SITH_SURFACE_SCROLLING));
@@ -603,7 +666,8 @@ static void test_marks(void)
             sithNet_isMulti = 1;
             g_campaign = campaign;
             sithSector_SyncSector(&g_sectors[DOOR], flags);
-            CHECK(!!(g_sectors[DOOR].flags & SITH_SECTOR_SYNC) == (flags || campaign));
+            CHECK(!!(g_sectors[DOOR].flags & SITH_SECTOR_SYNC) == flags);
+            CHECK(!!(g_sectors[DOOR].flags & SITH_SECTOR_COOP_CHANGED) == (!flags && campaign));
         }
     puts("PASS a campaign's host marks every sector that changed");
 }
@@ -654,7 +718,7 @@ static void test_moving_walls(void)
     new_level();
     playerThingIdx = HOST_SLOT;
     begin_anim(CONVEYOR, 0x120000);
-    sithSurface_SyncFullTo(7, 1);
+    sithSurface_CoopSyncTo(7);
     new_level();
     playerThingIdx = GUEST_SLOT;
     CHECK(sithDSS_ProcessAnimStatus(&g_sent[0]) == 1 && anims_of(CONVEYOR, GUEST_SLOT) == 1);

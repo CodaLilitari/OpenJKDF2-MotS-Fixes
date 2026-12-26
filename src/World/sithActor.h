@@ -17,6 +17,7 @@
 #define sithActor_DestroyCorpse_ADDR (0x004ED7B0)
 #define sithActor_ParseArg_ADDR (0x004ED7E0)
 
+void sithActor_ResetScoredKills(void); // Added
 MATH_FUNC void sithActor_SetDifficulty(SithThing *pActor);
 void sithActor_Update(SithThing *pThing, int msecDeltaTime);
 MATH_FUNC flex_t sithActor_DamageActor(SithThing *pActor, SithThing *pThing, flex_t damage, int damageType);

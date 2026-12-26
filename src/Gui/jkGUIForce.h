@@ -26,6 +26,7 @@ int jkGuiForce_ExtraClick(jkGuiElement *element, jkGuiMenu *menu, int32_t a, int
 int jkGuiForce_ButtonClick(jkGuiElement *element, jkGuiMenu *menu, int32_t a, int32_t b, int c);
 int jkGuiForce_ResetClick(jkGuiElement *element, jkGuiMenu *menu, int32_t a, int32_t b, int c);
 int jkGuiForce_Show(int bCanSpendStars, int isMulti, int a4, char16_t* a5, int *pbIsLight, int bEnableIdk);
+int jkGuiForce_ShowForMission(char16_t* pMission);
 void jkGuiForce_Startup();
 void jkGuiForce_Shutdown();
 void jkGuiForce_UpdateViewForRank();

@@ -71,15 +71,23 @@ int sithComm_SendMsgToPlayer(SithMessage* msg, int idTo, int outstream, int flag
     return 1;
 }
 
-static struct jkCoopFalling { int32_t guid; uint32_t toldMs; } s_aFalling[SITH_MAX_THINGS];
-typedef struct jkCoopFalling jkCoopFalling;
+SithSector* sithCollision_FindSectorInRadius(SithSector* s, const rdVector3* from, rdVector3* to, flex_t r) { return s; }
+void sithCollision_sub_4E77A0(SithThing* t, rdMatrix34* m) { t->orient = *m; }
+#include "Gameplay/jkCoopFoes.h"
+#include "AI/sithAI.h"
+void jkCoopFoes_TellPos(SithThing* t) { sithDSSThing_Pos(t, -1, 0); }
+void jkCoopFoes_Send(void) {}
+void sithDSSThing_Attachment(SithThing* t, int to, int stream, int flags) {}
+
+void* _memset(void* a, int c, size_t n) { return memset(a,c,n); }
+
 #include "bodies.inc"
 
 static void new_level(void)
 {
     static const int types[NUM_THINGS] = {SITH_THING_CORPSE, SITH_THING_ACTOR, SITH_THING_ITEM, SITH_THING_ACTOR, SITH_THING_PLAYER, SITH_THING_WEAPON, SITH_THING_ITEM, SITH_THING_COG};
     memset(g_games, 0, sizeof(g_games));
-    memset(s_aFalling, 0xFF, sizeof(s_aFalling)); // jkCoop_ResetLevelState
+    memset(s_aFalls, 0xFF, sizeof(s_aFalls)); // jkCoop_ResetLevelState
     g_numMail = g_numFloors = 0;
     sithTime_g_msecGameTime = 5000;
     for (int game = 0; game < NUM_GAMES; ++game)
@@ -145,7 +153,7 @@ static void play(flex_t seconds, int lost, int each)
     {
         fall(HOST, 0.016);
         sithTime_g_msecGameTime += 16;
-        if (++frame % each == 0) jkCoop_SyncFallingThings();
+        if (++frame % each == 0) jkCoopFoes_LookAtWhatFalls();
         for (; theirs < mine; theirs += 0.023) fall(GUEST, 0.023);
         be(GUEST);
         for (; read < g_numMail; ++read)
@@ -214,7 +222,7 @@ static void between_two_looks(void)
                 }
             }
             be(HOST);
-            if (each == 1) jkCoop_SyncFallingThings(); // before it has begun to fall
+            if (each == 1) jkCoopFoes_LookAtWhatFalls(); // before it has begun to fall
             CHECK(here || !g_numMail);
             play(5, 0, each);
             for (int i = BODY; i <= GUN; ++i)
@@ -234,7 +242,7 @@ static void between_two_looks(void)
         sithThing_DetachThing(t);
         if (i == 1) t->sector->flags |= SITH_SECTOR_UNDERWATER;
         if (i == 2) t->physicsParams.flags = 0;
-        jkCoop_SyncFallingThings();
+        jkCoopFoes_LookAtWhatFalls();
         CHECK(told(BODY, 1) == (i > 0));
     }
 }
@@ -251,16 +259,17 @@ static void others(void)
     {
         sithTime_g_msecGameTime += 16;
         thing_of(HOST, GUN)->physicsParams.vel.z = k % 2 ? 0.1 : -0.1;
-        jkCoop_SyncFallingThings();
+        jkCoopFoes_LookAtWhatFalls();
     }
-    CHECK(told(GUN, 0) >= 38 && told(GUN, 0) <= 41 && !told(GUN, 1));
+    // After the first eight seconds the sender reduces drift updates to one per two seconds.
+    CHECK(told(GUN, 0) >= 31 && told(GUN, 0) <= 33 && !told(GUN, 1));
     // The next level's clock starts anew.
     g_numMail = 0;
     sithTime_g_msecGameTime = 0;
-    jkCoop_SyncFallingThings();
+    jkCoopFoes_LookAtWhatFalls();
     CHECK(told(GUN, 0) == 1);
     sithTime_g_msecGameTime = 16;
-    jkCoop_SyncFallingThings();
+    jkCoopFoes_LookAtWhatFalls();
     CHECK(told(GUN, 0) == 1);
 }
 

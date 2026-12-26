@@ -3,6 +3,7 @@
 #include "AI/sithAIAwareness.h"
 #include "Devices/sithControl.h"
 #include "Devices/sithSound.h"
+#include "Gameplay/jkCoopAlert.h"
 #include "Gameplay/sithTime.h"
 #include "Engine/sithCamera.h"
 #include "Win95/stdSound.h"
@@ -557,6 +558,8 @@ LABEL_51:
             
         }
     }
+    else
+        jkCoopAlert_FarSound(pThing, maxRadius); // Added
     return NULL;
 }
 

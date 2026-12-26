@@ -11,4 +11,6 @@ int jkCog_Startup();
 void jkCog_Shutdown();
 int jkCog_StringsInit();
 
+char16_t* jkCog_FindText(int num); // Added
+
 #endif // _JKCOG_H

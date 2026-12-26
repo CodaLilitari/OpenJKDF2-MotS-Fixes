@@ -22,16 +22,6 @@
 #include "Gameplay/jkRoleplay.h"
 #include "jk.h"
 
-typedef struct sithActorCoopScaleEntry
-{
-    uint32_t signature;
-    int32_t thingIdx;
-    flex_t baseMaxHealth;
-    flex_t appliedScale;
-} sithActorCoopScaleEntry;
-
-static sithActorCoopScaleEntry sithActor_aCoopScale[SITHAI_MAX_ACTORS];
-
 typedef struct sithActorScoredKill
 {
     int32_t thingIdx;
@@ -66,99 +56,10 @@ static void sithActor_MarkScoredKill(const SithThing *pThing)
     sithActor_aScoredKills[slot].signature = pThing->signature;
 }
 
-static sithActorCoopScaleEntry* sithActor_GetScaleEntry(SithThing *pActor)
+void sithActor_ResetScoredKills(void)
 {
-    if (!pActor || !pActor->actor)
-        return NULL;
-
-    ptrdiff_t slot = pActor->actor - sithAI_actors;
-    if (slot < 0 || slot >= SITHAI_MAX_ACTORS)
-        return NULL;
-
-    sithActorCoopScaleEntry *pEntry = &sithActor_aCoopScale[slot];
-    if (pEntry->signature != pActor->signature || pEntry->thingIdx != pActor->idx)
-    {
-        pEntry->signature = pActor->signature;
-        pEntry->thingIdx = pActor->idx;
-        pEntry->baseMaxHealth = pActor->actorParams.maxHealth;
-        pEntry->appliedScale = FLEX(1.0);
-    }
-    return pEntry;
-}
-
-static void sithActor_ApplyCoopHealthScale(SithThing *pActor, int numPlayers)
-{
-    if (!pActor || pActor->type != SITH_THING_ACTOR)
-        return;
-    if (pActor->flags & (SITH_TF_DEAD | SITH_TF_DESTROYED))
-        return;
-    if (pActor->actorParams.health <= 0.0)
-        return;
-    if (!sithMulti_IsCoop() || !sithNet_isServer)
-        return;
-
-    // Only scale hostile enemies and bosses (never friendly/civilian NPCs).
-    int bIsBoss = jkCoop_IsBossActor(pActor);
-    if (!bIsBoss && jkCoop_ComputeActorKillScoreDelta(pActor) <= 0)
-        return;
-
-    sithActorCoopScaleEntry *pEntry = sithActor_GetScaleEntry(pActor);
-    if (!pEntry || pEntry->baseMaxHealth <= 0.0)
-        return;
-
-    flex_t targetScale = jkCoop_IsEnemyScalingEnabled()
-        ? jkCoop_ComputeEnemyHealthScale(numPlayers, bIsBoss)
-        : FLEX(1.0);
-    if (targetScale < FLEX(1.0))
-        targetScale = FLEX(1.0);
-
-    if (pEntry->appliedScale == targetScale)
-        return;
-
-    flex_t oldMax = pActor->actorParams.maxHealth;
-    if (oldMax <= 0.0)
-        oldMax = pEntry->baseMaxHealth;
-
-    // Preserve damage ratio without healing prior damage.
-    flex_t ratio = pActor->actorParams.health / oldMax;
-    if (ratio > FLEX(1.0))
-        ratio = FLEX(1.0);
-    if (ratio < FLEX(0.0))
-        ratio = FLEX(0.0);
-
-    flex_t newMax = pEntry->baseMaxHealth * targetScale;
-    flex_t newHealth = newMax * ratio;
-    if (pActor->actorParams.health >= FLEX(1.0) && newHealth < FLEX(1.0))
-        newHealth = FLEX(1.0);
-
-    pActor->actorParams.maxHealth = newMax;
-    pActor->actorParams.health = newHealth;
-    pEntry->appliedScale = targetScale;
-}
-
-void sithActor_RescaleCoopEnemies(int numPlayers)
-{
-    if (!sithMulti_IsCoop() || !sithNet_isServer || !sithWorld_g_pCurrentWorld)
-        return;
-
-    for (int i = 0; i <= sithAI_inittedActors && i < SITHAI_MAX_ACTORS; i++)
-    {
-        SithThing *pThing = sithAI_actors[i].thing;
-        if (!pThing || pThing->type != SITH_THING_ACTOR)
-            continue;
-        if ((pThing->flags & (SITH_TF_DEAD | SITH_TF_DESTROYED)) || pThing->actorParams.health <= 0.0)
-            continue;
-
-        sithActor_ApplyCoopHealthScale(pThing, numPlayers);
-    }
-}
-
-void sithActor_ResetCoopScalingState(void)
-{
-    _memset(sithActor_aCoopScale, 0, sizeof(sithActor_aCoopScale));
     _memset(sithActor_aScoredKills, 0, sizeof(sithActor_aScoredKills));
     sithActor_nextScoredKillIdx = 0;
-    jkCoop_SetRescaleCallback(sithActor_RescaleCoopEnemies);
 }
 
 void sithActor_SetDifficulty(SithThing *pActor)
@@ -175,21 +76,6 @@ void sithActor_SetDifficulty(SithThing *pActor)
     {
         pActor->actorParams.maxHealth = pActor->actorParams.maxHealth * 0.8;
         pActor->actorParams.health = pActor->actorParams.health * 0.8;
-    }
-
-    if ( sithMulti_IsCoop() && sithNet_isServer && pActor && pActor->type == SITH_THING_ACTOR )
-    {
-        jkCoop_SetRescaleCallback(sithActor_RescaleCoopEnemies);
-        sithActorCoopScaleEntry *pEntry = sithActor_GetScaleEntry(pActor);
-        if (pEntry)
-        {
-            pEntry->baseMaxHealth = pActor->actorParams.maxHealth;
-            pEntry->appliedScale = FLEX(1.0);
-        }
-        if (jkCoop_IsEnemyScalingEnabled())
-        {
-            sithActor_ApplyCoopHealthScale(pActor, jkCoop_GetActivePlayerCount());
-        }
     }
 }
 
@@ -263,6 +149,7 @@ flex_t sithActor_DamageActor(SithThing *pActor, SithThing *pThing, flex_t damage
         if ( pAttacker && pAttacker != pActor && pAttacker->type == SITH_THING_PLAYER )
             return 0.0f;
     }
+
 
     if (!sithNet_isMulti
         && jkDev_bInvincible
@@ -376,13 +263,7 @@ if (!sithNet_isMulti && damage > 0.0f)
     }
 }
 
-    // Added: Ensure dynamically spawned Co-op enemies are scaled before first damage.
-    if ( sithMulti_IsCoop() && sithNet_isServer && pActor->type == SITH_THING_ACTOR && pActor->actor && jkCoop_IsEnemyScalingEnabled() )
-    {
-        sithActor_ApplyCoopHealthScale(pActor, jkCoop_GetActivePlayerCount());
-    }
-
-    pActor->actorParams.health -= damage;
+pActor->actorParams.health -= damage;
 
     if ( pActor == sithPlayer_g_pLocalPlayerThing )
     {
@@ -394,12 +275,18 @@ if (!sithNet_isMulti && damage > 0.0f)
 LABEL_32:
         if ( pActor->pPuppetClass && pActor != receiver_ && damage * 0.05 > _frand() )
             sithPuppet_PlayMode(pActor, SITH_ANIM_HIT, 0);
-        sithActor_PlayDamageSoundFx(pActor, damage, damageType);
+        // Added: a hit on a campaign's enemy sounds like the hit it is, however
+        // little it does to it with many players.
+        sithActor_PlayDamageSoundFx(pActor, damage * jkCoop_GetToughnessAgainst(pActor, pThing), damageType);
         return damage;
     }
     if ( sithMessage_g_outputstream )
         sithDSSThing_Death(pActor, receiver_, 0, -1, 255);
-
+    // Added: a campaign's enemy falls in every game as it does in the host's,
+    // which alone knows what pushed it: its place and speed go out once this
+    // frame is done with it.
+    if ( sithMulti_IsCoop() && sithNet_isServer && pActor->controlType == SITH_CT_AI )
+        sithThing_SyncThing(pActor, SITHTHING_SYNC_POS);
     sithActor_KillActor(pActor, receiver_, damageType);
     return damage - pActor->actorParams.health;
 }

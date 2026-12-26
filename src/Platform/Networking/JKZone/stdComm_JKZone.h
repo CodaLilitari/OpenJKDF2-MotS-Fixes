@@ -99,6 +99,7 @@ int stdComm_JKZone_IsCoopMode(void);
 void stdComm_JKZone_SetCoopLobby(const char16_t* pwUrl);
 void stdComm_JKZone_GetCoopLobby(char16_t* pwOut, int maxChars);
 // Both browsers use the provider index in jkGuiMultiplayer_aEntries.
+int stdComm_JKZone_IsCampaign(int idx);
 int stdComm_JKZone_GetEntryCoopMeta(int idx, struct jkCoopSessionConfig* pOut);
 int stdComm_JKZone_GetJoinedCoopMeta(struct jkCoopSessionConfig* pOut);
 

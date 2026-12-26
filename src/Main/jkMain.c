@@ -13,11 +13,15 @@
 #include "Gameplay/sithTime.h"
 #include "Gameplay/jkRoleplay.h"
 #include "Gameplay/jkCoop.h"
+#include "Gameplay/jkCoopLoadout.h"
+#include "Gameplay/jkCoopReached.h"
 #include "Main/jkSmack.h"
 #include "Main/jkGame.h"
 #include "Main/stdCapture.h"
+#include "Main/Main.h"
 #include "Main/jkCredits.h"
 #include "Main/jkCutscene.h"
+
 #include "Main/jkHudInv.h"
 #include "Main/jkHud.h"
 #include "Main/jkHudScope.h"
@@ -422,6 +426,7 @@ void jkMain_EscapeMenuTick(int a2)
 void jkMain_EscapeMenuLeave(int a2, int a3)
 {
     int v3; // eax
+    int bCoop = sithMulti_IsCoop(); // Added: not known any more once the game is left
 
     if ( !sithNet_isMulti )
         sithTime_Resume();
@@ -466,7 +471,7 @@ void jkMain_EscapeMenuLeave(int a2, int a3)
             if ( !sithMulti_IsCoop() || a3 == JK_GAMEMODE_MAIN )
             {
                 jkMain_bInModalGui = 1;
-                v3 = jkGuiMultiTally_Show(sithNet_isMulti);
+                v3 = jkGuiMultiTally_ShowOf(sithNet_isMulti, bCoop);
                 jkMain_bInModalGui = 0;
                 if ( v3 == -1 )
                 {
@@ -482,6 +487,7 @@ void jkMain_EscapeMenuLeave(int a2, int a3)
     jkGui_SetModeGame();
 }
 
+
 // MOTS altered
 void jkMain_EndLevelScreenShow(int a1, int a2)
 {
@@ -489,7 +495,7 @@ void jkMain_EndLevelScreenShow(int a1, int a2)
 
     if ( sithMulti_IsCoop() )
     {
-        jkCoop_IntermissionBegin(JK_COOP_STAGE_TALLY);
+        jkCoop_IntermissionBegin(JK_COOP_STEP_RESULTS, JK_COOP_STAGE_TALLY);
         int tallyRet = Main_bHeadless ? 1 : jkGuiSingleTally_Show();
         if ( tallyRet != -1 )
         {
@@ -509,8 +515,8 @@ void jkMain_EndLevelScreenShow(int a1, int a2)
                     return;
                 }
             }
-            jkCoop_SnapshotCarryoverLoadout();
-            if ( jkCoop_RunIntermissionReady() )
+            jkCoopLoadout_Keep();
+            if ( jkCoop_RunIntermissionReady(0) )
             {
                 jkCoop_IntermissionEnd();
                 jkMain_StartNextLevelInEpisode(0, 1);
@@ -653,9 +659,7 @@ void jkMain_GameplayShow(int a1, int a2)
             if ( sithMulti_IsCoop() )
             {
                 jkCoop_UseSessionDifficulty();
-                // Only refresh a real transition snapshot. A fresh join has no assigned slot yet.
-                if ( jkCoop_HasCarryoverLoadout() )
-                    jkCoop_SnapshotCarryoverLoadout();
+                jkCoopLoadout_Load(&jkEpisode_mLoad, jkEpisode_GetCurrentEpisodeEntry(&jkEpisode_mLoad));
             }
 #ifdef JKM_DSS
             jkPlayer_SetAmmoMaximums(sithMulti_IsCoop() ? 0 : jkPlayer_personality);
@@ -729,8 +733,9 @@ LABEL_28:
             {
                 // sithPlayer_Reset initialized each slot before synchronization.
                 // Reinitializing here would erase shared items received during join.
-                if (sithNet_isServer)
-                    jkCoop_RestoreCarryoverLoadout(sithPlayer_g_pLocalPlayerThing);
+                jkCoopLoadout_Bring(sithPlayer_g_pLocalPlayerThing);
+                if ( !jkCoop_IsWatching() )
+                    jkCoopReached_Begin(&jkEpisode_mLoad);
                 sithInventory_g_bInitInventory = 0;
             }
             else
@@ -749,36 +754,16 @@ LABEL_28:
                 sithOpenPostProcess();
             }
             // Local startup resets inventory after the client received its
-            // welcome. Finish the join with the host's grants and quest state.
-            if (!sithNet_isServer && sithMulti_IsCoop())
-                jkCoop_RestoreCarryoverLoadout(sithPlayer_g_pLocalPlayerThing);
+            // welcome. Finish the join with the party's quest state.
+            jkCoop_GiveSharedBins(sithPlayer_g_pLocalPlayerThing);
             if ( sithNet_isMulti )
             {
                 if ( sithNet_isServer )
                 {
                     if ( sithMulti_IsCoop() )
                     {
-                        // Keep the level's starting supplies separate from the host's
-                        // personal save. Restore before opening the session to joiners.
-                        jkCoop_CaptureLevelBaselineLoadout(sithPlayer_g_pLocalPlayerThing);
-                        if (jkMain_pendingCoopSave[0])
-                        {
-                            int ok = sithGamesave_RestoreFile(jkMain_pendingCoopSave);
-                            jkMain_pendingCoopSave[0] = 0;
-                            if (!ok)
-                            {
-                                sithMulti_Shutdown();
-                                jkMain_bInit = 0;
-                                jkMain_bLevelActive = 0;
-                                if (jkGuiRend_menuNestDepth)
-                                    jkGuiRend_bStateChangePending = 1;
-                                jkSmack_stopTick = 1;
-                                jkSmack_nextGuiState = JK_GAMEMODE_MAIN;
-                                jkGuiDialog_ErrorDialog(jkStrings_GetUniStringWithFallback("ERROR"),
-                                    u"Could not load the co-op save. Match the original map and difficulty.");
-                                return;
-                            }
-                        }
+                        int line = jkEpisode_GetCurrentEpisodeEntry(&jkEpisode_mLoad)->lineNum;
+                        jkCoop_SetDarkSide(jkEpisode_GetSide(&jkEpisode_mLoad, line) == JK_EPISODE_DARK_SIDE);
                         jkCoop_SendSessionConfig(-1);
                     }
                     DirectPlay_SetSessionFlagidk(1);
@@ -795,11 +780,24 @@ LABEL_28:
             jkMain_bInModalGui = 1;
             stdControl_SetActivation(0);
 #if !defined(TARGET_NO_MULTIPLAYER_MENUS)
-            if ( jkGuiMultiplayer_ShowSynchronizing() == 1 )
+            int synced = jkGuiMultiplayer_ShowSynchronizing();
+            if ( synced == 1 )
             {
                 jkMain_bInModalGui = 0;
                 stdControl_SetActivation(1);
                 goto LABEL_28;
+            }
+            // Added: into the mission the party is in by now (jkMain_FollowParty)
+            if ( synced == JKGUIMULTIPLAYER_SYNC_FOLLOW )
+            {
+                jkMain_bInModalGui = 0;
+                sithClose();
+                jkPlayer_bLoadingSomething = 1;
+                if ( jkGuiRend_menuNestDepth )
+                    jkGuiRend_bStateChangePending = 1;
+                jkSmack_stopTick = 1;
+                jkSmack_nextGuiState = JK_GAMEMODE_GAMEPLAY;
+                return;
             }
 #endif
             sithClose();
@@ -845,6 +843,8 @@ LABEL_28:
     }
 }
 
+static void jkMain_TellMissedVideo(void); // Added
+
 void jkMain_GameplayTick(int a2)
 {
     unsigned int v1; // esi
@@ -857,6 +857,7 @@ void jkMain_GameplayTick(int a2)
     if (!jkMain_bLevelActive) {
         return;
     }
+    jkMain_TellMissedVideo(); // Added
 
 #ifdef DC_AUTOEXIT_MS
     // Added: quit to menu after N ms of gameplay (headless soak/teardown tests;
@@ -927,6 +928,7 @@ void jkMain_GameplayTick(int a2)
 void jkMain_GameplayLeave(int a2, int a3)
 {
     int v3; // eax
+    int bCoop = sithMulti_IsCoop(); // Added: not known any more once the game is left
 
     // MOTS added
     if (a3 == JK_GAMEMODE_MOTS_CUTSCENE) return;
@@ -946,7 +948,7 @@ void jkMain_GameplayLeave(int a2, int a3)
     if ( a3 != 6 && jkMain_bInit )
     {
         if ( sithMulti_IsCoop() && a3 != JK_GAMEMODE_MAIN )
-            jkCoop_SnapshotCarryoverLoadout();
+            jkCoopLoadout_Keep();
         jkRoleplay_OnLevelReset();
         jkPlayer_Shutdown();
         sithClose();
@@ -968,10 +970,12 @@ void jkMain_GameplayLeave(int a2, int a3)
         }
         if ( sithNet_isServer )
             DirectPlay_SetSessionFlagidk(0);
+        // Added: co-op campaigns go from level to level through their own
+        // intermission, without the deathmatch score screen in between.
         if ( !sithMulti_IsCoop() || a3 == JK_GAMEMODE_MAIN )
         {
             jkMain_bInModalGui = 1;
-            v3 = jkGuiMultiTally_Show(sithNet_isMulti);
+            v3 = jkGuiMultiTally_ShowOf(sithNet_isMulti, bCoop);
             jkMain_bInModalGui = 0;
             if ( v3 == -1 )
             {
@@ -1031,7 +1035,9 @@ void jkMain_ChoiceShow(int a1, int a2)
     {
         // Story-Only Party Vote (JK1 Level 14 DECIDE): selects gotoA (Light) vs gotoB (Dark)
         // for the campaign branch without locking any player's Force powers.
+        jkCoop_IntermissionBegin(JK_COOP_STEP_MISSION_END, JK_COOP_STAGE_VOTE);
         int winner = jkCoop_RunStoryVote();
+        jkCoop_IntermissionEnd();
         if ( winner == JK_COOP_VOTE_NONE )
         {
             sithMulti_Shutdown();
@@ -1042,6 +1048,7 @@ void jkMain_ChoiceShow(int a1, int a2)
         }
         else
         {
+            jkCoopLoadout_GiveSidesPower();
             jkMain_StartNextLevelInEpisode(0, winner == JK_COOP_VOTE_LIGHT ? 1 : 0);
         }
         return;
@@ -1383,6 +1390,23 @@ static int jkMain_JKZoneFollowLevel(void)
 }
 #endif
 
+// Added: a player on the way into a campaign whose party has gone on to
+// another mission meanwhile: that one, by its row in the episode, is the next
+// to load. Returns 0 if this game doesn't have it.
+int jkMain_FollowParty(int line, const char* pMap)
+{
+    for ( int i = 0; i < jkEpisode_mLoad.numSeq; ++i )
+    {
+        const jkEpisodeEntry* pEntry = &jkEpisode_mLoad.paEntries[i];
+        if ( pEntry->type != 0 || pEntry->lineNum != line || __strcmpi(pEntry->fileName, pMap) )
+            continue;
+        jkEpisode_mLoad.currentEpisodeEntryIdx = i;
+        stdString_SafeStrCopy(jkMain_aLevelJklFname, pEntry->fileName, 128);
+        return 1;
+    }
+    return 0;
+}
+
 int jkMain_StartNextLevelInEpisode(int a1, int bIsAPath)
 {
     jkEpisodeEntry *v2; // eax
@@ -1509,6 +1533,83 @@ int jkMain_StartNextLevelInEpisode(int a1, int bIsAPath)
     return result;
 }
 
+// Added: a campaign's story videos. Every player sees their own copy, all at
+// the same time, and the next mission waits for the last of them. Who doesn't
+// have a video goes through the same steps without it.
+static char jkMain_aStoryVideo[32];           // the one that's on
+static jkEpisodeEntry* jkMain_pVideoOpens;    // the mission to load after it, if not the episode's next row
+static int jkMain_bStoryVideo;                // VIDEO3 or VIDEO4 is a campaign's
+static int jkMain_bStoryVideoMissing;         // this player doesn't have the last one
+static const char* jkMain_pMissedVideo;       // what to say about it once the mission is on
+static int jkMain_bToldMissing;               // once is enough for one that isn't there
+static int jkMain_bStoryEnds;                 // the credits follow
+static uint32_t jkMain_storyVideoMs;          // when it began
+
+// How long the host's game stays open once the story's last video has begun, for
+// a friend whose game is slower to get there.
+#define JKMAIN_STORY_END_MS (5000)
+
+static void jkMain_PlayStoryVideo(const char* pName, int guiState)
+{
+    stdString_SafeStrCopy(jkMain_aStoryVideo, pName, sizeof(jkMain_aStoryVideo));
+    if ( jkGuiRend_menuNestDepth )
+        jkGuiRend_bStateChangePending = 1;
+    jkSmack_stopTick = 1;
+    jkSmack_nextGuiState = guiState;
+}
+
+// Most missions of Mysteries of the Sith open with a video that isn't in the
+// episode: the level starts it (jkMain_StartupCutscene). A campaign shows it
+// before the level loads instead, as Jedi Knight does, or a player would stand
+// in the level meanwhile.
+static const char* jkMain_FindOpeningVideo(const jkEpisodeEntry* pMission)
+{
+    static const char* const aOpenings[][2] = {
+        {"s1l1_rebelbase.jkl", "s1l1ocs.san"},
+        {"s1l2_astcrust.jkl", "s1l2ocs.san"},
+        {"s1l3_astcore.jkl", "s1l3ocs.san"},
+        {"s2l1_palace.jkl", "s2l1ocs.san"},
+        {"s2l2a_katraasii.jkl", "s2l2ocs.san"},
+        {"s4l1_escortship.jkl", "s4l1ocs.san"},
+        {"s4l2_shipyards.jkl", "s4l2ocs.san"},
+        {"s4l3_kaerobanibase.jkl", "s4l3ocs.san"},
+        {"s5l2_darkswamp.jkl", "s5l2ocs.san"},
+    };
+    if ( Main_bMotsCompat )
+    {
+        for ( size_t i = 0; i < sizeof(aOpenings) / sizeof(aOpenings[0]); ++i )
+        {
+            if ( !__strcmpi(pMission->fileName, aOpenings[i][0]) )
+                return aOpenings[i][1];
+        }
+    }
+    return NULL;
+}
+
+static int jkMain_PlayOpeningVideo(jkEpisodeEntry* pMission)
+{
+    const char* pName = jkMain_FindOpeningVideo(pMission);
+    if ( !pName )
+        return 0;
+    jkMain_pVideoOpens = pMission;
+    jkMain_PlayStoryVideo(pName, JK_GAMEMODE_VIDEO4);
+    return 1;
+}
+
+// A campaign's first mission opens with its video too, for its host, who is
+// alone then. Called with the mission loaded as the next one (jkMain_loadFile2).
+void jkMain_PlayFirstOpeningVideo(void)
+{
+    jkEpisodeEntry* pMission = jkEpisode_GetCurrentEpisodeEntry(&jkEpisode_mLoad);
+    if ( !pMission || jkMain_PlayOpeningVideo(pMission) || !jkEpisode_mLoad.currentEpisodeEntryIdx )
+        return;
+    const jkEpisodeEntry* pBefore = pMission - 1;
+    if ( pBefore->type != 1 || pBefore->level != pMission->level )
+        return;
+    jkMain_pVideoOpens = pMission;
+    jkMain_PlayStoryVideo(pBefore->fileName, JK_GAMEMODE_VIDEO4);
+}
+
 int jkMain_cd_swap_reverify(jkEpisodeEntry *ent)
 {
     jkMain_bLoadingCinematicJkl = 0;  // Added: Reset cinematic JKL status for each episode entry.
@@ -1525,6 +1626,8 @@ int jkMain_cd_swap_reverify(jkEpisodeEntry *ent)
     v1 = ent->type;
     if ( !v1 )
     {
+        if ( sithMulti_IsCoop() && jkSmack_currentGuiState == JK_GAMEMODE_ENDLEVEL && jkMain_PlayOpeningVideo(ent) )
+            return 1;
         v5 = 0;
         v6 = 0;
         while ( !v6 )
@@ -1586,8 +1689,27 @@ int jkMain_cd_swap_reverify(jkEpisodeEntry *ent)
     //if ( !v4 )
     //    return jkMain_StartNextLevelInEpisode(0, 1);
 
-// Added: Cutscenes disabled
-    if (jkPlayer_setDisableCutscenes)
+    // MotS can use a playable JKL for a cinematic CUT entry. It must stay
+    // in the same co-op session as the levels on either side.
+    const char *ext = strrchr(ent->fileName, '.');
+    if ( sithMulti_IsCoop() && ext && !__strcmpi(ext, ".jkl") )
+    {
+        stdString_SafeStrCopy(jkMain_aLevelJklFname, ent->fileName, sizeof(jkMain_aLevelJklFname));
+        jkSmack_gameMode = 2;
+        if ( jkGuiRend_menuNestDepth )
+            jkGuiRend_bStateChangePending = 1;
+        jkSmack_stopTick = 1;
+        jkSmack_nextGuiState = JK_GAMEMODE_GAMEPLAY;
+        return 1;
+    }
+    if ( sithMulti_IsCoop() )
+    {
+        jkMain_PlayStoryVideo(ent->fileName, jkSmack_currentGuiState == JK_GAMEMODE_ENDLEVEL ? JK_GAMEMODE_VIDEO4 : JK_GAMEMODE_VIDEO3);
+        return 1;
+    }
+
+    // Added: Cutscenes disabled
+    if ( jkPlayer_setDisableCutscenes )
         return jkMain_StartNextLevelInEpisode(0, 1);
 
     // Added: Allow JKL files to be used as CUT episode entries.
@@ -1716,6 +1838,22 @@ int jkMain_MenuReturn()
 
 int jkMain_EndLevel(int bIsAPath)
 {
+    // Added: who watches a campaign has no rewards and no row of the episode to
+    // go on to, but its players to go after (jkMain_WatchBetweenMissions).
+    if ( jkCoop_IsWatching() )
+    {
+        if ( jkGuiRend_menuNestDepth )
+            jkGuiRend_bStateChangePending = 1;
+        jkSmack_stopTick = 1;
+        jkSmack_nextGuiState = JK_GAMEMODE_ENDLEVEL;
+        return 1;
+    }
+    if ( sithMulti_IsCoop() )
+    {
+        jkCoop_MissionDone(jkEpisode_mLoad.currentEpisodeEntryIdx);
+        jkCoopReached_Done(&jkEpisode_mLoad, bIsAPath);
+    }
+
     if (!Main_bMotsCompat && jkEpisode_mLoad.numSeq )
     {
         jkEpisodeEntry* pEpisodeEnt = jkEpisode_GetCurrentEpisodeEntry(&jkEpisode_mLoad);
@@ -1746,6 +1884,118 @@ void jkMain_CdSwitchShow(int a1, int a2)
     jkMain_StartNextLevelInEpisode(0, 1);
 }
 
+static void jkMain_StoryVideoShow(int guiState)
+{
+    jkMain_bStoryVideo = 1;
+    jkCoop_IntermissionBegin(guiState == JK_GAMEMODE_VIDEO3 ? JK_COOP_STEP_MISSION_END : JK_COOP_STEP_NEXT_MISSION,
+                             JK_COOP_STAGE_CUTSCENE);
+
+    // Nothing is left to play together after the story's last video. The host's
+    // friends leave its game now, or they'd be told in the middle of it that
+    // the host has left.
+    const jkEpisodeEntry* pRow = jkEpisode_GetCurrentEpisodeEntry(&jkEpisode_mLoad);
+    jkMain_bStoryEnds = !jkMain_pVideoOpens && pRow && pRow->type == 1 && pRow->gotoA == -1;
+    jkMain_storyVideoMs = stdPlatform_GetTimeMsec();
+    if ( jkMain_bStoryEnds && !sithNet_isServer )
+        sithMulti_Shutdown();
+
+    jkMain_bStoryVideoMissing = 0;
+    if ( jkPlayer_setDisableCutscenes || Main_bHeadless )
+        return;
+#ifdef ARCH_WASM
+    jkMain_bStoryVideoMissing = !jkCutsceneWeb_Show(jkMain_aStoryVideo);
+#else
+    char aPath[64], aFound[128];
+    _sprintf(aPath, "video%c%s", '\\', jkMain_aStoryVideo);
+    jkMain_bStoryVideoMissing = !util_FileExists(aPath);
+    if ( !jkMain_bStoryVideoMissing )
+    {
+        jkRes_FileExists(aPath, aFound, sizeof(aFound));
+        jkCutscene_sub_421310(aFound);
+    }
+#endif
+}
+
+// What to tell a player who has just been without a video: the text's key, or
+// NULL if they have seen it, or don't want to.
+const char* jkMain_StoryVideoNote(void)
+{
+#ifdef ARCH_WASM
+    if ( jkCutsceneWeb_HasFailed() )
+        return "GUIEXT_COOP_VIDEO_BROKEN";
+    if ( jkMain_bStoryVideoMissing && jkCutsceneWeb_CanChooseFolder() )
+        return "GUIEXT_COOP_VIDEO_CHOOSE";
+#endif
+    return jkMain_bStoryVideoMissing ? "GUIEXT_COOP_VIDEO_NONE" : NULL;
+}
+
+// The screen where the party waits says so too, but only who waits a while gets
+// to see that, and a host alone never does: the mission just began, with
+// nothing to say why no cutscene had come (Antonio, 2026-12-23).
+static void jkMain_TellMissedVideo(void)
+{
+    if ( !jkMain_pMissedVideo )
+        return;
+    jkDev_PrintUniString(jkStrings_GetUniStringWithFallback(jkMain_pMissedVideo));
+    jkMain_pMissedVideo = NULL;
+}
+
+static int jkMain_StoryVideoTick(void)
+{
+    if ( sithMulti_IsCoop() )
+        jkCoop_PumpNetwork();
+#ifdef ARCH_WASM
+    int bOver = jkCutsceneWeb_Tick();
+#else
+    int bOver = jkCutscene_smack_related_loops();
+#endif
+    if ( bOver && jkMain_bStoryEnds && sithMulti_IsCoop() && jkCoop_GetActivePlayerCount() > 1
+         && stdPlatform_GetTimeMsec() - jkMain_storyVideoMs < JKMAIN_STORY_END_MS )
+        return 0;
+    return bOver;
+}
+
+static void jkMain_StoryVideoLeave(int guiState)
+{
+#ifdef ARCH_WASM
+    jkCutsceneWeb_Leave();
+#else
+    jkCutscene_sub_421410();
+#endif
+    jkMain_bStoryVideo = 0;
+    jkMain_pMissedVideo = NULL;
+    if ( !jkMain_bStoryVideoMissing || !jkMain_bToldMissing )
+        jkMain_pMissedVideo = jkMain_StoryVideoNote();
+    jkMain_bToldMissing |= jkMain_bStoryVideoMissing;
+
+    jkEpisodeEntry* pMission = jkMain_pVideoOpens;
+    jkMain_pVideoOpens = NULL;
+    if ( pMission )
+        jkMain_cd_swap_reverify(pMission);
+    else
+        jkMain_StartNextLevelInEpisode(0, 1);
+
+    int bGoOn = sithMulti_IsCoop() && sithMulti_quitGameState != 2;
+    if ( bGoOn && jkSmack_nextGuiState == JK_GAMEMODE_GAMEPLAY )
+    {
+        // Everybody starts the mission together, also one that starts over
+        // after the video of how it was lost.
+        if ( guiState == JK_GAMEMODE_VIDEO3 )
+            jkCoop_IntermissionBegin(JK_COOP_STEP_NEXT_MISSION, JK_COOP_STAGE_READY);
+        bGoOn = jkCoop_RunIntermissionReady(1);
+    }
+    jkCoop_IntermissionEnd();
+
+    // The story's end: the credits are for each player alone. They see them too
+    // if the host has closed the game before them.
+    if ( jkSmack_nextGuiState == JK_GAMEMODE_CREDITS )
+        bGoOn = 0;
+    else if ( !bGoOn )
+        jkSmack_nextGuiState = JK_GAMEMODE_MAIN;
+    if ( !bGoOn )
+        sithMulti_Shutdown();
+}
+
 // MOTS altered
 void jkMain_VideoShow(int a1, int a2)
 {
@@ -1755,9 +2005,11 @@ void jkMain_VideoShow(int a1, int a2)
     //if (Main_bMotsCompat && !sithNet_isMulti )
     //    sithTime_Pause();
 
-    if ( sithMulti_IsCoop() && (a1 == JK_GAMEMODE_VIDEO3 || a1 == JK_GAMEMODE_VIDEO4 || a1 == JK_GAMEMODE_MOTS_CUTSCENE) )
+    // Added
+    if ( sithMulti_IsCoop() && (a1 == JK_GAMEMODE_VIDEO3 || a1 == JK_GAMEMODE_VIDEO4) )
     {
-        jkCoop_IntermissionBegin(JK_COOP_STAGE_CUTSCENE);
+        jkMain_StoryVideoShow(a1);
+        return;
     }
 
     result = jkCutscene_sub_421310(jkMain_aLevelJklFname);
@@ -1817,23 +2069,10 @@ void jkMain_VideoTick(int a2)
 {
     signed int result; // eax
 
-    if ( sithMulti_IsCoop() )
-    {
-        jkCoop_PumpNetwork();
-        if ( jkCoop_IsCutsceneSyncEnabled() && jkCoop_IsCutsceneSkipped() )
-        {
-            result = 1;
-            goto video_done;
-        }
-    }
-
-    result = jkCutscene_smack_related_loops();
-    if ( result && sithMulti_IsCoop() && jkCoop_IsCutsceneSyncEnabled() )
-    {
-        jkCoop_RequestCutsceneSkip();
-    }
-
-video_done:
+    if ( jkMain_bStoryVideo ) // Added
+        result = jkMain_StoryVideoTick();
+    else
+        result = jkCutscene_smack_related_loops();
     if ( result )
     {
         result = a2 - 1;
@@ -1887,23 +2126,15 @@ void jkMain_VideoLeave(int a1, int a2)
     //if (Main_bMotsCompat && !sithNet_isMulti )
     //    sithTime_Resume();
 
+    if ( jkMain_bStoryVideo ) // Added
+    {
+        jkMain_StoryVideoLeave(a1);
+        return;
+    }
+
     jkCutscene_sub_421410();
     if ( a1 == JK_GAMEMODE_VIDEO3 || a1 == JK_GAMEMODE_VIDEO4 )
     {
-        if ( sithMulti_IsCoop() )
-        {
-            int ready = jkCoop_RunIntermissionReady();
-            jkCoop_IntermissionEnd();
-            if (!ready)
-            {
-                sithMulti_Shutdown();
-                if (jkGuiRend_menuNestDepth)
-                    jkGuiRend_bStateChangePending = 1;
-                jkSmack_stopTick = 1;
-                jkSmack_nextGuiState = JK_GAMEMODE_MAIN;
-                return;
-            }
-        }
         jkMain_StartNextLevelInEpisode(0, 1);
     }
     else if ( sithMulti_IsCoop() && a1 == JK_GAMEMODE_MOTS_CUTSCENE )
@@ -2033,6 +2264,9 @@ int jkMain_SwitchToDebugEpisodeVideo(const char* pFpath)
 void jkMain_StartupCutscene(char *pCutsceneStr)
 {
     char local_80 [128];
+
+    if ( sithMulti_IsCoop() ) // Added: seen before the level (jkMain_FindOpeningVideo)
+        return;
 
     jkPlayer_WriteConfSwap(playerThings + playerThingIdx, 1, pCutsceneStr);
     _sprintf(local_80,"video%c%s", '\\', pCutsceneStr);

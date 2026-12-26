@@ -21,7 +21,7 @@
 #include "Main/jkMain.h"
 #include "Dss/sithMulti.h"
 #include "Gameplay/jkCoop.h"
-#include "Devices/sithControl.h"
+#include "Gui/jkGUICoop.h"
 
 enum jkGuiEscButton_t
 {
@@ -34,7 +34,8 @@ enum jkGuiEscButton_t
     JKGUIESC_SAVE         = 15,
     JKGUIESC_SETUP        = 16,
     JKGUIESC_ABORT        = 17,
-    JKGUIESC_WARP         = 18
+    JKGUIESC_WARP         = 18,
+    JKGUIESC_NAMES        = 20
 };
 
 enum jkGuiEscElement_t
@@ -49,9 +50,10 @@ enum jkGuiEscElement_t
     JKGUIESC_ELMT_SETUP        = 7,
     JKGUIESC_ELMT_ABORT        = 8,
     JKGUIESC_ELMT_WARP         = 9,
+    JKGUIESC_ELMT_NAMES        = 10,
 };
 
-static jkGuiElement jkGuiEsc_aElements[11] = {
+static jkGuiElement jkGuiEsc_aElements[12] = {
     { ELEMENT_TEXTBUTTON, JKGUIESC_OBJECTIVES,   5, "GUI_OBJECTIVES",     3, {  0, 50,  400, 40},  1,  0,  0,  0,  0,  0, {0}, 0},
     { ELEMENT_TEXTBUTTON, JKGUIESC_MAP,          5, "GUI_MAP",            3, {  0, 100, 400, 40},  1,  0,  0,  0,  0,  0, {0}, 0},
     { ELEMENT_TEXTBUTTON, JKGUIESC_JEDIPOWERS,   5, "GUI_JEDIPOWERS",     3, {  0, 150, 400, 40},  1,  0,  0,  0,  0,  0, {0}, 0},
@@ -62,8 +64,38 @@ static jkGuiElement jkGuiEsc_aElements[11] = {
     { ELEMENT_TEXTBUTTON, JKGUIESC_SETUP,        5, "GUI_SETUP",          3, {400, 370, 240, 40},  1,  0,  0,  0,  0,  0, {0}, 0},
     { ELEMENT_TEXTBUTTON, JKGUIESC_ABORT,        5, "GUI_ABORT",          3, {400, 420, 240, 40},  1,  0,  0,  0,  0,  0, {0}, 0},
     { ELEMENT_TEXTBUTTON, JKGUIESC_WARP,         2, "GUIEXT_COOP_WARP_TEAM", 3, {  0, 295, 400, 40}, 0, 0,  0,  0,  0,  0, {0}, 0},
+    { ELEMENT_TEXTBUTTON, JKGUIESC_NAMES,        2, "GUIEXT_COOP_NAMES_ON", 3, { 0, 340, 400, 40}, 0, 0,  0,  0,  0,  0, {0}, 0},
     { ELEMENT_END,        0,                     0,  NULL,                0, {0},                  0,  0,  0,  0,  0,  0, {0}, 0}
 };
+
+// Added: a campaign's own lines, one below the other under Return to Game: for
+// everybody the way back to the party, and for the host whether names are shown.
+static void jkGuiEsc_PlaceCoopLines(void)
+{
+    static const int aLines[] = {JKGUIESC_ELMT_WARP, JKGUIESC_ELMT_NAMES};
+    jkGuiElement* pNames = &jkGuiEsc_aElements[JKGUIESC_ELMT_NAMES];
+    int y = 295;
+
+    pNames->bIsVisible = jkCoop_IsActive() && sithNet_isServer && !jkCoop_IsWatching();
+    pNames->wstr = jkStrings_GetUniStringWithFallback(jkCoop_AreNamesOn() ? "GUIEXT_COOP_NAMES_ON" : "GUIEXT_COOP_NAMES_OFF");
+    for (int i = 0; i < (int)(sizeof(aLines) / sizeof(aLines[0])); i++)
+    {
+        jkGuiElement* e = &jkGuiEsc_aElements[aLines[i]];
+        if (!e->bIsVisible)
+            continue;
+        e->rect.x = 0;
+        e->rect.y = y;
+        // Not under Setup, which starts farther left in other languages.
+        e->rect.width = 400;
+        if (y + e->rect.height > jkGuiEsc_aElements[JKGUIESC_ELMT_SETUP].rect.y)
+        {
+            int over = 400 - jkGuiEsc_aElements[JKGUIESC_ELMT_SETUP].rect.x;
+            e->rect.x = over;
+            e->rect.width = 400 - 2 * over;
+        }
+        y += 45;
+    }
+}
 
 static void jkGuiEsc_Idle(jkGuiMenu* pMenu)
 {
@@ -109,7 +141,7 @@ void jkGuiEsc_Show()
         }
         jkGuiEsc_aElements[JKGUIESC_ELMT_OBJECTIVES].bIsVisible = bCoop;
         jkGuiEsc_aElements[JKGUIESC_ELMT_RESTART].bIsVisible = 0;
-        jkGuiEsc_aElements[JKGUIESC_ELMT_WARP].bIsVisible = bCoop;
+        jkGuiEsc_aElements[JKGUIESC_ELMT_WARP].bIsVisible = bCoop && !jkCoop_IsWatching();
     }
     else
     {
@@ -137,6 +169,7 @@ void jkGuiEsc_Show()
 
     while ( 1 )
     {
+        jkGuiEsc_PlaceCoopLines();
         jkGuiRend_MenuSetEscapeKeyShortcutElement(&jkGuiEsc_menu, &jkGuiEsc_aElements[JKGUIESC_ELMT_RETURNTOGAME]);
         switch (jkGuiRend_DisplayAndReturnClicked(&jkGuiEsc_menu))
         {
@@ -172,7 +205,6 @@ void jkGuiEsc_Show()
                 if ( !jkGuiDialog_YesNoDialog(jkStrings_GetUniStringWithFallback("GUI_RESTART_MISSION"), jkStrings_GetUniStringWithFallback("GUI_CONFIRM_RESTART")) )
                     continue;
                 jkPlayer_LoadAutosave();
-                sithControl_ResetCrouchToggle(); // Added: Toggle crouch state
                 jkMain_MissionReload();
                 jkGuiRend_UpdateSurface();
                 return;
@@ -190,6 +222,10 @@ void jkGuiEsc_Show()
                 jkGuiSetup_Show();
                 continue;
 
+            case JKGUIESC_NAMES:
+                jkGuiCoop_ToggleNames();
+                continue;
+
             case JKGUIESC_WARP:
                 if ( jkCoop_IsActive() )
                     jkCoop_RequestWarpToHost();
@@ -198,7 +234,7 @@ void jkGuiEsc_Show()
                 return;
 
             case JKGUIESC_ABORT:
-                if ( !jkGuiDialog_YesNoDialog(jkStrings_GetUniStringWithFallback("GUI_ABORT_GAME"), jkStrings_GetUniStringWithFallback("GUI_CONFIRM_ABORT")) )
+                if ( !jkGuiDialog_YesNoDialog(jkStrings_GetUniStringWithFallback("GUI_ABORT_GAME"), jkCoop_GetAbortText()) )
                     continue;
                 jkMain_MenuReturn();
                 jkGuiRend_UpdateSurface();

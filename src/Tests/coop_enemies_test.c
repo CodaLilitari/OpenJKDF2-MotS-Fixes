@@ -112,10 +112,19 @@ uint32_t sithNet_aSyncFlags[SYNCS], sithNet_syncIdx;
 int sithMulti_multiModeFlags;
 SithAIControlBlock sithAI_actors[SITHAI_MAX_ACTORS];
 int sithAI_inittedActors;
-static uint32_t sithAI_aLastPosSyncMs[SITHAI_MAX_ACTORS], sithAI_aLastStateSyncMs[SITHAI_MAX_ACTORS];
+
 static int g_thought;
 void sithAI_InstinctUpdate(SithAIControlBlock* actor) { ++g_thought; actor->nextUpdate = sithTime_g_msecGameTime + 250; }
 cog_flex_t sithCog_ThingSendMessageEx(SithThing* a, SithThing* b, SITH_MESSAGE m, cog_flex_t p0, cog_flex_t p1, cog_flex_t p2, cog_flex_t p3) { (void)a; (void)b; (void)m; (void)p0; (void)p1; (void)p2; (void)p3; return 0; }
+
+#include "Gameplay/jkCoopFoes.h"
+SithThing* sithPlayer_g_pLocalPlayerThing;
+int jkCoopStart_IsRunning(void) { return 0; }
+static int s_numBytes;
+void jkCoopFoes_Send(void) { s_numBytes = 0; }
+int sithDSSThing_WritePos(SithThing* t) { sithDSSThing_Pos(t, -1, 0); sithComm_netMsgTmp.netMsg.msg_size = 0; return 1; }
+
+int _memcmp(const void* a, const void* b, size_t n) { return memcmp(a,b,n); }
 
 #include "enemies.inc"
 
@@ -246,8 +255,7 @@ static void walk(int mode, int thinks)
     static SithAIClass mind;
     be(HOST);
     memset(sithAI_actors, 0, sizeof(sithAI_actors));
-    memset(sithAI_aLastPosSyncMs, 0, sizeof(sithAI_aLastPosSyncMs));
-    memset(sithAI_aLastStateSyncMs, 0, sizeof(sithAI_aLastStateSyncMs));
+    jkCoopFoes_Reset();
     t->type = SITH_THING_ACTOR;
     t->moveType = SITH_MT_PHYSICS;
     t->actorParams.health = 60;
@@ -270,7 +278,24 @@ static void walking(void)
     // As it goes about its own business.
     new_level(1, 1);
     walk(SITHAI_MODE_ACTIVE, 1);
-    CHECK(g_numSaid > 20 && g_numStates > 5 && apart(&g_said[g_numSaid - 1].pos, &thing_of(HOST, MARKER)->position) == 0);
+    CHECK(g_numSaid >= 15 && g_numSaid <= 21 && g_numStates == 1 && apart(&g_said[g_numSaid - 1].pos, &thing_of(HOST, MARKER)->position) == 0);
+    // A changed state gets through; an identical one is only refreshed after ten seconds.
+    SithThing* enemy = thing_of(HOST, MARKER);
+    enemy->light = (flex_t)0.25;
+    for (int i = 0; i < 64; ++i)
+    {
+        sithTime_g_msecGameTime += 16;
+        sithAI_Process();
+        sithThing_SyncThings();
+    }
+    CHECK(g_numStates == 2);
+    for (int i = 0; i < 625; ++i)
+    {
+        sithTime_g_msecGameTime += 16;
+        sithAI_Process();
+        sithThing_SyncThings();
+    }
+    CHECK(g_numStates == 3 && g_numSaid >= 17 && g_numSaid <= 24);
     // Where a script sends it, with its own mind switched off: ten times a second, once more where it stops, and then no more.
     new_level(1, 1);
     const uint32_t from = sithTime_g_msecGameTime;

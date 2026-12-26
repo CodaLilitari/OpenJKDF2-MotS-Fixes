@@ -362,7 +362,7 @@ skip_free_things:
         
         int bMsgOk = 1;
         if ( sithComm_netMsgTmp.netMsg.cogMsgId >= DSS_COOP_MIN && sithComm_netMsgTmp.netMsg.cogMsgId <= DSS_COOP_MAX )
-            bMsgOk = jkCoop_ProcessMessage(&sithComm_netMsgTmp);
+            bMsgOk = !bCoopHostReload || jkCoop_RestoreRecord(&sithComm_netMsgTmp);
         else if (bCoopHostReload && sithComm_netMsgTmp.netMsg.cogMsgId == DSS_THINGFULLDESC)
         {
             // Full thing records are accepted only during world synchronization.

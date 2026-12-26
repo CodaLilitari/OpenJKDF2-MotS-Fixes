@@ -1,4 +1,5 @@
 #include "jkzone_net.h"
+#include "../../../Gameplay/jkCoopProtocol.h"
 #include "jkzone_feed.h"
 #include "jkzone_lobbywatch.h"
 #include "jkzone_rtc.h"
@@ -888,8 +889,7 @@ static std::string GameUrl(Net::Impl* m)
     // with join (pw=1), as the browser build's address says.
     url += (url.find('?') == std::string::npos ? "?" : "&");
     url += "net=" + std::to_string(m->netcode) + "&pw=1";
-    if (m->coopChannel)
-        url += "&coop=1";
+    url += "&coop=" + std::to_string(JK_COOP_PROTOCOL_VERSION);
     return url;
 }
 
@@ -902,8 +902,7 @@ static std::string PageUrl(Net::Impl* m)
     // A page connects with the same netcode, so its lists are ours.
     url += (url.find('?') == std::string::npos ? "?" : "&");
     url += "net=" + std::to_string(m->netcode);
-    if (m->coopChannel)
-        url += "&coop=1";
+    url += "&coop=" + std::to_string(JK_COOP_PROTOCOL_VERSION);
     return url;
 }
 

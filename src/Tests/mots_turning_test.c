@@ -22,6 +22,9 @@ static int g_checks, g_arrived;
 #define CHECK(cond) do { ++g_checks; if (!(cond)) { fprintf(stderr, "FAIL mots_turning_test line %d (%s): %s\n", __LINE__, Main_bMotsCompat ? "Mysteries of the Sith" : "Jedi Knight", #cond); exit(1); } } while (0)
 
 // What the engine's code asks for.
+int sithNet_isServer;
+int jkCoopStart_IsCatchingUp(void) { return 0; }
+int jkCoopShow_IsHumming(const SithThing *t) { (void)t; return 0; }
 int sithMulti_IsCoop(void) { return 0; } // every kind of game has this
 static void* host_alloc(uint32_t n) { return malloc(n); }
 static HostServices g_services = {.alloc = host_alloc, .free = free};

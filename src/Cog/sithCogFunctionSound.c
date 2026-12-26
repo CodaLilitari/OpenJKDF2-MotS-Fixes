@@ -6,6 +6,7 @@
 #include "World/sithSector.h"
 #include "Dss/sithDSSThing.h"
 #include "Main/Main.h"
+#include "Gameplay/jkCoopShow.h"
 
 void sithCogFunctionSound_PlaySong(sithCog *pCog)
 {
@@ -17,6 +18,7 @@ void sithCogFunctionSound_PlaySong(sithCog *pCog)
         sithSoundMixer_StopSong();
     else
         sithSoundMixer_PlaySong(trackFrom, trackTo, trackNum, 1);
+    jkCoopShow_Song(pCog, trackFrom, trackTo, trackNum); // Added
 }
 
 void sithCogFunctionSound_PlaySoundThing(sithCog *pCog)
@@ -98,6 +100,7 @@ void sithCogFunctionSound_PlaySoundThing(sithCog *pCog)
             sithDSSThing_PlaySound(0, 0, pSound, volume, 0.0, flags, refid, -1, 255);
         }
     }
+    jkCoopShow_Loop(pCog, playingSound); // Added
     if ( playingSound )
         sithCogExec_PushInt(pCog, playingSound->refid);
     else
@@ -152,6 +155,7 @@ void sithCogFunctionSound_PlaySoundPos(sithCog *pCog)
         sithDSSThing_PlaySound(0, &pos, pSound, minDist_act, maxDist_act, flagsTmp, refId, -1, 255);
     }
 
+    jkCoopShow_Loop(pCog, playingSound); // Added
     if ( playingSound )
         sithCogExec_PushInt(pCog, playingSound->refid);
     else
@@ -191,7 +195,12 @@ void sithCogFunctionSound_PlaySoundLocal(sithCog *pCog)
         volume = 1.5;
     }
 
-    sithPlayingSound* playingSound = sithSoundMixer_PlaySound(pSound, volume, pan, flags & ~(SITHSOUNDFLAG_FOLLOWSTHING|SITHSOUNDFLAG_ABSOLUTE));
+    int flagsTmp = flags & ~(SITHSOUNDFLAG_FOLLOWSTHING|SITHSOUNDFLAG_ABSOLUTE);
+    sithPlayingSound* playingSound = sithSoundMixer_PlaySound(pSound, volume, pan, flagsTmp);
+    // Added: in a campaign it's for the whole party
+    if ( jkCoopShow_IsForAll(pCog) )
+        sithDSSThing_PlaySound(0, 0, pSound, volume, pan, flagsTmp, playingSound ? playingSound->refid : -1, -1, 255);
+    jkCoopShow_Loop(pCog, playingSound); // Added
 
     if ( playingSound )
         sithCogExec_PushInt(pCog, playingSound->refid);
@@ -239,6 +248,7 @@ void sithCogFunctionSound_PlaySoundGlobal(sithCog *pCog)
         {
             sithDSSThing_PlaySound(0, 0, pSound, volume, pan, flagsTmp, playingSound->refid, -1, 255);
         }
+        jkCoopShow_Loop(pCog, playingSound); // Added
         sithCogExec_PushInt(pCog, playingSound->refid);
     }
     else
@@ -321,6 +331,7 @@ void sithCogFunctionSound_ChangeVolume(sithCog *pCog)
             vol = 1.5;
         }
         sithSoundMixer_FadeVolume(playing_sound, vol, fadeintime_);
+        jkCoopShow_SoundVol(pCog, playing_sound, vol, fadeintime_); // Added
     }
 }
 
@@ -332,7 +343,10 @@ void sithCogFunctionSound_ChangePitch(sithCog *pCog)
     sithPlayingSound* pPlayingSound = sithSoundMixer_GetChannelHandle(ref);
 
     if ( pPlayingSound && changetime > 0.0 && pitch > 0.0 )
+    {
         sithSoundMixer_SetPitch(pPlayingSound, pitch, changetime);
+        jkCoopShow_SoundPitch(pCog, pPlayingSound, pitch, changetime); // Added
+    }
 }
 
 void sithCogFunctionSound_SectorSound(sithCog *pCog)
@@ -342,7 +356,10 @@ void sithCogFunctionSound_SectorSound(sithCog *pCog)
     SithSector* sector = sithCogExec_PopSector(pCog);
 
     if ( sector )
+    {
         sithSoundMixer_SetSectorAmbientSound(sector, pSound, vol);
+        jkCoopShow_SectorSound(pCog, sector, pSound, vol); // Added
+    }
 }
 
 void sithCogFunctionSound_SetMusicVol(sithCog *pCog)
@@ -357,6 +374,7 @@ void sithCogFunctionSound_SetMusicVol(sithCog *pCog)
         vol = 1.0;
     }
     sithSoundMixer_SetMusicVol(vol);
+    jkCoopShow_MusicVol(pCog, vol); // Added
 }
 
 void sithCogFunctionSound_GetSoundLen(sithCog *pCog)

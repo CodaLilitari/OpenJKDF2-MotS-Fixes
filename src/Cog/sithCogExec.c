@@ -19,6 +19,9 @@
 #include "Main/jkGame.h"
 #include "Dss/sithMulti.h"
 #include "AI/sithAIClass.h"
+#include "Gameplay/jkCoopActor.h"
+#include "Gameplay/jkCoopVerbs.h"
+#include "General/stdString.h"
 
 #include <string.h>
 #include <stdint.h>
@@ -154,7 +157,9 @@ void sithCogExec_Execute(sithCog *pCog)
                 }
                 if (v12->val.dataAsFunc) {
                     //printf("OpenJKDF2: Script `%s` call `%s`\n", cog_ctx->pScript->aName, v12->pName);
-                    v12->val.dataAsFunc(pCog); 
+                    // Added: a campaign's level scripts mean one of several players
+                    if (!jkCoopVerbs_Takes(pCog, tmpStackVar->data[0]))
+                        v12->val.dataAsFunc(pCog);
                 }
                 else {
 #if defined(SITH_DEBUG_STRUCT_NAMES) && !defined(COG_CRC32_SYMBOL_NAMES)
@@ -344,6 +349,8 @@ void sithCogExec_ExecuteMessage(sithCog *pCog, int32_t handlerNum)
             sithConsole_PrintString(std_g_genBuffer);
 #endif
         }
+        jkCoopActor_Begin(pCog); // Added
+        jkCoopVerbs_Begins(pCog); // Added
         sithCogExec_Execute(pCog);
 
         // Added: crouch toggle jump cancelling
@@ -1238,6 +1245,7 @@ void sithCogExec_PushCallstack(sithCog *pCog)
             sithCogExec_009d39b0 = 0;
             sithCogExec_pIdkMotsCtx = NULL;
         }
+        jkCoopActor_Pushed(pCog); // Added
     }
 }
 
@@ -1250,6 +1258,14 @@ void sithCogExec_PopCallstack(sithCog *pCog)
         pCog->execPos = pCog->callstack[pCog->callDepth].pc;
         pCog->msecTimerTimeout = pCog->callstack[pCog->callDepth].waketimeMs;
         pCog->trigId = pCog->callstack[pCog->callDepth].trigId;
+        jkCoopActor_Popped(pCog); // Added
+
+        // MOTS added: wakeup() from a handler resumes the sleeping cog when the handler returns
+        if (((sithCogExec_009d39b0 != 0) && (pCog->script_running == 2)) && (pCog == sithCogExec_pIdkMotsCtx)) {
+            pCog->script_running = 1;
+            sithCogExec_009d39b0 = 0;
+            sithCogExec_pIdkMotsCtx = NULL;
+        }
     }
     else
     {

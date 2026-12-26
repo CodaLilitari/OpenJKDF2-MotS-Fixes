@@ -7,6 +7,7 @@
 #include "Dss/sithDSS.h"
 #include "Dss/sithDSSCog.h"
 #include "Gameplay/jkCoop.h"
+#include "Gameplay/jkCoopStart.h"
 #include "World/sithWorld.h"
 #include "Win95/stdComm.h"
 #include "jk.h"
@@ -253,6 +254,38 @@ void sithMessage_FileWrite(SithMessage* pMessage)
     stdConffile_Write((const char*)&pMessage->pktData[0], pMessage->netMsg.msg_size);
 }
 
+// Added: gives a message to whoever deals with its kind.
+void sithMessage_Dispatch(SithMessage* pMsg)
+{
+    uint16_t id = pMsg->netMsg.cogMsgId;
+
+    // sithMessage_aTypeFuncs has SITH_NUM_DSS_HANDLERS (65) entries, one fewer than DSS_MAX
+    if ( id < SITH_NUM_DSS_HANDLERS )
+    {
+        if ( sithMessage_aTypeFuncs[id] )
+        {
+            sithComm_msgInProgress = id; // Added
+            sithMessage_aTypeFuncs[id](pMsg);
+            sithComm_msgInProgress = 0; // Added
+        }
+    }
+    else if ( id >= DSS_COOP_MIN && id <= DSS_COOP_MAX && sithMulti_IsCoop() )
+    {
+        sithComm_msgInProgress = id;
+        jkCoop_ProcessMessage(pMsg);
+        sithComm_msgInProgress = 0;
+    }
+#ifdef PLATFORM_JKZONE
+    else if ( id == STDCOMM_JKZONE_HITS_MSG )
+    {
+        sithComm_msgInProgress = id;
+        stdComm_JKZone_ProcessHits(pMsg);
+        sithComm_msgInProgress = 0;
+    }
+#endif
+}
+
+// MOTS altered
 // Added: these restore a save's own inventory, controls, timers, cameras, screen
 // effects, HUD target and weapon view. No game sends them to another player, and
 // their handlers take the numbers in them on trust.
@@ -275,7 +308,6 @@ static int sithComm_IsSaveOnly(uint32_t cogMsgId)
     }
 }
 
-// MOTS altered
 int sithMessage_ProcessMessages()
 {
     int v1; // eax
@@ -299,6 +331,7 @@ int sithMessage_ProcessMessages()
             if ( v1 >= 0 )
             {
                 jkPlayer_playerInfos[v1].msecLastCommTime = sithTime_g_msecGameTime;
+                jkCoop_HeardFrom(v1); // Added
 LABEL_14:
                 if ( sithComm_netMsgTmp.netMsg.msgId )
                 {
@@ -329,47 +362,31 @@ LABEL_14:
                 else
                 {
 LABEL_22:
+#ifdef PLATFORM_JKZONE
+                    if ( !sithMulti_IsCoop() && stdComm_JKZone_HoldForTimeline(&sithComm_netMsgTmp) )
+                        goto LABEL_25;
+#endif
+                    if ( sithComm_IsSaveOnly(v2) )
+                        goto LABEL_25;
                     // The party stays connected while its world is unloaded.
                     // Ack late gameplay packets above but never dispatch them
                     // against the old map's freed things, surfaces or COGs.
+                    // Whoever wants to join meanwhile hears that the next one is coming.
                     if ( !sithWorld_g_pCurrentWorld && sithMulti_IsCoop()
                          && v2 != DSS_RESET && v2 != DSS_COOP_READY && v2 != DSS_COOP_VOTE )
-                        goto LABEL_25;
-                    // Added: a save's go through sithMessage_Process instead.
-                    if ( sithComm_IsSaveOnly(v2) )
-                        goto LABEL_25;
-#ifdef PLATFORM_JKZONE
-                    // Added: JK Zone's Hit what you see: another player's
-                    // swing, animation and sound messages wait until this
-                    // game draws them at the moment they were sent.
-                    if ( stdComm_JKZone_HoldForTimeline(&sithComm_netMsgTmp) )
-                        goto LABEL_25;
-#endif
-                    if ( v2 < SITH_NUM_DSS_HANDLERS )
                     {
-                        if ( sithMessage_aTypeFuncs[v2] )
+                        if ( v2 == DSS_JOINREQUEST && sithNet_isServer )
                         {
-                            sithComm_msgInProgress = v2; // Added
-                            sithMessage_aTypeFuncs[v2](&sithComm_netMsgTmp);
-                            sithComm_msgInProgress = 0; // Added
+                            sithMulti_SendJoinLater(sithComm_netMsgTmp.netMsg.idx);
+                            jkCoop_DontWaitFor(sithComm_netMsgTmp.netMsg.idx);
                         }
+                        goto LABEL_25;
                     }
-                    else if ( v2 >= DSS_COOP_MIN && v2 <= DSS_COOP_MAX && sithMulti_IsCoop() )
-                    {
-                        sithComm_msgInProgress = v2;
-                        jkCoop_ProcessMessage(&sithComm_netMsgTmp);
-                        sithComm_msgInProgress = 0;
-                    }
-#ifdef PLATFORM_JKZONE
-                    // Added: Hit what you see's own messages, which older
-                    // games ignore.
-                    else if ( v2 == STDCOMM_JKZONE_HITS_MSG )
-                    {
-                        sithComm_msgInProgress = v2;
-                        stdComm_JKZone_ProcessHits(&sithComm_netMsgTmp);
-                        sithComm_msgInProgress = 0;
-                    }
-#endif
+                    // Added: what a campaign's host says about the level waits
+                    // for the level's start scripts, which run here afterwards.
+                    if ( jkCoopStart_Hold(&sithComm_netMsgTmp) )
+                        goto LABEL_25;
+                    sithMessage_Dispatch(&sithComm_netMsgTmp);
                 }
                 goto LABEL_25;
             }
@@ -383,7 +400,10 @@ LABEL_22:
             {
                 goto LABEL_14;
             }
-            if ( sithNet_isServer )
+            // Added: not in a campaign. A player whose phone slept through the
+            // end of a mission tells where they are in it for a moment longer,
+            // while the party plays the next one already, where they come after.
+            if ( sithNet_isServer && !sithMulti_IsCoop() )
                 sithMulti_QuitPlayer(sithComm_netMsgTmp.netMsg.idx);
         }
 LABEL_25:

@@ -28,6 +28,7 @@ typedef struct SithMessage SithMessage;
 STUBS = r"""
 #include <assert.h>
 #include <stdio.h>
+#include <uchar.h>
 #include "Platform/Networking/jkCoopJoin.h"
 
 typedef struct { int lastClicked; } jkGuiMenu;
@@ -53,6 +54,14 @@ static void jkCoop_SleepMs(uint32_t ms) { assert(0); }
 static void jkCoop_SendVotePacket(int to, uint8_t op, int player, int choice) { assert(0); }
 static int sithMulti_IsCoop(void) { return sithNet_isMulti; }
 int jkCoop_IsActive(void) { return sithMulti_IsCoop(); }
+static int intermission;
+void jkCoop_IntermissionBegin(int step, int stage)
+{
+    assert(!intermission && step == JK_COOP_STEP_MISSION_END && stage == JK_COOP_STAGE_VOTE);
+    intermission = 1;
+}
+void jkCoop_IntermissionEnd(void) { assert(intermission); intermission = 0; }
+void jkCoop_StoryVoteClose(void) { assert(0); }
 void jkCoop_StoryVoteBegin(void) { ++starts; s_vote = (jkCoopVoteState){ .active = 1 }; }
 void jkCoop_StoryVoteSubmitLocal(int choice) { submitted = choice; }
 void jkCoop_PumpNetwork(void)
@@ -64,6 +73,7 @@ void jkCoop_PumpNetwork(void)
 }
 static void sithMulti_Shutdown(void) { ++shutdowns; }
 static void jkMain_StartNextLevelInEpisode(int first, int branch) { path = branch; }
+static void jkCoopLoadout_GiveSidesPower(void) { assert(s_vote.resolved || !s_vote.active); }
 static int jkGuiForce_Show(int a, double b, int c, int d, int *branch, int e)
 { assert(0); return -1; }
 """
@@ -104,6 +114,11 @@ int main(void)
         }
     }
     cfg.difficulty = 1;
+    cfg.reserved = 1;
+    assert(!jkCoop_CanJoin(&cfg, 1));
+    cfg.reserved = 0;
+    cfg.protocolVersion = 1;
+    assert(!jkCoop_CanJoin(&cfg, 1));
     cfg.protocolVersion = 0;
     assert(!jkCoop_CanJoin(&cfg, 1));
     cfg.protocolVersion = JK_COOP_PROTOCOL_VERSION + 1;
@@ -117,7 +132,7 @@ int main(void)
         setup(light ? JKGUICOOP_BTN_VOTE_B : JKGUICOOP_BTN_VOTE_A, result, 0);
         jkMain_ChoiceShow(0, 0);
         assert(submitted == (light ? JK_COOP_VOTE_DARK : JK_COOP_VOTE_LIGHT));
-        assert(path == light && !shutdowns && starts == 1 && unloads == 1 && !s_vote.active);
+        assert(!intermission && path == light && !shutdowns && starts == 1 && unloads == 1 && !s_vote.active);
         setup(0, result, 0);
         assert(jkGuiDecision_Show() == light && !submitted && starts == 1);
         setup(light ? JKGUIDECISION_A : JKGUIDECISION_B, result, 0);
@@ -129,7 +144,7 @@ int main(void)
     {
         setup(drop == 1 ? 0 : JKGUICOOP_BTN_VOTE_A, JK_COOP_VOTE_DARK, drop);
         jkMain_ChoiceShow(0, 0);
-        assert(path == -1 && shutdowns == 1 && jkSmack_nextGuiState == JK_GAMEMODE_MAIN);
+        assert(!intermission && path == -1 && shutdowns == 1 && jkSmack_nextGuiState == JK_GAMEMODE_MAIN);
         assert(jkSmack_stopTick && unloads == 1 && starts == 1 && !s_vote.active);
         setup(0, JK_COOP_VOTE_LIGHT, drop);
         assert(jkGuiDecision_Show() == 0);
@@ -150,6 +165,7 @@ def source():
         parts.append(unique_match(rf"^#define {key}\s+.*$", ui, key).group())
     parts.append(extract_block(decision, r"^enum jkGuiDecisionButton_t\b", "buttons") + ";")
     parts.append(extract_block(core, r"^void jkCoop_GetVoteState\(", "vote state"))
+    parts.append(unique_match(r"^#define JKGUICOOP_DOUBLE_CLICK_MS .*$", ui, "double click").group())
     parts.append(extract_block(ui, r"^static void jkGuiCoop_VoteIdle\([^;]*?\)\s*\{", "idle"))
     parts.append(extract_block(ui, r"^int jkGuiCoop_ShowStoryVote\(", "menu"))
     parts.append("static int (*s_fnUiStoryVote)(void) = jkGuiCoop_ShowStoryVote;")

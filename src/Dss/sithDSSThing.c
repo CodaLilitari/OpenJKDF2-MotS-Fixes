@@ -3,6 +3,11 @@
 #include "Cog/sithCog.h"
 #include "Gameplay/sithPlayer.h"
 #include "Gameplay/jkRoleplay.h"
+#include "Gameplay/jkCoopAlert.h"
+#include "Gameplay/jkCoopFoes.h"
+#include "Gameplay/jkCoopLook.h"
+#include "Gameplay/jkCoop.h"
+#include "Gameplay/jkCoopShow.h"
 #include "World/sithSoundClass.h"
 #include "Devices/sithSoundMixer.h"
 #include "World/sithSurface.h"
@@ -20,7 +25,6 @@
 #include "World/sithTrackThing.h"
 #include "Engine/sithCollision.h"
 #include "Engine/sithPhysics.h"
-#include "Gameplay/jkCoop.h"
 #include "Devices/sithComm.h"
 #include "stdPlatform.h"
 #include "jk.h"
@@ -238,7 +242,9 @@ void sithDSSThing_ForgetRemovedGuidsForSlot(int playerNum)
     }
 }
 
-void sithDSSThing_Pos(SithThing *pThing, int toID, int dpFlags)
+// Added: writes what sithDSSThing_Pos sends into sithComm_netMsgTmp. Returns 0
+// if there's nothing to say of the thing.
+int sithDSSThing_WritePos(SithThing *pThing)
 {
     rdVector3 orient; // [esp+4h] [ebp-Ch] BYREF
 
@@ -269,15 +275,80 @@ void sithDSSThing_Pos(SithThing *pThing, int toID, int dpFlags)
             NETMSG_PUSHF32(pThing->actorParams.headPYR.x);
 
         NETMSG_END(DSS_THINGPOS);
+        return 1;
+    }
+    return 0;
+}
 
+void sithDSSThing_Pos(SithThing *pThing, int toID, int dpFlags)
+{
+    if ( sithDSSThing_WritePos(pThing) )
+    {
 #ifdef PLATFORM_JKZONE
         // Added: JK Zone's Hit what you see: this player's own updates carry
         // their time to the games that draw from them (jkzone_motion.c).
-        if ( stdComm_JKZone_SendOwnPos(pThing, toID, dpFlags) )
+        if ( !sithMulti_IsCoop() && stdComm_JKZone_SendOwnPos(pThing, toID, dpFlags) )
             return;
 #endif
         sithComm_SendMsgToPlayer(&sithComm_netMsgTmp, toID, 255, dpFlags);
     }
+}
+
+// Added: what a script has hung on a thing goes along when the host's word
+// puts that thing somewhere: the key on a guard's belt (MotS, Takara's
+// Stronghold) stayed in the air where he had been. Not what only stands on it,
+// as on a lift: that has a place of its own.
+static void sithDSSThing_BringAttached(SithThing* pThing, const rdVector3* pWas)
+{
+    if ( !pThing->sector )
+        return;
+
+    rdVector3 moved;
+    rdVector_Sub3(&moved, &pThing->position, pWas);
+    for ( SithThing* i = pThing->pAttachedThing; i; i = i->pNextAttachedThing )
+    {
+        if ( (i->attach_flags & (SITH_ATTACH_THING | SITH_ATTACH_NOMOVE)) == 0 )
+            continue;
+        rdVector3 was = i->position, end;
+        SithSector* pSector = NULL;
+        if ( pThing->moveType == SITH_MT_PHYSICS ) // as sithCollision_MoveThing has it
+        {
+            rdMatrix_TransformVector34(&i->position, &i->field_4C, &pThing->orient);
+            rdVector_Add3Acc(&i->position, &pThing->position);
+            // Not into a wall: a thing out of its sector may be taken away.
+            end = i->position;
+            pSector = sithCollision_FindSectorInRadius(pThing->sector, &pThing->position, &end, 0.0);
+            i->position = end;
+        }
+        else
+        {
+            rdVector_Add3Acc(&i->position, &moved);
+            end = i->position;
+            if ( i->sector )
+                pSector = sithCollision_FindSectorInRadius(i->sector, &was, &end, 0.0);
+        }
+        if ( pSector && i->sector != pSector )
+            sithThing_SetSector(i, pSector, 0);
+        if ( rdVector_Len3(&moved) >= 0.5 )
+        sithDSSThing_BringAttached(i, &was);
+    }
+}
+
+// Added: a body or an item that lies still in a campaign host's game is put
+// where it lies there, and on what is under it. Sent on its way like somebody
+// who walks (sithDSSThing_MoveToPos), it would stop short of that. bLies: it
+// lies on something there. One that has only just come with the level lies on
+// nothing here yet.
+static void sithDSSThing_LayDown(SithThing* pThing, const rdVector3* pPos, SithSector* pSector, int bLies)
+{
+    if ( rdVector_Dist3(&pThing->position, pPos) <= 0.0001 && (!bLies || pThing->attach_flags) )
+        return;
+
+    rdVector_Copy3(&pThing->position, pPos);
+    sithThing_SetSector(pThing, pSector, 0);
+    if ( (pThing->attach_flags & SITH_ATTACH_NOMOVE) == 0 )
+        sithPhysics_FindFloor(pThing, 1);
+    rdVector_Zero3(&pThing->physicsParams.vel);
 }
 
 int sithDSSThing_ProcessPos(SithMessage *pMsg)
@@ -316,7 +387,17 @@ int sithDSSThing_ProcessPos(SithMessage *pMsg)
     pos = NETMSG_POPVEC3();
     lookTmp = NETMSG_POPVEC3();
 
-    rdMatrix_BuildRotate34(&pThing->orient, &lookTmp);
+    // Added: in a campaign, with what hangs on it (a player's is moved elsewhere)
+    int bCarries = pThing->pAttachedThing && pThing->moveType == SITH_MT_PHYSICS && pThing->type != SITH_THING_PLAYER && sithMulti_IsCoop();
+    rdVector3 was = pThing->position;
+    if ( bCarries )
+    {
+        rdMatrix34 orient;
+        rdMatrix_BuildRotate34(&orient, &lookTmp);
+        sithCollision_sub_4E77A0(pThing, &orient);
+    }
+    else
+        rdMatrix_BuildRotate34(&pThing->orient, &lookTmp);
     if ( pThing->moveType == SITH_MT_PHYSICS )
     {
         pThing->physicsParams.flags = NETMSG_POPU32();
@@ -330,22 +411,12 @@ int sithDSSThing_ProcessPos(SithMessage *pMsg)
         {
             pThing->physicsParams.angularVelocity = NETMSG_POPVEC3();
         }
-        // Added: a body or an item that lies still in a campaign host's game is put where it lies there, and on
-        // what's under it there. Sent on its way like somebody who walks, it would stop short of that. One that
-        // has only just come with the level lies on nothing yet, and would find itself a floor of its own.
-        if ( sithMulti_IsCoop() && !sithNet_isServer && jkCoop_IsLeftToFall(pThing) && rdVector_IsZero3(&pThing->physicsParams.vel) )
-        {
-            if ( rdVector_Dist3(&pThing->position, &pos) > 0.0001 || (attach_flags && !pThing->attach_flags) )
-            {
-                rdVector_Copy3(&pThing->position, &pos);
-                sithThing_SetSector(pThing, pSector, 0);
-                if ( (pThing->attach_flags & SITH_ATTACH_NOMOVE) == 0 )
-                    sithPhysics_FindFloor(pThing, 1);
-                rdVector_Zero3(&pThing->physicsParams.vel);
-            }
-        }
+        if ( sithMulti_IsCoop() && !sithNet_isServer && jkCoopFoes_IsLeftToFall(pThing) && rdVector_IsZero3(&pThing->physicsParams.vel) ) // Added
+            sithDSSThing_LayDown(pThing, &pos, pSector, attach_flags);
         else
             sithDSSThing_MoveToPos(pThing, &pos, pSector);
+        if ( bCarries )
+            sithDSSThing_BringAttached(pThing, &was);
     }
     else
     {
@@ -354,6 +425,9 @@ int sithDSSThing_ProcessPos(SithMessage *pMsg)
     }
     if ( pThing->type == SITH_THING_PLAYER )
     {
+#ifdef SITHINTERP_COOP
+        sithInterp_CoopPacket(pThing, pMsg);
+#endif
         rdVector_Zero3(&lookTmp);
         lookTmp.x = NETMSG_POPF32();
         sithActor_SetHeadPYR(pThing, &lookTmp);
@@ -526,11 +600,6 @@ int sithDSSThing_ProcessStateUpdate(SithMessage *pMsg)
     else
         flags &= ~SITH_TF_INVULN;
 
-    // Added: what was on this game's own screen stays marked so. Without that, a campaign's guest
-    // would tell the host of an enemy again after each of these (jkCoop_ThingSeen).
-    if ( sithMulti_IsCoop() )
-        flags |= pThing->flags & SITH_TF_INCAMFOV;
-
     // MoTS added
     if (Main_bMotsCompat)
     {
@@ -546,6 +615,9 @@ int sithDSSThing_ProcessStateUpdate(SithMessage *pMsg)
     }
 
     SithPuppetClass* pAnimclass = pThing->pPuppetClass;
+    // Preserve local first sight across host updates (jkCoopAlert_Saw).
+    if (sithMulti_IsCoop())
+        flags |= pThing->flags & SITH_TF_INCAMFOV;
     pThing->flags = flags;
     if ( pThing->type == SITH_THING_ITEM && pThing->msecLifeLeft > 0 && !(flags & SITH_TF_DESTROYED) )
         pThing->itemParams.field_1E = 0;
@@ -596,6 +668,7 @@ int sithDSSThing_ProcessStateUpdate(SithMessage *pMsg)
                 }
             }
             pThing->itemParams.flags = itemFlags;
+            jkCoop_HurryItem(pThing); // Added
             break;
         }
         default:
@@ -639,7 +712,10 @@ void sithDSSThing_PlaySound(SithThing *pThing, rdVector3 *pPos, sithSound *hSnd,
     
     NETMSG_END(DSS_PLAYSOUND);
     
-    sithComm_SendMsgToPlayer(&sithComm_netMsgTmp, idTo, outstream, 0);
+    // Added: in a campaign, what Kyle says and a loop aren't to be lost.
+    int bReliable = sithMulti_IsCoop()
+        && ((playflags & SITHSOUNDFLAG_LOOP) || !(playflags & (SITHSOUNDFLAG_ABSOLUTE | SITHSOUNDFLAG_FOLLOWSTHING)));
+    sithComm_SendMsgToPlayer(&sithComm_netMsgTmp, idTo, outstream, bReliable);
 }
 
 int sithDSSThing_ProcessPlaySound(SithMessage *pMsg)
@@ -658,11 +734,30 @@ int sithDSSThing_ProcessPlaySound(SithMessage *pMsg)
     if (!sound)
         return 0;
 
+    // Changed: read all of it first.
+    SithThing* thing = NULL;
+    rdVector3 pos;
+    rdVector_Zero3(&pos);
+    if ( (flags & SITHSOUNDFLAG_FOLLOWSTHING) != 0 )
+    {
+        thing = sithThing_GetGuidThing(NETMSG_POPS32());
+        if ( !thing )
+            return 0;
+    }
+    else if ( (flags & SITHSOUNDFLAG_ABSOLUTE) != 0 )
+    {
+        pos = NETMSG_POPVEC3();
+    }
+    uint32_t refid = NETMSG_POPU32();
+
+    // Added: a campaign: a loop that is on already
+    if ( jkCoopShow_TakeLoop(sound, thing, &pos, flags, (int)refid) )
+        return 1;
+
     if ( (flags & SITHSOUNDFLAG_FOLLOWSTHING) == 0 )
     {
         if ( (flags & SITHSOUNDFLAG_ABSOLUTE) != 0 )
         {
-            rdVector3 pos = NETMSG_POPVEC3();
             out = sithSoundMixer_PlaySoundPos(sound, &pos, 0, 1.0, volume, a5, flags);
         }
         else
@@ -672,14 +767,11 @@ int sithDSSThing_ProcessPlaySound(SithMessage *pMsg)
     }
     else
     {
-        SithThing* thing = sithThing_GetGuidThing(NETMSG_POPS32());
-        if ( !thing )
-            return 0;
         out = sithSoundMixer_PlaySoundThing(sound, thing, 1.0, volume, a5, flags);
     }
 
     if ( out )
-        out->refid = NETMSG_POPU32();
+        out->refid = refid;
 
     return 1;
 }
@@ -777,9 +869,11 @@ int sithDSSThing_ProcessPlayKey(SithMessage *pMsg)
                 if ( v4 >= 0 )
                 {
                     pThing->renderData.puppet->aTracks[v4].field_130 = arg3;
-                    // Fixed: as the script's own PlayKey does (sithCogFunctionThing_PlayKey). A key moves
-                    // such a thing from where it stands. Here it went from where it last set off, or, if it
-                    // had never gone anywhere, from the middle of the map.
+                    // Added: A key that moves a thing of the level, a ship that
+                    // takes off say, moves it from where it stands, as in the
+                    // game that started the key (sithCogFunctionThing_PlayKey).
+                    // Here it used to jump to the level's origin, and killed who
+                    // stood in the way.
                     if ( pThing->moveType == SITH_MT_PATH )
                     {
                         if ( pThing->trackParams.flags )
@@ -846,7 +940,7 @@ static void sithDSSThing_SendModel(SithThing *pThing, int idTo, int roleplaySkin
     if (!pThing || pThing->renderData.type != RD_THING_MODEL3 )
         return;
 
-    const char *pFname = pThing->renderData.model3->filename;
+    const char *pFname = jkCoopLook_GetModelToTell(pThing); // Added: in a campaign, one this game doesn't have, too
     if (!pFname)
         return;
 
@@ -884,7 +978,7 @@ int sithDSSThing_ProcessSetModel(SithMessage *pMsg)
     {
         NETMSG_POPSTR(model_3do_fname, 0x20);
         int roleplaySkin = NETMSG_IN_LEFT(pMsg) == 4 && NETMSG_POPU32() == DSS_RP_SKIN_TAG;
-        rdModel3* pModel = sithModel_Load(model_3do_fname, 1);
+        rdModel3* pModel = sithMulti_IsCoop() ? jkCoopLook_LoadChange(pThing, model_3do_fname) : sithModel_Load(model_3do_fname, 1); // Added: campaign
         if ( pModel )
         {
             sithThing_SetThingModel(pThing, pModel);
@@ -1217,6 +1311,8 @@ int sithDSSThing_ProcessFire(SithMessage *pMsg)
                 stdComm_JKZone_MoveShotOn(pThing2, catchUp);
 #endif
         }
+        if ( pSound )
+            jkCoopAlert_Shot(pThing); // Added
         return 1;
     }
     return 0;
@@ -1282,6 +1378,8 @@ int sithDSSThing_ProcessMOTSNew2(SithMessage *msg)
                 stdComm_JKZone_MoveShotOn(pThing2, catchUp);
 #endif
         }
+        if ( pSound )
+            jkCoopAlert_Shot(pThing); // Added
         return 1;
     }
     return 0;
@@ -1431,7 +1529,7 @@ void sithDSSThing_FullDescription(SithThing *pThing, int idTo, int outstream)
                 NETMSG_PUSHS16(1);
 
                 char tmp_model[32+1];
-                NETMSG_PUSHSTR(model->filename, 0x20);
+                NETMSG_PUSHSTR(jkCoopLook_GetModelToTell(pThing), 0x20); // Added
                 NETMSG_PUSHS16(0);
             }
             else 
@@ -1539,6 +1637,17 @@ void sithDSSThing_FullDescription(SithThing *pThing, int idTo, int outstream)
     sithComm_SendMsgToPlayer(&sithComm_netMsgTmp, idTo, outstream, 1);
 }
 
+// Added: any other thing with this one's guid.
+static void sithDSSThing_RemoveTwins(const SithThing* pThing)
+{
+    for (int32_t i = sithWorld_g_pCurrentWorld->numThings; i >= 0; i--)
+    {
+        SithThing* pOther = &sithWorld_g_pCurrentWorld->aThings[i];
+        if ( pOther != pThing && pOther->type && pOther->guid == pThing->guid )
+            sithThing_RemoveThing(pOther);
+    }
+}
+
 // MoTS altered
 int sithDSSThing_ProcessFullDescription(SithMessage *pMsg)
 {
@@ -1560,10 +1669,11 @@ int sithDSSThing_ProcessFullDescription(SithMessage *pMsg)
 
     if ( sithWorld_g_pCurrentWorld->aThings[idx].type )
     {
-        // Added: what stands on a thing went on pointing at it, and the one that took its place knew
-        // nothing of them. So a lift left for a campaign's guest without whoever and whatever stood on it.
-        if ( sithNet_isMulti && !sithNet_isServer )
-            sithThing_DetachAttachedThings(&sithWorld_g_pCurrentWorld->aThings[idx]);
+        // Added: what stands on it lets go. It went on pointing at this place,
+        // and the thing that comes here now knew nothing of it: a lift then
+        // left without whoever and whatever stood on it. No script hears of it.
+        sithWorld_g_pCurrentWorld->aThings[idx].flags &= ~SITH_TF_CAPTURED;
+        sithThing_DetachAttachedThings(&sithWorld_g_pCurrentWorld->aThings[idx]);
         sithThing_RemoveThing(&sithWorld_g_pCurrentWorld->aThings[idx]);
     }
 
@@ -1612,10 +1722,15 @@ int sithDSSThing_ProcessFullDescription(SithMessage *pMsg)
         return 0;
     }
 
+    sithThing_TakeThingIndex(idx); // Added
     sithThing_SetThingBasedOn(thing, pTemplate);
 
     thing->signature = NETMSG_POPS32();
     thing->guid = NETMSG_POPS32();
+    // Added: a campaign's host made it while this player joined, and said so,
+    // before it came to describe it.
+    if ( sithMulti_IsCoop() )
+        sithDSSThing_RemoveTwins(thing);
     thing->type = type;
     //thing->controlType = type; // Added: why is this needed?
     thing->position = NETMSG_POPVEC3();
@@ -1628,9 +1743,9 @@ int sithDSSThing_ProcessFullDescription(SithMessage *pMsg)
         sithThing_SetSector(thing, v11, 1);
 
     thing->flags = NETMSG_POPU32();
-    // Added: all that a campaign's host sends a joiner is the host's, like the rest of the level
-    // (sithMulti_RemoveAllActorsFromWorld), and only the host's scripts are to hear of what happens to
-    // it. A guest's lifts reported each stop as well, and the scripts there ran once more a guest.
+    // Added: the host's, as everything in a campaign's level is
+    // (sithMulti_RemoveAllActorsFromWorld). A lift without the mark told the
+    // host's scripts that it had arrived, once from each player's game.
     if ( sithMulti_IsCoop() && !sithNet_isServer && thing->type != SITH_THING_PLAYER )
         thing->flags |= SITH_TF_INVULN;
     thing->msecLifeLeft = NETMSG_POPS32();
@@ -1668,7 +1783,9 @@ int sithDSSThing_ProcessFullDescription(SithMessage *pMsg)
             char tmp_model[32+1];
             NETMSG_POPSTR(tmp_model, 0x20);
             int unused = NETMSG_POPS16();
-            rdModel3* pModel = sithModel_Load(tmp_model, 0);
+            rdModel3* pModel = sithMulti_IsCoop() ? jkCoopLook_LoadChange(thing, tmp_model) : NULL; // Added
+            if (!pModel)
+                pModel = sithModel_Load(tmp_model, 0);
             sithThing_SetThingModel(thing, pModel);
 
             model = pModel;
@@ -1805,6 +1922,25 @@ void sithDSSThing_PathMove(SithThing *pThing, int16_t frame, flex32_t speed, int
 
     NETMSG_START;
 
+    // A pivot must remain a v2 level verb for deployed peers. The original
+    // frame and speed still drive those. Newer guests also use the starting
+    // sector (+1 so zero means absent), position and trailing orientation.
+    if ( moveType == 3 && sithMulti_IsCoop() )
+    {
+        sithDSSThing_ExtractSentAngles(pThing, &out);
+        NETMSG_PUSHU8(JK_COOP_VERB_ROTATE_PIVOT);
+        NETMSG_PUSHS32(pThing->guid);
+        NETMSG_PUSHS32(frame);
+        NETMSG_PUSHS32(pThing->sector->id + 1);
+        NETMSG_PUSHF32(speed);
+        NETMSG_PUSHF32(0.0f);
+        NETMSG_PUSHVEC3(pThing->position);
+        NETMSG_PUSHVEC3(out);
+        NETMSG_END(DSS_COOP_LEVEL_VERB);
+        sithComm_SendMsgToPlayer(&sithComm_netMsgTmp, idTo, 1, 1);
+        return;
+    }
+
     NETMSG_PUSHS32(moveType);
     NETMSG_PUSHS32(pThing->guid);
     NETMSG_PUSHU32(jkPlayer_currentTickIdx);
@@ -1814,6 +1950,7 @@ void sithDSSThing_PathMove(SithThing *pThing, int16_t frame, flex32_t speed, int
     NETMSG_PUSHVEC3(out);
     NETMSG_PUSHS16(frame);
     NETMSG_PUSHF32(speed);
+
     // Added: in a campaign, the stops it is between as well (sithDSSThing_ProcessPathMove).
     if ( sithMulti_IsCoop() )
     {
@@ -1824,6 +1961,44 @@ void sithDSSThing_PathMove(SithThing *pThing, int16_t frame, flex32_t speed, int
     NETMSG_END(DSS_PATHMOVE);
 
     sithComm_SendMsgToPlayer(&sithComm_netMsgTmp, idTo, outstream, 1);
+}
+
+int sithDSSThing_ProcessPivot(SithMessage *pMsg)
+{
+    NETMSG_IN_START(pMsg);
+    if (!sithMulti_IsCoop() || NETMSG_IN_LEFT(pMsg) < (intptr_t)(21 + sizeof(rdVector3))
+        || NETMSG_POPU8() != JK_COOP_VERB_ROTATE_PIVOT)
+        return 0;
+
+    SithThing* pThing = sithThing_GetGuidThing(NETMSG_POPS32());
+    int frame = NETMSG_POPS32();
+    int sector = NETMSG_POPS32();
+    flex_t speed = NETMSG_POPF32();
+    if (!pThing || pThing->moveType != SITH_MT_PATH || frame < 0
+        || frame >= pThing->trackParams.loadedFrames || !pThing->trackParams.aFrames)
+        return 0;
+
+    if (sector > 0)
+    {
+        SithSector* pSector = sithSector_GetPtrFromIdx(sector - 1);
+        if (!pSector || NETMSG_IN_LEFT(pMsg) < (intptr_t)(4 + 2 * sizeof(rdVector3)))
+            return 0;
+        (void)NETMSG_POPF32();
+        rdVector3 was = pThing->position;
+        pThing->position = NETMSG_POPVEC3();
+        rdVector3 angles = NETMSG_POPVEC3();
+        sithThing_SetSector(pThing, pSector, 0);
+        sithDSSThing_BringAttached(pThing, &was);
+        rdMatrix_BuildRotate34(&pThing->orient, &angles);
+    }
+    SithPathFrame* pFrame = &pThing->trackParams.aFrames[frame];
+    rdVector3 rot = pFrame->rot;
+    if (speed < 0)
+        rdVector_Neg3Acc(&rot);
+    if (speed == 0)
+        speed = 1;
+    sithTrackThing_RotatePivot(pThing, &pFrame->pos, &rot, speed < 0 ? -speed : speed);
+    return 1;
 }
 
 int sithDSSThing_ProcessPathMove(SithMessage *pMsg)
@@ -1843,8 +2018,11 @@ int sithDSSThing_ProcessPathMove(SithMessage *pMsg)
         if ( !pSector )
             return 0;
 
+        rdVector3 was = pThing->position;
         pThing->position = NETMSG_POPVEC3();
         sithThing_SetSector(pThing, pSector, 0);
+        if ( sithMulti_IsCoop() )
+            sithDSSThing_BringAttached(pThing, &was); // Added
         rdVector3 lookAngles = NETMSG_POPVEC3();
         
         rdMatrix_BuildRotate34(&pThing->orient, &lookAngles);
@@ -1878,16 +2056,6 @@ int sithDSSThing_ProcessPathMove(SithMessage *pMsg)
                 sithTrackThing_Stop(pThing);
                 return 1;
             }
-            // Added: a campaign's thing that turns about one of its stops (RotatePivot).
-            if ( arg0 == 3 && sithMulti_IsCoop() && (uint32_t)arg9 < (uint32_t)pThing->trackParams.loadedFrames )
-            {
-                SithPathFrame* pFrame = &pThing->trackParams.aFrames[arg9];
-                const int bBack = arg10 <= 0.0;
-                rdVector3 rot;
-                rdVector_Scale3(&rot, &pFrame->rot, bBack ? -1.0 : 1.0);
-                sithTrackThing_RotatePivot(pThing, &pFrame->pos, &rot, bBack ? -arg10 : arg10);
-                return 1;
-            }
         }
         else
         {
@@ -1914,8 +2082,21 @@ void sithDSSThing_Attachment(SithThing *pThing, int idTo, int outstream, int sen
         NETMSG_PUSHS32(v7->guid)
         if ( (pThing->attach_flags & SITH_ATTACH_THINGFACE) != 0 )
         {
-            // Fixed: a model's faces are rdFaces. Counted in the larger sithSurfaceInfos, all but the first went out as another one.
-            NETMSG_PUSHS16((rdFace*)pThing->attachedSufaceInfo - v7->renderData.model3->aGeos[0].aMeshes->faces);
+            // Fixed: a model's faces are rdFaces. Counted in sithSurfaceInfos,
+            // which are larger, every face but the first went out as another one.
+            // -1: a face of another of the model's meshes, which has no number
+            // here (sithDSSThing_ProcessAttachment attaches it without one).
+            const rdMesh* pMesh = v7->renderData.model3->aGeos[0].aMeshes;
+            const rdFace* pFace = (const rdFace*)pThing->attachedSufaceInfo;
+            NETMSG_PUSHS16(pFace >= pMesh->faces && pFace < pMesh->faces + pMesh->numFaces ? pFace - pMesh->faces : -1);
+            // Added: in a campaign also where on it
+            if ( sithMulti_IsCoop() && pThing->type != SITH_THING_PLAYER )
+            {
+                rdVector3 away, where;
+                rdVector_Sub3(&away, &pThing->position, &v7->position);
+                rdMatrix_TransformVectorOrtho34(&where, &away, &v7->orient);
+                NETMSG_PUSHVEC3(where);
+            }
         }
         else
         {
@@ -1926,6 +2107,24 @@ void sithDSSThing_Attachment(SithThing *pThing, int idTo, int outstream, int sen
     NETMSG_END(DSS_SYNCTHINGATTACHMENT);
     
     sithComm_SendMsgToPlayer(&sithComm_netMsgTmp, idTo, outstream, sendFlags);
+}
+
+// Added: puts a thing where it is on another one, wherever that is in this game:
+// a lift on its way is somewhere else in each.
+static void sithDSSThing_PutOn(SithThing* pThing, SithThing* pOn, const rdVector3* pWhere)
+{
+    if ( !pOn->sector )
+        return;
+
+    rdVector3 pos;
+    rdMatrix_TransformVector34(&pos, pWhere, &pOn->orient);
+    rdVector_Add3Acc(&pos, &pOn->position);
+    SithSector* pSector = sithCollision_FindSectorInRadius(pOn->sector, &pOn->position, &pos, 0.0);
+    if ( !pSector )
+        return;
+    rdVector_Copy3(&pThing->position, &pos);
+    if ( pThing->sector != pSector )
+        sithThing_SetSector(pThing, pSector, 0);
 }
 
 int sithDSSThing_ProcessAttachment(SithMessage *pMsg)
@@ -1960,6 +2159,11 @@ int sithDSSThing_ProcessAttachment(SithMessage *pMsg)
             // the thing is attached without a face. From tristamus' jkdf2mp
             // browser build (0BSD).
             int faceIdx = NETMSG_POPS16();
+            if ( sithMulti_IsCoop() && NETMSG_IN_LEFT(pMsg) >= (int)sizeof(rdVector3) ) // Added
+            {
+                rdVector3 where = NETMSG_POPVEC3();
+                sithDSSThing_PutOn(v1, v9, &where);
+            }
             rdModel3* pModel = v9->renderData.type == RD_THING_MODEL3 ? v9->renderData.model3 : NULL;
             rdMesh* pMesh = pModel && pModel->numGeos > 0 && pModel->aGeos[0].numMeshes > 0 ? pModel->aGeos[0].aMeshes : NULL;
             if (!pMesh || faceIdx < 0 || faceIdx >= pMesh->numFaces)
@@ -2167,8 +2371,8 @@ void sithDSSThing_CreateThing(SithThing *pTemplate, SithThing *pNewThing, SithTh
         NETMSG_PUSHS32(-1);
         NETMSG_PUSHS32(pSector->id);
         NETMSG_PUSHVEC3(*pos);
-        // MotS CreateThingAtPos uses a look vector (lvec), not Euler PYR angles.
-        if ( Main_bMotsCompat && pNewThing )
+        // MotS co-op sends a look vector. Other rooms and recordings use Euler angles.
+        if ( Main_bMotsCompat && sithMulti_IsCoop() && pNewThing )
         {
             NETMSG_PUSHVEC3(pNewThing->orient.lvec);
         }
@@ -2213,7 +2417,7 @@ int sithDSSThing_ProcessCreateThing(SithMessage *pMsg)
                 return 1;
             if ( (((uint32_t)newGuid >> 16) - 1u) < (uint32_t)JKPLAYER_NUM_INFOS && sithThing_GetGuidThing(newGuid) )
                 return 0;
-            if ( Main_bMotsCompat )
+            if ( Main_bMotsCompat && sithMulti_IsCoop() )
             {
                 rdVector3 zeroRot;
                 rdVector_Zero3(&zeroRot);

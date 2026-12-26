@@ -136,6 +136,19 @@ static int g_to = -1;
 int sithComm_SendMsgToPlayer(SithMessage* msg, int idTo, int outstream, int flags) { (void)outstream; (void)flags; CHECK(g_is == HOST && idTo == g_to && g_numMail < NUM_THINGS); g_mail[g_numMail++] = *msg; return 1; }
 SithThing* sithThing_GetGuidThing(int guid) { return guid >= 0 && guid < NUM_THINGS ? &g_games[g_is].things[guid] : NULL; }
 
+static SithThing* thing_of(int game, int i);
+static void send_ship_to_joiner(int idTo)
+{
+    // The join loop now sends the key with its puppet, also tested by join_sync_test.
+    if (sithNet_isServer && sithMulti_IsCoop())
+        sithDSS_PuppetStatus(thing_of(HOST, SHIP), idTo, 1);
+}
+
+void rdPuppet_SetCallback(rdPuppet* p, int n, rdPuppetTrackCallback_t f) { p->aTracks[n].callback = f; }
+void sithPuppet_DefaultCallback(SithThing* p, int32_t n, uint32_t m) {}
+int jkCoopStart_IsCatchingUp(void) { return 0; }
+int jkCoopShow_IsHumming(const SithThing* t) { return 0; }
+
 #include "keys.inc"
 
 static SithThing* thing_of(int game, int i) { return &g_games[game].things[i]; }
@@ -251,7 +264,7 @@ static void come_late(void)
     be(HOST);
     g_numMail = 0;
     g_to = 7;
-    jkCoop_SendRunningKeysTo(7);
+    send_ship_to_joiner(7);
     g_to = -1;
     CHECK(g_numMail == 1); // the ship's and no others
     be(GUEST);
@@ -283,22 +296,27 @@ static void come_late(void)
     be(GUEST);
     CHECK(sithDSSThing_ProcessStopKey(&g_mail[0]) == 1 && !track->status);
 
-    // A scene that every game plays for itself: the guest's own, from its beginning and where that was, and not the host's along with it.
+    // The guest runs its startup key first, then receives the held host
+    // snapshot. There must be just one active track at the host's time.
     new_level();
     play(HOST, SHIP);
     for (int n = 0; n < 20; ++n) { was[n] = thing_of(HOST, SHIP)->position; tick(HOST); }
-    send_things();
     be(HOST);
     g_numMail = 0;
     g_to = 7;
-    jkCoop_SendRunningKeysTo(7);
+    send_ship_to_joiner(7);
     g_to = -1;
     be(GUEST);
-    CHECK(g_numMail == 1 && sithDSS_ProcessPuppetStatus(&g_mail[0]) == 1);
-    for (int n = 0; n < 6; ++n) tick(GUEST); // its script waits a moment first
+    for (int n = 0; n < 6; ++n) tick(GUEST);
     play(GUEST, SHIP);
     CHECK(g_track == 0);
-    for (int n = 1; n < 20; ++n) { tick(GUEST); CHECK(apart(&thing_of(GUEST, SHIP)->position, &was[n]) < (flex_t)0.001); }
+    for (int n = 1; n < 6; ++n) { tick(GUEST); CHECK(apart(&thing_of(GUEST, SHIP)->position, &was[n]) < (flex_t)0.001); }
+    send_things();
+    be(GUEST);
+    CHECK(g_numMail == 1 && sithDSS_ProcessPuppetStatus(&g_mail[0]) == 1);
+    CHECK(thing_of(GUEST, SHIP)->renderData.puppet->aTracks[0].status);
+    for (int k = 1; k < 4; ++k) CHECK(!thing_of(GUEST, SHIP)->renderData.puppet->aTracks[k].status);
+    for (int n = 0; n < 15; ++n) { tick(HOST); tick(GUEST); CHECK(apart(&thing_of(GUEST, SHIP)->position, &thing_of(HOST, SHIP)->position) < (flex_t)0.001); }
 
     // A host who goes on from a saved game stops the key by the same number as before, and the guests' with it.
     new_level();
@@ -316,10 +334,10 @@ static void come_late(void)
     // Nobody else is told, and nobody but the host tells.
     g_numMail = 0;
     be(GUEST);
-    jkCoop_SendRunningKeysTo(7);
+    send_ship_to_joiner(7);
     g_campaign = 0;
     be(HOST);
-    jkCoop_SendRunningKeysTo(7);
+    send_ship_to_joiner(7);
     CHECK(!g_numMail);
 }
 

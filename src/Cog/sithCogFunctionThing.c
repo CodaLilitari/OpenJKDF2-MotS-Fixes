@@ -1,6 +1,6 @@
 #include "sithCogFunctionThing.h"
-#include "Cog/sithCog.h"
 #include "Devices/sithControl.h"
+#include "Cog/sithCog.h"
 
 #include <stdint.h>
 #include "World/sithSector.h"
@@ -24,6 +24,7 @@
 #include "Dss/sithDSSCog.h"
 #include "Dss/sithMulti.h"
 #include "Gameplay/jkCoop.h"
+#include "Gameplay/jkCoopStart.h"
 #include "General/stdConffile.h"
 #include "stdPlatform.h"
 #include "Devices/sithConsole.h"
@@ -42,20 +43,41 @@ void sithCogFunctionThing_GetThingType(sithCog *pCog)
         sithCogExec_PushInt(pCog, -1);
 }
 
-// Added: in a campaign, level COGs that aren't local run SITH_MESSAGE_STARTUP in
-// a joiner's game too. The host's game has made what they make then, and sends
-// it to each joiner that comes in (sithMulti_Update). A joiner that made its own
-// had one too many: an enemy (00_replaceenemy.cog), or a crate that stood where
-// 02_cratepuzzle_a.cog starts them and never moved. What isn't sent (shots,
-// explosions, short-lived effects) a joiner still makes itself.
-static int sithCogFunctionThing_ShouldSkipCoopClientCreate(const sithCog *pCog, SithThing *pTemplate)
+// Added: In Co-op, non-local level COGs run SITH_MESSAGE_STARTUP on clients too
+// (e.g. 00_replaceenemy.cog); suppress duplicate client-local AI actor spawns
+// because the host authoritatively spawns and syncs them. The same for the
+// objects a level's scripts make as it starts: the host's come with the join,
+// so a joiner had two crates in one place in Mission 2 of Jedi Knight
+// (02_cratepuzzle_a.cog), one of which never moved. And for what the things'
+// own scripts make then, which run in every game (the blades that statues hold
+// in the last missions of Mysteries of the Sith: actor_ss0.cog).
+static int sithCogFunctionThing_ShouldSkipCoopClientActorCreate(const sithCog *pCog, const SithThing *pTemplate)
 {
-    if ( !sithMulti_IsCoop() || sithNet_isServer || !pCog || (pCog->flags & SITH_COG_LOCAL) || !pTemplate )
+    if ( !sithMulti_IsCoop() || sithNet_isServer || !pCog || !pTemplate )
         return 0;
-    if ( pTemplate->type == SITH_THING_ACTOR )
-        return 1;
-    return pCog->trigId == SITH_MESSAGE_STARTUP && sithThing_CanSync(pTemplate)
-        && pTemplate->type != SITH_THING_WEAPON && pTemplate->type != SITH_THING_EXPLOSION;
+    if ( jkCoopStart_IsRunning() || pCog->trigId == SITH_MESSAGE_STARTUP )
+    {
+        switch ( pTemplate->type )
+        {
+            case SITH_THING_ACTOR:
+            case SITH_THING_COG:
+            case SITH_THING_ITEM:
+            case SITH_THING_CORPSE:
+            case SITH_THING_GHOST:
+                return 1;
+            default:
+                break;
+        }
+    }
+    return pTemplate->type == SITH_THING_ACTOR && !(pCog->flags & SITH_COG_LOCAL);
+}
+
+// Added: whether this is a script every game runs for itself, while the level
+// is played: what it does is this game's alone. (What it does as the level
+// starts, a game coming in later does too.)
+static int sithCogFunctionThing_IsHereOnly(sithCog *pCog)
+{
+    return (pCog->flags & SITHCOG_NOSYNC) && pCog->trigId != SITH_MESSAGE_STARTUP;
 }
 
 void sithCogFunctionThing_CreateThing(sithCog *pCog)
@@ -66,7 +88,7 @@ void sithCogFunctionThing_CreateThing(sithCog *pCog)
 
     v1 = sithCogExec_PopThing(pCog);
     v2 = sithCogExec_PopTemplate(pCog);
-    if ( sithCogFunctionThing_ShouldSkipCoopClientCreate(pCog, v2) )
+    if ( sithCogFunctionThing_ShouldSkipCoopClientActorCreate(pCog, v2) )
     {
         sithCogExec_PushInt(pCog, -1);
         return;
@@ -94,7 +116,7 @@ void sithCogFunctionThing_CreateThingNr(sithCog *pCog)
 
     v1 = sithCogExec_PopThing(pCog);
     v2 = sithCogExec_PopTemplate(pCog);
-    if ( sithCogFunctionThing_ShouldSkipCoopClientCreate(pCog, v2) )
+    if ( sithCogFunctionThing_ShouldSkipCoopClientActorCreate(pCog, v2) )
     {
         sithCogExec_PushInt(pCog, -1);
         return;
@@ -124,7 +146,7 @@ void sithCogFunctionThing_createThingUnused(sithCog *pCog)
 
     v1 = sithCogExec_PopThing(pCog);
     v2 = sithCogExec_PopTemplate(pCog);
-    if ( sithCogFunctionThing_ShouldSkipCoopClientCreate(pCog, v2) )
+    if ( sithCogFunctionThing_ShouldSkipCoopClientActorCreate(pCog, v2) )
     {
         sithCogExec_PushInt(pCog, -1);
         return;
@@ -197,7 +219,7 @@ void sithCogFunctionThing_createThingAtPos_nr_Mots(sithCog *pCog, int idk, SithT
     sithCogExec_PopVector(pCog, &pos);
     popSector = sithCogExec_PopSector(pCog);
     popTemplate = sithCogExec_PopTemplate(pCog);
-    if ( !popTemplate || !popSector || sithCogFunctionThing_ShouldSkipCoopClientCreate(pCog, popTemplate) )
+    if ( !popTemplate || !popSector || sithCogFunctionThing_ShouldSkipCoopClientActorCreate(pCog, popTemplate) )
     {
         sithCogExec_PushInt(pCog, -1);
         return;
@@ -272,7 +294,7 @@ void sithCogFunctionThing_createThingAtPos_nr(sithCog *pCog, int idk)
     sithCogExec_PopVector(pCog, &pos);
     popSector = sithCogExec_PopSector(pCog);
     popTemplate = sithCogExec_PopTemplate(pCog);
-    if ( !popTemplate || !popSector || sithCogFunctionThing_ShouldSkipCoopClientCreate(pCog, popTemplate) )
+    if ( !popTemplate || !popSector || sithCogFunctionThing_ShouldSkipCoopClientActorCreate(pCog, popTemplate) )
     {
         sithCogExec_PushInt(pCog, -1);
         return;
@@ -314,7 +336,6 @@ void sithCogFunctionThing_DamageThing(sithCog *pCog)
     int a4 = sithCogExec_PopInt(pCog);
     cog_flex_t a5 = sithCogExec_PopFlex(pCog);
     SithThing* pThing2 = sithCogExec_PopThing(pCog);
-    pThing2 = sithCog_CoopVictim(pCog, pThing2); // Added: Co-op
 
     if ( a5 > 0.0 && pThing2 )
     {
@@ -349,23 +370,7 @@ void sithCogFunctionThing_GetHealth(sithCog *pCog)
     SithThing* pThing = sithCogExec_PopThing(pCog);
 
     if ( pThing && (pThing->type == SITH_THING_ACTOR || pThing->type == SITH_THING_PLAYER) )
-    {
-        flex_t health = pThing->actorParams.health;
-        // Added: Co-op boss/endlevel softlock guard — in server non-local SP level COGs,
-        // if GetThingHealth queries host while host is dead and a teammate is alive,
-        // return the living teammate's health so killing a boss never softlocks.
-        // A teammate who has come back to life counts as alive as well.
-        if ( sithMulti_IsCoop() && sithNet_isServer
-            && pCog && !(pCog->flags & SITH_COG_LOCAL)
-            && pThing->type == SITH_THING_PLAYER
-            && (health <= 0.0 || (pThing->flags & (SITH_TF_DEAD | SITH_TF_DESTROYED))) )
-        {
-            flex_t fallback = jkCoop_GetPartyAliveHealthFallback(pThing);
-            if ( fallback > 0.0 )
-                health = fallback;
-        }
-        sithCogExec_PushFlex(pCog, health);
-    }
+        sithCogExec_PushFlex(pCog, pThing->actorParams.health);
     else
         sithCogExec_PushFlex(pCog, -1.0);
 }
@@ -387,11 +392,11 @@ void sithCogFunctionThing_DestroyThing(sithCog *pCog)
 
     //printf("destroy %x %s\n", pThing->guid, ctx->aName);
 
-    // Added: as a scene at a level's start ends, each game clears its camera away by the slot it had. For a
-    // campaign's guest who comes later, something that the host's game has made since can be in that slot, and
-    // a gun on the floor was gone for them alone.
+    // Added: a mission's start scripts clear away a camera or the like by its
+    // place in the level. For who comes into a campaign later, something that
+    // the host's game has made since can be in that place, a gun say.
     if ( pCog->trigId == SITH_MESSAGE_STARTUP && sithMulti_IsCoop() && !sithNet_isServer
-      && (pThing->guid & 0xFFFF0000) != 0 && (uint32_t)pThing->guid >> 16 != (uint32_t)playerThingIdx + 1 )
+      && (pThing->guid >> 16) != 0 && (pThing->guid >> 16) != (uint32_t)playerThingIdx + 1 )
         return;
 
     if (COG_SHOULD_SYNC(pCog) )
@@ -435,7 +440,7 @@ static void sithCogFunctionThing_PathMove(sithCog *pCog, SithThing *pThing, int 
 {
     const int bCoop = sithMulti_IsCoop();
 
-    if ( jkCoop_GoesOnFromStart(pCog) )
+    if ( jkCoopStart_GoesOnFromStart(pCog) )
     {
         // The host's game does this for everyone. The script waits a little as in Sleep, or one
         // that only waits for the thing to stop might go round and round.
@@ -481,7 +486,7 @@ void sithCogFunctionThing_MoveToFrame(sithCog *pCog)
     cog_flex_t speed = sithCogExec_PopFlex(pCog) * 0.1;
     int frame = sithCogExec_PopInt(pCog);
     SithThing* pThing = sithCogExec_PopThing(pCog);
-    if ( pThing && pThing->moveType == SITH_MT_PATH && pThing->trackParams.loadedFrames > frame )
+    if ( pThing && pThing->moveType == SITH_MT_PATH && (uint32_t)pThing->trackParams.loadedFrames > (uint32_t)frame )
     {
         if ( speed == 0.0 )
             speed = 0.5;
@@ -495,7 +500,7 @@ void sithCogFunctionThing_SkipToFrame(sithCog *pCog)
     cog_flex_t speed = sithCogExec_PopFlex(pCog) * 0.1;
     int frame = sithCogExec_PopInt(pCog);
     SithThing* pThing = sithCogExec_PopThing(pCog);
-    if ( pThing && pThing->moveType == SITH_MT_PATH && pThing->trackParams.loadedFrames > frame )
+    if ( pThing && pThing->moveType == SITH_MT_PATH && (uint32_t)pThing->trackParams.loadedFrames > (uint32_t)frame )
     {
         if ( speed == 0.0 )
             speed = 0.5;
@@ -592,7 +597,9 @@ void sithCogFunctionThing_ThingLightAnim(sithCog *pCog)
     {
         if ( COG_SHOULD_SYNC(pCog) && sithMulti_IsCoop() && sithNet_isServer )
         {
-            sithDSS_AnimStatus(surface, -1, 255); // with its number, for when it stops
+            // The level verb gave guests their own number. StopAnim
+            // names the host's, so that left a second pulse running.
+            sithDSS_AnimStatus(surface, -1, 255);
         }
         sithCogExec_PushInt(pCog, surface->index);
     }
@@ -933,16 +940,15 @@ void sithCogFunctionThing_SetInventory(sithCog *pCog)
          && pLocalPlayer->actorParams.pPlayer 
          && binIdx < SITHBIN_NUMBINS )
     {
-        // What the party shares is the host's to set as a level starts. A guest's
-        // scripts have the host's variables by then: they counted the level's
-        // secrets on top of the host's count, so nobody could find them all, and
-        // told everyone that none were found yet. A late joiner's own loadout must
-        // not take away keys the party has either.
-        if (jkCoop_IsSharedQuestBin((int)binIdx) && sithMulti_IsCoop() && !sithNet_isServer
-            && (pCog->trigId == SITH_MESSAGE_STARTUP || sithCog_IsCoopLoadoutTimer(pCog, pCog->trigId, pCog->senderId)))
+        // A guest can run startup after receiving the party's keys, objectives
+        // and secret counts. Don't overwrite them or echo clears to the host.
+        // During play, found secrets go through the shared secret handler.
+        if (sithMulti_IsCoop() && !sithNet_isServer && jkCoop_IsSharedQuestBin((int)binIdx)
+            && (pCog->trigId == SITH_MESSAGE_STARTUP || sithCog_IsCoopLoadoutTimer(pCog, pCog->trigId, pCog->senderId)
+                || binIdx == SITHBIN_SECRETS || binIdx == SITHBIN_MAXSECRETS))
             return;
         sithInventory_SetInventory(pLocalPlayer, binIdx, amt);
-        if ( sithMulti_IsCoop() )
+        if ( jkCoop_SharesInvFrom(pCog) )
         {
             if ( binIdx == SITHBIN_STRINGOFFS )
             {
@@ -977,7 +983,7 @@ void sithCogFunctionThing_ChangeInventory(sithCog *pCog)
          && binIdx < SITHBIN_NUMBINS )
     {
         flex_t newAmt = sithInventory_ChangeInventory(pLocalPlayer, binIdx, amt);
-        if ( sithMulti_IsCoop() )
+        if ( jkCoop_SharesInvFrom(pCog) )
         {
             if ( binIdx == SITHBIN_STRINGOFFS )
             {
@@ -1322,16 +1328,6 @@ void sithCogFunctionThing_PlayKey(sithCog *pCog)
         ClearPreviousPlayerBlocks(puppet);
     }
     
-    // Added: a scene as a campaign's level starts is each game's own. A guest who came while the
-    // host's was playing has what the host's moves where that has it by now (sithDSS_PuppetStatus).
-    // Its own scene begins at the beginning, from where the host's did.
-    int bWasHosts = 0;
-    for ( int i = 0; i < RDPUPPET_MAX_TRACKS && pThing->moveType == SITH_MT_PATH && sithMulti_IsCoop() && !sithNet_isServer; ++i )
-    {
-        if ( puppet->aTracks[i].status && (puppet->aTracks[i].field_130 >> 16) != playerThingIdx + 1 && sithPuppet_StopKey(puppet, i, 0.0) )
-            bWasHosts = 1;
-    }
-
     track = sithPuppet_PlayKey(puppet, keyframe, popInt, popInt + 2, trackNum, 0);
 
     // Added: Fix saber block transitions
@@ -1363,8 +1359,7 @@ void sithCogFunctionThing_PlayKey(sithCog *pCog)
         {
             if ( pThing->trackParams.flags )
                 sithTrackThing_Stop(pThing);
-            if ( !bWasHosts )
-                rdVector_Copy3(&pThing->trackParams.curOrient.scale, &pThing->position);
+            rdVector_Copy3(&pThing->trackParams.curOrient.scale, &pThing->position);
         }
         if (COG_SHOULD_SYNC(pCog))
         {
@@ -1986,6 +1981,7 @@ void sithCogFunctionThing_SetLifeleft(sithCog *pCog)
     if ( pThing && lifeLeftSecs >= 0.0)
     {
         pThing->msecLifeLeft = (int)(lifeLeftSecs * 1000.0);
+        jkCoop_HurryItem(pThing); // Added
         if (COG_SHOULD_SYNC(pCog))
         {
             sithThing_SyncThing(pThing, SITHTHING_SYNC_STATE);
@@ -2181,10 +2177,10 @@ void sithCogFunctionThing_ClearPhysicsFlags(sithCog *pCog)
     if (pThing && flags && pThing->moveType == SITH_MT_PHYSICS)
     {
         pThing->physicsParams.flags &= ~flags;
-        if (COG_SHOULD_SYNC(pCog))
+        if (COG_SHOULD_SYNC(pCog) && sithMulti_IsCoop())
         {
             sithThing_SyncThing(pThing, SITHTHING_SYNC_STATE);
-            if (sithMulti_IsCoop() && sithNet_isServer)
+            if (sithNet_isServer)
             {
                 jkCoop_SendLevelVerbThing(JK_COOP_VERB_CLEAR_PHYS_FLAGS, pThing, flags, 0, 0.0f, 0.0f, NULL);
             }
@@ -2218,12 +2214,6 @@ void sithCogFunctionThing_SkillTarget(sithCog *pCog)
                 0.0,
                 0.0,
                 pThing->actorParams.pPlayer->playerNetId);
-            sithCogExec_PushFlex(pCog, 0.0);
-        }
-        else if ( sithMulti_IsCoop() && !sithNet_isServer && pThing->type == SITH_THING_ACTOR )
-        {
-            // Added: Co-op route client Force powers on AI actors to authoritative server.
-            jkCoop_SendSkillTarget(pThing, otherThing, (int)param0, param1);
             sithCogExec_PushFlex(pCog, 0.0);
         }
         else
@@ -2559,11 +2549,13 @@ void sithCogFunctionThing_SetTypeFlags(sithCog *pCog)
             default:
                 break;
         }
+        const uint32_t coopLockMask = JK_COOP_ACTOR_LOCK_MASK;
+        if ( ((uint32_t)flags & coopLockMask) != 0 )
+            jkCoopStart_NoteLock(pCog, pThing, 0); // Added
 
         if (COG_SHOULD_SYNC(pCog))
         {
             sithThing_SyncThing(pThing, SITHTHING_SYNC_STATE);
-            const uint32_t coopLockMask = 0x40000u | 0x200000u | 0x800000u | 0x8000000u;
             if ( sithMulti_IsCoop() && sithNet_isServer && jkCoop_IsCutsceneSyncEnabled()
                 && pCog && !(pCog->flags & SITH_COG_LOCAL)
                 && pThing == sithPlayer_g_pLocalPlayerThing
@@ -2595,11 +2587,11 @@ void sithCogFunctionThing_ClearTypeFlags(sithCog *pCog)
             default:
                 break;
         }
+        const uint32_t coopLockMask = JK_COOP_ACTOR_LOCK_MASK;
 
         if (COG_SHOULD_SYNC(pCog))
         {
             sithThing_SyncThing(pThing, SITHTHING_SYNC_STATE);
-            const uint32_t coopLockMask = 0x40000u | 0x200000u | 0x800000u | 0x8000000u;
             if ( sithMulti_IsCoop() && sithNet_isServer && jkCoop_IsCutsceneSyncEnabled()
                 && pCog && !(pCog->flags & SITH_COG_LOCAL)
                 && pThing == sithPlayer_g_pLocalPlayerThing
@@ -2608,6 +2600,8 @@ void sithCogFunctionThing_ClearTypeFlags(sithCog *pCog)
                 jkCoop_BroadcastActorLockFlags((uint32_t)flags & coopLockMask, 1);
             }
         }
+        if ( ((uint32_t)flags & coopLockMask) != 0 )
+            jkCoopStart_NoteLock(pCog, pThing, 1); // Added
     }
 }
 
@@ -2741,6 +2735,7 @@ void sithCogFunctionThing_SetThingMass(sithCog *pCog)
         if (COG_SHOULD_SYNC(pCog))
         {
             sithThing_SyncThing(pThing, SITHTHING_SYNC_STATE);
+            jkCoop_SendWeight(pThing, -1, 0); // Added: the state doesn't say it
         }
     }
 }

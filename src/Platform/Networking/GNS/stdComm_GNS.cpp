@@ -1283,10 +1283,8 @@ BOOL DirectPlay_Send(DPID idFrom, DPID idTo, void *lpData, DWORD dwDataSize)
     return 1;
 }
 
-// 30 ms after each thing takes 11 s for a campaign level's 340, at every change of level,
-// and joiners are let in one after the other. Over a direct link they come at up to 125 a
-// second, some 40 KB/s, unless they start to pile up: a host's slow upload isn't filled
-// with them while others play. Through JK Zone's lobby they come as before.
+// Pace an ordinary match's level transfer by the peer's backlog. Zone
+// rooms and campaign hosts send their snapshot in one update.
 int stdComm_GNS_JoinerIntervalMs(int id)
 {
     JKZONE_FORWARD(stdComm_JKZone_JoinerIntervalMs(id));
@@ -1401,6 +1399,7 @@ int stdComm_Open(int idx, char16_t* pwPassword)
         jkGuiMultiplayer_checksumSeed = sithDplayGNS_storedEntryEnum.checksumSeed;
         sithMulti_multiModeFlags = sithDplayGNS_storedEntryEnum.multiModeFlags;
         sithNet_MultiModeFlags = sithDplayGNS_storedEntryEnum.multiModeFlags;
+        sithMulti_SetCoopMode(1);
         jkCoop_ApplySessionConfig(&sithDplayGNS_lastCoopMeta);
     }
     return 0;

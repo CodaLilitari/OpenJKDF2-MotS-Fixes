@@ -134,8 +134,14 @@ void sithSurface_HandleThingImpact(SithSurface *pSurf, SithThing *pThing, flex_t
 rdSurface* sithSurface_GetRdSurface(SithSurface *surface);
 rdSurface* sithSurface_GetByIdx(int idx);
 void sithSurface_SyncFull(int mpFlags);
-void sithSurface_SyncFullTo(int idTo, int mpFlags);
 rdSurface* sithSurface_Alloc();
+// Added: co-op. A campaign's surface animations (conveyors, scrolling water,
+// flashing panels) are the host's, by the host's numbers.
+void sithSurface_CoopSyncTo(int idTo);
+void sithSurface_CoopSyncBegin();
+void sithSurface_CoopSyncEnd();
+int sithSurface_CoopTake(int idx, const rdSurface* pNew);
+void sithSurface_CoopNumber(rdSurface* pAnim, int idx);
 SithSurface* sithSurface_sub_4E63B0(int idx);
 void sithSurface_SyncSurface(SithSurface *pSurface);
 void sithSurface_SyncSurfaces();

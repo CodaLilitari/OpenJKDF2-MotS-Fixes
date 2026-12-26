@@ -1,3 +1,8 @@
+#include "Gameplay/jkCoop.h"
+#include "Gameplay/jkCoopEntry.h"
+#include "Gameplay/jkCoopLook.h"
+#include "Main/jkHudNames.h"
+#include "Engine/sithCollision.h"
 #include "jkHud.h"
 
 #ifdef TARGET_DREAMCAST
@@ -195,6 +200,7 @@ int jkHud_Open()
     jkHud_rectViewScores.y = HUD_SCALED(60);
     jkHud_rectViewScores.width = HUD_SCALED(240);
     jkHud_rectViewScores.height = HUD_SCALED(120);
+    jkHudNames_Reset();
     jkHud_bOpened = 1;
     return 1;
 }
@@ -927,6 +933,148 @@ LABEL_116:
 }
 
 // MOTS altered
+#ifdef QOL_IMPROVEMENTS
+// Added: the crosshair in third person. The chase camera sits behind and
+// above the player's eye and looks at a point just ahead of it, so the screen
+// centre isn't where the player's shots go. Follow the player's aim (the line
+// the first-person crosshair shows) until it meets a wall or someone, and put
+// the crosshair where that point is drawn.
+#define JKHUD_AIM_TRACE_DIST (30.0)
+int jkHud_GetThirdPersonAimPoint(int* pX, int* pY)
+{
+    SithThing* pPlayer = sithPlayer_g_pLocalPlayerThing;
+    SithCamera* pCam = sithCamera_g_pCurCamera;
+    if (!pPlayer || !pCam || pCam->pPrimaryFocusThing != pPlayer || !pPlayer->sector)
+        return 0;
+
+    rdMatrix34 aim;
+    rdMatrix_Copy34(&aim, &pPlayer->orient);
+    rdVector_Zero3(&aim.scale);
+    rdMatrix_PreRotate34(&aim, &pPlayer->actorParams.headPYR);
+    rdVector3 dir = aim.lvec;
+    rdVector_Normalize3Acc(&dir);
+
+    rdVector3 eye;
+    rdMatrix_TransformVector34(&eye, &pPlayer->actorParams.eyeOffset, &aim);
+    rdVector_Add3Acc(&eye, &pPlayer->position);
+    SithSector* pSector = sithCollision_FindSectorInRadius(pPlayer->sector, &pPlayer->position, &eye, 0.0);
+    if (!pSector)
+        return 0;
+
+    flex_t hitDist = JKHUD_AIM_TRACE_DIST;
+    sithCollision_SearchForCollisions(pSector, NULL, &eye, &dir, JKHUD_AIM_TRACE_DIST, 0.0, 0);
+    int stackIdx = sithCollision_searchStackIdx;
+    while (1)
+    {
+        SithCollision* pBest = NULL;
+        flex_t best = 3.4e38;
+        SithCollision* pIter = sithCollision_aCollisions[stackIdx].collisions;
+        for (int i = 0; i < sithCollision_aNumStackCollisions[stackIdx]; i++, pIter++)
+        {
+            if (!pIter->bEnumerated && pIter->distance < best)
+            {
+                best = pIter->distance;
+                pBest = pIter;
+            }
+        }
+        if (!pBest)
+            break;
+        pBest->bEnumerated = 1;
+        if (pBest->type & SITHCOLLISION_THING)
+        {
+            SithThing* pHit = pBest->pThingCollided;
+            if (!pHit || pHit == pPlayer)
+                continue;
+            if (pHit->type != SITH_THING_ACTOR && pHit->type != SITH_THING_PLAYER && pHit->type != SITH_THING_COG)
+                continue;
+            // In a campaign they pass through teammates (jkCoop_AllowsContact).
+            if (pHit->type == SITH_THING_PLAYER && jkCoop_IsActive() && !jkCoop_IsFriendlyFireAllowed())
+                continue;
+        }
+        else if (!(pBest->type & SITHCOLLISION_WORLD))
+        {
+            continue;
+        }
+        hitDist = pBest->distance;
+        break;
+    }
+    sithCollision_aNumStackCollisions[stackIdx] = 0;
+    sithCollision_aNumSearchedSectors[stackIdx] = 0;
+    sithCollision_searchStackIdx = stackIdx - 1;
+
+    rdVector3 hit;
+    rdVector_Copy3(&hit, &eye);
+    rdVector_ScaleAdd3Acc(&hit, &dir, hitDist);
+
+    // Where it's drawn: the view may be drawn turned or moved from the
+    // camera (sithCamera_BuildRenderView), and the aim with it.
+    rdMatrix34 invCam, toDrawn;
+    rdMatrix_InvertOrtho34(&invCam, &pCam->orient);
+    rdMatrix_Multiply34(&toDrawn, &pCam->orient, &invCam);
+    rdVector3 drawn;
+    rdMatrix_TransformPoint34(&drawn, &hit, &toDrawn);
+
+    rdScreenPoint pt;
+    if (!rdPrimit3_GetScreenCoord(&drawn, &pt))
+        return 0;
+    *pX = pt.x;
+    *pY = pt.y;
+    return 1;
+}
+#endif // QOL_IMPROVEMENTS
+
+// Added: co-op. What a player who died, waits to join a teammate or has just
+// joined one should know (jkCoopEntry_GetLines), on a dark strip at the bottom
+// of the view: between the gauges, or right above them if it's too wide. For
+// who plays by touch above theirs, clear of the page's buttons.
+static void jkHud_DrawCoopEntry(int bGauges)
+{
+    char16_t aLines[JK_COOP_ENTRY_LINES][JK_COOP_ENTRY_LINE_LEN];
+    int num = jkHud_pMsgFontSft ? jkCoopEntry_GetLines(aLines) : 0;
+    if (!num)
+        return;
+
+    const int screenW = (int)Video_format.width;
+    const int screenH = (int)Video_format.height;
+    rdRect room = {0, 0, screenW, screenH};
+    int bRoom = 0;
+    flex_t scale = jkPlayer_hudScale;
+    int textW = 0;
+    for (int i = 0; i < num; i++)
+    {
+        int w = (int)stdFont_Draw1Width(jkHud_pMsgFontSft, 0, 0, 0x7fff, aLines[i], 1, scale);
+        if (w > textW)
+            textW = w;
+    }
+    // All of it on a narrow screen too.
+    const int most = room.width * 9 / 10;
+    if (textW > most)
+    {
+        scale = scale * (flex_t)most / (flex_t)textW;
+        textW = most;
+    }
+    const int lineH = (int)((flex_t)(stdFont_GetHeight(jkHud_pMsgFontSft) + 3) * scale);
+    const int pad = (int)((flex_t)8.0 * scale);
+
+    rdRect strip;
+    strip.width = textW + 4 * pad;
+    strip.height = num * lineH + 2 * pad;
+    strip.x = room.x + (room.width - strip.width) / 2;
+    strip.y = room.height - (bRoom ? 0 : 2 * pad) - strip.height;
+    if (bGauges && !bRoom
+        && (strip.x < jkHud_leftBlitX + HUD_SCALED(jkHud_pStatusLeftBm->mipSurfaces[0]->format.width)
+            || strip.x + strip.width > jkHud_rightBlitX))
+    {
+        int top = jkHud_leftBlitY < jkHud_rightBlitY ? jkHud_leftBlitY : jkHud_rightBlitY;
+        strip.y = top - pad - strip.height;
+    }
+    int y = strip.y + pad;
+    std3D_DrawUIClearedRectRGBA(0, 0, 0, 150, &strip);
+    for (int i = 0; i < num; i++, y += lineH)
+        stdFont_DrawMultilineCenteredGPU(jkHud_pMsgFontSft, 0, y, 2 * room.x + room.width, aLines[i], 1, scale); // about the room's middle
+}
+
+// MOTS altered
 void jkHud_DrawGPU()
 {
     SithThing *pLocalPlayer; // esi
@@ -1038,6 +1186,17 @@ void jkHud_DrawGPU()
 #ifdef SDL2_RENDER
     stdDisplay_VBufferLock(Video_pCanvas->pVBuffer);
 #endif
+
+    int bWaiting = jkCoopEntry_IsWaiting();
+    jkHud_DrawCoopEntry(!bWaiting);
+    if (bWaiting)
+    {
+#ifdef SDL2_RENDER
+        stdDisplay_VBufferUnlock(pOverlayBuffer);
+        stdDisplay_VBufferUnlock(Video_pCanvas->pVBuffer);
+#endif
+        return;
+    }
 
     // The rendering for GPU is kind of inverted from how the original does it.
     // The original blits onto the left/right statuses, then blits those to the screen.
@@ -1199,6 +1358,8 @@ void jkHud_DrawGPU()
             stdFont_DrawAsciiGPU(ammoFont, jkHud_rightBlitX + HUD_SCALED(13u), jkHud_rightBlitY + HUD_SCALED(19), 999, tmp, 0, jkPlayer_hudScale);
         }
     }
+
+    jkHudNames_Draw();
 
     // MoTS altered: Scope hud
     if (

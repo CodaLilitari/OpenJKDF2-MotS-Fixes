@@ -7,7 +7,7 @@
 //   2. Nothing is sent twice that stayed as it was.
 //   3. What lies in the slot of a thing that's gone isn't taken for that thing.
 //   4. The pace: a thing each 8 ms over a direct link, 30 ms otherwise.
-//   5. In Co-op: lifts go with where they're going, both times, and with who
+//   5. In Co-op: one atomic snapshot of lifts, their route, and who
 //      stands on them. How the enemies move goes with the enemies.
 //   6. What the host tells everybody after the welcome reaches the joiner, too,
 //      whose own game says a moment later that they're there.
@@ -189,9 +189,10 @@ static void SendPuppet(SithThing* p, int to)
 {
     // How far a key is by now is different each time.
     sithComm_netMsgTmp.netMsg.cogMsgId = DSS_SYNCPUPPET;
-    sithComm_netMsgTmp.netMsg.msg_size = 8;
-    sithComm_netMsgTmp.pktData[0] = p->guid;
-    sithComm_netMsgTmp.pktData[1] = ++g_puppets;
+    sithComm_netMsgTmp.netMsg.msg_size = 12;
+    sithComm_netMsgTmp.pktData[0] = -2;
+    sithComm_netMsgTmp.pktData[1] = p->guid;
+    sithComm_netMsgTmp.pktData[2] = ++g_puppets;
     sithComm_SendMsgToPlayer(&sithComm_netMsgTmp, to, 1, 1);
 }
 void sithDSS_PuppetStatus(SithThing* p, int to, int out) { (void)out; if (sithMulti_IsCoop()) SendPuppet(p, to); }
@@ -244,9 +245,29 @@ void sithPlayer_Reset(uint32_t slot) { (void)slot; }
 #define sithDSSCog_SyncCogState(...) ((void)0)
 #define sithSurface_SyncFull(...) ((void)0)
 #define sithSurface_SyncFullTo(...) ((void)0)
-// Which keys are moving something goes last of all, but for the welcome.
-static int g_keysAfter;
-void jkCoop_SendRunningKeysTo(int idTo) { g_keysAfter = idTo == JOINER && !g_welcomed ? g_numMail : -1; }
+// The scene marker closes a campaign snapshot before the welcome.
+static int g_sceneAfter;
+
+SithSector* sithCollision_FindSectorInRadius(SithSector* s, const rdVector3* from, rdVector3* to, flex_t r) { return s; }
+const char* jkCoopLook_GetModelToTell(const SithThing* t) { return t->renderData.model3 ? t->renderData.model3->filename : ""; }
+rdModel3* jkCoopLook_LoadChange(SithThing* t, const char* m) { return sithModel_Load(m, 1); }
+void sithCollision_sub_4E77A0(SithThing* t, rdMatrix34* m) { t->orient = *m; }
+#include "Gameplay/jkCoopFoes.h"
+#include "Main/jkEpisode.h"
+jkEpisodeLoad jkEpisode_mLoad;
+jkEpisodeEntry* jkEpisode_GetCurrentEpisodeEntry(jkEpisodeLoad* l) { return NULL; }
+void jkCoop_HurryItem(SithThing* t) {}
+void sithSurface_CoopSyncTo(int to) {}
+void jkCoop_SendLaidBy(SithThing* t, int to) {}
+void jkCoop_SendWeight(SithThing* t, int to, int changed) {}
+void jkDSS_SendActorSaberTo(SithThing* t, int to) {}
+void jkCoopShow_SyncTo(int to) {}
+void jkCoopVerbs_SyncTo(int to) {}
+void jkCoopStart_TellScene(int to) { g_sceneAfter = to == JOINER && !g_welcomed ? g_numMail : -1; }
+
+int jkCoopStart_IsCatchingUp(void) { return 0; }
+int jkCoopShow_IsHumming(const SithThing* t) { return 0; }
+void sithThing_TakeThingIndex(int idx) {}
 
 #include "join-sync.inc"
 
@@ -362,7 +383,13 @@ static void read_mail(void)
             case DSS_SECTORSTATUS: sithDSS_ProcessSectorStatus(m); break;
             case DSS_SECTORFLAGS: sithDSS_ProcessSectorFlags(m); break;
             case DSS_SURFACESTATUS: sithDSS_ProcessSurfaceStatus(m); break;
-            case DSS_SYNCPUPPET: g_puppetOf[m->pktData[0]]++; break;
+            case DSS_SYNCPUPPET:
+            {
+                SithThing* p = sithThing_GetGuidThing(m->pktData[1]);
+                CHECK(p && (uint32_t)p->idx < THINGS, "puppet of an absent thing %d", m->pktData[1]);
+                if (p && (uint32_t)p->idx < THINGS) g_puppetOf[p->idx]++;
+                break;
+            }
             case DSS_SYNCTHINGATTACHMENT: g_numAttached++; sithDSSThing_ProcessAttachment(m); break;
             default: CHECK(0, "message %d", m->netMsg.cogMsgId);
         }
@@ -376,7 +403,7 @@ static void (*g_afterWelcome)(void);
 static Join join(int ms, int after, void (*changes)(void))
 {
     Join r = {0};
-    g_numMail = g_numLeftOut = g_welcomed = g_keysAfter = 0;
+    g_numMail = g_numLeftOut = g_welcomed = g_sceneAfter = 0;
     memset(g_puppetOf, 0, sizeof(g_puppetOf));
     play(&g_host);
     sithMulti_msecWelcomeUpdateInterval = 0;
@@ -389,7 +416,10 @@ static Join join(int ms, int after, void (*changes)(void))
     CHECK(sithMulti_ProcessJoinRequest(&request) == 1 && sithNet_bNeedsFullThingSyncForLeaveJoin && sithMulti_curWelcomePlayerNum == 1, "no answer to the request");
     for (; !g_welcomed && r.frames < 1000; r.frames++)
     {
-        if (changes && stdComm_currentBigSyncStage >= 3 && (stdComm_currentBigSyncStage > 3 || stdComm_dword_832208 >= after))
+        // With an atomic snapshot there is no intermediate frame. Apply
+        // any pending world change immediately before the snapshot.
+        if (changes && (g_campaign || (stdComm_currentBigSyncStage >= 3 &&
+            (stdComm_currentBigSyncStage > 3 || stdComm_dword_832208 >= after))))
         {
             changes();
             changes = NULL;
@@ -399,7 +429,8 @@ static Join join(int ms, int after, void (*changes)(void))
     CHECK(g_welcomed, "never welcomed");
     CHECK(!changes, "the changes never came");
     CHECK(!sithNet_bNeedsFullThingSyncForLeaveJoin, "still sending");
-    CHECK(g_keysAfter == g_numMail, "the running keys aren't last");
+    CHECK(g_campaign ? g_sceneAfter == g_numMail && r.frames == 1 : !g_sceneAfter,
+          "snapshot ended at message %d of %d in %d frames", g_sceneAfter, g_numMail, r.frames);
     if (g_afterWelcome) g_afterWelcome();
     jkPlayer_playerInfos[1].playerNetId = 0; // and gone again
     for (int i = 0; i < g_numMail; i++)
@@ -518,14 +549,15 @@ static void lift_moves(void)
 
 static void test_lift_in_a_campaign(void)
 {
-    // Its move starts at the end, amid the sending, or was under way before it.
-    for (int after = 17; after >= 0; after--)
+    // A move already under way, or started just before the v2 snapshot.
+    for (int after = 1; after >= 0; after--)
     {
         new_level();
         g_host.things[13].moveType = g_joiner.things[13].moveType = SITH_MT_PATH;
         g_host.templates[0].moveType = g_joiner.templates[0].moveType = SITH_MT_PATH;
         g_campaign = 1;
-        join(8, after, lift_moves);
+        if (!after) lift_moves();
+        join(8, after, after ? lift_moves : NULL);
         g_campaign = 0;
         const SithThing *h = &g_host.things[13], *j = &g_joiner.things[13];
         CHECK(h->position.z == j->position.z && h->sector - g_host.sectors == j->sector - g_joiner.sectors, "the lift is elsewhere");
@@ -576,6 +608,7 @@ static void test_on_a_lift(void)
     {
         for (g_campaign = 0; g_campaign < 2; ++g_campaign)
         {
+            if (g_campaign && after) continue; // no intermediate frames in this mode
             new_level();
             for (int k = 0; k < 2; ++k)
             {
@@ -610,8 +643,8 @@ static void test_on_a_lift(void)
     g_campaign = 0;
 }
 
-// How the enemies move is told with them, and once more at the end, for a script may have
-// given one something else to do. In other games only how a body lies.
+// In v2 the running keys of scripted scenery and dropped items travel
+// alongside their owners, as do those of enemies.
 static void test_moves(void)
 {
     static rdPuppet puppets[THINGS];
@@ -620,8 +653,8 @@ static void test_moves(void)
         new_level();
         for (int i = 0; i < THINGS; ++i) g_host.things[i].renderData.puppet = &puppets[i];
         join(8, 0, NULL);
-        for (int i = ENEMY; i < ITEM; ++i) CHECK(g_puppetOf[i] == 2 * g_campaign, "thing %d: %d times", i, g_puppetOf[i]);
-        for (int i = ITEM; i < THINGS; ++i) CHECK(!g_puppetOf[i], "thing %d: %d times", i, g_puppetOf[i]);
+        for (int i = 0; i < THINGS; ++i)
+            CHECK(g_puppetOf[i] == (g_campaign && i <= g_host.world.numThings), "thing %d: %d times", i, g_puppetOf[i]);
     }
     g_campaign = 0;
 }

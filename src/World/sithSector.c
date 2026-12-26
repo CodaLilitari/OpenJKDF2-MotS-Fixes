@@ -325,16 +325,21 @@ void sithSector_SyncSector(SithSector *pSector, int flags)
     SithSector **v5; // ecx
 
     SITH_ASSERTREL(pSector); // Added: J3D assert
-    // Added: a campaign's host sends a sector that changed to whoever joins later,
-    // also when only its flags did: a door opened, or the water came in.
-    if ( flags || sithMulti_IsCoop() )
+    if ( flags )
     {
         pSector->flags |= SITH_SECTOR_SYNC;
     }
+    // Added: a campaign's players come in at any time, and only a sector whose
+    // doorways are closed was told to them: not one that was closed as the
+    // level began, and has been opened since.
+    else if ( sithMulti_IsCoop() && sithNet_isServer )
+    {
+        pSector->flags |= SITH_SECTOR_COOP_CHANGED;
+    }
 
-    // Added: in one frame a script can change more than this list holds, such as the
-    // wind in a ship's shafts. A campaign's guests never got the rest.
-    if (sithMessage_g_outputstream && sithSector_numModifiedSectors >= 0x10 && sithMulti_IsCoop())
+    // Added: more than fit in the list at once. In a campaign the others know
+    // of a change from here alone.
+    if ( sithSector_numModifiedSectors >= 0x10 && sithMulti_IsCoop() )
         sithSector_SyncSectors();
 
     if (!sithMessage_g_outputstream || sithSector_numModifiedSectors >= 0x10)

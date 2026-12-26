@@ -45,9 +45,9 @@ from run_coop_e2e_test import DEFAULT_BUILD_DIR, DEFAULT_JK1_ROOT, DEFAULT_MOTS_
 
 SOURCE = Path(__file__).with_name("coop_world_e2e.c")
 # Screens that wait for a player's click, and the end of a level, go by the driver.
-WRAPPED = ("jkGuiMain_Show", "jkGuiMultiTally_Show", "jkCredits_Show", "jkCredits_Tick", "jkCredits_Skip",
+WRAPPED = ("jkGuiMain_Show", "jkGuiMultiTally_Show", "jkGuiMultiTally_ShowOf", "jkCredits_Show", "jkCredits_Tick", "jkCredits_Skip",
            "jkGuiDialog_ErrorDialog", "jkGuiRend_DisplayAndReturnClicked", "sithMessage_ProcessMessages", "jkCoop_OnEndLevel",
-           "jkMain_EndLevel", "stdReleaseCheck_Start")
+           "jkMain_EndLevel", "sithMulti_Update", "stdReleaseCheck_Start")
 GAMES = {"jk": ("JK1", ("jk1.gob",)), "mots": ("JKM", ("jkm.goo", "jkm.gob"))}
 GAMEPLAY, MENU, CREDITS = 5, 3, 13
 
@@ -336,8 +336,7 @@ def everywhere(game: Game, host: Game) -> None:
 
 
 def cancel(party: Party, levels: list[str]) -> tuple[str, list[str]]:
-    # A room with plenty of changed walls, things and AI. Small maps sometimes
-    # finish synchronizing before Cancel, which wouldn't exercise this bug.
+    # Both maps give the rejoin a substantial world to check after cancelling.
     level = "02narshadda.jkl" if party.game == "jk" else "s1l1_rebelbase.jkl"
     host = party.host(level)
     time.sleep(1)
@@ -345,14 +344,17 @@ def cancel(party: Party, levels: list[str]) -> tuple[str, list[str]]:
     everywhere(host, host)
     time.sleep(party.options.wait)
     guest = party.start("Guest")
+    host.do("holdjoin 1")
     guest.do("cancel 1200")
     with ThreadPoolExecutor(1) as pool:
         first = pool.submit(guest.do, f"join {party.port}", 90)
         host.until("still sending the first level", lambda s: s["joining"], 8)
         first.result()
     guest.until("back in the menu after Cancel", lambda s: s["menu"], 20)
-    # Reuse the same game immediately. A delay could let the previous sync
-    # complete and hide a stale cursor that sends only the tail of the level.
+    # The disconnect must clear the pending slot without completing a sync.
+    host.until("pending join cleared", lambda s: not s["joining"] and len(s["players"]) == 1, 10)
+    host.do("holdjoin 0")
+    # Reuse the same process and connection slot immediately.
     party.join(host, guest)
     time.sleep(2.5)
     after_scene(host, guest)
@@ -565,6 +567,9 @@ def gear(party: Party, level: str) -> tuple[str, list[str]]:
     guest = party.start("Guest")
     guest.do("difficulty 0")
     party.join(host, guest)
+    # A guest can watch the party for up to ten seconds while the host is
+    # fighting. The starting weapon is pending until the guest actually enters.
+    guest.until("in play after watching a teammate", lambda state: not state["waiting"], seconds=13)
     time.sleep(1.5)
     theirs, now = bins(guest), bins(host)
     for key in sorted(set(ours) | set(theirs), key=lambda k: (len(k), k)):

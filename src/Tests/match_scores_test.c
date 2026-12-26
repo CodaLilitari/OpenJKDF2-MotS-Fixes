@@ -19,11 +19,12 @@ static void jkMain_StartNextLevelInEpisode(int a, int b) { (void)a; (void)b; ++l
 enum { JK_COOP_STAGE_TALLY, JK_COOP_STAGE_FORCE };
 static int Main_bHeadless;
 static int sithMulti_IsCoop(void) { return 0; }
-static void jkCoop_IntermissionBegin(int s) { (void)s; }
+enum { JK_COOP_STEP_RESULTS = 1 };
+static void jkCoop_IntermissionBegin(int step, int s) { (void)step; (void)s; }
 static void jkCoop_SetLocalReady(int r, int s) { (void)r; (void)s; }
 static void jkCoop_IntermissionEnd(void) {}
-static void jkCoop_SnapshotCarryoverLoadout(void) {}
-static int jkCoop_RunIntermissionReady(void) { return 0; }
+static void jkCoopLoadout_Keep(void) {}
+static int jkCoop_RunIntermissionReady(int step) { (void)step; return 0; }
 static void sithMulti_Shutdown(void) {}
 #include "end-level.inc"
 static int checks;

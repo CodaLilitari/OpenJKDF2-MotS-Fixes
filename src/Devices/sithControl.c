@@ -1,5 +1,7 @@
 #include "Primitives/rdMatrix.h"
 #include "sithControl.h"
+#include "Gameplay/jkCoop.h"
+#include "Gameplay/jkCoopEntry.h"
 
 #include "General/sithStrTable.h"
 #include "Platform/stdControl.h"
@@ -1264,6 +1266,13 @@ int sithControl_HandlePlayer(SithThing *player, flex_t deltaSecs)
         goto debug_controls;
     }
 
+    // Added: co-op. A player who waits to go in beside a teammate.
+    if ( jkCoopEntry_IsWaiting() )
+    {
+        jkCoopEntry_Controls();
+        return 0;
+    }
+
     if ( (g_debugmodeFlags & DEBUGFLAG_IN_EDITOR) == 0 || !sithControl_GetKey(INPUT_FUNC_DEBUG, 0) )
     {
         if (player->flags & SITH_TF_DEAD)
@@ -1282,6 +1291,12 @@ int sithControl_HandlePlayer(SithThing *player, flex_t deltaSecs)
                     goto LABEL_39;
                 if ( sithControl_death_msgtimer <= sithTime_g_msecGameTime )
                 {
+                    // Added: co-op says it below the view, with the arrow keys (jkCoopEntry_GetLines)
+                    if ( sithMulti_IsCoop() )
+                    {
+                        sithControl_death_msgtimer = 0;
+                        goto LABEL_39;
+                    }
                     if ( sithNet_isMulti )
                     {
                         v17 = sithStrTable_GetUniStringWithFallback("PRESS_ACTIVATE_TO_RESPAWN");
@@ -1298,6 +1313,8 @@ int sithControl_HandlePlayer(SithThing *player, flex_t deltaSecs)
                     sithConsole_AlertSound();
                     sithControl_death_msgtimer = 0;
 LABEL_39:
+                    if ( sithMulti_IsCoop() && jkCoopEntry_PickWhileDead() ) // Added
+                        return 0;
 #ifdef QOL_IMPROVEMENTS
                     // HACK: Prevent exploding yourself on reloading
                     tmp = sithControl_GetKey(INPUT_FUNC_ACTIVATE, &input_read);

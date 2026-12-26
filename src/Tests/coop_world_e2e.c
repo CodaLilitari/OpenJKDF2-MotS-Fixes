@@ -24,6 +24,8 @@
 #include "Main/jkHudInv.h"
 #include "Main/sithMain.h"
 #include "Gameplay/jkCoop.h"
+#include "Gameplay/jkCoopAlert.h"
+#include "Gameplay/jkCoopEntry.h"
 #include "Gameplay/sithPlayer.h"
 #include "Gameplay/sithInventory.h"
 #include "Gameplay/sithTime.h"
@@ -72,6 +74,7 @@ static char g_error[256];
 // Screens that wait for a player's click (linked with --wrap).
 void __wrap_jkGuiMain_Show(void) { g_inMenu = 1; }
 int __wrap_jkGuiMultiTally_Show(int a) { (void)a; return 1; }
+int __wrap_jkGuiMultiTally_ShowOf(int a, int bCoop) { (void)a; (void)bCoop; return 1; }
 int __wrap_jkCredits_Show(void) { return 1; }
 int __wrap_jkCredits_Tick(void) { return 0; } // until the player skips them
 void __wrap_jkCredits_Skip(void) {}
@@ -91,6 +94,18 @@ void __wrap_jkCoop_OnEndLevel(int path)
 }
 int __real_jkMain_EndLevel(int path);
 int __wrap_jkMain_EndLevel(int path) { return g_noEnd ? 0 : __real_jkMain_EndLevel(path); } // in single player
+
+// A v2 host sends the entire initial world in one update. Hold the first
+// update of a pending join on request, while still processing disconnects.
+// This tests a real cancelled connection without racing the host's frame rate.
+static int g_holdJoin;
+void __real_sithMulti_Update(int msecDeltaTime);
+void __wrap_sithMulti_Update(int msecDeltaTime)
+{
+    if (g_holdJoin && sithNet_isServer && sithNet_bNeedsFullThingSyncForLeaveJoin)
+        return;
+    __real_sithMulti_Update(msecDeltaTime);
+}
 
 // A guest who is being sent the level waits at a menu with a Cancel button.
 static jkGuiMenu* g_menu;
@@ -142,6 +157,7 @@ static void tell_state(void)
     fprintf(g_out, "{\"level\":\"%s\",\"gui\":%d,\"menu\":%d,\"multi\":%d,\"server\":%d,\"me\":%d,\"ms\":%u,\"diff\":%d,\"coop\":%d,\"ends\":%d,\"entry\":%d,\"error\":\"%s\"",
             w ? w->map_jkl_fname : "", jkSmack_currentGuiState, g_inMenu, sithNet_isMulti, sithNet_isServer, playerThingIdx, (unsigned)sithTime_g_msecGameTime,
             jkPlayer_setDiff, sithMulti_IsCoop(), g_numEnds, entry ? entry->lineNum : -1, g_error);
+    fprintf(g_out, ",\"waiting\":%d", w && jkCoopEntry_IsWaiting());
     // Whether a scene is on: the camera is on something else, or as Mysteries of the Sith has it.
     const SithCamera* camera = sithCamera_g_pCurCamera;
     fprintf(g_out, ",\"scene\":%d", w && (jkGuiMultiplayer_mpcInfo.pCutsceneCog || (camera && sithPlayer_g_pLocalPlayerThing && camera->pPrimaryFocusThing != sithPlayer_g_pLocalPlayerThing)));
@@ -292,7 +308,7 @@ static int see(int idx)
     if (t->flags & SITH_TF_INCAMFOV) return 1;
     if (t->flags & SITH_TF_CAPTURED) sithCog_ThingSendMessage(t, 0, SITH_MESSAGE_SIGHTED);
     if (t->controlType == SITH_CT_AI && t->actor) t->actor->flags &= ~SITHAI_MODE_SLEEPING;
-    jkCoop_ThingSeen(t);
+    jkCoopAlert_Saw(t);
     t->flags |= SITH_TF_INCAMFOV;
     return 1;
 }
@@ -474,6 +490,7 @@ static int obey(char* line)
     else if (IS("single", 3)) answer = play_alone(a[1], a[2], atoi(a[3]));
     else if (IS("difficulty", 1)) set_difficulty(atoi(a[1]));
     else if (IS("menu", 0)) jkMain_MenuReturn(); // as from the menu that Esc opens
+    else if (IS("holdjoin", 1)) g_holdJoin = atoi(a[1]);
     else if (IS("cancel", 1)) g_cancelMs = atoi(a[1]); // that long after they start to wait for the level
     else if (IS("noend", 1)) g_noEnd = atoi(a[1]);
     else if (IS("invulnerable", 1)) g_invulnerable = atoi(a[1]);
