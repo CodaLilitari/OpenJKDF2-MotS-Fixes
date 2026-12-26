@@ -24,6 +24,7 @@
 #include "Main/jkHudInv.h"
 #include "Main/sithMain.h"
 #include "Gameplay/jkCoop.h"
+#include "Gameplay/jkCoopActor.h"
 #include "Gameplay/jkCoopAlert.h"
 #include "Gameplay/jkCoopEntry.h"
 #include "Gameplay/sithPlayer.h"
@@ -211,12 +212,32 @@ static void tell_things(void)
 static void tell_walls(void)
 {
     const SithWorld* w = sithWorld_g_pCurrentWorld;
-    for (int i = 0; w && i < (int)w->numSurfaces; i++)
+    if (!w) return;
+
+    // In co-op a camera operator sees a different button picture. Mark the
+    // actual viewswitch only, never every surface linked to the monitor.
+    static const char* const cameras[] = {
+        "00_singlecam.cog", "00_unicam.cog", "s1l3_cameraviewswitch.cog",
+    };
+    unsigned char* local = calloc(w->numSurfaces, 1);
+    for (int i = 0; local && i < (int)w->numCogs; i++)
+    {
+        const sithCog* cog = &w->aCogs[i];
+        if (!(cog->flags & SITH_COG_LOCAL) || !(cog->flags & SITHCOG_NOSYNC)
+            || !cog->pScript || !JK_COOP_IS_SCRIPT(cog, cameras))
+            continue;
+        const SithCogSymbol* view = jkCoopActor_FindVariable(cog, "viewswitch");
+        if (view && view->val.type == SITHCOG_VALUE_INT && (uint32_t)view->val.data[0] < w->numSurfaces)
+            local[(uint32_t)view->val.data[0]] = 1;
+    }
+    for (int i = 0; i < (int)w->numSurfaces; i++)
     {
         const SithSurface* s = &w->surfaces[i];
-        fprintf(g_out, "%x\t%x\t%d\t%d\t%d\t%.2f\t%s\t%d\n", (unsigned)(s->flags & ~SITH_SURFACE_CHANGED), (unsigned)(s->pAdjoin ? s->pAdjoin->flags : 0), (int)s->surfaceInfo.face.geometryMode,
-                (int)s->surfaceInfo.face.lightingMode, (int)s->surfaceInfo.face.wallCel, (double)s->surfaceInfo.face.extraLight, mat_name(s->surfaceInfo.face.material), s->pSector ? (int)s->pSector->id : -1);
+        fprintf(g_out, "%x\t%x\t%d\t%d\t%d\t%.2f\t%s\t%d%s\n", (unsigned)(s->flags & ~SITH_SURFACE_CHANGED), (unsigned)(s->pAdjoin ? s->pAdjoin->flags : 0), (int)s->surfaceInfo.face.geometryMode,
+                (int)s->surfaceInfo.face.lightingMode, (int)s->surfaceInfo.face.wallCel, (double)s->surfaceInfo.face.extraLight, mat_name(s->surfaceInfo.face.material),
+                s->pSector ? (int)s->pSector->id : -1, local && local[i] ? "\tviewswitch" : "");
     }
+    free(local);
 }
 static void tell_rooms(void)
 {

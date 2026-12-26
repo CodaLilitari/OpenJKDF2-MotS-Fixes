@@ -512,6 +512,12 @@ static void jkCoopEntry_Reset(void) {}
 static int jkCoopEntry_GetMate(void) { return -1; }
 static void jkCoopEntry_SendFights(int idTo) { (void)idTo; }
 static void jkCoopEntry_SetFights(uint32_t mask) { (void)mask; }
+static int sithWeapon_8BD024 = -1;
+static void jkCoopLoadout_TakeInHand(SithThing* player, SithPlayer* slot, int weapon)
+{
+    (void)player;
+    slot->curWeaponID = weapon;
+}
 static void jkCoopLoadout_SendWeapons(int idTo) { (void)idTo; }
 static int jkCoopStart_IsRunning(void) { return g_starting; }
 static int g_sender = -1;
@@ -1740,6 +1746,42 @@ static void test_rooms_that_kill_the_returned(void)
     puts("PASS a room that kills whoever comes back in it is not used again");
 }
 
+static void test_disarmed_entry(void)
+{
+    reset_env();
+    sithNet_isMulti = 1;
+    sithMulti_SetCoopMode(1);
+    Main_bMotsCompat = 1;
+    SithThing thing = {0};
+    SithPlayer* slot = &jkPlayer_playerInfos[1];
+    thing.actorParams.pPlayer = slot;
+    sithPlayer_g_pLocalPlayerThing = &thing;
+    sithPlayer_g_pLocalPlayer = slot;
+
+    /* In Stronghold the start timer runs before a waiting guest enters.
+       A player with an available bin or an energy weapon still gets ammo. */
+    for (int i = 0; i < 3; ++i)
+    {
+        jkCoopLoadout_ResetLevel();
+        memset(slot->aItems, 0, sizeof(slot->aItems));
+        slot->curWeaponID = SITHBIN_MOTS_NONE;
+        slot->aItems[SITHBIN_MOTS_FISTS].amount = 1;
+        if (i == 1) slot->aItems[SITHBIN_ENERGY].state = SITHINVENTORY_ITEM_AVAILABLE;
+        if (i == 2) slot->aItems[SITHBIN_MOTS_BLASTECH].amount = 1;
+        for (int respawn = 0; respawn < 2; ++respawn)
+        {
+            slot->aItems[SITHBIN_ENERGY].amount = 0;
+            jkCoopLoadout_BeginNewPlayer(&thing);
+            slot->aItems[SITHBIN_ENERGY].amount = 50;
+            slot->aItems[SITHBIN_BATTERY].amount = 100;
+            jkCoopLoadout_EndNewPlayer(&thing);
+            CHECK(slot->aItems[SITHBIN_ENERGY].amount == (i || respawn ? 50 : 0));
+            CHECK(slot->aItems[SITHBIN_BATTERY].amount == 100);
+        }
+    }
+    puts("PASS a late Stronghold entry keeps the loadout that its mission gave it");
+}
+
 static void test_join_before_welcome(void)
 {
     reset_env();
@@ -2572,6 +2614,7 @@ int main(void)
     test_checkpoint_proof();
     test_rooms_that_kill_the_returned();
     test_one_man_lift();
+    test_disarmed_entry();
     test_join_before_welcome();
     test_powers_are_rested_in_the_next_level();
     test_story_vote_and_unlocked_force();

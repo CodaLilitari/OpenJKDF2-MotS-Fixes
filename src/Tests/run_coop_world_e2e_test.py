@@ -218,6 +218,13 @@ def minds(game: Game) -> dict:
     return {int(f[0]): (f[1] == "1", int(f[2])) for f in (line.split("\t") for line in game.ask("minds"))}
 
 
+def local_monitor(a: str, b: str) -> bool:
+    """Both games must identify the same local switch. Only its on/off picture may differ."""
+    x, y = a.split("\t"), b.split("\t")
+    return (len(x) == len(y) == 9 and x[8] == y[8] == "viewswitch" and {x[4], y[4]} == {"0", "1"}
+            and x[:4] == y[:4] and x[5:] == y[5:])
+
+
 def compare(host: Game, guest: Game, looks: int = 7, gap: float = 1.1) -> tuple[str, list[str]]:
     """Look at both several times. What moves is somewhere else each time, and only what stays apart counts."""
     seen = []
@@ -226,12 +233,27 @@ def compare(host: Game, guest: Game, looks: int = 7, gap: float = 1.1) -> tuple[
             if n:
                 time.sleep(gap)
             seen.append([list(pool.map(f, (host, guest))) for f in (things, lambda g: g.ask("walls"), lambda g: g.ask("rooms"), moving)])
-    out = []
+        # A new drop can be created between the two reads in the last
+        # sample. Earlier frames with neither copy cannot prove a mismatch.
+        last = seen[-1][0]
+        fresh = last[0].keys() ^ last[1].keys()
+        for look in seen[:-1]:
+            for side in look[0]:
+                fresh.difference_update(side)
+        if fresh:
+            time.sleep(gap)
+            check = list(pool.map(things, (host, guest)))
 
-    last = seen[-1][0]
+    out = []
     awake = {guid for guid, (is_awake, _) in minds(host).items() if is_awake}
     for guid in sorted(set(last[0]) | set(last[1])):
         pairs = [(look[0][0].get(guid), look[0][1].get(guid)) for look in seen]
+        if guid in fresh:
+            follow = check[0].get(guid), check[1].get(guid)
+            if follow == (None, None):
+                continue
+            pairs.append(follow)
+        pairs = [(a, b) for a, b in pairs if a or b]
         if all((a is None) != (b is None) for a, b in pairs):
             whose = "host" if pairs[-1][0] else "guest"
             t = pairs[-1][0] or pairs[-1][1]
@@ -259,7 +281,7 @@ def compare(host: Game, guest: Game, looks: int = 7, gap: float = 1.1) -> tuple[
         counts.append(len(seen[0][kind][0]))
         for i in range(counts[-1]):
             values = [[look[kind][k][i] for look in seen] for k in (0, 1)]
-            if all(a == b for a, b in zip(*values)):
+            if all(a == b or (kind == 1 and local_monitor(a, b)) for a, b in zip(*values)):
                 continue
             h, g = set(values[0]), set(values[1])
             if looks < 6 and (all(f"{name} {i}" in moves for moves in seen[-1][3]) or len(h) > 1 and len(g) > 1):

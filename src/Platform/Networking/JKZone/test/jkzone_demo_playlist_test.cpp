@@ -17,6 +17,7 @@
 #include "Platform/Networking/JKZone/jkzone_xfer.h"
 #include "Platform/Networking/JKZone/stdComm_JKZone.h"
 
+#include "Dss/sithMulti.h"
 #include "Gameplay/jkCoop.h"
 #include "General/stdString.h"
 extern "C" {
@@ -251,6 +252,19 @@ static const uint8_t kCampaignWire[JK_COOP_META_WIRE_SIZE] = {
     'J', 'K', 'C', 'P', JK_COOP_PROTOCOL_VERSION, 2, 0, 0, 5, 0, 0, 0, 0, 0, 0, 0
 };
 static int s_coopApplications = 0;
+static int s_modeChanges = 0;
+static int s_campaign = 0;
+void sithMulti_SetCoopMode(int enable) { ++s_modeChanges; s_campaign = !!enable; }
+int sithMulti_IsCampaign(void) { return s_campaign; }
+int sithMulti_ShouldReportDisconnect(uint32_t id)
+{
+    // These lobby and playlist cases have no pending snapshot transfer.
+    for (uint32_t i = 0; id && i < jkPlayer_maxPlayers && i < JKPLAYER_NUM_INFOS; ++i)
+        if ((jkPlayer_playerInfos[i].flags & 2) && jkPlayer_playerInfos[i].playerNetId == id)
+            return 1;
+    return 0;
+}
+
 void jkCoop_GetSessionConfig(jkCoopSessionConfig* out)
 {
     *out = {JK_COOP_PROTOCOL_VERSION, 2, 0, 5, 0};
@@ -608,6 +622,7 @@ static void TestMixedRoomSelection()
     stdComm_JKZone_DescribeEntry(0, desc, 128);
     CHECK(!desc[0], "retail room inherits neither tag nor hit rules");
 
+    const int changesBefore = s_modeChanges;
     // Changing the local filter invalidates the old selection before any join is sent.
     net.sentText.clear();
     Main_bJKZoneDemo = 1;
@@ -630,6 +645,8 @@ static void TestMixedRoomSelection()
           "campaign converted to retail is rejected before applying settings");
     CHECK(net.sentText.size() == 2 && net.sentText[0] == "join 40" && net.sentText[1] == "leave",
           "campaign selection uses its own room id");
+
+    CHECK(s_modeChanges == changesBefore, "rejected welcomes leave the current campaign mode alone");
 
     // The co-op shortcut uses the same relay with a filtered view.
     stdComm_JKZone_SetCoopMode(1);

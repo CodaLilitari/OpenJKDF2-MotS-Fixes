@@ -211,6 +211,7 @@ def extract_production(directory: Path) -> dict[str, bytes]:
     arms = loadout[loadout.index("typedef struct jkCoopArm"):loadout.index("// The later missions,")]
     bins = set(re.findall(r"\bSITHBIN_\w+", arms))
     bins.update(("SITHBIN_MOTS_EWEB", "SITHBIN_STAT_YSALIMARI", "SITHBIN_FORCEARMOR", "SITHBIN_REVIVE",
+                 "SITHBIN_BATTERY", "SITHBIN_FORCEMANA",
                  "SITH_TF_CAPTURED", "SITH_TF_INCAMFOV", "SITH_MESSAGE_SIGHTED", "SITH_MESSAGE_SHUTDOWN"))
     for name in sorted(bins):
         entry = unique_match(rf"^[ \t]*{name}\s*=\s*(0x[0-9a-fA-F]+|[0-9]+)", enums_src, name)
@@ -271,10 +272,12 @@ def extract_production(directory: Path) -> dict[str, bytes]:
         (coop_src, "jkCoop_", ("FreeWhoIsBack", "IsHeldByScene")),
         (src["src/Engine/sithRender.c"], "sithRender_", ("FirstSight",)),
         (alert, "jkCoopAlert_", ("Reset", "Saw", "Tick", "Process")),
-        (load, "jkCoopLoadout_", ("ResetLevel", "ResetSession", "Keep", "WasInLastMission", "IsBoost", "Bring", "TakeHosts", "IsWeapon", "ProcessWeapons")),
+        (load, "jkCoopLoadout_", ("ResetLevel", "ResetSession", "Keep", "WasInLastMission", "IsBoost", "Bring", "TakeHosts", "IsWeapon", "ProcessWeapons",
+                                  "GetHeld", "BeginNewPlayer", "DisarmedEntry", "EndNewPlayer")),
     ]:
         for name in names:
             functions.append(extract_block(text, rf"^(?:static )?(?:int|void) {prefix}{name}\(", prefix + name))
+    functions.append(extract_block(load, r"^static SithPlayer\* jkCoopLoadout_GetOwn\(", "jkCoopLoadout_GetOwn"))
     functions.append(extract_block(load, r"^static const jkCoopArm\* jkCoopLoadout_FindArm\(", "jkCoopLoadout_FindArm"))
     # Forward declarations follow the actual signatures, including static helpers.
     coop_parts += [fn.split("{", 1)[0].strip() + ";" for fn in functions]

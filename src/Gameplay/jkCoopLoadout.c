@@ -596,12 +596,31 @@ static void jkCoopLoadout_TakeInHand(SithThing* pPlayer, SithPlayer* pOwn, int w
     sithWeapon_SelectWeapon(pPlayer, weapon, 0);
 }
 
+// A mission can disarm someone before a late entry (Mara in Stronghold).
+// NEWPLAYER would otherwise put an invisible stock of 50 energy back.
+// Never remove an armed player's allowance, or change a later respawn.
+static int jkCoopLoadout_DisarmedEntry(void)
+{
+    if (!Main_bMotsCompat || s_bWasIn
+        || s_aHad[SITHBIN_ENERGY].amount > 0.0
+        || (s_aHad[SITHBIN_ENERGY].state & SITHINVENTORY_ITEM_AVAILABLE))
+        return 0;
+    for (size_t i = 0; i < sizeof(s_aMotsArms) / sizeof(s_aMotsArms[0]); ++i)
+    {
+        const jkCoopArm* pArm = &s_aMotsArms[i];
+        if (pArm->ammo == SITHBIN_ENERGY && s_aHad[pArm->weapon].amount > 0.0)
+            return 0;
+    }
+    return 1;
+}
+
 void jkCoopLoadout_EndNewPlayer(SithThing* pPlayer)
 {
     SithPlayer* pOwn = jkCoopLoadout_GetOwn(pPlayer);
     if (!s_bComing || !pOwn)
         return;
 
+    int bDisarmed = jkCoopLoadout_DisarmedEntry();
     s_bComing = 0;
     s_bWasIn = 1;
     for (int i = 0; i < SITHBIN_NUMBINS; ++i)
@@ -610,7 +629,8 @@ void jkCoopLoadout_EndNewPlayer(SithThing* pPlayer)
         if (jkCoopLoadout_IsBoost(i))
             continue;
         // At least what the game gives everyone who begins a mission.
-        int bLeast = i == SITHBIN_ENERGY || i == SITHBIN_BATTERY || i == SITHBIN_FORCEMANA || i == SITHBIN_SHIELDS;
+        int bLeast = (i == SITHBIN_ENERGY && !bDisarmed) || i == SITHBIN_BATTERY
+            || i == SITHBIN_FORCEMANA || i == SITHBIN_SHIELDS;
         if (!bLeast || pItem->amount < s_aHad[i].amount)
             pItem->amount = s_aHad[i].amount;
         // The scripts have switched off whatever was on.

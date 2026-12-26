@@ -40,6 +40,12 @@ what differs each time. Every game's own shots, sparks and splinters are left ou
 and so is how long a body lies there. Enemies who walk, or whom nobody has seen yet,
 may be up to 0.6 units apart, everything else 0.15.
 
+A new object first seen by one peer on the last read gets one follow-up read.
+A persistent one-sided object still fails. On a local, unsynchronized camera
+switch, the displayed cel can be on for one player and off for the other.
+This exception requires both games to identify the surface as a `viewswitch`.
+Its material, light and sector must still agree.
+
 The parts that need no game files are in the host regressions `coop-core`,
 `coop-world`, `mots-play` and `gns-connections`.
 
