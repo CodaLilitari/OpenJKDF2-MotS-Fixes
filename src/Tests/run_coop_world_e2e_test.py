@@ -13,6 +13,7 @@ has: every thing, wall and room, and all that moves or changes by itself.
   alone     the guest goes ahead alone, and the enemies there go for the guest as they do in single player
   bodies    enemies die in a blast that throws them about in the host's game alone, and lie at one place in both
   journey   both go on from level to level as the campaign does, and on Jedi Knight's other way, too
+  cancel    cancel while the level is being sent and immediately rejoin on the same connection slot
   leaving   the guest or the host leaves: in a level, and just as it ends
   ending    the campaign's last level ends, and the same two play a new one
 
@@ -45,7 +46,8 @@ from run_coop_e2e_test import DEFAULT_BUILD_DIR, DEFAULT_JK1_ROOT, DEFAULT_MOTS_
 SOURCE = Path(__file__).with_name("coop_world_e2e.c")
 # Screens that wait for a player's click, and the end of a level, go by the driver.
 WRAPPED = ("jkGuiMain_Show", "jkGuiMultiTally_Show", "jkCredits_Show", "jkCredits_Tick", "jkCredits_Skip",
-           "jkGuiDialog_ErrorDialog", "jkCoop_OnEndLevel", "jkMain_EndLevel", "stdReleaseCheck_Start")
+           "jkGuiDialog_ErrorDialog", "jkGuiRend_DisplayAndReturnClicked", "sithMessage_ProcessMessages", "jkCoop_OnEndLevel",
+           "jkMain_EndLevel", "stdReleaseCheck_Start")
 GAMES = {"jk": ("JK1", ("jk1.gob",)), "mots": ("JKM", ("jkm.goo", "jkm.gob"))}
 GAMEPLAY, MENU, CREDITS = 5, 3, 13
 
@@ -331,6 +333,31 @@ def everywhere(game: Game, host: Game) -> None:
     for what in ("everywhere", "everything"):
         game.do(what)
         time.sleep(0.3)
+
+
+def cancel(party: Party, levels: list[str]) -> tuple[str, list[str]]:
+    # A room with plenty of changed walls, things and AI. Small maps sometimes
+    # finish synchronizing before Cancel, which wouldn't exercise this bug.
+    level = "02narshadda.jkl" if party.game == "jk" else "s1l1_rebelbase.jkl"
+    host = party.host(level)
+    time.sleep(1)
+    after_scene(host)
+    everywhere(host, host)
+    time.sleep(party.options.wait)
+    guest = party.start("Guest")
+    guest.do("cancel 1200")
+    with ThreadPoolExecutor(1) as pool:
+        first = pool.submit(guest.do, f"join {party.port}", 90)
+        host.until("still sending the first level", lambda s: s["joining"], 8)
+        first.result()
+    guest.until("back in the menu after Cancel", lambda s: s["menu"], 20)
+    # Reuse the same game immediately. A delay could let the previous sync
+    # complete and hide a stale cursor that sends only the tail of the level.
+    party.join(host, guest)
+    time.sleep(2.5)
+    after_scene(host, guest)
+    what, out = compare(host, guest)
+    return f"{level}, cancelled during sync and rejoined, {what}", out
 
 
 def late(party: Party, level: str) -> tuple[str, list[str]]:
@@ -629,7 +656,7 @@ def bodies(party: Party, level: str) -> tuple[str, list[str]]:
 
 
 LEVEL_TESTS = {"late": late, "together": together, "saved": saved, "gear": gear, "alone": alone, "bodies": bodies}
-PARTY_TESTS = {"journey": journey, "leaving": lambda party, levels: leaving(party, levels[0]), "ending": ending}
+PARTY_TESTS = {"cancel": cancel, "journey": journey, "leaving": lambda party, levels: leaving(party, levels[0]), "ending": ending}
 
 
 def campaign_levels(stage: Path, game: str) -> list[str]:

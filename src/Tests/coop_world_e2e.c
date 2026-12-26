@@ -43,6 +43,8 @@
 #include "Dss/jkDSS.h"
 #include "Win95/stdComm.h"
 #include "Win95/Window.h"
+#include "Devices/sithComm.h"
+#include "Gui/jkGUIRend.h"
 #include "Gui/jkGUINetHost.h"
 #include "Gui/jkGUIMultiplayer.h"
 #include "General/stdString.h"
@@ -89,6 +91,32 @@ void __wrap_jkCoop_OnEndLevel(int path)
 }
 int __real_jkMain_EndLevel(int path);
 int __wrap_jkMain_EndLevel(int path) { return g_noEnd ? 0 : __real_jkMain_EndLevel(path); } // in single player
+
+// A guest who is being sent the level waits at a menu with a Cancel button.
+static jkGuiMenu* g_menu;
+static int g_cancelMs = -1; // press it that long after the menu opens, once
+static uint32_t g_cancelAt;
+int __real_jkGuiRend_DisplayAndReturnClicked(jkGuiMenu* menu);
+int __wrap_jkGuiRend_DisplayAndReturnClicked(jkGuiMenu* menu)
+{
+    jkGuiMenu* before = g_menu;
+    g_menu = menu;
+    g_cancelAt = stdPlatform_GetTimeMsec() + g_cancelMs;
+    int clicked = __real_jkGuiRend_DisplayAndReturnClicked(menu);
+    g_menu = before;
+    return clicked;
+}
+int __real_sithMessage_ProcessMessages(void);
+int __wrap_sithMessage_ProcessMessages(void)
+{
+    if (g_menu && g_cancelMs >= 0 && stdPlatform_GetTimeMsec() >= g_cancelAt)
+    {
+        g_cancelMs = -1;
+        g_menu->lastClicked = -1;
+        return 0;
+    }
+    return __real_sithMessage_ProcessMessages();
+}
 
 static int in_level(const SithThing* t)
 {
@@ -446,6 +474,7 @@ static int obey(char* line)
     else if (IS("single", 3)) answer = play_alone(a[1], a[2], atoi(a[3]));
     else if (IS("difficulty", 1)) set_difficulty(atoi(a[1]));
     else if (IS("menu", 0)) jkMain_MenuReturn(); // as from the menu that Esc opens
+    else if (IS("cancel", 1)) g_cancelMs = atoi(a[1]); // that long after they start to wait for the level
     else if (IS("noend", 1)) g_noEnd = atoi(a[1]);
     else if (IS("invulnerable", 1)) g_invulnerable = atoi(a[1]);
     else if (IS("churn", 1)) { g_churn = atoi(a[1]); memset(g_churned, 0, sizeof(g_churned)); }

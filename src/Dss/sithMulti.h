@@ -145,6 +145,7 @@ int sithMulti_ProcessQuit(SithMessage *pMsg);
 int sithMulti_CheckPlayers(int32_t msecTime, SithEventParams* pParam);
 void sithMulti_SyncPlayers(int idTo, int dpFlags);
 int sithMulti_ProcessSyncPlayers(SithMessage *pMsg);
+int sithMulti_ShouldReportDisconnect(uint32_t idPlayer);
 void sithMulti_ProcessPlayerLost(int idPlayer);
 void sithMulti_InitTick(uint32_t tickrate);
 int sithMulti_ProcessJoinRequest(SithMessage *pMsg);

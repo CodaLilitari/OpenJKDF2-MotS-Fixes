@@ -44,9 +44,13 @@ struct jkCoopSessionConfig { int rules; };
 static void jkCoop_GetSessionConfig(jkCoopSessionConfig* c) { c->rules = 0; }
 static size_t jkCoop_EncodeMeta(const jkCoopSessionConfig*, uint8_t*, size_t n) { return n; }
 static Entry sithDplayGNS_storedEntry = {0, 0, 4};
-static int sithMulti_multiModeFlags = MULTIMODEFLAG_COOP, jkPlayer_maxPlayers = 4, jkGuiNetHost_bIsDedicated;
+static int sithMulti_multiModeFlags = MULTIMODEFLAG_COOP, jkGuiNetHost_bIsDedicated;
+enum { JKPLAYER_NUM_INFOS = 32 };
+static uint32_t jkPlayer_maxPlayers = 4;
 struct Player { int flags; uint32_t playerNetId; };
 static Player jkPlayer_playerInfos[32];
+static int sithNet_bNeedsFullThingSyncForLeaveJoin, sithMulti_newPlayerId;
+/* DISCONNECT */
 static bool g_bQuit;
 #define Printf(...) ((void)0)
 #define stdPlatform_Printf(...) ((void)0)
@@ -124,6 +128,21 @@ int main()
         CHECK(next.m_mapClients.size() == 2 && next.availableIds == 7);
         tell(next, 75, how, k_ESteamNetworkingConnectionState_Connecting);
         CHECK(next.m_mapClients.size() == 1 && next.availableIds == 3 && next.m_DisconnectedPeers.empty());
+
+        // Dropping an unwelcomed joiner must stop the right transfer before
+        // the next occupant of that network id gets any of its contents.
+        sithNet_bNeedsFullThingSyncForLeaveJoin = 1;
+        sithMulti_newPlayerId = 2;
+        CHECK(!sithMulti_ShouldReportDisconnect(0));
+        jkPlayer_playerInfos[1] = {2, 2}; // The slot and the transfer can refer to the same peer.
+        CHECK(sithMulti_ShouldReportDisconnect(2));
+        jkPlayer_playerInfos[1] = {2, 0};
+        comes(next, 76);
+        tell(next, 76, how, k_ESteamNetworkingConnectionState_Connected);
+        CHECK(next.m_DisconnectedPeers.empty());
+        tell(next, 74, how, k_ESteamNetworkingConnectionState_Connected);
+        CHECK(next.m_DisconnectedPeers.size() == 1 && next.m_DisconnectedPeers.front() == 2);
+        sithNet_bNeedsFullThingSyncForLeaveJoin = sithMulti_newPlayerId = 0;
 
         // A guest's own connection counts, not the last game's.
         Guest guest;

@@ -431,18 +431,8 @@ static void PeerLeft(int id)
     Net::Get().ClosePeer((uint32_t)id);
     content::PeerLeft(id);
 
-    // Only players who finished joining, like GNSServer.
-    uint32_t limit = jkPlayer_maxPlayers > JKPLAYER_NUM_INFOS ? JKPLAYER_NUM_INFOS : jkPlayer_maxPlayers;
-    for (uint32_t i = 0; i < limit; i++)
-    {
-        if (!i && jkGuiNetHost_bIsDedicated)
-            continue;
-        if ((jkPlayer_playerInfos[i].flags & 2) && jkPlayer_playerInfos[i].playerNetId == (uint32_t)id)
-        {
-            J.disconnected.push_back(id);
-            break;
-        }
-    }
+    if (sithMulti_ShouldReportDisconnect((uint32_t)id))
+        J.disconnected.push_back(id);
 }
 
 // The lobby says player id left. With their direct link still up they're
