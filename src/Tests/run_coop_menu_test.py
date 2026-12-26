@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Exercise the production co-op join gate and story menus with a scripted host.
+"""Exercise the production co-op join gate, score screens and story menus with a scripted host.
 
 Run with python3 src/Tests/run_coop_menu_test.py --cc gcc (or clang).
 No assets or network required. GUI drawing, input and transport are stubbed.
@@ -51,7 +51,8 @@ static void jkGui_SetModeGame(void) {}
 static uint32_t stdPlatform_GetTimeMsec(void) { return 0; }
 static void jkCoop_SleepMs(uint32_t ms) { assert(0); }
 static void jkCoop_SendVotePacket(int to, uint8_t op, int player, int choice) { assert(0); }
-static int sithMulti_IsCoop(void) { return sithNet_isMulti; }
+static int campaign;
+static int sithMulti_IsCoop(void) { return sithNet_isMulti && campaign; }
 int jkCoop_IsActive(void) { return sithMulti_IsCoop(); }
 void jkCoop_StoryVoteBegin(void) { ++starts; s_vote = (jkCoopVoteState){ .active = 1 }; }
 void jkCoop_StoryVoteSubmitLocal(int choice) { submitted = choice; }
@@ -63,9 +64,28 @@ void jkCoop_PumpNetwork(void)
     s_vote.winner = hostResult;
 }
 static void sithMulti_Shutdown(void) { ++shutdowns; }
-static void jkMain_StartNextLevelInEpisode(int first, int branch) { path = branch; }
+enum { JK_EPISODE_SINGLEPLAYER = 1, JK_EPISODE_DEATHMATCH = 2, JKM_EPISODE_SABER = 16,
+       SITHBIN_NEW_STARS = 16, SITHBIN_SPEND_STARS = 17 };
+static struct { int type; } jkEpisode_mLoad;
+static int Main_bMotsCompat, jkSmack_gameMode, jkMain_dword_552B98;
+static int advances, tallies, forceMenus, starCount, readyChecks, cleanup, saved;
+static void stdControl_SetActivation(int on) { assert(!on); }
+void jkCoop_IntermissionBegin(int stage) { assert(stage == JK_COOP_STAGE_TALLY); }
+void jkCoop_IntermissionEnd(void) { ++cleanup; }
+void jkCoop_SetLocalReady(int ready, int stage) { assert(!ready && stage == JK_COOP_STAGE_FORCE); }
+void jkCoop_SnapshotCarryoverLoadout(void) { ++saved; }
+int jkCoop_RunIntermissionReady(void) { ++readyChecks; return hostResult; }
+static int jkGuiSingleTally_Show(void) { ++tallies; return clicked; }
+static double sithPlayer_GetInvItemAmount(int bin) { return starCount; }
+static void jkPlayer_idkEndLevel(void) { assert(Main_bMotsCompat); }
+static int jkMain_StartNextLevelInEpisode(int first, int branch)
+{
+    path = branch;
+    ++advances;
+    return 1;
+}
 static int jkGuiForce_Show(int a, double b, int c, int d, int *branch, int e)
-{ assert(0); return -1; }
+{ assert(starCount); ++forceMenus; return 1; }
 """
 
 CASES = r"""
@@ -80,13 +100,59 @@ static int jkGuiRend_DisplayAndReturnClicked(jkGuiMenu *menu)
 
 static void setup(int click, int result, int drop)
 {
-    sithNet_isMulti = 1;
+    sithNet_isMulti = campaign = 1;
     clicked = click;
     hostResult = result;
     disconnect = drop;
+    advances = tallies = forceMenus = starCount = readyChecks = cleanup = saved = 0;
     path = -1;
     starts = shutdowns = submitted = unloads = 0;
     sithMulti_quitGameState = jkSmack_stopTick = jkSmack_nextGuiState = 0;
+}
+
+static void checkScores(void)
+{
+    for (int mots = 0; mots <= 1; ++mots)
+    {
+        Main_bMotsCompat = mots;
+        jkSmack_gameMode = 2;
+        for (int host = 0; host <= 1; ++host)
+        {
+            sithNet_isServer = host;
+            for (int saber = 0; saber <= mots; ++saber)
+            {
+                setup(-1, 0, 0);
+                campaign = 0;
+                jkEpisode_mLoad.type = saber ? JKM_EPISODE_SABER : JK_EPISODE_DEATHMATCH;
+                starCount = 1;
+                jkMain_EndLevelScreenShow(0, 0);
+                assert(!tallies && !forceMenus && !readyChecks && !shutdowns);
+                assert(advances == 1 && path == 1 && !jkSmack_stopTick);
+            }
+        }
+        jkEpisode_mLoad.type = JK_EPISODE_SINGLEPLAYER;
+        setup(1, 0, 0);
+        sithNet_isMulti = 0;
+        starCount = 1;
+        jkMain_EndLevelScreenShow(0, 0);
+        assert(tallies == 1 && forceMenus == 1 && advances == 1 && !readyChecks);
+        setup(-1, 0, 0);
+        sithNet_isMulti = 0;
+        jkMain_EndLevelScreenShow(0, 0);
+        assert(tallies == 1 && !advances && jkSmack_stopTick);
+
+        // Even under a multiplayer episode, only a completed ready check advances co-op.
+        jkEpisode_mLoad.type = JK_EPISODE_DEATHMATCH;
+        for (int ready = 0; ready <= 1; ++ready)
+        {
+            setup(1, ready, 0);
+            starCount = 1;
+            jkMain_EndLevelScreenShow(0, 0);
+            assert(tallies == 1 && forceMenus == 1 && cleanup == 1 && saved == 1);
+            assert(readyChecks == 1 && advances == ready && shutdowns == !ready);
+        }
+    }
+    puts("PASS JK and MotS match advance, single-player scores and co-op intermission");
 }
 
 int main(void)
@@ -135,6 +201,7 @@ int main(void)
         assert(jkGuiDecision_Show() == 0);
     }
     puts("PASS disconnect while idle and after submission cancels without choosing a path");
+    checkScores();
     return 0;
 }
 """
@@ -156,6 +223,7 @@ def source():
     parts.append(extract_block(core, r"^int jkCoop_RunStoryVote\(", "hook"))
     parts.append(extract_block(decision, r"^int jkGuiDecision_Show\(", "boolean decision"))
     parts.append(extract_block(main, r"^void jkMain_ChoiceShow\(", "campaign branch"))
+    parts.append(extract_block(main, r"^void jkMain_EndLevelScreenShow\(", "end of level"))
     return "\n\n".join(parts + [CASES])
 
 

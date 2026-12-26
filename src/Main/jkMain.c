@@ -526,11 +526,19 @@ void jkMain_EndLevelScreenShow(int a1, int a2)
         return;
     }
 
+    // Ordinary matches already showed the multiplayer scores. The single-player
+    // tally has no countdown and would stall MotS until each player clicked.
+    if (jkEpisode_mLoad.type != JK_EPISODE_SINGLEPLAYER && jkSmack_gameMode == 2)
+    {
+        jkMain_StartNextLevelInEpisode(0, 1);
+        return;
+    }
+
     if (!Main_bMotsCompat) {
-        if ( jkEpisode_mLoad.type != JK_EPISODE_SINGLEPLAYER && jkSmack_gameMode == 2
-          || jkGuiSingleTally_Show() != -1
-          && (sithPlayer_GetInvItemAmount(SITHBIN_NEW_STARS) <= 0.0 && sithPlayer_GetInvItemAmount(SITHBIN_SPEND_STARS) <= 0.0
-           || jkGuiForce_Show(1, 0.0, jkMain_dword_552B98, 0, 0, 1) != -1) )
+        if (jkGuiSingleTally_Show() != -1
+            && ((sithPlayer_GetInvItemAmount(SITHBIN_NEW_STARS) <= 0.0
+                 && sithPlayer_GetInvItemAmount(SITHBIN_SPEND_STARS) <= 0.0)
+                || jkGuiForce_Show(1, 0.0, jkMain_dword_552B98, 0, 0, 1) != -1))
         {
             jkMain_StartNextLevelInEpisode(0, 1);
             return;
