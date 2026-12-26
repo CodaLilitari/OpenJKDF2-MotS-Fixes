@@ -25,6 +25,9 @@ def main() -> None:
     args = parser.parse_args()
     source = SOURCE.read_text(encoding="utf-8").replace("\r\n", "\n")
     code = (ROOT / "src/Tests/gns_connections_test.cpp").read_text(encoding="utf-8")
+    multi = (ROOT / "src/Dss/sithMulti.c").read_text(encoding="utf-8")
+    at = multi.index("int sithMulti_ShouldReportDisconnect(")
+    code = code.replace("/* DISCONNECT */", multi[at:multi.index("\n}", at) + 2])
     code = code.replace("/* HOST */", handler(source, "GNSServer")).replace("/* GUEST */", handler(source, "GNSClient"))
     with tempfile.TemporaryDirectory(prefix="gns-connections-") as temp:
         work = Path(temp)

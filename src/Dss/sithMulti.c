@@ -1061,6 +1061,23 @@ int sithMulti_ProcessSyncPlayers(SithMessage *pMsg)
     return 1;
 }
 
+// The host can already be sending a level before the peer has a roster
+// entry. Queue that departure too, ahead of the next join using this id.
+// Keep transient transport connections out of the game's player list.
+int sithMulti_ShouldReportDisconnect(uint32_t idPlayer)
+{
+    if (!idPlayer)
+        return 0;
+    if (sithNet_bNeedsFullThingSyncForLeaveJoin && idPlayer == (uint32_t)sithMulti_newPlayerId)
+        return 1;
+    for (uint32_t i = jkGuiNetHost_bIsDedicated ? 1u : 0u; i < jkPlayer_maxPlayers && i < JKPLAYER_NUM_INFOS; ++i)
+    {
+        if ((jkPlayer_playerInfos[i].flags & 2) && jkPlayer_playerInfos[i].playerNetId == idPlayer)
+            return 1;
+    }
+    return 0;
+}
+
 void sithMulti_ProcessPlayerLost(int idPlayer)
 {
     uint32_t v1; // eax
@@ -1072,15 +1089,8 @@ void sithMulti_ProcessPlayerLost(int idPlayer)
 
     if ( sithNet_bNeedsFullThingSyncForLeaveJoin && idPlayer == sithMulti_newPlayerId )
     {
-        if ( sithMulti_newPlayerId )
-        {
-            sithComm_netMsgTmp.pktData[0] = 3;
-            sithComm_netMsgTmp.pktData[1] = 0;
-            sithComm_netMsgTmp.netMsg.msg_size = 8;
-            sithComm_netMsgTmp.netMsg.flag_maybe = 0;
-            sithComm_netMsgTmp.netMsg.cogMsgId = DSS_JOINING;
-            sithComm_SendMsgToPlayer(&sithComm_netMsgTmp, sithMulti_newPlayerId, 1, 0);
-        }
+        // They are already gone. A cancellation sent to this recycled id
+        // could cancel a completely different connection.
         sithNet_bNeedsFullThingSyncForLeaveJoin = 0;
         sithMulti_newPlayerId = 0;
         stdComm_currentBigSyncStage = 2;
@@ -1609,7 +1619,7 @@ void sithMulti_Update(int msecDeltaTime)
                 // bytes each. One by one, as in other games, a level's start alone took seconds.
                 const int batch = sithMulti_IsCoop() ? 8 : 1;
                 int numLeft;
-                for (int i = 0; i < update_steps; i++)
+                for (uint32_t i = 0; i < update_steps && sithNet_bNeedsFullThingSyncForLeaveJoin; ++i)
                 {
                     switch ( stdComm_currentBigSyncStage )
                     {

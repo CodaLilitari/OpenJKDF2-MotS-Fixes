@@ -605,16 +605,8 @@ private:
                         pInfo->m_info.m_szEndDebug
                     );
 
-                    // Only send disconnect messages to fully connected clients.
-                    for (int i = 0; i < jkPlayer_maxPlayers; i++)
-                    {
-                        if (!i && jkGuiNetHost_bIsDedicated) continue;
-
-                        if ( (jkPlayer_playerInfos[i].flags & 2) != 0 && jkPlayer_playerInfos[i].playerNetId == itClient->second.m_id) {
-                            m_DisconnectedPeers.push(itClient->second.m_id);
-                            break;
-                        }
-                    }
+                    if (sithMulti_ShouldReportDisconnect(itClient->second.m_id))
+                        m_DisconnectedPeers.push(itClient->second.m_id);
 
                     availableIds &= ~(1ULL << (itClient->second.m_id-1));
                     m_mapClients.erase( itClient );
