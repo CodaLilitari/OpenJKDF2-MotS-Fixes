@@ -4,6 +4,16 @@ This file records behavior, compatibility, build, and validation changes made
 for this fork.  Upstream history remains available in Git; this log describes
 the fork-specific delta and the evidence used to justify it.
 
+## 2026-12-25 · Mono sound placement
+
+- Honor the pan value passed to OpenAL by PlaySoundLocal and the software
+  mixer. Mono sounds now move between the left and right speakers, including
+  when the game sets pan before playback. Stereo recordings and positioned
+  3D sources keep their original handling.
+- Tested in JK and MotS on Linux with a 48 kHz OpenAL Soft stereo output.
+  The same mono cue at pan −0.35 and +0.35 changed from equal channels to
+  about 8.18 dB separation in the requested direction. Center stayed balanced.
+
 ## 2026-12-23 · Full Windows build
 
 - Let the bundled zlib target name its own headers. The JK Zone spectator
