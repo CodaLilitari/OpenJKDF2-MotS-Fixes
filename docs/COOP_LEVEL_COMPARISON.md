@@ -80,7 +80,17 @@ messages.
 | Moving walls, lights and pictures | `src/World/sithSurface.c`, `sithDSS_AnimStatus` in `src/Dss/sithDSS.c` |
 | Enemies, bodies and dropped items | `src/AI/sithAI.c`, `jkCoop_ThingSeen` and `jkCoop_SyncFallingThings` in `src/Gameplay/jkCoop.c` |
 
-## Still open
+## Mixed-client follow-up
+
+The [v2 integration](JKZONE_CAMPAIGN_V2.md) replaces the v1 compatibility
+assumption below. On a private local relay, a browser and a native game
+joined each stock campaign with either side hosting, recovered after a
+direct-link interruption, and reached the next mission together. Separate
+relay-only checks covered a browser joining a restored desktop save.
+These checks used scripted level ends and game-state instrumentation.
+They do not establish public-site deployment or a full mixed playthrough.
+
+## Still open in the 2026-12-23 report
 
 - Nobody has played these changes with a screen yet. The test itself calls the code
   that wakes an enemy a guest sees. JKWeb has the same change, and two browsers showed

@@ -7,6 +7,13 @@ Dark Forces II support.
 
 **[Download the latest release](https://github.com/CodaLilitari/OpenJKDF2-MotS-Fixes/releases/latest)** for Windows x64 or Linux x86-64. Each release has ready-to-run games built from its tag, plus the tagged source. You need your own Jedi Knight or Mysteries of the Sith game data. To build it yourself, including for macOS on Intel and Apple Silicon, the build guide has the pinned dependencies and launch commands for each platform. [Playing a release build](docs/BINARY_RELEASES.md) · [All releases](https://github.com/CodaLilitari/OpenJKDF2-MotS-Fixes/releases) · [Desktop build guide](docs/DESKTOP_SOURCE_RELEASE.md)
 
+## Campaigns with JK Zone v2
+
+The development branch supports [desktop and browser co-op](docs/JKZONE_CAMPAIGN_V2.md)
+in JK and MotS with a compatible JK Zone build. Use the same campaign data
+and JKCP v2 on both sides. Direct IP through Valve GNS remains available
+between desktops. Check the version before pairing a release with this branch.
+
 ## Campaign fixes and [MCP 1.3.0](docs/OPENJKDF2_MCP.md)
 
 Use matching builds on both seats. Co-op now keeps the exact campaign
@@ -42,7 +49,7 @@ in a local test have identical staged game and mod files.
 **Multiplayer → Join Game** can show competitive and campaign rooms together.
 Select **All games**, **Competitive** or **Co-op**. Start a campaign through
 **Multiplayer → Host Co-op** or the existing main-menu **Co-op** shortcut.
-Use matching desktop builds. The [live relay test](docs/JKZONE_COOP_PROTOCOL.md#2-sharing-a-lobby-with-ordinary-multiplayer) confirmed both opening missions in regular JK Zone rooms using the development agent build.
+The earlier desktop-only [live relay test](docs/JKZONE_COOP_PROTOCOL.md#2-sharing-a-lobby-with-ordinary-multiplayer) confirmed both opening missions in regular JK Zone rooms using the development agent build.
 [How to connect](docs/BINARY_RELEASES.md#experimental-campaign-co-op)
 
 ### Also included from 2026.12.19.2

@@ -23,10 +23,11 @@ Choose **Multiplayer → Host Co-op** or **Co-op → Host Co-op** to start a
 campaign. Both open the same settings. **Co-op → Join Co-op** keeps its
 campaign-only list and optional separate relay address. On a relay that
 advertises separate co-op lists, use that shortcut for campaign discovery.
-Make sure both players select the same game and relay. Two agent-enabled desktop clients used the live JK Zone
-relay to play the opening of both campaigns with direct WebRTC disabled.
-The regular room list retained the campaign data. Both processes ran on
-one machine. Browser campaign play still needs engine support. See [campaign setup](BINARY_RELEASES.md#experimental-campaign-co-op).
+Use the same game, relay and [JKCP v2 campaign protocol](JKZONE_CAMPAIGN_V2.md).
+A desktop or a campaign-capable browser can host a new game. A desktop
+host can also start from a save. Local mixed-client tests cover both
+hosting directions. The earlier public-relay check used two desktops
+on one machine with direct WebRTC disabled.
 
 ## Playing
 
