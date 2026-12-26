@@ -70,6 +70,10 @@ Clear the previous transfer before reusing a player's network ID.
   SHOW, `0x435D` is SEEN and `0x435E` is FOES. See
   [the message numbers](../src/types_enums.h). Changing the advertised version
   alone cannot make v1 interoperable.
+* In a JK Zone campaign the host sends WELCOME to all peers after syncing
+  the new player. Browser peers expect the host to announce the new seat.
+  A second welcome for the same active seat is harmless. Direct IP and
+  competitive games keep their existing join sequence.
 * A path move can carry both stop indices as well as position and angles. A pivot still uses
   the v2 level verb. The sector plus one, starting position and optional
   orientation let a guest start the turn from the correct transform. Zero
@@ -98,8 +102,13 @@ game in both hosting directions. Record both map names, player slots and
 positions. Confirm that a dropped ordered event arrives exactly once and
 in order after the direct link goes away, that the link returns and that a
 level change keeps the party together. Repeat with direct links disabled.
-Also join a restored desktop save from a browser. Use a keyboard-only setup
-if headless Chromium floods the renderer with raw pointer events.
+With a third player in the room, check that each peer sees the new name
+once. Have that player leave, reuse the slot with a different name and
+check the departure and arrival separately. A level change should avoid
+repeat announcements for returning teammates. Also join a restored desktop
+save from a browser.
+Use a keyboard-only setup if headless Chromium floods the renderer with
+raw pointer events.
 
 These are development instructions. Local tests do not establish the version
 deployed on a public relay, network behavior across routers, or full campaign

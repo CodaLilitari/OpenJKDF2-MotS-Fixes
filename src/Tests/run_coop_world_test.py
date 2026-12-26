@@ -84,6 +84,9 @@ SUITES = {
         ("Dss/sithMulti.c", "static int sithMulti_WasInParty("),
         ("Dss/sithMulti.c", "static void sithMulti_ActivateJoined("),
         ("Dss/sithMulti.c", "int sithMulti_ProcessWelcome("),
+        ("General/stdString.c", "int stdString_CharToWchar("),
+        ("Dss/sithMulti.c", "int sithMulti_ProcessSyncPlayers("),
+        ("Dss/sithMulti.c", "static void sithMulti_CompleteJoin("),
     ]),
     "join_sync_test": (MATH, "join-sync.inc", [
         ("Dss/sithDSSThing.c", "static void sithDSSThing_ExtractSentAngles("),

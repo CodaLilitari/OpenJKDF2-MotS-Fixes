@@ -723,7 +723,7 @@ int sithMulti_LobbyMessage()
 
 // The host and other seats may hear more than one welcome for a guest.
 // A returning party member still needs activation, without another join notice.
-static void sithMulti_ActivateJoined(int playerNum, int id)
+static void sithMulti_ActivateJoined(int playerNum, int id, int notifyCounts)
 {
     SithPlayer *player = &jkPlayer_playerInfos[playerNum];
     if ((player->flags & 1) || !sithPlayer_ShowPlayer(playerNum, id))
@@ -740,7 +740,7 @@ static void sithMulti_ActivateJoined(int playerNum, int id)
     if (sithMulti_pfNewPlayerJoinedCallback)
         sithMulti_pfNewPlayerJoinedCallback();
     sithDSSThing_UpdateState(sithPlayer_g_pLocalPlayerThing, -1, 255);
-    if (sithNet_isServer)
+    if (sithNet_isServer && notifyCounts)
     {
         sithNet_bSyncScores = 1;
         jkCoop_NotifyPlayerCountChanged();
@@ -765,7 +765,7 @@ int sithMulti_ProcessWelcome(SithMessage *pMsg)
 
     if ( v2 != stdComm_dplayIdSelf )
     {
-        sithMulti_ActivateJoined(v1, v2);
+        sithMulti_ActivateJoined(v1, v2, 1);
         return 1;
     }
     if ( (g_submodeFlags & 8) == 0 )
@@ -1033,6 +1033,10 @@ int sithMulti_ProcessSyncPlayers(SithMessage *pMsg)
     char16_t a1a[128]; // [esp+30h] [ebp-200h] BYREF
     char16_t v22[128]; // [esp+130h] [ebp-100h] BYREF
 
+    // Join callbacks can send state via the same message buffer. Preserve
+    // scores and subsequent player records while applying the roster.
+    SithMessage rosterCopy = *pMsg;
+    pMsg = &rosterCopy;
     NETMSG_IN_START(pMsg);
 
     sithNet_MultiModeFlags = 0;
@@ -1065,35 +1069,37 @@ int sithMulti_ProcessSyncPlayers(SithMessage *pMsg)
                     sithDSSThing_ForgetRemovedGuidsForSlot(v3);
             }
             v6->playerNetId = v8;
-            if ( (v6->flags & 1) == 0 || (v7 & 1) != 0 || (g_submodeFlags & 8) != 0 )
+            // A departure needs the previous name. A join needs the incoming one.
+            if ( !v6->playerNetId && (v7 & 1) != 0 && (g_submodeFlags & 8) == 0 )
             {
-                if ( !v6->playerNetId && (v7 & 1) != 0 && (g_submodeFlags & 8) == 0 )
+                v12 = sithStrTable_GetUniStringWithFallback("%s_HAS_LEFT_THE_GAME");
+                jk_snwprintf(v22, 0x80u, v12, v6->player_name);
+                sithConsole_PrintWString(v22);
+                sithConsole_AlertSound();
+                if ( v6->playerNetId == sithNet_serverNetId )
                 {
-                    v12 = sithStrTable_GetUniStringWithFallback("%s_HAS_LEFT_THE_GAME");
-                    jk_snwprintf(v22, 0x80u, v12, v6);
-                    sithConsole_PrintWString(v22);
+                    v13 = sithStrTable_GetUniStringWithFallback("SERVER_LEFT_GAME");
+                    sithConsole_PrintWString(v13);
                     sithConsole_AlertSound();
-                    if ( v6->playerNetId == sithNet_serverNetId )
+                    if ( sithMulti_quitGameState != 2 || sithTime_g_msecGameTime + MULTI_LEAVEJOIN_DELAY_MS < sithMulti_msecQuitGameTime )
                     {
-                        v13 = sithStrTable_GetUniStringWithFallback("SERVER_LEFT_GAME");
-                        sithConsole_PrintWString(v13);
-                        sithConsole_AlertSound();
-                        if ( sithMulti_quitGameState != 2 || sithTime_g_msecGameTime + MULTI_LEAVEJOIN_DELAY_MS < sithMulti_msecQuitGameTime )
-                        {
-                            sithMulti_quitGameState = 2;
-                            sithMulti_msecQuitGameTime = sithTime_g_msecGameTime + MULTI_LEAVEJOIN_DELAY_MS;
-                        }
+                        sithMulti_quitGameState = 2;
+                        sithMulti_msecQuitGameTime = sithTime_g_msecGameTime + MULTI_LEAVEJOIN_DELAY_MS;
                     }
-                    sithSoundClass_StopSound(v6->pLocalPlayer, 0);
-                    sithPlayer_Startup(v3);
-                    if ( sithNet_isServer )
-                        sithCog_BroadcastMessage(SITH_MESSAGE_LEAVE, 3, v6->pLocalPlayer->idx, 0, v3);
                 }
+                sithSoundClass_StopSound(v6->pLocalPlayer, 0);
+                sithPlayer_Startup(v3);
+                if ( sithNet_isServer )
+                    sithCog_BroadcastMessage(SITH_MESSAGE_LEAVE, 3, v6->pLocalPlayer->idx, 0, v3);
             }
-            else
+
+            NETMSG_POPSTR(a2, 0x10);
+            stdString_CharToWchar(v6->player_name, a2, 0x10);
+
+            if ( (v6->flags & 1) && !(v7 & 1) && !(g_submodeFlags & 8) )
             {
                 v10 = sithStrTable_GetUniStringWithFallback("%s_HAS_JOINED_THE_GAME");
-                jk_snwprintf(a1a, 0x80u, v10, v6);
+                jk_snwprintf(a1a, 0x80u, v10, v6->player_name);
                 sithConsole_PrintWString(a1a);
 
                 v6->msecLastCommTime = sithTime_g_msecGameTime;
@@ -1103,9 +1109,6 @@ int sithMulti_ProcessSyncPlayers(SithMessage *pMsg)
                     sithMulti_pfNewPlayerJoinedCallback();
                 sithDSSThing_UpdateState(sithPlayer_g_pLocalPlayerThing, -1, 255);
             }
-            NETMSG_POPSTR(a2, 0x10);
-
-            stdString_CharToWchar(v6->player_name, a2, 15);
 
             v6->numKills = NETMSG_POPS16();
             v6->numKilled = NETMSG_POPS16();
@@ -1599,12 +1602,23 @@ LABEL_11:
     return 1;
 }
 
-// Complete the reservation made by ProcessJoinRequest. Send the desktop
-// welcome to the joiner, who announces the new seat after loading.
+// Complete the reservation made by ProcessJoinRequest.
 static void sithMulti_CompleteJoin(int slot, int id)
 {
     jkPlayer_playerInfos[slot].playerNetId = id;
     sithMulti_SyncPlayers(id, 1);
+#ifdef PLATFORM_JKZONE
+    // Zone clients accept WELCOME from the host. Give every peer the new
+    // name and actor before scores arrive, just as a browser host does.
+    if (stdComm_JKZone_bActive && sithNet_isServer && sithMulti_IsCoop())
+    {
+        // sithMulti_Update notifies ready/vote once when it ends the sync.
+        sithMulti_ActivateJoined(slot, id, 0);
+        sithMulti_SendWelcome(id, slot, -1);
+        return;
+    }
+#endif
+    // Other transports and competitive play keep the self-announcement.
     sithMulti_SendWelcome(id, slot, id);
 }
 
