@@ -2461,6 +2461,9 @@ typedef struct SithWorld
     int32_t numDwLasers;
     sDwLaser* aDwLasers;
 #endif
+#ifdef QOL_IMPROVEMENTS
+    uint32_t numStartsBeforeSharing; // 0 unless this world has shared starts
+#endif
 } SithWorld;
 
 // DroidWorks laser/beam pool entry

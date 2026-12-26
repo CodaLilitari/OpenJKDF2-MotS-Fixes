@@ -1811,6 +1811,14 @@ BOOL stdComm_JKZone_Send(DPID idFrom, DPID idTo, void* lpData, DWORD dwDataSize)
     return ok ? 1 : 0;
 }
 
+// The host's wait after each thing of the level that it sends a joiner (stdComm_GNS_JoinerIntervalMs).
+int stdComm_JKZone_JoinerIntervalMs(int id)
+{
+    if (Net::Get().DirectOpen((uint32_t)id) && rtc::Backlog((uint32_t)id) <= 16384)
+        return 8;
+    return MULTI_BIG_UPDATE_INTERVAL_MS;
+}
+
 void stdComm_JKZone_FeedCopy(const void* pData, uint32_t size)
 {
     if (!stdComm_JKZone_bActive || (!J.hosting && !J.joined) || !pData || !size)

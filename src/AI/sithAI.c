@@ -414,13 +414,22 @@ void sithAI_Process()
             && actor->thing
             && (actor->thing->flags & (SITH_TF_DEAD|SITH_TF_DESTROYED)) == 0
             && actor->thing->actorParams.health > 0.0
-            && (actor->flags & (SITHAI_MODE_DISABLED|SITHAI_MODE_SLEEPING)) == 0)
+            && (actor->flags & SITHAI_MODE_SLEEPING) == 0)
         {
             int bMovingOrTurning = (actor->flags & (SITHAI_MODE_MOVING|SITHAI_MODE_TURNING)) != 0
                 || (actor->thing->moveType == SITH_MT_PHYSICS && !rdVector_IsZero3(&actor->thing->physicsParams.vel));
             int bActive = (actor->flags & SITHAI_MODE_ACTIVE) != 0;
+            int bDisabled = (actor->flags & SITHAI_MODE_DISABLED) != 0;
 
-            if (bRanInstinct || bMovingOrTurning || bActive)
+            // Scripts switch an actor's own mind off and send it where they want it: guards on
+            // their rounds, people in a scene. Guests see it go there, and hear once where it stops.
+            if (bDisabled && !bMovingOrTurning && sithAI_aLastPosSyncMs[v0])
+            {
+                sithAI_aLastPosSyncMs[v0] = 0;
+                sithThing_SyncThing(actor->thing, SITHTHING_SYNC_POS);
+            }
+
+            if (bMovingOrTurning || (!bDisabled && (bRanInstinct || bActive)))
             {
                 uint32_t nowMs = sithTime_g_msecGameTime;
                 uint32_t posIntervalMs = bMovingOrTurning ? 100u : 250u;

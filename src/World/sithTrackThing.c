@@ -7,6 +7,7 @@
 #include "Engine/sithCollision.h"
 #include "World/jkPlayer.h"
 #include "Cog/sithCog.h"
+#include "Dss/sithMulti.h"
 #include "jk.h"
 
 void sithTrackThing_MoveToFrame(SithThing *thing, int goalFrame, flex_t a3)
@@ -47,6 +48,10 @@ void sithTrackThing_Arrivedidk(SithThing *thing)
             return;
         }
         goalFrame = thing->goalframe;
+        // Added: back to the stop it is at, so that's the next one. At rest there is no next one, and
+        // it took itself to be at the first stop afterwards and went past all the others again.
+        if ( sithMulti_IsCoop() )
+            thing->field_258 = goalFrame;
     }
     else
     {
@@ -115,7 +120,8 @@ void sithTrackThing_Tick(SithThing *thing, flex_t deltaSeconds)
 
         // MoTS added: MoveToFrame was kinda just broken in JK?
         // MoTS uses absolute rotations, but maybe JK used deltas?
-        if (Main_bMotsCompat) {
+        // A turn about a post (RotatePivot) and a steady one (Rotate) have no frame to start from: curframe is -1.
+        if (Main_bMotsCompat && thing->curframe >= 0) {
             SithPathFrame* pFrame = &thing->trackParams.aFrames[thing->curframe];
             rdVector_Add3Acc(&rotVec, &pFrame->rot);
             rdVector_NormalizeAngleAcute3(&rotVec);

@@ -114,7 +114,7 @@ void sithSurface_ShowSectorAdjoin(SithSurfaceAdjoin *pAdjoin);
 rdSurface* sithSurface_SurfaceAnim(SithSurface *parent, flex_t a2, uint16_t flags);
 int sithSurface_Startup2();
 int sithSurface_Startup3();
-void sithSurface_SetSectorLight(SithSector *sector, flex_t extraLight, flex_t a3, int a4);
+rdSurface* sithSurface_SetSectorLight(SithSector *sector, flex_t extraLight, flex_t a3, int a4);
 int sithSurface_AllocWorldSurfaces(SithWorld *pWorld, int numSurfaces);
 int sithSurface_AllocWorldAdjoins(SithWorld *pWorld, int numAdjoins);
 void sithSurface_FreeWorldSurfaces(SithWorld *pWorld);
@@ -134,6 +134,7 @@ void sithSurface_HandleThingImpact(SithSurface *pSurf, SithThing *pThing, flex_t
 rdSurface* sithSurface_GetRdSurface(SithSurface *surface);
 rdSurface* sithSurface_GetByIdx(int idx);
 void sithSurface_SyncFull(int mpFlags);
+void sithSurface_SyncFullTo(int idTo, int mpFlags);
 rdSurface* sithSurface_Alloc();
 SithSurface* sithSurface_sub_4E63B0(int idx);
 void sithSurface_SyncSurface(SithSurface *pSurface);

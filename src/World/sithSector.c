@@ -25,6 +25,7 @@
 #include "AI/sithAI.h"
 #include "AI/sithAIClass.h"
 #include "Dss/sithDSS.h"
+#include "Dss/sithMulti.h"
 
 // MOTS altered
 int sithSector_ReadSectorsListText(SithWorld *pWorld, int bSkip)
@@ -324,10 +325,17 @@ void sithSector_SyncSector(SithSector *pSector, int flags)
     SithSector **v5; // ecx
 
     SITH_ASSERTREL(pSector); // Added: J3D assert
-    if ( flags )
+    // Added: a campaign's host sends a sector that changed to whoever joins later,
+    // also when only its flags did: a door opened, or the water came in.
+    if ( flags || sithMulti_IsCoop() )
     {
         pSector->flags |= SITH_SECTOR_SYNC;
     }
+
+    // Added: in one frame a script can change more than this list holds, such as the
+    // wind in a ship's shafts. A campaign's guests never got the rest.
+    if (sithMessage_g_outputstream && sithSector_numModifiedSectors >= 0x10 && sithMulti_IsCoop())
+        sithSector_SyncSectors();
 
     if (!sithMessage_g_outputstream || sithSector_numModifiedSectors >= 0x10)
         return;

@@ -139,6 +139,10 @@ void DirectPlay_EnumPlayers(int a);
 int DirectPlay_StartSession(void* a, void* b);
 void DirectPlay_Destroy();
 int DirectPlay_IdkSessionDesc(jkMultiEntry* pEntry);
+#ifdef PLATFORM_GNS
+// Added: how long the host waits after each thing of the level that it sends a joiner, in ms
+int stdComm_GNS_JoinerIntervalMs(int id);
+#endif
 #endif
 
 #ifdef __cplusplus

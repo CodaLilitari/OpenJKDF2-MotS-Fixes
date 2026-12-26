@@ -358,6 +358,8 @@ void jkCog_SetInvis(sithCog *pCog)
 
     v1 = sithCogExec_PopInt(pCog);
     v2 = sithCogExec_PopThing(pCog);
+    if ( !v2 ) // Added: the script can outlive its thing
+        return;
     if ( v1 <= 0 )
         v2->renderData.curGeoMode = v2->renderData.desiredGeoMode;
     else
@@ -378,6 +380,8 @@ void jkCog_SetInvulnerable(sithCog *pCog)
 
     v1 = sithCogExec_PopInt(pCog);
     v2 = sithCogExec_PopThing(pCog);
+    if ( !v2 ) // Added: the script can outlive its thing
+        return;
     v3 = v2->actorParams.flags;
     if ( v1 <= 0 )
         v4 = v3 & ~8u;
@@ -533,6 +537,10 @@ void jkCog_SetPersuasionInfo(sithCog *ctx)
     v1 = sithCogExec_PopInt(ctx);
     v2 = sithCogExec_PopInt(ctx);
     v3 = sithCogExec_PopThing(ctx);
+    // Added: "newplayer" runs whenever somebody respawns, also after the dark
+    // Jedi this script dresses is dead and gone. In single player it runs once.
+    if ( !v3 || !v3->playerInfo )
+        return;
     v4 = v3->playerInfo;
     v4->maxTwinkles = v2;
     v4->twinkleSpawnRate = v1;
@@ -581,7 +589,7 @@ void jkCog_SetSaberInfo(sithCog *ctx)
     v9 = sithCogExec_PopMaterial(ctx);
     v10 = sithCogExec_PopMaterial(ctx);
     v4 = sithCogExec_PopThing(ctx);
-    if ( v4->playerInfo )
+    if ( v4 && v4->playerInfo ) // Added: v4, see jkCog_SetPersuasionInfo
     {
 #ifdef SITH_DEBUG_STRUCT_NAMES
         jkSaber_InitializeSaberInfo(v4, v10->mat_fpath, v9->mat_fpath, base_rad, tip_rad, len, wall_sparks, blood_sparks, saber_sparks);
@@ -613,6 +621,10 @@ void jkCog_SetSaberInfo(sithCog *ctx)
 void jkCog_GetSaberSideMat(sithCog *ctx)
 {
     SithThing* pPlayerThing = sithCogExec_PopThing(ctx);
+    if (!pPlayerThing) { // Added
+        sithCogExec_PushInt(ctx, -1);
+        return;
+    }
     if (pPlayerThing->playerInfo) {
         sithCogExec_PushInt(ctx,((pPlayerThing->playerInfo->polyline).face.material)->id);
     }

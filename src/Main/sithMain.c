@@ -41,6 +41,7 @@
 #include "Cog/sithCog.h"
 #include "Devices/sithComm.h"
 #include "Gameplay/jkRoleplay.h"
+#include "Gameplay/jkCoop.h"
 #include "stdPlatform.h"
 #include "jk.h"
 #ifdef PLATFORM_JKZONE
@@ -584,7 +585,10 @@ void sithOpenPostProcess()
     sithTime_Startup();
     sithInventory_ResetInventory(sithPlayer_g_pLocalPlayerThing);
 
+    SithThing* pFocusWas = sithCamera_g_pCurCamera ? sithCamera_g_pCurCamera->pPrimaryFocusThing : NULL;
+    jkCoop_KeepLevel(); // Added: in a campaign a guest has the host's level already
     sithCog_BroadcastMessage(SITH_MESSAGE_STARTUP, 0, 0, 0, 0);
+    jkCoop_SettleLevel();
     for (uint32_t v2 = 0; v2 < sithWorld_g_pCurrentWorld->numThingsLoaded; v2++)
     {
         v3 = &sithWorld_g_pCurrentWorld->aThings[v2];
@@ -603,7 +607,16 @@ void sithOpenPostProcess()
 
     if ( sithNet_isMulti )
     {
+        SithCamera* pCamera = sithCamera_g_pCurCamera;
+        const SithCamera scene = pCamera ? *pCamera : sithCamera_g_aCameras[0];
         sithPlayer_NewPlayer(sithPlayer_g_pLocalPlayerThing);
+        // Added: that puts the camera on the player. A scene that a campaign's level begins with keeps it, as
+        // in single player: before a boss the players couldn't move and saw nothing of what was said.
+        if ( sithMulti_IsCoop() && pCamera && scene.pPrimaryFocusThing && scene.pPrimaryFocusThing != pFocusWas )
+        {
+            sithCamera_SetCameraFocus(pCamera, scene.pPrimaryFocusThing, scene.pSecondaryFocusThing);
+            sithCamera_SetCurrentCamera(pCamera);
+        }
         sithMulti_SendWelcome(stdComm_dplayIdSelf, playerThingIdx, -1);
         sithMulti_SendWelcome(stdComm_dplayIdSelf, playerThingIdx, -1);
         sithTime_Startup();

@@ -936,12 +936,15 @@ def parse_ninja_link_spec(build_dir: Path):
     return engine_objs, props, cprops
 
 
-def build_driver(build_dir: Path, work_dir: Path) -> Path:
+def build_driver(build_dir: Path, work_dir: Path, name: str = "coop_e2e_driver",
+                 source: str = E2E_DRIVER_C, link_flags: tuple[str, ...] = ()) -> Path:
+    """Link a C driver, this test's own or another one's, against the engine's objects."""
+    build_dir, work_dir = build_dir.resolve(), work_dir.resolve()
     engine_objs, link_props, c_props = parse_ninja_link_spec(build_dir)
-    src_file = work_dir / "coop_e2e_driver.c"
-    obj_file = work_dir / "coop_e2e_driver.o"
-    bin_file = work_dir / "coop_e2e_driver"
-    src_file.write_text(E2E_DRIVER_C, encoding="utf-8")
+    src_file = work_dir / f"{name}.c"
+    obj_file = work_dir / f"{name}.o"
+    bin_file = work_dir / name
+    src_file.write_text(source, encoding="utf-8")
 
     cc = shutil.which("clang") or shutil.which("gcc") or "cc"
     cxx = shutil.which("clang++") or shutil.which("g++") or "c++"
@@ -958,7 +961,7 @@ def build_driver(build_dir: Path, work_dir: Path) -> Path:
     ]
     res = subprocess.run(compile_cmd, cwd=build_dir, capture_output=True, text=True, timeout=60)
     if res.returncode != 0:
-        raise RuntimeError(f"Failed to compile coop_e2e_driver.c:\n{res.stdout}\n{res.stderr}")
+        raise RuntimeError(f"Failed to compile {name}.c:\n{res.stdout}\n{res.stderr}")
 
     link_cmd = [
         cxx,
@@ -967,12 +970,13 @@ def build_driver(build_dir: Path, work_dir: Path) -> Path:
         str(obj_file),
         *engine_objs,
         *shlex.split(link_props.get("LINK_LIBRARIES", "")),
+        *link_flags,
         "-o",
         str(bin_file),
     ]
     res = subprocess.run(link_cmd, cwd=build_dir, capture_output=True, text=True, timeout=120)
     if res.returncode != 0:
-        raise RuntimeError(f"Failed to link coop_e2e_driver:\n{res.stdout}\n{res.stderr}")
+        raise RuntimeError(f"Failed to link {name}:\n{res.stdout}\n{res.stderr}")
     return bin_file
 
 

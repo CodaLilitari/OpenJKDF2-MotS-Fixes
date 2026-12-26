@@ -53,6 +53,7 @@ void OnRelayLinkFrame(uint32_t, const void*, size_t) {}
 bool Send(uint32_t, const void*, size_t, bool, uint32_t) { return false; }
 bool SendMap(uint32_t, const void*, size_t) { return false; }
 size_t MapBacklog(uint32_t) { return 0; }
+size_t Backlog(uint32_t) { return 0; }
 bool Open(uint32_t) { return false; }
 bool FastOpen(uint32_t) { return false; }
 void Close(uint32_t) {}
@@ -686,6 +687,7 @@ void Offer(uint32_t id, Out& out)
 void HostLinkDownLocked(const char* why, Out& out)
 {
     ClosePeerLocked(1, out, why);
+    Net::Get().CheckLobby();
     int n = S.hostTries < 4 ? S.hostTries : 4;
     uint64_t wait = kHostRetryMs[n];
     S.hostTries++;
@@ -1190,6 +1192,18 @@ size_t MapBacklog(uint32_t peer)
     if (it == S.peers.end() || it->second->mc < 0)
         return 0;
     int n = A.fGetBufferedAmount(it->second->mc);
+    return n > 0 ? (size_t)n : 0;
+}
+
+size_t Backlog(uint32_t peer)
+{
+    if (!A.loaded)
+        return 0;
+    std::lock_guard<std::mutex> g(S.lock);
+    auto it = S.peers.find(peer);
+    if (it == S.peers.end() || it->second->dc < 0)
+        return 0;
+    int n = A.fGetBufferedAmount(it->second->dc);
     return n > 0 ? (size_t)n : 0;
 }
 

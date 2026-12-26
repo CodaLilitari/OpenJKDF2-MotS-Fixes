@@ -55,6 +55,12 @@ GROUPS = (
     ("release-check", "The fork's release check reading GitHub's answers", ["address", "undefined"]),
     ("coop-menu", "Co-op lobby checks and campaign story choices", []),
     ("coop-core", "Online SP Co-op core metadata, rules, scaling, scoring, respawn, vote and DSS fixes", ["address", "undefined"]),
+    ("coop-world", "A Co-op guest's level is its host's", ["address", "undefined"]),
+    ("mots-play", "Things that turn and the end of a match, in both games", ["address", "undefined"]),
+    ("gns-connections", "Who comes and goes from one GNS game to the next", ["address", "undefined"]),
+    ("jkweb-ports", "Numbers from other players' games, and shared starting places", ["address", "undefined"]),
+    ("gob-handles", "A file replaced by a loose one does not keep its GOB handle", ["address", "undefined"]),
+    ("face-clip", "A wall is cut the same wherever it lies in memory", ["address", "undefined"]),
 )
 SOURCE_RECORDS = (
     "SOURCE_COMMIT.txt", "SOURCE_STATUS_BEFORE_BUILD.txt", "SUBMODULES.txt",
@@ -115,6 +121,7 @@ def command_plan(work, cc, cxx):
                                               "--cxx", cxx, "--sanitize"]],
         "jkzone-text": [python + ["src/Tests/run_jkzone_text_test.py", "--cxx", cxx, "--sanitize"]],
         "release-check": [python + ["src/Tests/run_release_check_test.py", "--cxx", cxx, "--sanitize"]],
+        "gns-connections": [python + ["src/Tests/run_gns_connections_test.py", "--cxx", cxx, "--sanitize"]],
         "material-rows": compiled(cc, ["-std=c11", *c_flags],
                                   "tests/test_rdMaterialIO.c", "material-rows"),
         "version-overrides": [python + ["src/Tests/test_version_override.py"]],
@@ -159,6 +166,11 @@ def command_plan(work, cc, cxx):
         ("jkzone-lobby-title", "jkzone_lobby_title", ["--sanitize"]),
         ("coop-menu", "coop_menu", []),
         ("coop-core", "coop", ["--sanitize"]),
+        ("coop-world", "coop_world", ["--sanitize"]),
+        ("mots-play", "mots_play", ["--sanitize"]),
+        ("jkweb-ports", "jkweb_ports", ["--sanitize"]),
+        ("gob-handles", "gob_handles", ["--sanitize"]),
+        ("face-clip", "face_clip", ["--sanitize"]),
     ):
         commands[group] = [python + [f"src/Tests/run_{stem}_test.py", "--cc", cc, *extra]]
     commands["coop-menu"].append(python + ["src/Tests/run_shared_lobby_test.py", "--cxx", cxx])

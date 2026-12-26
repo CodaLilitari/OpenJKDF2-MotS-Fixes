@@ -14,6 +14,131 @@ the fork-specific delta and the evidence used to justify it.
   The same mono cue at pan −0.35 and +0.35 changed from equal channels to
   about 8.18 dB separation in the requested direction. Center stayed balanced.
 
+## 2026-12-23 · What playing both campaigns through turned up
+
+Two scripted players, who can only press keys and move the mouse, went
+through both campaigns
+([campaign pilot](https://github.com/CodaLilitari/OpenJKDF2-MotS-Fixes/tree/red/campaign-pilot)).
+This is what stopped them that wasn't their own fault, and what JKWeb's pull
+requests had that this fork didn't.
+
+Co-op campaigns
+
+- A place becomes the party's checkpoint only if it stays where it is, and
+  if the player who stood there goes 2.5 seconds without being hurt. Some of
+  the old ones were deadly a second later, and the party came back there and
+  died, over and over.
+- Whoever dies twice in a row right where they came back, with no enemy
+  about it, doesn't come back in that room again. Nobody comes back beside
+  a teammate who is being pulled under.
+- Players stay upright. After a start that leans, such as those on the
+  falling ship, they walked aslant through the whole level and slid off
+  slopes that they can climb in single player.
+- A scene that ends with the host's death lets the guest go again.
+- Force powers are rested when a level begins. One used seven minutes into
+  a level didn't work for the first seven minutes of the next.
+- In the escort ship's shafts each player loses and gets back their own
+  weight, and a fan hurts the one who touches it.
+- The secret lift of the upper temple comes back up for the other player.
+- A player who comes back to life after a dark Jedi's death no longer
+  crashes the host.
+- A guest who has died once in a level isn't dead to the dark Jedi anymore.
+  They let go of him at once, and never pulled the weapon out of his hand.
+
+In every kind of game
+
+- A lit wall at the edge of the screen could crash the game, about once in
+  500 starts ([#571](https://github.com/shinyquagsire23/OpenJKDF2/pull/571) upstream).
+- Without the movie files, a level's own scripts couldn't be opened anymore
+  after some 15 movies in one session
+  ([#572](https://github.com/shinyquagsire23/OpenJKDF2/pull/572) upstream).
+
+From JKWeb
+
+- Chat and saber messages with numbers out of range, and messages that only
+  a save should hold, are left alone.
+- A respawn mask counts for the starting places that JK Zone adds as well.
+  In a capture-the-flag lobby on a level with 24 places somebody could start
+  in a base.
+- JK Zone: when the lobby stops answering in a match, the game opens a new
+  connection after 8 seconds and takes its seat back. It could take minutes.
+- Lit walls and models are a little cheaper to draw.
+
+Checked with the 44 groups of host regressions (new: `jkweb-ports`,
+`gob-handles` and `face-clip`), and with a Windows build after merging main.
+With this code the two players have gone through Mysteries of the Sith and
+through Jedi Knight's light side, each from the first level to the credits
+on one connection. Jedi Knight's dark side was a run of its own, from
+Level 15 and the vote to the credits. All of this was on Easy and at three
+times the speed. The players' ammunition was topped up, and they always had
+the rail detonator and the concussion rifle. The new lobby connection was
+tried with `jkzone_probe` against a made-up lobby that stops answering.
+Unverified: the real JK Zone, two computers over the Internet, and
+campaigns played by people.
+
+## 2026-12-23 · One level for a co-op host and guest
+
+A campaign's guest now has the level that the host has. Part of this comes
+from JKWeb's campaign branch. The rest turned up when two copies of the
+desktop game were compared, level by level. Everyone needs the same build:
+the co-op protocol is still version 1, but some messages read differently
+([protocol](docs/JKZONE_COOP_PROTOCOL.md#55-stock-messages-that-read-differently)).
+
+Joining
+
+- A guest gets the level as it is by then. Doors, forcefields, switches
+  and lifts no longer start over in their game, what the host's scripts
+  have made isn't made twice, and whoever stands on a lift goes with it.
+- What changes while a guest is being sent the level, or in the moment
+  after their welcome, reaches them too. That goes for late joiners in
+  every kind of game.
+- Over a direct link the level arrives in some 1 to 5 seconds. At the old
+  pace the first Jedi Knight level alone took 11.
+- In Mysteries of the Sith a guest starts with the hero's Force powers,
+  weapons and mana.
+
+Playing
+
+- Lifts, doors, water, sliding floors, flickering lights and conveyors go
+  the same way in both games, and stop when the host's do.
+- Enemies that a guest meets away from the host wake up. Guards on their
+  rounds and enemies that a script puts somewhere are where the host has
+  them. So are bodies and dropped items once they've come to rest.
+- Both players see the scenes that a level begins with, such as those
+  before Jedi Knight's bosses. They used to stand there and hear them.
+- A level's secrets are counted once for the party. A guest who joins
+  late keeps the ones that were found.
+- A campaign no longer saves the host's difficulty in a guest's profile.
+
+Leaving
+
+- A finished campaign closes its game during the credits. The room stayed
+  in the lobby, and the next campaign began with this one's equipment.
+- Hosting another game over direct IP right after a player left could
+  hang the host. That could happen in every kind of game.
+- A player who leaves just as a level ends no longer holds up the others.
+
+Also in single player and matches
+
+- Doors, lifts and other things that point straight up keep their roll as
+  they move, and in what other players are told of them.
+- In Mysteries of the Sith a door that swings about a post no longer jumps
+  onto it. Only levels made by players have such doors.
+- After a Mysteries of the Sith match the next level starts by itself
+  instead of waiting at the single-player score screen.
+
+Checked with the 41 groups of host regressions (new: `coop-world`,
+`mots-play` and `gns-connections`), and with
+`src/Tests/run_coop_world_e2e_test.py`. That plays with two real games
+without windows over direct IP on one Linux machine and compares every
+thing, wall and room. All 25 Jedi Knight and all 14 Mysteries of the Sith
+levels passed for a guest who comes late, for one who is there from the
+start, and from level to level as each campaign goes
+([all results](docs/COOP_LEVEL_COMPARISON.md)). Unverified: JK Zone's
+public lobby, two computers over the Internet, Windows and macOS beyond
+compiling, the picture on the screen, and a campaign played through by
+people.
+
 ## 2026-12-23 · Full Windows build
 
 - Let the bundled zlib target name its own headers. The JK Zone spectator

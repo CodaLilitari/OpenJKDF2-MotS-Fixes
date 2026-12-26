@@ -1,5 +1,6 @@
 #include "jkzone_net.h"
 #include "jkzone_feed.h"
+#include "jkzone_lobbywatch.h"
 #include "jkzone_rtc.h"
 #include "jkzone_util.h"
 #include "jkzone_ws.h"
@@ -70,6 +71,8 @@ struct Net::Impl
 
     // the game's socket
     Link game;
+    LobbyWatch watch;
+    std::atomic<bool> pingNow{false};
     std::vector<std::string> lobbyCan;
     bool listPw = false;
     std::deque<InItem> inbound;
@@ -132,6 +135,8 @@ Net::~Net()
 void Net::SetUrl(const std::string& lobbyUrl)
 {
     std::lock_guard<std::mutex> g(m->lock);
+    if (m->url != lobbyUrl)
+        m->watch = LobbyWatch();
     m->url = lobbyUrl;
 }
 
@@ -657,6 +662,12 @@ void Net::RtcLinkChanged(uint32_t peer, bool up)
     Log("JKZone: direct WebRTC link to player %u is %s", peer, up ? "up" : "down, using the lobby");
 }
 
+// The rtc side calls this with its own lock held, so it only leaves word.
+void Net::CheckLobby()
+{
+    m->pingNow = true;
+}
+
 std::string Net::IceServersJson()
 {
     std::lock_guard<std::mutex> g(m->lock);
@@ -790,7 +801,10 @@ static bool HandleText(Net::Impl* m, const std::string& text,
         return true;
     }
     if (op == "pong")
+    {
+        m->watch.answers = true;
         return true;
+    }
     if (op == "feed")
     {
         feedLines.push_back(rest);
@@ -928,6 +942,7 @@ static void OpenLink(Net::Impl* m, Link& l, bool isGame)
         Log("JKZone: connected to the lobby at %s", url.c_str());
         m->lobbyCan.clear();
         m->helloSent.clear();
+        m->watch.Heard();
         l.retryMs = 2000 + (NowMs() % 4000);
         m->rejoinMs = 1000;
         SayHello(m);
@@ -1079,6 +1094,28 @@ static void ThreadMain(Net::Impl* m)
                         feed::OnLobbyFeed(fl, m->seat.room, m->isHost, m->url, m->caBundle, m->userAgent);
                 }
                 feedLines.clear();
+                if (!frames.empty())
+                    m->watch.Heard();
+                if (alive)
+                {
+                    // Proxies and the lobby drop quiet sockets; with game
+                    // packets on WebRTC this one can sit idle a whole match.
+                    // In a match the ping is also how a dead one shows.
+                    LobbyWatch::Verdict v = m->watch.Look(now, m->game.ws->Pending(), m->session);
+                    bool hurry = m->pingNow.exchange(false) && m->session;
+                    if (v == LobbyWatch::Dead)
+                    {
+                        alive = false;
+                        err = "no answer for " + std::to_string(LobbyWatch::DeadMs / 1000) + " s";
+                    }
+                    else if (v == LobbyWatch::AskAgain || hurry || now - m->game.lastPingMs >= kPingMs)
+                    {
+                        m->game.lastPingMs = now;
+                        m->game.ws->SendText("ping");
+                        m->watch.Pinged(now, m->game.ws->Pending());
+                    }
+                    waitSock = 1;
+                }
                 if (!alive)
                 {
                     int code = m->game.ws->CloseCode();
@@ -1097,17 +1134,6 @@ static void ThreadMain(Net::Impl* m)
                         m->game.retryAt = NowMs() + m->game.retryMs;
                         m->game.retryMs = m->game.retryMs * 2 > 120000 ? 120000 : m->game.retryMs * 2;
                     }
-                }
-                else
-                {
-                    // Proxies and the lobby drop quiet sockets; with game
-                    // packets on WebRTC this one can sit idle a whole match.
-                    if (now - m->game.lastPingMs >= kPingMs)
-                    {
-                        m->game.lastPingMs = now;
-                        m->game.ws->SendText("ping");
-                    }
-                    waitSock = 1;
                 }
             }
 
