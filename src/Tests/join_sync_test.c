@@ -726,6 +726,14 @@ static void test_pace(void)
     new_level();
     g_interval = 8;
     Join fast = join(10, 0, NULL);
+    // A frame may have time for several more steps than a small level needs.
+    // The welcome ends this transfer. Never resume it with the broadcast id.
+    new_level();
+    g_numToNobody = 0;
+    Join burst = join(256, 0, NULL);
+    CHECK(burst.frames == 1 && burst.sent == fast.sent, "%d frames and %d messages", burst.frames, burst.sent);
+    CHECK(!g_numToNobody, "%d messages sent to id zero after the welcome", g_numToNobody);
+    CHECK(stdComm_currentBigSyncStage == 2 && !stdComm_dword_832208, "level cursor advanced past the welcome");
     CHECK(slow.sent == fast.sent, "%d and %d messages", slow.sent, fast.sent);
     CHECK(slow.frames >= 50 && slow.frames <= 75, "%d frames of 10 ms at 30 ms each", slow.frames);
     CHECK(fast.frames >= 13 && fast.frames <= 20, "%d frames of 10 ms at 8 ms each", fast.frames);
