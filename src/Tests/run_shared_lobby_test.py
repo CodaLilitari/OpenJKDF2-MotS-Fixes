@@ -281,6 +281,9 @@ def main():
         subprocess.run([args.cxx, "-std=c++17", "-I.", "-I", str(SRC), "rooms.cpp", "-o", "rooms"],
                        cwd=work, check=True, timeout=60)
         subprocess.run([str(work / "rooms")], cwd=work, check=True, timeout=5)
+        subprocess.run([args.cxx, "-std=c++17", str(ZONE / "test/jkzone_recovery_test.cpp"), "-o", "recovery"],
+                       cwd=work, check=True, timeout=60)
+        subprocess.run([str(work / "recovery")], cwd=work, check=True, timeout=5)
     print("Shared JK Zone early joins, lists, filters, stale selections and welcome checks passed.")
 
 
