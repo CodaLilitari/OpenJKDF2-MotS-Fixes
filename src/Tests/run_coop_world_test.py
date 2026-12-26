@@ -79,6 +79,12 @@ SUITES = {
         ("Engine/sithPuppet.c", "void sithPuppet_UpdatePuppet("),
     ]),
     # What changes in any game's level while somebody is being sent it.
+    "coop_welcome_test": ((), "welcome.inc", [
+        ("Dss/sithMulti.c", "static void sithMulti_RememberParty("),
+        ("Dss/sithMulti.c", "static int sithMulti_WasInParty("),
+        ("Dss/sithMulti.c", "static void sithMulti_ActivateJoined("),
+        ("Dss/sithMulti.c", "int sithMulti_ProcessWelcome("),
+    ]),
     "join_sync_test": (MATH, "join-sync.inc", [
         ("Dss/sithDSSThing.c", "static void sithDSSThing_ExtractSentAngles("),
         ("Dss/sithDSSThing.c", "static void sithDSSThing_PutOn("),
@@ -107,6 +113,7 @@ SUITES = {
         ("Dss/sithMulti.c", "int sithMulti_IsComingIn("),
         ("Win95/stdComm.c", "int stdComm_SendToPlayer("),
         ("Dss/sithMulti.c", "int sithMulti_ProcessJoinRequest("),
+        ("Dss/sithMulti.c", "static void sithMulti_CompleteJoin("),
         ("Dss/sithMulti.c", "static int sithMulti_IsLaid("),
         ("Dss/sithMulti.c", "static void sithMulti_CoopSyncAttachments("),
         ("Dss/sithMulti.c", "void sithMulti_SendJoinLater("),
@@ -121,7 +128,6 @@ SUITES = {
         ("Dss/sithDSSThing.c", "void sithDSSThing_CreateThing("),
         ("Dss/sithDSSThing.c", "int sithDSSThing_ProcessCreateThing("),
         ("Cog/sithCogFunctionThing.c", "static int sithCogFunctionThing_ShouldSkipCoopClientActorCreate("),
-        ("Cog/sithCogFunctionThing.c", "static int sithCogFunctionThing_IsHereOnly("),
         ("Cog/sithCogFunctionThing.c", "void sithCogFunctionThing_CreateThing("),
         ("Cog/sithCogFunctionThing.c", "void sithCogFunctionThing_DestroyThing("),
         ("AI/sithAI.c", "void sithAI_Process("),

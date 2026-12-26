@@ -72,14 +72,6 @@ static int sithCogFunctionThing_ShouldSkipCoopClientActorCreate(const sithCog *p
     return pTemplate->type == SITH_THING_ACTOR && !(pCog->flags & SITH_COG_LOCAL);
 }
 
-// Added: whether this is a script every game runs for itself, while the level
-// is played: what it does is this game's alone. (What it does as the level
-// starts, a game coming in later does too.)
-static int sithCogFunctionThing_IsHereOnly(sithCog *pCog)
-{
-    return (pCog->flags & SITHCOG_NOSYNC) && pCog->trigId != SITH_MESSAGE_STARTUP;
-}
-
 void sithCogFunctionThing_CreateThing(sithCog *pCog)
 {
     SithThing *v1; // esi

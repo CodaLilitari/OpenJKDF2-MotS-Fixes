@@ -721,8 +721,8 @@ int sithMulti_LobbyMessage()
     return stdComm_DoReceive();
 }
 
-// Activate the slot once. On browser rooms the host does this from its own
-// completed join reservation; clients do it from the host's welcome.
+// The host and other seats may hear more than one welcome for a guest.
+// A returning party member still needs activation, without another join notice.
 static void sithMulti_ActivateJoined(int playerNum, int id)
 {
     SithPlayer *player = &jkPlayer_playerInfos[playerNum];
@@ -754,8 +754,6 @@ int sithMulti_ProcessWelcome(SithMessage *pMsg)
     int v4; // ecx
     int v5; // edx
     SithPlayer* v6; // eax
-    char16_t *v8; // eax
-    char16_t a1a[128]; // [esp+10h] [ebp-100h] BYREF
 
     NETMSG_IN_START(pMsg);
 
@@ -767,21 +765,7 @@ int sithMulti_ProcessWelcome(SithMessage *pMsg)
 
     if ( v2 != stdComm_dplayIdSelf )
     {
-        if ( (jkPlayer_playerInfos[v1].flags & 1) == 0 )
-        {
-            sithPlayer_ShowPlayer(v1, v2);
-            v8 = sithStrTable_GetUniStringWithFallback("%s_HAS_JOINED_THE_GAME");
-            jk_snwprintf(a1a, 0x80u, v8, jkPlayer_playerInfos[v1].player_name);
-            sithConsole_PrintWString(a1a);
-            jkPlayer_playerInfos[v1].msecLastCommTime = sithTime_g_msecGameTime;
-            if ( sithNet_isServer )
-                sithCog_BroadcastMessage(SITH_MESSAGE_JOIN, 3, jkPlayer_playerInfos[v1].pLocalPlayer->idx, 0, v1);
-            if ( sithMulti_pfNewPlayerJoinedCallback )
-                sithMulti_pfNewPlayerJoinedCallback();
-            sithDSSThing_UpdateState(sithPlayer_g_pLocalPlayerThing, -1, 255);
-            if ( sithNet_isServer )
-                sithNet_bSyncScores = 1;
-        }
+        sithMulti_ActivateJoined(v1, v2);
         return 1;
     }
     if ( (g_submodeFlags & 8) == 0 )
@@ -1615,10 +1599,8 @@ LABEL_11:
     return 1;
 }
 
-// MOTS altered
-// Complete the reservation the host created in ProcessJoinRequest. Older
-// clients announce themselves after loading; the browser host's announcement
-// lets receivers trust a single source without depending on those echoes.
+// Complete the reservation made by ProcessJoinRequest. Send the desktop
+// welcome to the joiner, who announces the new seat after loading.
 static void sithMulti_CompleteJoin(int slot, int id)
 {
     jkPlayer_playerInfos[slot].playerNetId = id;
@@ -1897,9 +1879,7 @@ void sithMulti_Update(int msecDeltaTime)
                             if ( (sithNet_MultiModeFlags & MULTIMODEFLAG_TEAMS) != 0 && (sithNet_MultiModeFlags & MULTIMODEFLAG_100) != 0 )
                                 jkPlayer_playerInfos[sithMulti_curWelcomePlayerNum].teamNum = (sithMulti_curWelcomePlayerNum & 1) + 1;
                             sithMulti_verbosePrintf("Last sync %x %x\n", sithMulti_newPlayerId, sithMulti_curWelcomePlayerNum);
-                            jkPlayer_playerInfos[sithMulti_curWelcomePlayerNum].playerNetId = sithMulti_newPlayerId;
-                            sithMulti_SyncPlayers(sithMulti_newPlayerId, 1);
-                            sithMulti_SendWelcome(sithMulti_newPlayerId, sithMulti_curWelcomePlayerNum, sithMulti_newPlayerId);
+                            sithMulti_CompleteJoin(sithMulti_curWelcomePlayerNum, sithMulti_newPlayerId);
 
                             sithNet_bNeedsFullThingSyncForLeaveJoin = 0;
                             sithMulti_newPlayerId = 0;
