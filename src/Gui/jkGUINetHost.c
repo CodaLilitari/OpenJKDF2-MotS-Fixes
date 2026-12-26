@@ -1,5 +1,6 @@
 #include "World/jkTdir.h"
 #include "jkGUINetHost.h"
+#include "Gameplay/jkRoleplay.h"
 
 #include <errno.h>
 
@@ -87,10 +88,11 @@ enum jkGuiNetHostAdvancedElement_t
     // Added: how far back a hit can reach, with JK Zone's Hit what you see.
     NETHOST_HITREACH_TEXT = NETHOST_ADVANCED_ADDED,
     NETHOST_HITREACH_TEXTBOX = NETHOST_ADVANCED_ADDED + 1,
-    NETHOST_ADVANCED_OK_BUTTON = NETHOST_ADVANCED_ADDED + 2,
+    NETHOST_ROLEPLAY_CHECKBOX = NETHOST_ADVANCED_ADDED + 2,
 #else
-    NETHOST_ADVANCED_OK_BUTTON = NETHOST_ADVANCED_ADDED,
+    NETHOST_ROLEPLAY_CHECKBOX = NETHOST_ADVANCED_ADDED,
 #endif
+    NETHOST_ADVANCED_OK_BUTTON = NETHOST_ROLEPLAY_CHECKBOX + 1,
     NETHOST_ADVANCED_CANCEL_BUTTON = NETHOST_ADVANCED_OK_BUTTON + 1,
 };
 
@@ -221,6 +223,7 @@ static jkGuiElement jkGuiNetHost_aSettingsElements[] =
     { ELEMENT_TEXT, 0, 0, "GUIEXT_HIT_REACH", 2, { 70, 305, 200, 40 }, 0, 0, NULL, NULL, NULL, NULL, { 0, 0, 0, 0, 0, { 0, 0, 0, 0 } }, 0 },
     { ELEMENT_TEXTBOX, 0, 0, NULL, 0, { 280, 315, 50, 20 }, 0, 0, "GUIEXT_HIT_REACH_HINT", NULL, NULL, NULL, { 0, 0, 0, 0, 0, { 0, 0, 0, 0 } }, 0 },
 #endif
+    { ELEMENT_CHECKBOX, 0, 0, "GUIEXT_ROLEPLAY", 0, { 70, 360, 300, 40 }, 1, 0, "GUIEXT_ROLEPLAY_HINT", NULL, NULL, NULL, { 0, 0, 0, 0, 0, { 0, 0, 0, 0 } }, 0 },
     { ELEMENT_TEXTBUTTON, GUI_OK, 2, "GUI_OK", 3, { 420, 430, 200, 40 }, 1, 0, NULL, NULL, NULL, NULL, { 0, 0, 0, 0, 0, { 0, 0, 0, 0 } }, 0 },
     { ELEMENT_TEXTBUTTON, GUI_CANCEL, 2, "GUI_CANCEL", 3, { 20, 430, 200, 40 }, 1, 0, NULL, NULL, NULL, NULL, { 0, 0, 0, 0, 0, { 0, 0, 0, 0 } }, 0 },
     { ELEMENT_END, 0, 0, NULL, 0, { 0, 0, 0, 0 }, 0, 0, NULL, NULL, NULL, NULL, { 0, 0, 0, 0, 0, { 0, 0, 0, 0 } }, 0 }
@@ -383,7 +386,10 @@ void jkGuiNetHost_SaveSettings()
 #endif
     wuRegistry_SaveInt("maxRank", jkGuiNetHost_maxRank);
     wuRegistry_SaveInt("sessionFlags", jkGuiNetHost_sessionFlags);
-    wuRegistry_SaveInt("gameFlags", jkGuiNetHost_gameFlags);
+    /* Automatic hosting may save before the first load. */
+    if (jkGuiNetHost_bInitted)
+        wuRegistry_SaveBool("bRoleplay", jkRoleplay_bHostRoleplay);
+    wuRegistry_SaveInt("gameFlags", jkRoleplay_HostModeFlags(jkGuiNetHost_gameFlags));
     wuRegistry_SaveInt("timeLimit", jkGuiNetHost_timeLimit);
     wuRegistry_SaveInt("scoreLimit", jkGuiNetHost_scoreLimit);
     wuRegistry_SaveInt("maxPlayers", jkGuiNetHost_maxPlayers);
@@ -413,7 +419,8 @@ void jkGuiNetHost_LoadSettings()
 {
     jkGuiNetHost_maxRank = wuRegistry_GetInt("maxRank", jkGuiNetHost_maxRank);
     jkGuiNetHost_sessionFlags = wuRegistry_GetInt("sessionFlags", jkGuiNetHost_sessionFlags);
-    jkGuiNetHost_gameFlags = wuRegistry_GetInt("gameFlags", jkGuiNetHost_gameFlags);
+    jkRoleplay_bHostRoleplay = !!wuRegistry_GetBool("bRoleplay", 0);
+    jkGuiNetHost_gameFlags = jkRoleplay_HostModeFlags(wuRegistry_GetInt("gameFlags", jkGuiNetHost_gameFlags));
     jkGuiNetHost_timeLimit = wuRegistry_GetInt("timeLimit", jkGuiNetHost_timeLimit);
     jkGuiNetHost_scoreLimit = wuRegistry_GetInt("scoreLimit", jkGuiNetHost_scoreLimit);
     jkGuiNetHost_maxPlayers = wuRegistry_GetInt("maxPlayers", jkGuiNetHost_maxPlayers);
@@ -528,6 +535,16 @@ static void jkGuiNetHost_SetRankVisible(int bVisible)
 }
 
 // MOTS altered
+static void jkGuiNetHost_ShowRoleplay(void)
+{
+    jkGuiNetHost_aSettingsElements[NETHOST_ROLEPLAY_CHECKBOX].selectedTextEntry = !!jkRoleplay_bHostRoleplay;
+}
+
+static void jkGuiNetHost_TakeRoleplay(void)
+{
+    jkRoleplay_bHostRoleplay = !!jkGuiNetHost_aSettingsElements[NETHOST_ROLEPLAY_CHECKBOX].selectedTextEntry;
+}
+
 int jkGuiNetHost_Show(jkMultiEntry3 *pMultiEntry)
 {
     char16_t *v3; // eax
@@ -696,6 +713,7 @@ int jkGuiNetHost_Show(jkMultiEntry3 *pMultiEntry)
             }
             pMultiEntry->tickRateMs = jkGuiNetHost_tickRate;
             pMultiEntry->sessionFlags = jkGuiNetHost_sessionFlags;
+            pMultiEntry->multiModeFlags = jkRoleplay_HostModeFlags(pMultiEntry->multiModeFlags);
             jkGuiNetHost_gameFlags = pMultiEntry->multiModeFlags;
 #ifdef PLATFORM_JKZONE
             jkGuiNetHost_TakeHitRules(); // Added
@@ -720,6 +738,7 @@ int jkGuiNetHost_Show(jkMultiEntry3 *pMultiEntry)
         {
             stdString_SafeWStrCopy(a1, u"", 0x20);
             jk_snwprintf(a1, 0x20u, u"%d", jkGuiNetHost_tickRate);
+            jkGuiNetHost_ShowRoleplay();
             jkGuiNetHost_aSettingsElements[NETHOST_TICKRATE_TEXTBOX].wstr = a1;
             jkGuiNetHost_aSettingsElements[NETHOST_TICKRATE_TEXTBOX].selectedTextEntry = 32;
 #ifdef QOL_IMPROVEMENTS
@@ -736,6 +755,7 @@ int jkGuiNetHost_Show(jkMultiEntry3 *pMultiEntry)
             if ( jkGuiRend_DisplayAndReturnClicked(&jkGuiNetHost_menuSettings) == GUI_OK )
             {
                 pMultiEntry->sessionFlags = 0;
+                jkGuiNetHost_TakeRoleplay();
                 pMultiEntry->tickRateMs = wstr_to_int_clamped(a1, TICKRATE_MIN, TICKRATE_MAX);
                 jkGuiNetHost_tickRate = pMultiEntry->tickRateMs;
                 jkGuiNetHost_sessionFlags = pMultiEntry->sessionFlags;
@@ -769,6 +789,7 @@ int jkGuiNetHost_sub_4118C0(jkMultiEntry3 *pEntry)
     memset(&a1a[1], 0, 0x3Cu);
     a1a[31] = 0;
     jk_snwprintf(a1a, 0x20u, u"%d", jkGuiNetHost_tickRate);
+    jkGuiNetHost_ShowRoleplay();
     jkGuiNetHost_aSettingsElements[NETHOST_TICKRATE_TEXTBOX].wstr = a1a;
     jkGuiNetHost_aSettingsElements[NETHOST_TICKRATE_TEXTBOX].selectedTextEntry = 32;
 #ifdef PLATFORM_JKZONE
@@ -779,6 +800,8 @@ int jkGuiNetHost_sub_4118C0(jkMultiEntry3 *pEntry)
     v1 = jkGuiRend_DisplayAndReturnClicked(&jkGuiNetHost_menuSettings);
     if ( v1 == GUI_OK )
     {
+        jkGuiNetHost_TakeRoleplay();
+        pEntry->multiModeFlags = jkRoleplay_HostModeFlags(pEntry->multiModeFlags);
         pEntry->sessionFlags = 0;
         tickRate = wstr_to_int_clamped(a1a, TICKRATE_MIN, TICKRATE_MAX);
         pEntry->tickRateMs = tickRate;

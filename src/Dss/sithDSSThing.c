@@ -629,7 +629,8 @@ int sithDSSThing_ProcessPlaySound(SithMessage *pMsg)
     int flags = NETMSG_POPU32();
     flex32_t volume = NETMSG_POPF32();
     flex32_t a5 = NETMSG_POPF32();
-    int16_t soundIdx = NETMSG_POPS16();
+    /* The sender uses PUSHU16. Bit 15 selects the static world. */
+    uint16_t soundIdx = NETMSG_POPU16();
     sithSound* sound = sithSound_GetFromIdx(soundIdx);
 
     if (!sound)

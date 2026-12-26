@@ -8,6 +8,7 @@
 static SithThing testPlayers[2];
 static rdModel3 testModel;
 static int s_cvarEnabled;
+static int jkRoleplay_IsOn(void) { return s_cvarEnabled; }
 static struct { int pose; } s_rp;
 static SithThing* rp_get_local_player(void) { return &testPlayers[0]; }
 

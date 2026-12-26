@@ -27,7 +27,7 @@ def extract_functions(sources: dict[str, list[str]]) -> str:
     for path, names in sources.items():
         source = (ROOT / "src" / path).read_text(encoding="utf-8")
         for name in names:
-            match = re.search(rf"^(?:static )?(?:int|void) {name}\([^\n]*\)\n\{{[\s\S]*?^\}}", source, re.M)
+            match = re.search(rf"^(?:static )?(?:int|void|rdKeyframe\*|sithSound\*) {name}\([^\n]*\)\n\{{[\s\S]*?^\}}", source, re.M)
             if not match:
                 raise ValueError(f"Cannot find {name} in {path}")
             functions.append(match.group())
@@ -45,6 +45,7 @@ def main() -> int:
         sources = {
             "General/stdString.c": ["stdString_CharToWchar"],
             "Gameplay/jkRoleplay.c": [
+                "jkRoleplay_IsOn", "jkRoleplay_HostModeFlags",
                 "rp_cmd_whisper", "jkRoleplay_TrySlashChat", "jkRoleplay_StartupCvars",
                 "jkRoleplay_StartupCommands", "rp_release_overrides",
             ],
@@ -58,6 +59,19 @@ def main() -> int:
         limit = re.search(r"^#define JKRP_MAX_SKINS\s+(\d+)", roleplay, re.M)
         if not limit:
             raise ValueError("Cannot find JKRP_MAX_SKINS")
+
+        performances = {
+            "Gameplay/jkRoleplay.c": [
+                "rp_performance_busy", "rp_flourish_active", "rp_flourish_fx_load", "rp_flourish_fx_stage",
+                "rp_flourish_swing_load", "rp_flourish_swing_tick", "rp_flourish_fx_tick",
+                "rp_update_flourish", "rp_flourish_key", "rp_cmd_flourish",
+                "rp_taunt_voice", "rp_cmd_taunt",
+            ],
+            "Dss/sithDSSThing.c": ["sithDSSThing_ProcessStopKey"],
+        }
+        (Path(tmpdir) / "roleplay_performances.inc").write_text(
+            extract_functions(performances), encoding="utf-8"
+        )
 
         compile_cmd = [
             cc,
@@ -73,7 +87,8 @@ def main() -> int:
             f"-I{tmpdir}",
             str(ROOT / "src/Gameplay/jkRoleplayPure.c"),
         ]
-        for suite in ("test_roleplay_host", "test_roleplay_routing", "test_roleplay_skin"):
+        for suite in ("test_roleplay_host", "test_roleplay_routing", "test_roleplay_skin",
+                      "test_roleplay_performances"):
             binary = Path(tmpdir) / suite
             cmd = compile_cmd + [str(ROOT / f"src/Tests/{suite}.c"), "-lm", "-o", str(binary)]
             if suite == "test_roleplay_skin":

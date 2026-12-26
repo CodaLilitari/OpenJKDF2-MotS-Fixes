@@ -28,7 +28,14 @@ typedef struct jkRpTelemetry {
     char lastNotice[256];
 } jkRpTelemetry;
 
+/* JKWeb-compatible room option. Only hosts read bHostRoleplay. */
+#define JKRP_MULTIMODEFLAG_ROLEPLAY (0x800000)
+extern int jkRoleplay_bHostRoleplay;
+int jkRoleplay_IsOn(void);
+int jkRoleplay_HostModeFlags(int flags);
+
 /* Startup / Shutdown / Lifecycle */
+int jkRoleplay_IsFlourishTrack(SithThing* actor);
 void jkRoleplay_StartupCvars(void);
 void jkRoleplay_StartupCommands(void);
 void jkRoleplay_RegisterCogVerbs(void);

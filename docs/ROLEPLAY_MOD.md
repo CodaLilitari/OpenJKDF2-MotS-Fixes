@@ -74,6 +74,24 @@ Walk up to almost any chair, sofa, couch, bench, barstool, toilet, bed, or eleva
 
 Type `/command` in **in-game chat (`T`)** (works in both single-player and multiplayer!) or type the matching `rp_*` command in the **Quake console (`~`)** / keybinds.
 
+### Performances
+
+Use these commands in a session with Roleplay enabled by the host. Type the slash form in chat or use the console binding. Neither command can start while dead or in a duel.
+
+* **`/taunt`** or **`rp_taunt`** cycles through three clips for the current model, with 2.5 seconds between calls. Changing models starts a fresh cycle on the next eligible call. A character without a matching clip uses a text emote.
+* **`/flourish`** or **`rp_flourish`** plays the move for the equipped weapon. Stand still with a free animation track. Move, change equipment or repeat the command to cancel. Allow 1.25 seconds between starts. The display does no saber damage. A mod without a matching move reports that locally.
+
+Use the same pack on every machine. The sender chooses a preloaded static sound or KEY and uses the existing sound or animation messages. The tables do not transfer assets or introduce a new packet type. Use space-separated rows, one per line, and filenames of at most 31 characters including the extension. Examples for a mod with a saber in inventory bin 10 follow.
+
+| Optional pack file | Example row | Meaning |
+| --- | --- | --- |
+| `misc/taunts.dat` | `hero.3do one.wav two.wav three.wav` | One row per model, up to 256 rows. Preload all three sounds in the static world. |
+| `misc/flourish.dat` | `10 @hero.3do spin.key` | Up to 128 rows. For the bin, `@model.3do` wins over a matching `class.pup`, then `*`. First valid match at the winning specificity wins. |
+| `misc/flourishfx.dat` | `spin.key 18 4 1` | KEY, frame, operation and stage. Use `6 0` for off, `4 1` and `5 2` for successive display stages. Start and end off, with at least three strictly increasing cues. |
+| `misc/flourishsnd.dat` | `spin.key 18 2` | KEY, frame and sample index 0–3. Leave at least 18 frames between sound cues. |
+
+Each cue file supports 512 rows, up to 64 display cues or 32 sounds per KEY. Cues follow the active animation frame. A stalled frame cannot retrigger a sound. An expired cue is skipped. The weapon's **local** inventory COG receives trigger 1414 with the operation, stage or sample, 1414 and the actor index as parameters. Operation 7 requests a swing sample. The mod supplies the fan visuals and sound bank. Malformed cue schedules disable the affected cue set.
+
 ### Poses & Emotes
 | Chat Slash Command | Console Command | Description |
 | :--- | :--- | :--- |

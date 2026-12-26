@@ -1,4 +1,5 @@
 #include "Main.h"
+#include "Gameplay/jkRoleplay.h"
 
 #include "../jk.h"
 #include "stdPlatform.h"
@@ -412,7 +413,7 @@ int Main_StartupDedicated(int bFullyDedicated)
     v34.tickRateMs = jkGuiNetHost_tickRate;
     v34.maxPlayers = jkGuiNetHost_maxPlayers;
     v34.sessionFlags = jkGuiNetHost_sessionFlags;
-    v34.multiModeFlags = jkGuiNetHost_gameFlags;
+    v34.multiModeFlags = jkRoleplay_HostModeFlags(jkGuiNetHost_gameFlags);
     v34.maxRank = jkGuiNetHost_maxRank;
     v34.scoreLimit = jkGuiNetHost_scoreLimit;
     v34.timeLimit = jkGuiNetHost_timeLimit;

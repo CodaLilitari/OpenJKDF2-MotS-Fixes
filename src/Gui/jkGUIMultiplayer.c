@@ -1,4 +1,5 @@
 #include "jkGUIMultiplayer.h"
+#include "Gameplay/jkRoleplay.h"
 #ifdef PLATFORM_JKZONE
 #include "Platform/Networking/JKZone/stdComm_JKZone.h" // Added: JK Zone, the second connection
 #include "Platform/Networking/JKZone/jkzone_gui.h"
@@ -767,6 +768,9 @@ void jkGuiMultiplayer_sub_413E50(int idx)
 #endif
         else
             memset(jkGuiMultiplayer_stru_556168.field_200, 0, sizeof(jkGuiMultiplayer_stru_556168.field_200));
+        if ((jkGuiMultiplayer_aEntries[idx].multiModeFlags & JKRP_MULTIMODEFLAG_ROLEPLAY)
+            && _wcslen(jkGuiMultiplayer_stru_556168.field_100) + 14 < 0x80)
+            __wcscat(jkGuiMultiplayer_stru_556168.field_100, u"  Roleplay on");
         if ( (jkGuiMultiplayer_aEntries[idx].sessionFlags & SESSIONFLAG_20) != 0 )
         {
             v5 = jkStrings_GetUniStringWithFallback("GUINET_GAMECLOSED");

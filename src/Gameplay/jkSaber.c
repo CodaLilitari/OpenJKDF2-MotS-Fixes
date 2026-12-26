@@ -1,4 +1,5 @@
 #include "jkSaber.h"
+#include "Gameplay/jkRoleplay.h"
 
 #include "World/jkPlayer.h"
 #include "Engine/rdroid.h"
@@ -985,6 +986,11 @@ void jkSaber_UpdateCollision(SithThing *player, int joint, int bSecondary)
         player->jkFlags &= ~JKFLAG_40;
         playerInfo->saberCollideInfo.numDamagedThings = 0;
         playerInfo->saberCollideInfo.numDamagedSurfaces = 0;
+    }
+    /* A display sends no hits. Don't sweep across the discarded interval. */
+    if (jkRoleplay_IsFlourishTrack(player)) {
+        playerInfo->bHasLastJointMat = 0;
+        return;
     }
     if ( !(player->jkFlags & JKFLAG_SABERDAMAGE) )
         return;

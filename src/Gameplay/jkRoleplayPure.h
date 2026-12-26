@@ -96,7 +96,9 @@ typedef enum jkRpSlashCmdId {
     JKRP_CMD_SPAWNPROP,
     JKRP_CMD_DELPROP,
     JKRP_CMD_RPBINDS,
-    JKRP_CMD_RPHELP
+    JKRP_CMD_RPHELP,
+    JKRP_CMD_FLOURISH,
+    JKRP_CMD_TAUNT
 } jkRpSlashCmdId;
 
 typedef struct jkRpEmoteSpec {
