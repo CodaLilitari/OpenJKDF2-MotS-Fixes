@@ -2,7 +2,7 @@
 
 `tools/openjkdf2-mcp/server.py` is a **Python 3.11+ standard-library-only** (zero external `pip` dependencies) local stdio [Model Context Protocol (MCP)](https://modelcontextprotocol.io/) server for `OpenJedaii`.
 
-Version 1.4.0 exposes 17 tools. For [Indy](#indiana-jones-and-the-infernal-machine), configure the separate headless runner. For a local two-player test, start with [Local co-op and multiplayer pairs](#local-co-op-and-multiplayer-pairs).
+Version 1.5.0 exposes 17 tools. For [DroidWorks](#droidworks), use the native mission runner. For [Indy](#indiana-jones-and-the-infernal-machine), configure the separate headless runner. For a local two-player test, start with [Local co-op and multiplayer pairs](#local-co-op-and-multiplayer-pairs).
 
 - **`-capture` (`sed-engine-capture-v1` + `sdl-offscreen` EGL)**: posed multi-shot camera inspection in JK1 and MotS (single-player and `-mp` character model checks).
 - **`-renderprobe`**: post-composite backbuffer PNG captures with bloom/SSAO toggles, `.png.txt` metadata sidecars, and `RENDERPROBE_JKGM_UPLOAD` JSON receipts.
@@ -12,6 +12,56 @@ Version 1.4.0 exposes 17 tools. For [Indy](#indiana-jones-and-the-infernal-machi
 - **`scripts/agent_scenario.py` + `scripts/agent_report.py`**: bounded JSON mod smoke tests with pass/fail receipts and portable HTML/PNG reports.
 
 ---
+
+## DroidWorks
+
+Use an agent-enabled Linux build from the same revision as the kit. Set
+`droidworks_root` to a private directory containing your own `dwCD.GOB`,
+`dwHD.GOB`, `dwMin.GOB` and `dwStream.GOB` side by side. Case may vary.
+JK files, a CD marker and a player save are unnecessary. `engine_doctor` checks
+the four archive headers and directory sizes. It cannot establish that every
+resource loads.
+
+Send the following arguments to `session_start` for a single-player mission.
+
+```json
+{"game":"droidworks","map":"Incline.jkl","backend":"sdl-offscreen","width":640,"height":480}
+```
+
+1. Check `levelReady`, `state.world` and `state.droidworks.mission`. The engine
+   resolves the mission in its own list. An unknown mission fails startup.
+2. Use `session_state` for `droidworks.gravity`, `player.battery`,
+   `player.batteryMax`, position and sector. Send a short Up tap with
+   `session_input`. Compare two `session_capture` results with `include_state`
+   and `include_image` enabled. Use the returned `session_id` on each call.
+3. End with `session_stop` and check `cleanExit`. The session starts with
+   a new wheeled test droid. It cannot read or update your campaign profile.
+
+For edits, pass `startup` as an absolute directory containing only trusted
+loose overrides. Put an exported [RED](https://github.com/CodaLilitari/RED/blob/red/main/docs/droidworks.md)
+level at `Incline.jkl` or `mission/Incline.jkl` and keep the original mission
+name. Place [Prism](https://github.com/CodaLilitari/Coda-Prism) MAT and CMP
+files at the top level under their game filenames. The staged asset hashes
+record what was copied. Verify the intended change in the running game.
+
+From the repository or extracted kit, run the first command to test the
+unmodified Incline mission. Use the second to check a RED export with
+gravity set to 5.25. Both tests check motion, captured PNGs and clean exit.
+
+```sh
+python3 -B tools/openjkdf2-mcp/tests/live_droidworks.py --config /absolute/config.json
+python3 -B tools/openjkdf2-mcp/tests/live_droidworks.py --config /absolute/config.json \
+  --startup /absolute/overrides --gravity 5.25
+```
+
+`run_scenario` accepts the [Incline example](../examples/agent/droidworks-smoke.json).
+The [CLI guide](AGENT_WORKSPACE.md#droidworks) covers running it directly.
+DroidWorks uses the experimental native software renderer. In one retail
+data set all 15 missions reached an active player, returned distinct frames
+and exited cleanly. This tests startup. Music scripts, objectives, workshop
+progress and complete playthroughs remain unverified. The shared `static.jkl`
+is a resource bank. JK episodes, text and RP commands, network pairs, posed
+shots and render probes are outside this mode.
 
 ## Indiana Jones and the Infernal Machine
 
@@ -137,6 +187,7 @@ The server accepts configuration via CLI flags, `--config <json>`, or environmen
 | `--binary` | `binary` | `OPENJKDF2_MCP_BINARY` | Required for engine launches |
 | `--jk-root` | `jk_root` | `OPENJKDF2_MCP_JK_ROOT` | Required for this game |
 | `--mots-root` | `mots_root` | `OPENJKDF2_MCP_MOTS_ROOT` | Required for this game |
+| `--droidworks-root` | `droidworks_root` | `OPENJKDF2_MCP_DROIDWORKS_ROOT` | For native DroidWorks missions |
 | `--sessions-dir` | `sessions_dir` | `OPENJKDF2_MCP_SESSIONS_DIR` | `/tmp/openjkdf2-mcp-sessions-<uid>` (`0700`) |
 | `--allow-native` | `allow_native` | — | `false` |
 
@@ -176,12 +227,12 @@ Protocol support:
 
 ## Tool reference
 
-Where available, optional `binary`, `data_root`, `jk_root` and `mots_root` arguments serve as path checks. Omit them or supply the exact configured absolute path. A mismatch or an argument for an unconfigured path fails before launching the engine. Visual tools (`capture_view`, `render_probe`, `session_capture`) return PNG file paths and metadata in JSON, and additionally attach MCP `image/png` base64 content blocks when `include_image: true` is passed.
+Where available, optional `binary`, `data_root`, `jk_root`, `mots_root` and `droidworks_root` arguments serve as path checks. Omit them or supply the exact configured absolute path. A mismatch or an argument for an unconfigured path fails before launching the engine. Visual tools (`capture_view`, `render_probe`, `session_capture`) return PNG file paths and metadata in JSON, and additionally attach MCP `image/png` base64 content blocks when `include_image: true` is passed.
 
 ### 1. `engine_doctor`
 Checks the configured `binary` (executable check, SHA-256, safe `-agent` probe distinguishing `OPENJKDF2_AGENT_HOOKS=ON` vs `OFF`), `Xvfb` availability, EGL/GL/Mesa software DRI readiness, Python version, JK1/MotS container validation, and currently active managed sessions.
 
-- **Optional params**: `binary`, `jk_root`, `mots_root`.
+- **Optional params**: `binary`, `jk_root`, `mots_root`, `droidworks_root`.
 
 ### 2. `capture_view`
 Captures 1–16 posed camera views via `-capture` (`sed-engine-capture-v1`) in an isolated temp staging directory (never copying `player/` or `controls/`). Converts each lossless P6 `.ppm` to `.png` using pure-stdlib zlib and parses `<shot>.ppm.json` sidecars (including `graphics` driver/GL receipts and world/model state).
@@ -193,13 +244,13 @@ Captures 1–16 posed camera views via `-capture` (`sed-engine-capture-v1`) in a
 ### 3. `render_probe`
 Runs `-renderprobe` to capture 3 post-composite backbuffer PNGs (including HUD and post-processing) and parses `RENDERPROBE_CAPTURE`, `RENDERPROBE_COMPLETE`/`RENDERPROBE_FAILED`, `RENDERPROBE_JKGM_UPLOAD` JSON lines, and all 3 `.png.txt` sidecars.
 
-- **Required params**: `game`, `episode`, `map`.
+- Supply `game`, `episode` and `map` for JK and MotS. For `droidworks`, supply `game` and `map`.
 - **Optional params**: `bloom` (`false`), `ssao` (`false`), `width` (`1280`, 640–4096), `height` (`720`, 480–2160), `frames` (`300`, 3–18000), `delay_ms` (`3000`, 0–60000), `binary`, `data_root`, `startup`, `episode_files`, `xvfb` (defaults `true` regardless of `DISPLAY`), `software` (`true`), `timeout_seconds` (`150`), `output_dir`, `include_image` (`false`), `keep_session` (`false`).
 
 ### 4. `session_start`
 Stages a fresh isolated `-agent` session via `agent_workspace.prepare_session`, starts a supervised single-player engine process (zero Xvfb on `backend: "sdl-offscreen"`), waits for agent `ping`, and returns `session_id`, `session_dir`, `pid`, `ping`, and initial `state`.
 
-- **Required params**: `game`, `episode`, `map`.
+- Supply `game`, `episode` and `map` for JK and MotS. For `droidworks`, supply `game` and `map`.
 - **Optional params**: `binary`, `data_root`, `startup`, `episode_files`, `backend` (`"sdl-offscreen"` | `"xvfb"` | `"native"`), `software` (`true`), `audio` (`false`), `width` (`1024`), `height` (`768`), `cog_prefixes` (list of 1–16 tokens such as `["*"]` or `["gb_", "01_"]`, sets `OPENJKDF2_AGENT_COG_PREFIXES`), `puppet_trace` (`false`, sets `OPENJKDF2_PUPPET_TRACE=1`), `max_seconds` (`300`, max `3600` enforced by watchdog reaper), `startup_timeout` (`60`), `wait_for_level` (`false`), `dismiss_briefing` (`false`, taps `Escape` on cutscene/video states `guiState ∈ {1,4,8,10,12,15}` and `Enter` on briefing menus until `levelActive: true`, `menuActive: false`, `player != null`).
 
 ### 5. `session_state`

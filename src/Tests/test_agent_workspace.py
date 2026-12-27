@@ -96,6 +96,89 @@ class WorkspaceTests(unittest.TestCase):
         self.assertEqual((self.session / "resource/jk_.cd").read_bytes(), b"\xc4\x32\x92\x69")
         self.assertFalse((self.data / "resource/jk_.cd").exists())
 
+    def droid_data(self):
+        import struct
+        for name in ("dwCD", "dwMin", "DWhD", "dwStream"):
+            (self.data / (name + ".gob")).write_bytes(
+                struct.pack("<4sIII", b"GOB ", 20, 12, 1) + b"\0" * 136)
+
+    def test_droidworks_stages_only_gobs_and_the_selected_overrides(self):
+        self.droid_data()
+        source = self.root / "red"
+        (source / "mission").mkdir(parents=True)
+        (source / "mission/Incline.jkl").write_text("SECTION: JK\n")
+        (source / "wall.mat").write_bytes(b"MAT ")
+        (source / "mission.cmp").write_bytes(b"CMP ")
+        stage = self.tool.prepare_session(self.data, self.session, game="droidworks", startup=source)
+        self.assertFalse((self.session / "resource").exists())
+        self.assertFalse((self.session / "player/private.plr").exists())
+        self.assertEqual({row["path"] for row in stage["files"]},
+                         {"dwCD.GOB", "dwMin.GOB", "dwHD.GOB", "dwStream.GOB",
+                          "mission/Incline.jkl", "wall.mat", "mission.cmp"})
+        profile = self.session / "Player/Agent/Agent.plr"
+        self.assertEqual(stat.S_IMODE(profile.stat().st_mode), 0o600)
+        self.assertIn("NAME Agent", profile.read_text())
+        self.assertIn("4wheel01", profile.read_text())
+        self.assertFalse(stage["generatedInstallMarker"])
+        self.assertIsNone(stage["installMarkerSha256"])
+        self.assertNotEqual((self.data / "dwCD.gob").stat().st_ino, (self.session / "dwCD.GOB").stat().st_ino)
+        self.assertEqual(self.tool.droid_command("engine", "Incline.jkl"),
+                         ["engine", "-agent", "-droidworks", "-map", "Incline.jkl", "-windowGUI"])
+        self.assertTrue(self.tool.droid_ready({"droidworks": {"mission": "Incline"},
+                        "world": "incline.jkl", "levelActive": True, "player": {"battery": 42}}, "Incline.jkl"))
+        with self.assertRaises(self.tool.AgentError):
+            self.tool.droid_ready({"levelActive": True, "player": {}, "world": "wrong.jkl"}, "Incline.jkl")
+
+    def test_droidworks_rejects_missing_ambiguous_linked_and_truncated_media(self):
+        def reject():
+            with self.assertRaises(self.tool.AgentError):
+                self.tool.prepare_session(self.data, self.session, game="droidworks")
+            self.assertFalse(self.session.exists())
+        reject()
+        self.droid_data()
+        file = self.data / "dwMin.gob"
+        alias = self.data / "DWMIN.GOB"
+        alias.write_bytes(file.read_bytes())
+        reject()
+        alias.unlink()
+        file.write_bytes(b"GOB not a table")
+        reject()
+        file.unlink()
+        file.symlink_to(self.data / "dwCD.gob")
+        reject()
+
+    def test_droidworks_checks_edited_mission_before_staging(self):
+        self.droid_data()
+        source = self.root / "overrides"
+        source.mkdir()
+        (source / "edited.jkl").write_bytes(b"example")
+        with self.assertRaisesRegex(self.tool.AgentError, "Incline.jkl"):
+            self.tool.prepare_session(self.data, self.session, game="droidworks", startup=source,
+                                      droid_mission="Incline.jkl")
+        self.assertFalse(self.session.exists())
+        (source / "edited.jkl").rename(source / "INCLINE.JKL")
+        self.tool.prepare_session(self.data, self.session, game="droidworks", startup=source,
+                                  droid_mission="Incline.jkl")
+        self.assertEqual((self.session / "mission/INCLINE.JKL").read_bytes(), b"example")
+
+    def test_droidworks_rejects_conflicting_overlays_and_episode(self):
+        self.droid_data()
+        source = self.root / "mod"
+        source.mkdir()
+        for name in ("dwHD.GOB", "Agent.plr", "payload.exe", "old..mat", "unknown.cog"):
+            bad = source / name
+            bad.write_bytes(b"x")
+            with self.subTest(name=name), self.assertRaises(self.tool.AgentError):
+                self.tool.prepare_session(self.data, self.session, game="droidworks", startup=source)
+            bad.unlink()
+        with self.assertRaises(self.tool.AgentError):
+            self.tool.prepare_session(self.data, self.session, game="droidworks",
+                                      episode_files=[self.data / "episode/jk1.gob"])
+        for bad in ("../Mine.jkl", "a b.jkl", "Mine.ndy", "-debug.jkl", "a" * 28 + ".jkl"):
+            with self.subTest(bad=bad), self.assertRaises(self.tool.AgentError):
+                self.tool.droid_command("engine", bad)
+        self.assertFalse(self.session.exists())
+
     def test_existing_session_is_never_overwritten(self):
         self.session.mkdir()
         (self.session / "keep").write_text("untouched")

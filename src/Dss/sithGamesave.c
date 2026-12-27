@@ -11,6 +11,7 @@
 #include "World/sithSector.h"
 #include "Main/jkGame.h"
 #include "Main/sithMain.h"
+#include "Main/Main.h"
 #include "Engine/sithCamera.h"
 #include "Devices/sithSoundMixer.h"
 #include "World/sithSurface.h"
@@ -561,6 +562,11 @@ int sithGamesave_Save(char *saveFname, int a2, int a3, char16_t *saveName)
     char tmp_playerName[32]; // [esp+Ch] [ebp-2A0h] BYREF
     char PathName[128]; // [esp+2Ch] [ebp-280h] BYREF
     char16_t v13[256]; // [esp+ACh] [ebp-200h] BYREF
+
+    // dwMain persists its own .plr profile. Shared sithOpenPostProcess and
+    // COGs must not queue a JK .jks write through the absent jkRes services.
+    // The compatibility switch alone still runs jkMain and keeps its saves.
+    if (Main_bDroidWorks) return 0;
 
     if ( (g_submodeFlags & 1) != 0 && !(sithMulti_IsCoop() && sithNet_isServer) )
         return 0;

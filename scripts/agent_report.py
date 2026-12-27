@@ -46,7 +46,7 @@ MATCHERS = (
 STATE_FIELDS = ("monotonicMs", "renderedFrame", "guiState", "menuActive", "levelActive", "worldLoaded",
                 "multiplayer", "gameTimeMs", "paused", "windowSize", "drawableSize", "pointer",
                 "heldKeys", "heldButtons", "world", "thingCapacity", "sectorCount")
-PLAYER_FIELDS = ("thingId", "signature", "sector", "position", "velocity", "health", "headPYR")
+PLAYER_FIELDS = ("thingId", "signature", "sector", "position", "velocity", "health", "headPYR", "battery", "batteryMax")
 SCENARIO_HASHES = ("scenarioSha256", "runnerSha256", "workspaceToolSha256", "assetManifestSha256", "binarySha256")
 
 
@@ -182,6 +182,9 @@ def _state(value, clean):
     if not isinstance(value, dict):
         return None
     result = {name: _value(value[name], clean) for name in STATE_FIELDS if name in value}
+    droid = value.get("droidworks")
+    if isinstance(droid, dict):
+        result["droidworks"] = {name: _value(droid[name], clean) for name in ("mission", "gravity") if name in droid}
     player = value.get("player")
     result["player"] = ({name: _value(player[name], clean) for name in PLAYER_FIELDS if name in player}
                         if isinstance(player, dict) else None)
@@ -193,7 +196,7 @@ def _evidence(value, clean, depth=0):
     if depth > 4:
         return None
     if isinstance(value, dict):
-        allowed = set(STATE_FIELDS + PLAYER_FIELDS + ("player", "min", "max", "notNull"))
+        allowed = set(STATE_FIELDS + PLAYER_FIELDS + ("player", "droidworks", "gravity", "mission", "min", "max", "notNull"))
         return {name: _evidence(item, clean, depth + 1) for name, item in value.items() if name in allowed}
     if isinstance(value, list):
         return [_evidence(item, clean, depth + 1) for item in value[:256]]
@@ -221,14 +224,19 @@ def _assets(manifest):
     if not isinstance(files, list) or len(files) > MAX_ASSETS:
         raise ReportError("Invalid or oversized asset manifest")
     game = manifest.get("game")
-    if not isinstance(game, str) or game not in {"jk", "mots"}:
-        raise ReportError("Asset manifest game must be jk or mots")
+    if not isinstance(game, str) or game not in {"jk", "mots", "droidworks"}:
+        raise ReportError("Asset manifest game must be jk, mots or droidworks")
     result = {"game": game, "files": []}
     for entry in files:
         if not isinstance(entry, dict):
             raise ReportError("Invalid asset metadata")
         parts = _parts(entry.get("path"))
-        if len(parts) < 2 or parts[0] not in {"resource", "episode", "music", "video", "startup"}:
+        if game == "droidworks":
+            path = "/".join(parts)
+            if not re.fullmatch(r"(?:dw(?:CD|HD|Min|Stream)\.GOB|mission/[A-Za-z0-9_][A-Za-z0-9_-]{0,26}\.jkl"
+                                r"|[A-Za-z0-9_][A-Za-z0-9_ -]{0,62}\.(?:mat|cmp))", path, re.I | re.ASCII):
+                raise ReportError("Asset manifest contains a disallowed DroidWorks path")
+        elif len(parts) < 2 or parts[0] not in {"resource", "episode", "music", "video", "startup"}:
             raise ReportError("Asset manifest contains a disallowed relative path")
         if type(entry.get("size")) is not int or not 0 <= entry["size"] <= 2 ** 63:
             raise ReportError("Invalid asset size")

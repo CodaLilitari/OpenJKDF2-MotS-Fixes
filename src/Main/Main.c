@@ -719,17 +719,8 @@ int Main_Startup(const char *cmdline)
     return 0;
 }
 
-void Main_Shutdown()
+static void Main_ShutdownJediKnight(void)
 {
-    stdPlatform_Printf("OpenJKDF2: %s\n", __func__);
-
-    dwMain_Shutdown(); // Added: DroidWorks app layer (no-op if not started)
-    std3D_Shutdown(); // Added
-    std3D_sceneShutdown(std3D_sceneGetCurrentFrame()); // Added
-#ifdef QUAKE_CONSOLE
-    jkQuakeConsole_Shutdown();
-#endif
-
     jkSmack_Shutdown();
     jkGuiControlSaveLoad_Shutdown();
     jkGuiSaveLoad_Shutdown();
@@ -788,6 +779,30 @@ void Main_Shutdown()
     Windows_Shutdown();
     jkRes_Shutdown();
     jkGob_Shutdown();
+}
+
+void Main_Shutdown()
+{
+    stdPlatform_Printf("OpenJKDF2: %s\n", __func__);
+
+    dwMain_Shutdown(); // Added: DroidWorks app layer (no-op if not started)
+    std3D_Shutdown(); // Added
+    std3D_sceneShutdown(std3D_sceneGetCurrentFrame()); // Added
+#ifdef QUAKE_CONSOLE
+    jkQuakeConsole_Shutdown();
+#endif
+
+    if (Main_bDroidWorks) {
+        // dwMain already closed Sith and its own file services. Match the
+        // reduced Main_Startup branch, including Video's camera ownership.
+        jkTouchControls_Shutdown();
+        Video_Shutdown();
+        rdShutdown();
+        sithCvar_Shutdown();
+        Windows_Shutdown();
+    } else {
+        Main_ShutdownJediKnight();
+    }
     stdShutdown();
     if ( Main_logLevel == 1 )
     {

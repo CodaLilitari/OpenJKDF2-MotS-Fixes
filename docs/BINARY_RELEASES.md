@@ -153,7 +153,7 @@ options on the **Vulkan** page.
 
 ## Linux developer tools
 
-Player builds keep agent hooks off. The [MCP 1.4.0 kit](OPENJKDF2_MCP.md)
+Player builds keep agent hooks off. The [MCP 1.5.0 kit](OPENJKDF2_MCP.md)
 comes in a separate ZIP with scripts, examples and tests. Its 17 tools
 include paired graphics captures, local two-player tests with shared mods and an opt-in live JK Zone
 test for each stock campaign opener. For paired tests, build the same tag
@@ -161,6 +161,8 @@ on Linux with GameNetworkingSockets and `OPENJKDF2_AGENT_HOOKS=ON`.
 Live relay tests also require `PLATFORM_JKZONE`. Playing co-op needs only
 the player download and your game data. The optional [Indy test](OPENJKDF2_MCP.md#indiana-jones-and-the-infernal-machine)
 uses a separate Jones3D EX runtime that you supply.
+[DroidWorks missions](OPENJKDF2_MCP.md#droidworks) use the native Linux
+agent build and your four game archives. The older releases precede these tests.
 
 ## Updating
 

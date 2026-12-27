@@ -285,7 +285,8 @@ void dwDisplay_Shutdown()
 
     dwDisplay_FreeCursors();
 
-    sithRender_Open(); // faithful: the binary re-opens the sith render defaults on display teardown
+    // Both callers exit the application. The engine may have already freed
+    // the mission and its render services, so do not open a new world view.
 
     // Binary: released its frame surfaces + display mode + restored the
     // desktop mode (stdDisplay_FUN_004fdb40 / _FUN_004fd950 /

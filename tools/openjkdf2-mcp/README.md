@@ -1,12 +1,12 @@
 # openjkdf2-mcp
 
-Version 1.4.0 provides 17 local stdio tools for `OpenJedaii` using the Python 3.11+ standard library.
+Version 1.5.0 provides 17 local stdio tools for `OpenJedaii` using the Python 3.11+ standard library.
 
 ## Files
 
 - `server.py` — executable MCP stdio entry point, config loader, and 17-tool registry (`python3 -B tools/openjkdf2-mcp/server.py`)
 - `mcp_stdio.py` — zero-dependency JSON-RPC 2.0 stdio transport (NDJSON + `Content-Length:` framing, strict stdout isolation)
-- `paths.py` — strict local path/symlink validation, JK/MotS root inspection, and clean `0700` isolated staging
+- `paths.py` — strict local path/symlink validation, JK, MotS and DroidWorks root inspection, and clean `0700` isolated staging
 - `png_util.py` — pure-stdlib P6 PPM parser, lossless PNG encoder, and PNG IHDR/CRC inspector
 - `engine_ops.py` — `engine_doctor`, `capture_view`, `render_probe`, `run_scenario`, `PUPTRACE`/`RENDERPROBE` parsers, and process-group/Xvfb lifecycle
 - `session_manager.py` — supervised live `-agent` session manager (`session_start`, `session_state`, `session_input`, `session_capture`, `session_logs`, `session_stop`) with watchdog reaper
@@ -36,6 +36,17 @@ Version 1.4.0 provides 17 local stdio tools for `OpenJedaii` using the Python 3.
      }
    }
    ```
+
+## DroidWorks mission check
+
+Add `droidworks_root` to your private server configuration. Point it to
+your four game archives. Use a matching Linux build with agent hooks.
+[Mission setup and RED/Prism overrides](../../docs/OPENJKDF2_MCP.md#droidworks)
+cover the original game filenames and the limits of this experimental mode.
+
+```sh
+python3 -B tools/openjkdf2-mcp/tests/live_droidworks.py --config /absolute/config.json
+```
 
 ## Local two-player check
 

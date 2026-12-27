@@ -43,6 +43,31 @@ For a display-less workspace, install Xvfb and Mesa's software GL driver using
 the operating system's package manager. The tool does not install dependencies
 or download game data.
 
+## DroidWorks
+
+Build the Linux engine with agent hooks. Use a new session path outside
+your game and a flat directory containing your own `dwCD.GOB`, `dwHD.GOB`,
+`dwMin.GOB` and `dwStream.GOB` files. This example stages the four archives,
+creates a fresh test droid, drives it on Incline and checks displacement.
+
+```sh
+python3 -B scripts/agent_scenario.py \
+  --scenario examples/agent/droidworks-smoke.json \
+  --binary /absolute/build/openjkdf2 --data-root /absolute/droidworks \
+  --session /absolute/sessions/incline-01 --backend sdl-offscreen \
+  --software --width 640 --height 480 --seconds 30
+```
+
+For manual control, use `prepare --game droidworks`, then `run` with
+`--map Incline.jkl`. Omit `--episode` and `--episode-file`. The resulting
+engine arguments are `-agent -droidworks -map Incline.jkl -windowGUI`.
+Use a mission name from the game's own list. The controller checks that the
+active player and world match the request. `--startup` can stage a trusted
+loose JKL, MAT or CMP at preparation time. See the [MCP check](OPENJKDF2_MCP.md#droidworks)
+for override names and a gravity comparison. You can also start the player
+build with `-droidworks` in a directory containing the four archives.
+Keep any game data, captures and edited levels private.
+
 ## Prepare a session
 
 Supply a local installed game tree containing `resource/` and `episode/`:
@@ -273,10 +298,11 @@ At the run limit the launcher requests release and quit, then terminates only
 its own process group if the engine does not finish. Display cleanup runs on
 success, error and interruption. No TCP control listener is created.
 
-Agent mode is restricted to local single-player use. It rejects dedicated,
-multiplayer, headless, posed-capture, render-probe and DroidWorks launch modes,
-and refuses command control if the game later enters multiplayer. Normal
-multiplayer behavior remains outside this interface.
+The single-player launcher rejects dedicated, multiplayer, legacy headless,
+posed-capture and render-probe flags. It refuses command control if the game
+later enters multiplayer. Use SDL offscreen or private Xvfb to run without a
+visible window. [Paired JK and MotS sessions](OPENJKDF2_MCP.md#local-co-op-and-multiplayer-pairs)
+use a separate explicit network mode.
 
 ## Tests and scope
 

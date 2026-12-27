@@ -585,6 +585,19 @@ int sithWorld_ReadCopyrightText(SithWorld *pWorld, int bSkip)
     {
         if (!stdConffile_ReadLine())
             return 0;
+#ifdef QOL_IMPROVEMENTS
+        // Early RED DroidWorks exports use a four-line notice. The retail
+        // fixed 34-row read would swallow HEADER and leave gravity at zero.
+        // Consume this already-read section here, exactly once.
+        if (Main_bDroidWorks && iter == jkl_read_copyright + 4 * 32) {
+            char section[32];
+            if (_sscanf(stdConffile_g_aLine, " section: %31s", section) == 1
+                && !__strcmpi(section, "header")) {
+                sithWorld_some_integer_4 = sithWorld_ReadHeaderText(pWorld, 0);
+                return sithWorld_some_integer_4;
+            }
+        }
+#endif
         _memcpy(iter, stdConffile_g_aLine, 0x20);
         iter += 0x20;
     }

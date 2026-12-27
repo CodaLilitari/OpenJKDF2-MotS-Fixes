@@ -493,8 +493,10 @@ dwGuiInGame::dwGuiInGame(dwMission* pMission)
 // (scalar-deleting wrapper dwGuiInGame_DtorDelete; scn thunk dwGuiInGame_ScnDtorThunk)
 dwGuiInGame::~dwGuiInGame()
 {
+    // On application shutdown the mission may still be active. Close its
+    // world without awarding objectives or pushing a new debriefing screen.
     if (dwGuiInGame_pActive == this)
-        EndMission();
+        CloseWorld();
     FreeImages();
     if (this->pDroidStats != NULL)
     {
@@ -1011,6 +1013,21 @@ void dwGuiInGame::Update()
 // EndMission — dwGuiInGame_EndMission
 // ----------------------------------------------------------------------------
 
+void dwGuiInGame::CloseWorld()
+{
+    Window_RemoveMsgHandler(stdControl_MessageHandler);
+    if (sith_bOpen) sithCamera_Close();
+    sithClose();
+    dwGuiInGame_pActive = NULL;
+    rdMaterial_RegisterLoader(dwMain_MaterialLoaderCb);
+    rdMaterial_RegisterUnloader(dwMain_MaterialUnloaderCb);
+    rdModel3_RegisterLoader(NULL);
+    rdModel3_RegisterUnloader(NULL);
+    rdKeyframe_RegisterLoader(NULL);
+    rdKeyframe_RegisterUnloader(NULL);
+    sithRender_Close(); // Not sure, but no-op in any case
+}
+
 void dwGuiInGame::EndMission()
 {
     StopSounds();
@@ -1050,17 +1067,7 @@ void dwGuiInGame::EndMission()
         }
     }
 
-    Window_RemoveMsgHandler(stdControl_MessageHandler);
-    sithCamera_Close();
-    sithClose();
-    dwGuiInGame_pActive = NULL;
-    rdMaterial_RegisterLoader(dwMain_MaterialLoaderCb);
-    rdMaterial_RegisterUnloader(dwMain_MaterialUnloaderCb);
-    rdModel3_RegisterLoader(NULL);
-    rdModel3_RegisterUnloader(NULL);
-    rdKeyframe_RegisterLoader(NULL);
-    rdKeyframe_RegisterUnloader(NULL);
-    sithRender_Close(); // Not sure, but no-op in any case
+    CloseWorld();
 
     if (bMissionType)
     {

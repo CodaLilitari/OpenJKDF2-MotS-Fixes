@@ -76,11 +76,14 @@ def validate_scenario(value):
         raise AgentError("Scenario name must contain 1..120 printable characters")
     launch = value.get('launch')
     keys(launch, ('game', 'episode', 'map'), 'launch')
-    if launch.get('game') not in ('jk', 'mots'):
-        raise AgentError("launch.game must be jk or mots")
-    for field in ('episode', 'map'):
-        if not isinstance(launch.get(field), str) or not re.fullmatch(r'[A-Za-z0-9_.-]{1,100}', launch[field]):
-            raise AgentError(f"launch.{field} must be a simple engine name, not a path")
+    if launch.get('game') == 'droidworks':
+        workspace.droid_command("", launch.get("map"), launch.get("episode"))
+    else:
+        if launch.get('game') not in ('jk', 'mots'):
+            raise AgentError("launch.game must be jk, mots or droidworks")
+        for field in ('episode', 'map'):
+            if not isinstance(launch.get(field), str) or not re.fullmatch(r'[A-Za-z0-9_.-]{1,100}', launch[field]):
+                raise AgentError(f"launch.{field} must be a simple engine name, not a path")
     steps = value.get('steps')
     if not isinstance(steps, list) or not 1 <= len(steps) <= 256:
         raise AgentError("Scenario must contain 1..256 steps")
@@ -135,6 +138,8 @@ def validate_scenario(value):
             duration(step.get('seconds'), 30, 'Sleep seconds')
         elif op == 'command':
             command = validate_command(step.get('value'))
+            if launch['game'] == 'droidworks' and command.split(' ', 1)[0] in ('text', 'rp_cmd'):
+                raise AgentError("DroidWorks does not have JK chat or roleplay commands")
             if command.split(' ', 1)[0] not in {'key', 'mouse', 'button', 'text', 'rp_cmd', 'release'}:
                 raise AgentError("command steps accept ordinary input, rp_cmd, or release; the runner owns quit and observation")
     if captures > 31:
@@ -357,7 +362,8 @@ def run_scenario(args):
     if not binary.is_file() or not os.access(binary, os.X_OK):
         raise AgentError('Engine binary is not executable')
     prepare_session(args.data_root, args.session, game=spec['launch']['game'],
-                    startup=args.startup, episode_files=args.episode_file)
+                    startup=args.startup, episode_files=args.episode_file,
+                    droid_mission=spec['launch']['map'] if spec['launch']['game'] == 'droidworks' else None)
     session = Path(args.session).resolve(strict=True)
     result = {'schemaVersion': 1, 'name': spec['name'], 'status': 'running', 'startedAt': utc_now(),
               'scenarioSha256': hashlib.sha256(raw).hexdigest(), 'runnerSha256': digest(__file__),
@@ -368,7 +374,7 @@ def run_scenario(args):
     atomic_json(session / 'scenario-input.json', spec)
     atomic_json(session / 'scenario.json', result)
     launch = SimpleNamespace(**{**vars(args), 'session': session,
-                               'episode': spec['launch']['episode'], 'map': spec['launch']['map']})
+                               'episode': spec['launch'].get('episode'), 'map': spec['launch']['map']})
     try:
         runtime = run_session(launch, controller=lambda path, deadline, interrupted:
                               ScenarioRunner(spec, result, path, deadline, interrupted).run())
@@ -401,6 +407,8 @@ def main(argv=None):
     parser.add_argument('--startup')
     parser.add_argument('--episode-file', action='append', default=[])
     parser.add_argument('--seconds', type=float, default=180)
+    parser.add_argument('--backend', choices=workspace.BACKENDS,
+                        help='Select sdl-offscreen for a headless Mesa run without X11')
     parser.add_argument('--xvfb', action='store_true')
     parser.add_argument('--software', action='store_true')
     parser.add_argument('--audio', action='store_true')

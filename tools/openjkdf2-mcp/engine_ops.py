@@ -121,6 +121,7 @@ class ServerConfig:
     allow_native: bool = False
     indy_binary: Path | None = None
     indy_root: Path | None = None
+    droidworks_root: Path | None = None
 
     @staticmethod
     def check_path(label: str, configured: Path | None, requested: Any) -> None:
@@ -141,8 +142,8 @@ class ServerConfig:
         return path
 
     def resolve_data_root(self, game: str, requested: Any = None) -> Path:
-        game = validate_game(game)
-        configured = self.jk_root if game == "jk" else self.mots_root
+        game = validate_game(game, live=True)
+        configured = {"jk": self.jk_root, "mots": self.mots_root, "droidworks": self.droidworks_root}[game]
         self.check_path("data_root", configured, requested)
         if configured is None:
             raise ToolExecutionError(
@@ -769,7 +770,7 @@ def engine_doctor(
     active_sessions: list[dict[str, Any]],
 ) -> dict[str, Any]:
     """Inspect binary, runtime hooks, display/EGL readiness, configured game roots, and active sessions."""
-    allowed = {"binary", "jk_root", "mots_root"}
+    allowed = {"binary", "jk_root", "mots_root", "droidworks_root"}
     extra = set(args) - allowed
     if extra:
         raise ToolExecutionError(f"Unknown engine_doctor parameters: {', '.join(sorted(extra))}")
@@ -777,7 +778,7 @@ def engine_doctor(
     warnings: list[str] = []
     binary_report: dict[str, Any] | None = None
     # Check the entire request before even a diagnostic probe launches the engine.
-    for key in ("binary", "jk_root", "mots_root"):
+    for key in ("binary", "jk_root", "mots_root", "droidworks_root"):
         config.check_path(key, getattr(config, key), args.get(key))
     if config.binary is not None:
         try:
@@ -802,6 +803,17 @@ def engine_doctor(
         if not report["valid"]:
             warnings.append(f"{game} root invalid: {report.get('error') or report['missing']}")
 
+    if config.droidworks_root is not None:
+        import agent_workspace as workspace
+        entry = {"game": "droidworks", "path": str(config.droidworks_root),
+                 "valid": False, "foundContainers": []}
+        game_roots["droidworks"] = entry
+        try:
+            files = workspace.droid_archives(config.resolve_data_root("droidworks"))
+            entry.update(valid=True, foundContainers=[src.name for src, _ in files])
+        except (OSError, PathValidationError, ToolExecutionError, workspace.AgentError) as exc:
+            entry["error"] = str(exc)
+            warnings.append(f"droidworks root invalid: {exc}")
     xvfb_path = shutil.which("Xvfb")
     gl_info = _probe_gl_readiness()
     if not xvfb_path and not gl_info["eglReady"]:
@@ -1464,13 +1476,13 @@ def run_scenario_tool(
         scenario_obj = json.loads(json.dumps(args["scenario"], allow_nan=False))
 
     if args.get("game") is not None:
-        game = validate_game(args["game"])
+        game = validate_game(args["game"], live=True)
         if isinstance(scenario_obj.get("launch"), dict):
             scenario_obj["launch"]["game"] = game
     else:
         launch = scenario_obj.get("launch")
-        if not isinstance(launch, dict) or launch.get("game") not in ("jk", "mots"):
-            raise ToolExecutionError("scenario.launch.game must be 'jk' or 'mots'")
+        if not isinstance(launch, dict) or launch.get("game") not in ("jk", "mots", "droidworks"):
+            raise ToolExecutionError("scenario.launch.game must be 'jk', 'mots' or 'droidworks'")
         game = launch["game"]
 
     backend = config.resolve_backend(args.get("backend", "sdl-offscreen"))

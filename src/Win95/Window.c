@@ -2085,6 +2085,7 @@ int Window_Main_Linux(int argc, char** argv)
     Main_Shutdown();
 #ifdef OPENJKDF2_AGENT_HOOKS
     stdAgent_Shutdown();
+    if (stdAgent_DroidMissionFailed()) return 6;
 #endif
     if (Window_bRenderProbe) {
         if (Window_probeCapture == 3) return 0;

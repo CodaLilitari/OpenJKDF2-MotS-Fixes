@@ -283,8 +283,14 @@ def make_fake_engine(path: Path, *, agent_hooks: bool = True) -> Path:
             # Simulate real MotS starting in JK_GAMEMODE_MOTS_CUTSCENE (15) with menuActive=False
             # where only Escape skips the cutscene, while JK starts on briefing menu (guiState=2).
             cutscene_active = mots_mode
-            menu_active = not mots_mode
-            level_active = False
+            droid = "-droidworks" in argv
+            if droid:
+                if (any(x in argv for x in ("-autostart", "-episode", "-path", "-sp", "-mp", "-debug"))
+                        or any(k in os.environ for k in ("DW_AUTO_MISSION", "OPENJKDF2_DW_SOURCE_PATH", "OPENDROIDWORKS_ROOT"))
+                        or not Path("Player/Agent/Agent.plr").is_file() or Path("resource/jk_.cd").exists()):
+                    return 6
+            menu_active = not (mots_mode or droid)
+            level_active = droid
             net = os.environ.get("OPENJKDF2_AGENT_NETWORK")
             if net:
                 if "-mp" not in argv or "-sp" in argv or backend != "sdl-offscreen":
@@ -365,7 +371,10 @@ def make_fake_engine(path: Path, *, agent_hooks: bool = True) -> Path:
                                 {{"slot": 0, "key": "kystand1.key", "keyId": 12, "status": 3, "weight": 1.0, "frame": 1.25, "lowPriority": 0, "highPriority": 0}},
                             ],
                         }}
+                    if droid:
+                        player_obj.update(battery=7500, batteryMax=10000)
                     state = {{
+                        **({{"droidworks": {{"mission": world[:-4], "gravity": 4}}}} if droid else {{}}),
                         "monotonicMs": int(time.monotonic() * 1000) & 0x7FFFFFFF,
                         "renderedFrame": rendered_frame,
                         "guiState": 15 if cutscene_active else (5 if level_active and not paused else (6 if paused else 2)),
@@ -1398,6 +1407,60 @@ class TestToolsEndToEnd(unittest.TestCase):
         alias.symlink_to(self.tmpdir, target_is_directory=True)
         with self.assertRaises(PathValidationError):
             load_config(cli + ["--binary", str(alias / self.fake_bin.name)])
+
+    def test_droidworks_lifecycle(self):
+        root = self.tmpdir / "droid"
+        root.mkdir()
+        for name in ("dwCD", "dwHD", "dwMin", "dwStream"):
+            (root / (name + ".gob")).write_bytes(struct.pack("<4sIII", b"GOB ", 20, 12, 1) + bytes(136))
+        self.config.droidworks_root = root
+        parsed = load_config(["--droidworks-root", str(root), "--sessions-dir", str(self.sessions_dir)])
+        self.assertEqual(parsed.droidworks_root, root)
+        doctor, _, bad = self._call("engine_doctor", {})
+        self.assertFalse(bad)
+        self.assertTrue(doctor["gameRoots"]["droidworks"]["valid"])
+        request = {"game": "droidworks", "map": "Incline.jkl"}
+        for extra in ({"episode": "jk1"}, {"episode_files": [str(root / "dwHD.gob")]},
+                      {"dismiss_briefing": True}, {"map": "../Mine.jkl"}, {"data_root": str(self.jk_root)}):
+            with self.subTest(extra=extra):
+                self.assertTrue(self._call("session_start", {**request, **extra})[-1])
+        self.assertFalse(list(self.sessions_dir.iterdir()))
+        override = self.tmpdir / "prism"
+        override.mkdir()
+        (override / "cliff.mat").write_bytes(b"MAT ")
+        misplaced = override / "edited.jkl"
+        misplaced.write_text("test")
+        self.assertTrue(self._call("session_start", {**request, "startup": str(override)})[-1])
+        self.assertFalse(list(self.sessions_dir.iterdir()))
+        misplaced.unlink()
+        with mock.patch.dict(os.environ, {"DW_AUTO_MISSION": "private", "OPENJKDF2_DW_SOURCE_PATH": str(root),
+                                         "OPENDROIDWORKS_ROOT": str(root)}):
+            start, _, bad = self._call("session_start", {**request, "startup": str(override)})
+        self.assertFalse(bad, start)
+        sid = start["session_id"]
+        self.assertTrue(start["levelReady"])
+        self.assertEqual(start["state"]["droidworks"]["mission"], "Incline")
+        self.assertEqual(start["stagedAssets"]["startupFileCount"], 1)
+        for step in ({"op": "text", "text": "xyz"}, {"op": "rp_cmd", "command": "sit"}):
+            _, _, invalid = self._call("session_input", {"session_id": sid,
+                "sequence": [{"op": "key", "key": "Up", "down": True}, step]})
+            self.assertTrue(invalid)
+        state, _, _ = self._call("session_state", {"session_id": sid})
+        self.assertEqual(state["state"]["heldKeys"], [])
+        stop, _, bad = self._call("session_stop", {"session_id": sid, "build_report": True})
+        self.assertFalse(bad, stop)
+        self.assertTrue(stop["cleanExit"])
+        report = json.loads(Path(stop["summaryPath"]).read_text())
+        self.assertEqual(report["assets"]["game"], "droidworks")
+        self.assertNotIn("Agent.plr", json.dumps(report["assets"]))
+        scenario = {"schemaVersion": 1, "name": "DroidWorks", "launch": request, "steps": [
+            {"op": "assert", "expect": {"player.battery": 7500, "droidworks.gravity": 4}},
+            {"op": "checkpoint", "capture": True}]}
+        reply, _, bad = self._call("run_scenario", {"scenario": scenario, "timeout_seconds": 12})
+        self.assertFalse(bad, reply)
+        self.assertEqual(reply["status"], "passed", reply)
+        (root / "dwCD.gob").write_bytes(b"bad")
+        self.assertFalse(self._call("engine_doctor", {})[0]["gameRoots"]["droidworks"]["valid"])
 
     def test_01_engine_doctor(self) -> None:
         payload, _, is_err = self._call("engine_doctor", {})

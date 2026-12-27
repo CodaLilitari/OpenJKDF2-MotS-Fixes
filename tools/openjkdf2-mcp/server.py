@@ -37,18 +37,19 @@ from session_manager import SessionManager
 from network_sessions import network_specs
 from indy import indy_doctor, indy_spec
 
-VERSION = "1.4.0"
+VERSION = "1.5.0"
 SERVER_NAME = "openjkdf2-mcp"
 SERVER_INSTRUCTIONS = (
     "OpenJedaii single-player and paired multiplayer MCP server. GNS is local. Live JK Zone campaign tests require explicit opt-in. "
     "Unifies -capture (sed-engine-capture-v1 / sdl-offscreen), -renderprobe, -agent live sessions, "
     "OPENJKDF2_PUPPET_TRACE=1, and agent_scenario/agent_report workflows. "
     "For two players use network_start followed by network_state, network_input, network_capture or network_graphics_run, and network_stop. "
+    "Use session_start or run_scenario for DroidWorks missions with --droidworks-root. "
     "Use indy_run only with a separately configured Jones3D EX headless runner and licensed game data. "
-    "Never mutates source JK/MotS installations; all sessions run in private 0700 isolated staging directories."
+    "Never mutates source JK/MotS/DroidWorks installations; all sessions run in private 0700 isolated staging directories."
 )
 
-CONFIG_ALLOWED_KEYS = {"binary", "jk_root", "mots_root", "sessions_dir", "allow_native", "indy_binary", "indy_root"}
+CONFIG_ALLOWED_KEYS = {"binary", "jk_root", "mots_root", "droidworks_root", "sessions_dir", "allow_native", "indy_binary", "indy_root"}
 
 
 def _default_sessions_dir() -> Path:
@@ -64,6 +65,7 @@ def _parse_options(argv: list[str] | None) -> tuple[ServerConfig, argparse.Names
     parser.add_argument("--call", choices=("engine_doctor", "indy_run"), help="Run a standalone tool once and print JSON")
     parser.add_argument("--args", help="JSON object for --call (default {})")
     parser.add_argument("--indy-binary", help="Pinned path to Jones3D-headless (OPENJKDF2_MCP_INDY_BINARY)")
+    parser.add_argument("--droidworks-root", help="Flat DroidWorks GOB set (OPENJKDF2_MCP_DROIDWORKS_ROOT)")
     parser.add_argument("--indy-root", help="Indy install or Resource directory (OPENJKDF2_MCP_INDY_ROOT)")
     parser.add_argument("--config", help="Optional JSON config file for engine, game paths, sessions and display policy")
     parser.add_argument("--binary", help="Pinned path to openjkdf2 binary (env: OPENJKDF2_MCP_BINARY)")
@@ -127,10 +129,12 @@ def _parse_options(argv: list[str] | None) -> tuple[ServerConfig, argparse.Names
 
     indy_binary = optional_path("indy_binary")
     indy_root = optional_path("indy_root")
+    droid_root = optional_path("droidworks_root")
     sessions = validate_absolute_path(sessions_raw or str(_default_sessions_dir()), label="sessions_dir",
                                       must_exist=False, reject_ancestor_symlinks=True)
-    if indy_root and (sessions.is_relative_to(indy_root) or indy_root.is_relative_to(sessions)):
-        raise PathValidationError("Use separate trees for sessions_dir and indy_root")
+    for name, root in (("indy_root", indy_root), ("droidworks_root", droid_root)):
+        if root and (sessions.is_relative_to(root) or root.is_relative_to(sessions)):
+            raise PathValidationError(f"Use separate trees for sessions_dir and {name}")
     sessions_dir = ensure_private_dir(
         sessions,
         label="sessions_dir",
@@ -144,6 +148,7 @@ def _parse_options(argv: list[str] | None) -> tuple[ServerConfig, argparse.Names
         allow_native=args.allow_native or allow_native,
         indy_binary=indy_binary,
         indy_root=indy_root,
+        droidworks_root=droid_root,
     ), args
 
 
@@ -240,7 +245,7 @@ def build_tool_specs(
             name="engine_doctor",
             description=(
                 "Check OpenJKDF2 binary executable/SHA-256 and whether -DOPENJKDF2_AGENT_HOOKS=ON is compiled in, "
-                "inspect Xvfb and EGL/Mesa readiness, validate configured JK and MotS data roots, and list active managed sessions."
+                "inspect Xvfb and EGL/Mesa readiness, validate configured game data roots, and list active managed sessions."
             ),
             input_schema={
                 "type": "object",
@@ -249,6 +254,7 @@ def build_tool_specs(
                     "binary": binary_schema,
                     "jk_root": root_schema,
                     "mots_root": root_schema,
+                    "droidworks_root": root_schema,
                 },
             },
             handler=lambda a: doctor(a, config, registry, manager),
@@ -340,15 +346,18 @@ def build_tool_specs(
             name="session_start",
             description=(
                 "Stage an isolated single-player -agent session via agent_workspace.prepare_session, launch supervised OpenJKDF2 "
-                "(default backend sdl-offscreen), wait for agent ping, and return session_id and initial state."
+                "(default backend sdl-offscreen), wait for agent ping, and return session_id and initial state. "
+                "For game=droidworks, supply a mission such as Incline.jkl and omit episode. "
+                "Optional startup can contain a RED JKL and loose Prism MAT/CMP overrides. "
+                "The droid and mission must be active before the session is returned."
             ),
             input_schema={
                 "type": "object",
                 "additionalProperties": False,
-                "required": ["game", "episode", "map"],
+                "required": ["game", "map"],
                 "properties": {
-                    "game": {"type": "string", "enum": ["jk", "mots"]},
-                    "episode": {"type": "string"},
+                    "game": {"type": "string", "enum": ["jk", "mots", "droidworks"]},
+                    "episode": {"type": "string", "description": "Required for JK and MotS only."},
                     "map": {"type": "string"},
                     "binary": binary_schema,
                     "data_root": root_schema,
@@ -492,7 +501,7 @@ def build_tool_specs(
                 "properties": {
                     "scenario": {"type": "object", "description": "Inline scenario JSON object (schemaVersion 1)."},
                     "scenario_path": {"type": "string", "description": "Absolute local path to scenario JSON file."},
-                    "game": {"type": "string", "enum": ["jk", "mots"], "description": "Optional override for scenario.launch.game."},
+                    "game": {"type": "string", "enum": ["jk", "mots", "droidworks"], "description": "Optional override for scenario.launch.game."},
                     "binary": binary_schema,
                     "data_root": root_schema,
                     **shared_options,

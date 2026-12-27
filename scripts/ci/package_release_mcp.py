@@ -13,21 +13,24 @@ ROOT = Path(__file__).resolve().parents[2]
 FILES = (
     "LICENSE.md", "docs/AGENT_WORKSPACE.md", "docs/OPENJKDF2_MCP.md", "docs/JKZONE_COOP_PROTOCOL.md",
     "scripts/agent_workspace.py", "scripts/agent_report.py", "scripts/agent_scenario.py",
-    "examples/agent/jk-smoke.json", "examples/agent/mots-smoke.json",
+    "examples/agent/jk-smoke.json", "examples/agent/mots-smoke.json", "examples/agent/droidworks-smoke.json",
 )
 SERVER = (
     "README.md", "engine_ops.py", "example_config.json", "mcp_stdio.py",
     "indy.py", "network_sessions.py", "paths.py", "png_util.py", "scenario_runner.py",
-    "server.py", "session_manager.py", "tests/live_indy.py", "tests/live_network.py", "tests/test_mcp_server.py",
+    "server.py", "session_manager.py", "tests/live_droidworks.py", "tests/live_indy.py", "tests/live_network.py", "tests/test_mcp_server.py",
 )
-README = """# OpenJedaii MCP 1.4.0
+README = """# OpenJedaii MCP 1.5.0
 
 Use this Python 3.11+ kit on Linux or WSL to inspect a game or test both
 players together. It includes 17 tools, a sample configuration, smoke tests
 and live network tests. Supply your own licensed game data.
 
 For [Indiana Jones](docs/OPENJKDF2_MCP.md#indiana-jones-and-the-infernal-machine),
-supply a separate Jones3D EX headless binary. For Jedi Knight and MotS, follow these steps.
+supply a separate Jones3D EX headless binary. For [DroidWorks](docs/OPENJKDF2_MCP.md#droidworks),
+add `droidworks_root` to your private config, build with agent hooks and run
+`python3 -B tools/openjkdf2-mcp/tests/live_droidworks.py --config /absolute/config.json`.
+For Jedi Knight and MotS, follow these steps.
 
 1. Clone the engine repository with submodules and check out the commit
    in SOURCE_COMMIT.txt. Build the Linux engine with GameNetworkingSockets

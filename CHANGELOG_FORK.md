@@ -11,6 +11,14 @@ the fork-specific delta and the evidence used to justify it.
 - Updated download, build and developer guides. The release check recognizes
   the former repository address and keeps custom destinations intact.
 - Future Windows, Linux and developer kit archives use the OpenJedaii prefix.
+- MCP 1.5.0 and the Linux workspace can start [DroidWorks missions](docs/OPENJKDF2_MCP.md#droidworks)
+  by name, observe charge and gravity, drive the test droid and capture frames.
+  All 15 missions started and exited cleanly on one retail data set. A RED
+  edit changed live Incline gravity from 4 to 5.25. Campaign completion and
+  workshop progress are untested.
+- Native `-droidworks` accepts a flat four-archive installation. Fixed
+  shutdown ordering, skipped JK autosaves in this mode and kept the header
+  readable in older short-notice RED exports.
 - MCP 1.4.0 adds `indy_run` and a single-call JSON CLI. The separate
   Jones3D EX headless runtime reached Canyonlands and reproduced the
   control and movement traces. [Setup and limitations](docs/OPENJKDF2_MCP.md#indiana-jones-and-the-infernal-machine).

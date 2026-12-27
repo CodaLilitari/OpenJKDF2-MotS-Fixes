@@ -186,7 +186,7 @@ struct dwGuiInGame : dwGuiScreen
     dwGuiInGame(dwMission* pMission);
 
     // dwGuiInGame_Dtor (scalar-deleting wrapper dwGuiInGame_DtorDelete; scn thunk
-    // dwGuiInGame_ScnDtorThunk) — EndMission if active, FreeImages, free the droid stats, unlink
+    // dwGuiInGame_ScnDtorThunk) — close world if active, FreeImages, free the droid stats, unlink
     // + delete the CAMMY/HELP controls, free the voice/console strings + overlay.
     virtual ~dwGuiInGame();
 
@@ -209,6 +209,7 @@ struct dwGuiInGame : dwGuiScreen
     virtual void Update();     // +0x10 SegUpdate — gauges + chatter + energy drain + death fade
 
     // ---- non-virtual methods ----
+    void CloseWorld();
     void EndMission();         // evaluate win/lose, tear down the world, push the debriefing
     void StopSounds();         // stop the VO + conversation sounds + speech
     void StopVoiceLine();      // stop the current VO wav

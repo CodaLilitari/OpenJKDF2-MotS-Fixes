@@ -15,6 +15,9 @@ typedef struct {
 extern "C" {
 #endif
 const stdAgentNetwork* stdAgent_Network(void);
+const char* stdAgent_DroidMission(void);
+void stdAgent_FailDroidMission(void);
+int stdAgent_DroidMissionFailed(void);
 #ifdef __cplusplus
 }
 #endif
