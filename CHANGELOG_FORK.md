@@ -1,8 +1,16 @@
-# OpenJKDF2-MotS-Fixes fork changelog
+# OpenJedaii changelog
 
 This file records behavior, compatibility, build, and validation changes made
 for this fork.  Upstream history remains available in Git; this log describes
 the fork-specific delta and the evidence used to justify it.
+
+## Unreleased · OpenJedaii
+
+- Renamed OpenJKDF2-MotS-Fixes to OpenJedaii on GitHub and GitLab. The
+  original release tags, executable names, profiles and save locations remain.
+- Updated download, build and developer guides. The release check recognizes
+  the former repository address and keeps custom destinations intact.
+- Future Windows, Linux and developer kit archives use the OpenJedaii prefix.
 
 ## 2026-12-27 · Saves, shared profiles and sound effects
 

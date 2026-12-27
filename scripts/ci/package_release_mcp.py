@@ -20,7 +20,7 @@ SERVER = (
     "network_sessions.py", "paths.py", "png_util.py", "scenario_runner.py",
     "server.py", "session_manager.py", "tests/live_network.py", "tests/test_mcp_server.py",
 )
-README = """# OpenJKDF2 MotS Fixes MCP 1.3.0
+README = """# OpenJedaii MCP 1.3.0
 
 Use this Python 3.11+ kit on Linux or WSL to inspect a game or test both
 players together. It includes 16 tools, a sample configuration, smoke tests
@@ -49,7 +49,7 @@ The default command uses local GNS. With GNS, network_start accepts a
 shared mod directory, extra episodes, COG filters and puppet tracing.
 Both players must have identical staged files before the client launches.
 
-[Engine source](https://github.com/CodaLilitari/OpenJKDF2-MotS-Fixes)
+[Engine source](https://github.com/CodaLilitari/OpenJedaii)
 """
 
 
@@ -82,7 +82,7 @@ def main(version, output):
         f"{digest(data)}  {name}\n" for name, data in sorted(files.items())
     ).encode()
     directory.mkdir(parents=True, exist_ok=True)
-    archive = directory / f"OpenJKDF2-MotS-Fixes-{version}-mcp.zip"
+    archive = directory / f"OpenJedaii-{version}-mcp.zip"
     checksum = archive.with_suffix(".zip.sha256")
     if checksum.exists():
         raise SystemExit(f"Refusing to replace {checksum}")

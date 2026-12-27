@@ -1,6 +1,6 @@
 # Playing a release build
 
-Every release of OpenJKDF2-MotS-Fixes comes with ready-to-run games for
+OpenJedaii desktop releases include ready-to-run games for
 Windows and Linux. GitHub Actions builds them from the release's tag. They
 don't include any game data: you need your own installed Jedi Knight: Dark
 Forces II or Mysteries of the Sith. The Steam version works. On a Mac,
@@ -9,15 +9,20 @@ Forces II or Mysteries of the Sith. The Steam version works. On a Mac,
 ## What to download
 
 Open the release's page (the newest is always at
-[releases/latest](https://github.com/CodaLilitari/OpenJKDF2-MotS-Fixes/releases/latest))
+[releases/latest](https://github.com/CodaLilitari/OpenJedaii/releases/latest))
 and pick the file for your computer under **Assets**. `<version>` is the
-release's tag without its `mots-fixes-` prefix, such as `2026.12.19.4`:
+four-part number in an `openjedaii-` or legacy `mots-fixes-` tag.
 
 | File | For |
 | --- | --- |
-| `OpenJKDF2-MotS-Fixes-<version>-windows-x64.zip` | Windows 10 or 11, 64-bit |
-| `OpenJKDF2-MotS-Fixes-<version>-linux-x64.tar.gz` | 64-bit Linux, built on Ubuntu 24.04 |
-| `OpenJKDF2-MotS-Fixes-<version>-mcp.zip` | Optional developer kit for Linux or WSL, Python 3.11+ |
+| `OpenJedaii-<version>-windows-x64.zip` | Windows 10 or 11, 64-bit |
+| `OpenJedaii-<version>-linux-x64.tar.gz` | 64-bit Linux, built on Ubuntu 24.04 |
+| `OpenJedaii-<version>-mcp.zip` | Optional developer kit for Linux or WSL, Python 3.11+ |
+
+Downloads through `2026.12.27.1` use the prefix `OpenJKDF2-MotS-Fixes-`.
+Keep the original archive name when checking its checksum. Use that prefix
+in the Linux commands below if you have one of these older archives.
+[Restore update notices on an older build](RELEASE_CHECK.md#older-builds).
 
 The `.sha256` file beside each holds that file's SHA-256 checksum, and
 `SHA256SUMS.txt` inside lists every file's.
@@ -56,8 +61,8 @@ $env:OPENJKDF2_ROOT = 'C:\Games\Jedi Knight'
 ## Linux
 
 ```sh
-tar -xzf OpenJKDF2-MotS-Fixes-<version>-linux-x64.tar.gz
-cd OpenJKDF2-MotS-Fixes-<version>-linux-x64
+tar -xzf OpenJedaii-<version>-linux-x64.tar.gz
+cd OpenJedaii-<version>-linux-x64
 ./openjkdf2
 ```
 

@@ -468,7 +468,7 @@ LABEL_29:
             else if ( v10 == STDCOMM_JKZONE_COOP_VERSION )
                 stdString_SafeWStrCopy(wJKZoneErr, u"Game mode or campaign settings changed. Refresh the list and try again.", 256);
             else if ( v10 == STDCOMM_JKZONE_NEWER )
-                jk_snwprintf(wJKZoneErr, 256, u"This game's host plays a newer JK Zone netcode than this build (%d). Update OpenJKDF2-MotS-Fixes to join it.", STDCOMM_JKZONE_NETCODE);
+                jk_snwprintf(wJKZoneErr, 256, u"This game's host plays a newer JK Zone netcode than this build (%d). Update OpenJedaii to join it.", STDCOMM_JKZONE_NETCODE);
             else if ( v10 == STDCOMM_JKZONE_OLDER )
                 jk_snwprintf(wJKZoneErr, 256, u"This game's host plays an older JK Zone netcode than this build (%d), so it can't be joined from here.", STDCOMM_JKZONE_NETCODE);
             else if ( v10 == STDCOMM_JKZONE_PASSWORD_WAIT )

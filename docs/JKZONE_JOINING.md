@@ -9,7 +9,7 @@ connection works, and its settings, see the [JK Zone guide](JKZONE.md).
 ## What you need
 
 - This fork's game. For Windows or Linux, download it from the
-  [latest release](https://github.com/CodaLilitari/OpenJKDF2-MotS-Fixes/releases/latest):
+  [latest release](https://github.com/CodaLilitari/OpenJedaii/releases/latest):
   [Playing a release build](BINARY_RELEASES.md) says which file to take and
   how to start it. On a Mac, or to build it yourself, use the
   [desktop build guide](DESKTOP_SOURCE_RELEASE.md). JK Zone is in every build.
@@ -185,7 +185,7 @@ a desktop player does.
   takes you back to the join screen. After several wrong ones, the lobby asks
   you to wait a minute before you try again.
 - **The host plays a newer JK Zone netcode.** The game's message names this
-  build's netcode. Get the [latest release](https://github.com/CodaLilitari/OpenJKDF2-MotS-Fixes/releases/latest), then join again. A
+  build's netcode. Get the [latest release](https://github.com/CodaLilitari/OpenJedaii/releases/latest), then join again. A
   host on an older netcode can't be joined from this build.
 - **The game restarts as you join.** It got the host's mod and restarted into
   it. Join again: the game is still picked.

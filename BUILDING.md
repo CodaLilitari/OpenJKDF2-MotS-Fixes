@@ -9,8 +9,8 @@ For a release tag, follow the [Windows, Linux, and macOS source build guide](doc
 For an exact checkout of this fork, use the public fork explicitly:
 
 ```sh
-git clone --recurse-submodules https://github.com/CodaLilitari/OpenJKDF2-MotS-Fixes.git OpenJKDF2-MotS-Fixes
-cd OpenJKDF2-MotS-Fixes
+git clone --recurse-submodules https://github.com/CodaLilitari/OpenJedaii.git OpenJedaii
+cd OpenJedaii
 # If reproducing a recorded build, check out its full source commit here.
 git submodule update --init --recursive
 ```

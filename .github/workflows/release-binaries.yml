@@ -1,9 +1,8 @@
 name: Release binaries
 
-# Builds a published release's Windows x64 and Linux x86-64 games from its
-# tag and attaches them to the release, each as soon as it's built. Run it by
-# hand on a release's tag to build that release's games again. On a pull
-# request that changes it, it builds and packages without attaching anything.
+# Build Windows, Linux and the stdio MCP kit from the same commit.
+# Only a published release or a manual run on a release tag attaches assets.
+# A branch dispatch or pull request only keeps test artifacts.
 
 on:
   release:
@@ -13,6 +12,9 @@ on:
     paths:
       - .github/workflows/release-binaries.yml
       - .github/workflows/windows-x64-retail-fidelity.yml
+      - scripts/ci/package_release_mcp.py
+      - tools/openjkdf2-mcp/**
+      - scripts/agent_*.py
       - scripts/ci/package_release_linux.sh
       - scripts/ci/release_graphics.sh
       - docs/BINARY_RELEASES.md
@@ -26,10 +28,76 @@ concurrency:
 
 env:
   RELEASE_TAG: ${{ github.event.release.tag_name || (github.ref_type == 'tag' && github.ref_name) || '' }}
-  # The packages are named for the release without the tag's mots-fixes- prefix:
-  # OpenJKDF2-MotS-Fixes-2026.12.09.2-windows-x64.zip for mots-fixes-2026.12.09.2.
 
 jobs:
+  package-names:
+    name: Choose matching release filenames
+    runs-on: ubuntu-24.04
+    outputs:
+      version: ${{ steps.names.outputs.version }}
+      stem: ${{ steps.names.outputs.stem }}
+    steps:
+      - id: names
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -z "$RELEASE_TAG" ]]; then
+            version=0.0.0.0
+            stem="OpenJedaii-test-${GITHUB_SHA:0:8}"
+          elif [[ "$RELEASE_TAG" =~ ^(openjedaii-|mots-fixes-)?([0-9]+\.[0-9]+\.[0-9]+\.[0-9]+)$ ]]; then
+            version="${BASH_REMATCH[2]}"
+            stem="OpenJedaii-$version"
+          else
+            echo "Expected openjedaii-YYYY.MM.DD.N or a legacy mots-fixes-YYYY.MM.DD.N tag" >&2
+            exit 1
+          fi
+          printf 'version=%s\nstem=%s\n' "$version" "$stem" >> "$GITHUB_OUTPUT"
+
+  developer-kit:
+    name: Build and test the OpenJedaii developer kit
+    runs-on: ubuntu-24.04
+    needs: package-names
+    env:
+      VERSION: ${{ needs.package-names.outputs.version }}
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - name: Check out the source without retail data
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Test the packaged server in isolation
+        id: package
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -B scripts/ci/package_release_mcp.py "$VERSION" "$RUNNER_TEMP/kit"
+          cd "$RUNNER_TEMP/kit"
+          name="OpenJedaii-$VERSION-mcp.zip"
+          sha256sum -c "$name.sha256"
+          unzip -q "$name" -d unpacked
+          cd unpacked
+          sha256sum -c SHA256SUMS.txt
+          test "$(cat SOURCE_COMMIT.txt)" = "$GITHUB_SHA"
+          python3 -B tools/openjkdf2-mcp/tests/test_mcp_server.py
+          echo "asset=$RUNNER_TEMP/kit/$name" >> "$GITHUB_OUTPUT"
+      - name: Keep the verified kit with the run
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-package-mcp
+          path: |
+            ${{ steps.package.outputs.asset }}
+            ${{ steps.package.outputs.asset }}.sha256
+          if-no-files-found: error
+          retention-days: 7
+      - name: Attach it to the release
+        if: env.RELEASE_TAG != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ASSET: ${{ steps.package.outputs.asset }}
+        run: gh release upload "$RELEASE_TAG" "$ASSET" "$ASSET.sha256" --clobber --repo "$GITHUB_REPOSITORY"
+
   windows-x64:
     uses: ./.github/workflows/windows-x64-retail-fidelity.yml
     with:
@@ -37,7 +105,7 @@ jobs:
 
   attach-windows-x64:
     name: Attach the Windows x64 game
-    needs: windows-x64
+    needs: [windows-x64, package-names]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
@@ -53,12 +121,7 @@ jobs:
         run: |
           set -euo pipefail
           cd "$RUNNER_TEMP/windows"
-          if [[ -n "$RELEASE_TAG" ]]; then
-            [[ "$RELEASE_TAG" =~ ^[A-Za-z0-9._-]+$ ]]
-            name="OpenJKDF2-MotS-Fixes-${RELEASE_TAG#mots-fixes-}-windows-x64.zip"
-          else
-            name="OpenJKDF2-MotS-Fixes-test-${GITHUB_SHA:0:8}-windows-x64.zip"
-          fi
+          name="${{ needs.package-names.outputs.stem }}-windows-x64.zip"
           mv OpenJKDF2-retail-fidelity-windows-x64-evaluation.zip "$name"
           unzip -tq "$name"
           unzip -Z1 "$name" > contents.txt
@@ -79,6 +142,7 @@ jobs:
         run: gh release upload "$RELEASE_TAG" "$ASSET" "$ASSET.sha256" --clobber --repo "$GITHUB_REPOSITORY"
 
   linux-x64:
+    needs: package-names
     name: Build and attach the Linux x86-64 game
     runs-on: ubuntu-24.04
     timeout-minutes: 120
@@ -97,7 +161,6 @@ jobs:
           test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
           test "$(uname -m)" = x86_64
           if git submodule status --recursive | grep -Eq '^[-+U]'; then exit 1; fi
-          if [[ -n "$RELEASE_TAG" ]]; then [[ "$RELEASE_TAG" =~ ^[A-Za-z0-9._-]+$ ]]; fi
       - name: Install Ubuntu build dependencies
         run: |
           sudo apt-get update -qq
@@ -128,11 +191,7 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          if [[ -n "$RELEASE_TAG" ]]; then
-            name="OpenJKDF2-MotS-Fixes-${RELEASE_TAG#mots-fixes-}-linux-x64"
-          else
-            name="OpenJKDF2-MotS-Fixes-test-${GITHUB_SHA:0:8}-linux-x64"
-          fi
+          name="${{ needs.package-names.outputs.stem }}-linux-x64"
           export RELEASE_GRAPHICS_DIR="$RUNNER_TEMP/release-graphics"
           archive=$(bash scripts/ci/package_release_linux.sh "$RUNNER_TEMP/game-build" "$RUNNER_TEMP/release" "$name" | tail -1)
           test -s "$archive" && test -s "$archive.sha256"

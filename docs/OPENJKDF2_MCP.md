@@ -1,6 +1,6 @@
-# OpenJKDF2-MotS-Fixes Local MCP Server (`openjkdf2-mcp`)
+# OpenJedaii Local MCP Server (`openjkdf2-mcp`)
 
-`tools/openjkdf2-mcp/server.py` is a **Python 3.11+ standard-library-only** (zero external `pip` dependencies) local stdio [Model Context Protocol (MCP)](https://modelcontextprotocol.io/) server for `OpenJKDF2-MotS-Fixes`.
+`tools/openjkdf2-mcp/server.py` is a **Python 3.11+ standard-library-only** (zero external `pip` dependencies) local stdio [Model Context Protocol (MCP)](https://modelcontextprotocol.io/) server for `OpenJedaii`.
 
 Version 1.3.0 exposes 16 tools. For a local two-player test, start with [Local co-op and multiplayer pairs](#local-co-op-and-multiplayer-pairs).
 
@@ -61,7 +61,7 @@ By default, tools use SDL offscreen rendering or private Xvfb. Requesting `backe
       "command": "python3",
       "args": [
         "-B",
-        "/absolute/path/to/OpenJKDF2-MotS-Fixes/tools/openjkdf2-mcp/server.py"
+        "/absolute/path/to/OpenJedaii/tools/openjkdf2-mcp/server.py"
       ],
       "env": {
         "OPENJKDF2_MCP_BINARY": "/absolute/path/to/build_agent_linux/openjkdf2",

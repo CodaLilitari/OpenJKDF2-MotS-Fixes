@@ -1,11 +1,45 @@
-# OpenJKDF2-MotS-Fixes
+# OpenJedaii
 
-OpenJKDF2-MotS-Fixes is a bugfix fork of [OpenJKDF2](https://github.com/shinyquagsire23/OpenJKDF2),
-focused on Windows x64 compatibility and retail fidelity, especially for
-**Star Wars Jedi Knight: Mysteries of the Sith**. It also retains Jedi Knight:
-Dark Forces II support.
+**OpenJedaii** is a fork of [OpenJKDF2](https://github.com/shinyquagsire23/OpenJKDF2).
+It started with fixes for *Mysteries of the Sith*. Our goal is to make all four
+LucasArts Sith engine games playable, moddable and testable on modern systems,
+while preserving the quirks that old levels, scripts and mods rely on.
 
-**[Download the latest release](https://github.com/CodaLilitari/OpenJKDF2-MotS-Fixes/releases/latest)** for Windows x64 or Linux x86-64. Each release has ready-to-run games built from its tag, plus the tagged source. You need your own Jedi Knight or Mysteries of the Sith game data. To build it yourself, including for macOS on Intel and Apple Silicon, the build guide has the pinned dependencies and launch commands for each platform. [Playing a release build](docs/BINARY_RELEASES.md) · [All releases](https://github.com/CodaLilitari/OpenJKDF2-MotS-Fixes/releases) · [Desktop build guide](docs/DESKTOP_SOURCE_RELEASE.md)
+**[Download for Windows x64 or Linux x86-64](https://github.com/CodaLilitari/OpenJedaii/releases/latest)** ·
+[Installation](docs/BINARY_RELEASES.md) · [Build from source](docs/DESKTOP_SOURCE_RELEASE.md) ·
+[Developer tools](docs/OPENJKDF2_MCP.md) · [GitLab mirror](https://gitlab.com/codalilitari/OpenJedaii)
+
+Bring your own game files. The engine and developer kit include no retail data.
+
+## Game support
+
+| Game | What works today |
+| --- | --- |
+| **Star Wars Jedi Knight: Dark Forces II** | Play the campaign, load mods and join multiplayer. Campaign co-op is experimental. |
+| **Star Wars Jedi Knight: Mysteries of the Sith** | Use `-motsCompat` with the expansion's data. Includes fixes for campaign progression, weapons and saves. Co-op is experimental. |
+| **Star Wars: DroidWorks** | Experimental native `-droidworks` mode uses software rendering. We have loaded a retail mission and a RED edit. Setup and mission compatibility are still in development. |
+| **Indiana Jones and the Infernal Machine** | Work in progress. We are testing retail levels with a separate [Jones3D EX](https://github.com/seelenkuchen/Jones3DEX) runtime and studying [OpenJones3D](https://github.com/CodaLilitari/OpenJones3D). The OpenJedaii player cannot run Indy yet. |
+
+The [Linux and WSL developer kit](docs/OPENJKDF2_MCP.md) can drive Jedi Knight
+and MotS, inspect game state and compare two players in a local session.
+It needs a build with agent hooks enabled. Standard player builds leave them off.
+For level and material work, see [RED](https://github.com/CodaLilitari/RED)
+and [Coda Prism](https://github.com/CodaLilitari/Coda-Prism).
+
+## Why OpenJedaii?
+
+The name comes from the **Je'daii Order** of Tython in *Star Wars Legends*,
+whose story is told in [*Dawn of the Jedi: Into the Void*](https://www.penguinrandomhouse.com/books/222802/into-the-void-star-wars-legends-dawn-of-the-jedi-by-tim-lebbon/9780345541949/).
+We liked the idea of going back to a common origin. These four games share
+an engine, yet each took it in a different direction. We keep the double
+`i` and drop the apostrophe in **OpenJedaii**.
+
+### Coming from OpenJKDF2-MotS-Fixes
+
+This is the same fork. Keep your profiles, saves, launch commands and
+`openjkdf2-mcp` configuration. Existing downloads retain their original names.
+On an older build, point [release checks](docs/RELEASE_CHECK.md#older-builds)
+at `CodaLilitari/OpenJedaii` to keep receiving notices.
 
 ## Campaign fixes and [MCP 1.3.0](docs/OPENJKDF2_MCP.md)
 
@@ -132,7 +166,7 @@ See the [fork changelog](CHANGELOG_FORK.md) for changes and the
 and the evaluation-package distribution boundary. Full retail parity remains
 an open testing goal. The Windows and macOS executable is `openjkdf2-64`. Linux builds produce `openjkdf2`.
 
-OpenJKDF2-MotS-Fixes includes no original game assets. Use a licensed copy of the game you
+OpenJedaii includes no original game assets. Use a licensed copy of the game you
 want to play; MotS requires its own data and uses OpenJKDF2's `-motsCompat` mode.
 
 ## Upstream OpenJKDF2

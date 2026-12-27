@@ -14,7 +14,7 @@ ROOT = Path(__file__).resolve().parents[2]
 SRC = ROOT / "src"
 HEADER = "Platform/Common/stdReleaseCheck.h"
 SOURCE = "Platform/Common/stdReleaseCheck.cpp"
-FUNCTIONS = ("stdReleaseCheck_Printable", "stdReleaseCheck_ValidRepo", "stdReleaseCheck_ValidTag",
+FUNCTIONS = ("stdReleaseCheck_Printable", "stdReleaseCheck_ResolveRepo", "stdReleaseCheck_ValidRepo", "stdReleaseCheck_ValidTag",
              "stdReleaseCheck_ValidCommit", "stdReleaseCheck_LatestUrl", "stdReleaseCheck_CompareUrl",
              "stdReleaseCheck_ReadLatest", "stdReleaseCheck_ReadCompare", "stdReleaseCheck_AnswerError")
 LIVE_FUNCTIONS = ("stdReleaseCheck_Write", "stdReleaseCheck_Get", "stdReleaseCheck_Worker")
@@ -44,7 +44,10 @@ def production_code():
     limit = re.search(r"^#define STDRELEASECHECK_MAX_ANSWER .*$", source, re.M)
     if not limit:
         raise ValueError(f"Missing STDRELEASECHECK_MAX_ANSWER in {SOURCE}")
-    declarations = "\n".join([*states, limit.group(), struct(source, "stdReleaseCheck_Release")])
+    repo = re.search(r"^#define STDRELEASECHECK_DEFAULT_REPO .*$", header, re.M)
+    if not repo:
+        raise ValueError(f"Missing the default repository in {HEADER}")
+    declarations = "\n".join([*states, repo.group(), limit.group(), struct(source, "stdReleaseCheck_Release")])
     rules = "\n".join(function(source, name) for name in FUNCTIONS)
     live = "\n".join([struct(source, "stdReleaseCheck_Job"),
                       *(function(source, name) for name in LIVE_FUNCTIONS)])
