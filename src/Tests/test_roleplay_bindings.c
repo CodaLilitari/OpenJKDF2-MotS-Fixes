@@ -97,10 +97,51 @@ static void checkPerformanceBindings(void)
     puts("Taunt/Flourish keyboard and mouse menus, unbound defaults, and profile reload passed.");
 }
 
+#ifdef QOL_IMPROVEMENTS
+static void checkStrafeBindings(void)
+{
+    stdControlKeyInfo *slide = &sithControl_aInputFuncToKeyinfo[INPUT_FUNC_SLIDE];
+    for (int source = 0; source <= 1; ++source) {
+        Main_bMotsCompat = source;
+        memset(sithControl_aInputFuncToKeyinfo, 0, sizeof(sithControl_aInputFuncToKeyinfo));
+        // A custom key must survive a game switch and the return trip.
+        assert(sithControl_BindControl(INPUT_FUNC_SLIDE, DIK_U, INPUT_MAPPING_FLAG_AXIS_REVERSED));
+        for (int pass = 0; pass < 3; ++pass) {
+            profile = tmpfile();
+            assert(profile && sithControl_WriteConf());
+            rewind(profile);
+            Main_bMotsCompat = pass == 1 ? !source : source;
+            assert(sithControl_ReadConf());
+            fclose(profile);
+            assert(slide->numEntries == 1 && slide->aEntries[0].dxKeyNum == DIK_U);
+            int expected = INPUT_MAPPING_FLAG_DXKEY;
+            if (Main_bMotsCompat == source)
+                expected |= INPUT_MAPPING_FLAG_AXIS_REVERSED;
+            assert(slide->aEntries[0].flags == expected);
+        }
+        // Untagged partial bindings give us no evidence of a game switch.
+        profile = tmpfile();
+        assert(profile);
+        fprintf(profile, "flags=0\nbind %d %d 0x%x\nend.\n", INPUT_FUNC_SLIDE, DIK_A,
+                INPUT_MAPPING_FLAG_DXKEY);
+        rewind(profile);
+        assert(sithControl_ReadConf());
+        fclose(profile);
+        assert(slide->numEntries == 1 && slide->aEntries[0].dxKeyNum == DIK_A);
+        assert(slide->aEntries[0].flags == INPUT_MAPPING_FLAG_DXKEY);
+    }
+    Main_bMotsCompat = 0;
+    puts("Cross-game strafe bindings and untagged partial bindings passed.");
+}
+#endif
+
 int main(void)
 {
     sithControl_RegisterControlFunctions();
     assert(!sithControl_inputFuncToControlType[75]); // Browser duel slot stays reserved
     checkPerformanceBindings();
+#ifdef QOL_IMPROVEMENTS
+    checkStrafeBindings();
+#endif
     return 0;
 }

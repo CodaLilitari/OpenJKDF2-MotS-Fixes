@@ -4,6 +4,23 @@ This file records behavior, compatibility, build, and validation changes made
 for this fork.  Upstream history remains available in Git; this log describes
 the fork-specific delta and the evidence used to justify it.
 
+## 2026-12-27 · Saves, shared profiles and sound effects
+
+- Restore the movement type saved for each object, including level and
+  script overrides. The save writer and record format are unchanged.
+  [Upstream #334](https://github.com/shinyquagsire23/OpenJKDF2/issues/334)
+- Keep strafe direction when sharing a profile or control preset between
+  JK and MotS. New files record the game. For older files, translate only
+  the exact opposite game's four default keyboard bindings. A deliberately
+  reversed set identical to those defaults is ambiguous.
+  [Upstream #245](https://github.com/shinyquagsire23/OpenJKDF2/issues/245)
+- Apply the sound effects slider once in OpenAL, including queued sounds.
+  A zero setting stays silent. Music volume is unchanged.
+  [Upstream #313](https://github.com/shinyquagsire23/OpenJKDF2/issues/313)
+- Checked save and reload, keyboard strafing, and restart sound levels
+  in both games on native Linux builds. Added profile round trips to the
+  host binding tests.
+
 ## 2026-12-26 · Positional audio
 
 - Use the game's distance fade once. Credit to [smsithlord's OpenJKDF2
