@@ -18,7 +18,7 @@ Bring your own game files. The engine and developer kit include no retail data.
 | **Star Wars Jedi Knight: Dark Forces II** | Play the campaign, load mods and join multiplayer. Campaign co-op is experimental. |
 | **Star Wars Jedi Knight: Mysteries of the Sith** | Use `-motsCompat` with the expansion's data. Includes fixes for campaign progression, weapons and saves. Co-op is experimental. |
 | **Star Wars: DroidWorks** | Experimental native `-droidworks` mode uses software rendering. We have loaded a retail mission and a RED edit. Setup and mission compatibility are still in development. |
-| **Indiana Jones and the Infernal Machine** | Work in progress. We are testing retail levels with a separate [Jones3D EX](https://github.com/seelenkuchen/Jones3DEX) runtime and studying [OpenJones3D](https://github.com/CodaLilitari/OpenJones3D). The OpenJedaii player cannot run Indy yet. |
+| **Indiana Jones and the Infernal Machine** | Run the [Canyonlands check](docs/OPENJKDF2_MCP.md#indiana-jones-and-the-infernal-machine) through CLI or MCP with a separate [Jones3D EX](https://github.com/seelenkuchen/Jones3DEX) executable. We also maintain an [OpenJones3D fork](https://github.com/CodaLilitari/OpenJones3D). The OpenJedaii player cannot run Indy yet. |
 
 The [Linux and WSL developer kit](docs/OPENJKDF2_MCP.md) can drive Jedi Knight
 and MotS, inspect game state and compare two players in a local session.
@@ -41,7 +41,7 @@ This is the same fork. Keep your profiles, saves, launch commands and
 On an older build, point [release checks](docs/RELEASE_CHECK.md#older-builds)
 at `CodaLilitari/OpenJedaii` to keep receiving notices.
 
-## Campaign fixes and [MCP 1.3.0](docs/OPENJKDF2_MCP.md)
+## Campaign fixes and [MCP 1.4.0](docs/OPENJKDF2_MCP.md)
 
 Use matching builds on both seats. Co-op now keeps the exact campaign
 step across movies, processes the party’s Ready messages, and fixes a

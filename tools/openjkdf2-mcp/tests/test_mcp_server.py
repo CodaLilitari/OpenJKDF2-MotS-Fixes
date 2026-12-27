@@ -66,6 +66,7 @@ from png_util import (
 from server import create_mcp_server, load_config
 
 EXPECTED_TOOLS = {
+    "indy_run",
     "engine_doctor",
     "capture_view",
     "render_probe",
@@ -656,6 +657,171 @@ class TestPathAndImageUtilities(unittest.TestCase):
         self.assertEqual(meta["gl_vendor"], "Mesa")
 
 
+
+class TestIndy(unittest.TestCase):
+    """No game files or engine dependencies required."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory(prefix="openjedaii-indy-")
+        self.addCleanup(tmp.cleanup)
+        self.base = Path(tmp.name)
+        self.root = self.base / "Game Data"
+        self.data = self.root / "Resource"
+        self.data.mkdir(parents=True)
+        for name in ("Jones3D.GOB", "cd1.gob", "CD2.Gob"):
+            (self.data / name).write_bytes(struct.pack("<4sIII", b"GOB ", 20, 12, 1) + bytes(136))
+        self.binary = self.base / "Jones3D-headless"
+        self.fake()
+        self.settings = {"sessions_dir": str(self.base / "sessions"), "indy_root": str(self.root),
+                         "indy_binary": str(self.binary)}
+        self.config_file = self.base / "config.json"
+        self.config_file.write_text(json.dumps(self.settings))
+        self.server, manager, registry = create_mcp_server(load_config(["--config", str(self.config_file)]))
+        self.addCleanup(registry.cleanup_all)
+        self.addCleanup(manager.shutdown_all)
+
+    def fake(self, mode="normal"):
+        self.binary.write_text("#!/usr/bin/env python3\nmode = " + repr(mode) + "\n" + textwrap.dedent(r"""
+            import sys, json, os, time
+            from pathlib import Path
+            def option(key):
+                return sys.argv[sys.argv.index("--" + key) + 1]
+            data = Path(option("data"))
+            assert data.name == "Resource" and (data / "cd1.gob").is_file()
+            user = Path(option("user-dir"))
+            assert user.parent == Path.cwd() and user.is_dir()
+            assert json.loads((user / "Jones.cfg").read_text())["startMode"] == 0
+            assert "DISPLAY" not in os.environ and "PRIV_TEST" not in os.environ
+            assert Path(os.environ["HOME"]) == Path.cwd()
+            if mode == "timeout":
+                Path("pid").write_text(str(os.getpid()))
+                time.sleep(10)
+            if mode == "exit":
+                sys.exit(8)
+            if mode == "large":
+                print("!" * 3000000)
+            count = int(option("frames"))
+            print("Game data: using '%s' (found by the --data option)." % ("/elsewhere" if mode == "wrong-root" else data))
+            print("Game data: 'CD1.GOB' does not match a known release.")
+            print("sithWorld.c(1): 0.300000 seconds to load 00_cyn.cnd.")
+            print("sithCogExec.c(1): Cog example.cog: Bad thing index 2 on stack.")
+            if "--input" in sys.argv and mode != "dropped":
+                for line in Path(option("input")).read_text().splitlines():
+                    print("input frame=" + line.split()[1][:-1], line)
+            if mode == "undelivered":
+                print("WARNING: Jones3D-headless: input frame=900: key 200 can't be delivered on this platform")
+            if mode == "short":
+                count -= 1
+            state = ("cvar game.profile enhanced\nframe %d\ngameTime 31.81\n"
+                     "playerPos 1.25 2 -3\nplayerSector 70\nplayerHealth 1000\n"
+                     "things 2\nactiveThings 1\nthing 0 10 1.25 2 -3\n") % count
+            if mode == "nan":
+                state = state.replace("1.25", "nan")
+            if mode == "empty":
+                state = state.replace("playerSector 70", "playerSector -1")
+            if mode == "truncated":
+                state = state.split("\nthing ")[0]
+            if mode == "duplicate":
+                state += "playerSector 99\n"
+            if mode == "link":
+                Path(option("state")).symlink_to(data / "cd1.gob")
+            else:
+                Path(option("state")).write_text(state)
+            print("stopped: frame limit reached (frames=%d)" % count)
+        """))
+        self.binary.chmod(0o700)
+
+    def invoke(self, args, failure=False, name="indy_run"):
+        reply = self.server.handle_message({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                                            "params": {"name": name, "arguments": args}})
+        self.assertIn("result", reply)
+        result = reply["result"]
+        self.assertEqual(result["isError"], failure, result)
+        return json.loads(result["content"][0]["text"])
+
+    move = {"frame": 900, "key": "Up", "duration": 20}
+
+    def test_run_and_diagnostics(self):
+        before = {x.name: x.read_bytes() for x in self.data.iterdir()}
+        doctor = self.invoke({}, name="engine_doctor")["gameRoots"]["indy"]
+        self.assertTrue(doctor["valid"])
+        with mock.patch.dict(os.environ, {"PRIV_TEST": "do not inherit", "DISPLAY": ":32"}):
+            result = self.invoke({"keys": [self.move]})
+        self.assertEqual(result["state"]["frame"], 935)
+        self.assertEqual(result["state"]["playerPos"], [1.25, 2, -3])
+        self.assertEqual(result["state"]["playerSector"], 70)
+        self.assertEqual(result["level"], "00_cyn.cnd")
+        self.assertEqual(result["eventsConfirmed"], 2)
+        self.assertEqual(result["dataWarnings"], ["CD1.GOB"])
+        self.assertEqual(result["cogWarnings"], 1)
+        folder = Path(result["sessionDir"])
+        self.assertEqual(folder.stat().st_mode & 0o777, 0o700)
+        self.assertEqual((folder / "input.txt").read_text(), "frame 900: key Up down\nframe 920: key Up up\n")
+        self.assertEqual(hashlib.sha256((folder / "state.txt").read_bytes()).hexdigest(), result["stateSha256"])
+        self.assertEqual(hashlib.sha256(self.binary.read_bytes()).hexdigest(), result["binarySha256"])
+        self.assertEqual(json.loads((folder / "result.json").read_text()), result)
+        self.assertEqual({x.name: x.read_bytes() for x in self.data.iterdir()}, before)
+        self.assertEqual(list(self.root.iterdir()), [self.data])
+
+    def test_flat_root_and_cli(self):
+        proc = subprocess.run([sys.executable, "-B", str(MCP_DIR / "server.py"), "--config", str(self.config_file),
+                               "--indy-root", str(self.data), "--call", "indy_run", "--args", '{"frames":18}'],
+                              capture_output=True, timeout=8)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        obj = json.loads(proc.stdout)
+        self.assertEqual(obj["state"]["frame"], 18)
+        self.assertEqual(obj["eventsConfirmed"], 0)
+
+    def test_bad_requests_do_not_launch(self):
+        move = self.move
+        with mock.patch("subprocess.Popen") as launch:
+            for args in ({"binary": "other"}, {"indy_root": str(self.root)}, {"cmd": "exit"},
+                         {"frames": True}, {"frames": 100000}, {"step_ms": 0}, {"timeout_seconds": 999},
+                         {"keys": None}, {"keys": [move] * 65}, {"keys": ["Up"]}, {"keys": [dict(move, key="Up\n")]},
+                         {"keys": [dict(move, frame=-1)]}, {"keys": [dict(move, duration=0)]},
+                         {"keys": [dict(move, key="42")]}, {"keys": [dict(move, cmd=True)]},
+                         {"keys": [move, dict(move, frame=910)]}, {"keys": [move], "frames": 920}):
+                with self.subTest(args=str(args)[:65]):
+                    self.invoke(args, failure=True)
+            launch.assert_not_called()
+
+    def test_ambiguous_and_symlinked_installations(self):
+        with mock.patch("subprocess.Popen") as launch:
+            alias = self.data / "Cd1.GOB"
+            alias.write_bytes(b"ambiguous")
+            if not alias.samefile(self.data / "cd1.gob"):
+                self.invoke({}, failure=True)
+                alias.unlink()
+            cd = self.data / "cd1.gob"
+            cd.unlink()
+            self.invoke({}, failure=True)
+            cd.symlink_to(self.data / "Jones3D.GOB")
+            self.invoke({}, failure=True)
+            cd.unlink()
+            cd.write_bytes(bytes(40))
+            self.invoke({}, failure=True)
+            launch.assert_not_called()
+        self.assertFalse(self.invoke({}, name="engine_doctor")["gameRoots"]["indy"]["valid"])
+        with self.assertRaisesRegex(ValueError, "sessions_dir"):
+            load_config(["--config", str(self.config_file), "--sessions-dir", str(self.root / "sessions")])
+        self.assertFalse((self.root / "sessions").exists())
+
+    def test_refuse_unreliable_runs(self):
+        for mode in ("dropped", "undelivered", "exit", "nan", "short", "empty", "truncated", "link",
+                     "duplicate", "wrong-root", "large"):
+            with self.subTest(mode=mode):
+                self.fake(mode)
+                self.invoke({"keys": [self.move]}, failure=True)
+
+    def test_timeout_reaps_process(self):
+        self.fake("timeout")
+        err = self.invoke({"timeout_seconds": 1}, failure=True)
+        self.assertIn("timed out", err["error"])
+        pid = next((self.base / "sessions").glob("*/pid"))
+        with self.assertRaises(ProcessLookupError):
+            os.kill(int(pid.read_text()), 0)
+
+
 class TestToolsEndToEnd(unittest.TestCase):
     def setUp(self) -> None:
         self.tmpdir = Path(tempfile.mkdtemp(prefix="openjkdf2-mcp-test-"))
@@ -1143,6 +1309,13 @@ class TestToolsEndToEnd(unittest.TestCase):
         self.manager.shutdown_all()
         self.assertFalse(self.manager.list_sessions())
         self.assertFalse(list(self.sessions_dir.iterdir()))
+
+    def test_indy_disabled_without_operator_paths(self) -> None:
+        with mock.patch("subprocess.Popen") as launch:
+            error, _, failed = self._call("indy_run", {})
+            self.assertTrue(failed)
+            self.assertIn("indy_binary", error["error"])
+            launch.assert_not_called()
 
     def test_tools_list_has_expected_tools(self) -> None:
         resp = self.server.handle_message({"jsonrpc": "2.0", "id": 1, "method": "tools/list"})

@@ -11,6 +11,9 @@ the fork-specific delta and the evidence used to justify it.
 - Updated download, build and developer guides. The release check recognizes
   the former repository address and keeps custom destinations intact.
 - Future Windows, Linux and developer kit archives use the OpenJedaii prefix.
+- MCP 1.4.0 adds `indy_run` and a single-call JSON CLI. The separate
+  Jones3D EX headless runtime reached Canyonlands and reproduced the
+  control and movement traces. [Setup and limitations](docs/OPENJKDF2_MCP.md#indiana-jones-and-the-infernal-machine).
 
 ## 2026-12-27 · Saves, shared profiles and sound effects
 

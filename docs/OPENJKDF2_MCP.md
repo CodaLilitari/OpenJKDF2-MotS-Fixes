@@ -2,7 +2,7 @@
 
 `tools/openjkdf2-mcp/server.py` is a **Python 3.11+ standard-library-only** (zero external `pip` dependencies) local stdio [Model Context Protocol (MCP)](https://modelcontextprotocol.io/) server for `OpenJedaii`.
 
-Version 1.3.0 exposes 16 tools. For a local two-player test, start with [Local co-op and multiplayer pairs](#local-co-op-and-multiplayer-pairs).
+Version 1.4.0 exposes 17 tools. For [Indy](#indiana-jones-and-the-infernal-machine), configure the separate headless runner. For a local two-player test, start with [Local co-op and multiplayer pairs](#local-co-op-and-multiplayer-pairs).
 
 - **`-capture` (`sed-engine-capture-v1` + `sdl-offscreen` EGL)**: posed multi-shot camera inspection in JK1 and MotS (single-player and `-mp` character model checks).
 - **`-renderprobe`**: post-composite backbuffer PNG captures with bloom/SSAO toggles, `.png.txt` metadata sidecars, and `RENDERPROBE_JKGM_UPLOAD` JSON receipts.
@@ -12,6 +12,98 @@ Version 1.3.0 exposes 16 tools. For a local two-player test, start with [Local c
 - **`scripts/agent_scenario.py` + `scripts/agent_report.py`**: bounded JSON mod smoke tests with pass/fail receipts and portable HTML/PNG reports.
 
 ---
+
+## Indiana Jones and the Infernal Machine
+
+Use `indy_run` for a repeatable headless test of the opening level.
+The MCP server calls a separate [Jones3D EX executable](https://github.com/seelenkuchen/Jones3DEX).
+It does not load Indy in the JK player or offer screenshots, arbitrary console commands,
+save selection or network play. The engine hook build below is only needed for the
+OpenJedaii tools. No Jones3D code, binaries or game archives ship in this kit.
+
+### Setup
+
+Build or install a trusted Linux `Jones3D-headless`. Our check used
+[revision 989d554](https://github.com/seelenkuchen/Jones3DEX/tree/989d5546cf05f5151c3e00855424035fc039ca18)
+with the null renderer. With a checkout at that revision and its prerequisites,
+these commands build the target in a separate directory.
+
+```sh
+cmake -S . -B "$HOME/.cache/jones3dex-null" -G Ninja \
+  -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ \
+  -DCMAKE_BUILD_TYPE=MinSizeRel -DJONES3D_PLATFORM_BABYLON=OFF \
+  -DJONES3D_BUILD_BABYLON=OFF -DJONES3D_BUILD_TESTS=OFF -DJONES3D_RUNTIME_GUARDS=ON
+cmake --build "$HOME/.cache/jones3dex-null" --target Jones3D-headless
+```
+
+Put the following keys in a private JSON configuration. Use absolute paths
+and regular files. The operator selects both paths, never the calling model.
+The equivalent flags are `--indy-binary` and `--indy-root`. The environment
+variables are `OPENJKDF2_MCP_INDY_BINARY` and `OPENJKDF2_MCP_INDY_ROOT`.
+
+```json
+{
+  "indy_binary": "/home/me/.cache/jones3dex-null/Jones3D/Jones3D-headless",
+  "indy_root": "/games/Infernal Machine",
+  "sessions_dir": "/home/me/.local/state/openjedaii/sessions"
+}
+```
+
+Point `indy_root` at the folder containing your original `Jones3D.GOB`,
+`CD1.GOB` and `CD2.GOB` or its parent if they live in `Resource`. Keep the
+session tree separate. Use trusted local data. Reads go directly to the
+configured game directory. Each run uses a new private working directory,
+a clean user profile and a minimal environment. This separation is not an
+OS sandbox. A read-only mount is useful for archival material.
+
+### Reproduce the Canyonlands check
+
+Run the following from the OpenJedaii checkout or the extracted kit.
+`engine_doctor` inspects the configured paths and archive headers without
+starting Jones3D EX. The JK binary and display warnings do not apply to Indy.
+
+```sh
+server=tools/openjkdf2-mcp/server.py
+config=/absolute/path/to/config.json
+python3 -B "$server" --config "$config" --call engine_doctor
+python3 -B "$server" --config "$config" --call indy_run
+python3 -B "$server" --config "$config" --call indy_run \
+  --args '{"keys":[{"frame":900,"key":"Up","duration":20}]}'
+python3 -B tools/openjkdf2-mcp/tests/live_indy.py --config "$config"
+```
+
+`--call` runs one tool, prints its JSON result and exits. Omit it to use
+stdio MCP. The same arguments work in `tools/call`. Here the default
+935 frames leave time for the introduction to finish before input.
+`live_indy.py` checks that a control and a move give different positions
+and the repeated move produces a byte-identical state file.
+
+| Argument | Default | Limits |
+| --- | --- | --- |
+| `frames` | 935 | 1–18,000 simulation frames |
+| `step_ms` | 33 | 1–100 ms of virtual time per processing step |
+| `timeout_seconds` | 90 | 1–300 wall-clock seconds per child process |
+| `keys` | `[]` | Up to 64 ordered presses, each with `frame`, `key` and `duration` in frames |
+
+Keys are `Up`, `Down`, `Left`, `Right`, `Space`, `Ctrl`, `Alt`, `Shift`,
+`Enter`, `Mouse1` and `Mouse2`. A press generates a down and an up event.
+Allow a gap before repeating a key and release all keys before the last
+frame. The server checks the runtime's selected data directory, reported
+events, map, exit and frame count. It rejects incomplete or non-finite
+traces. Input delivery alone does not prove a particular in-game effect.
+
+The receipt includes the final player position, sector and health, thing
+counts, binary and trace SHA-256, reported data mismatches and COG warning
+count. Inspect `result.json`, `state.txt`, `runtime.log` and, for movement,
+`input.txt` under `sessionDir`. Keep local logs private if they include paths.
+
+Our Linux run with owned disc data loaded `00_cyn.cnd`. With no input the
+player ended in sector 72. Holding Up at frames 900–919 ended in sector 70.
+The control and movement traces each matched a separate command-line run.
+Jones3D EX did not recognize the two CD archive hashes and logged ten
+opening COG warnings. This establishes input and state reporting for this
+opening only. Other releases, scripting fidelity and campaign completion
+remain unverified.
 
 ## Prerequisites & Build
 

@@ -119,6 +119,8 @@ class ServerConfig:
     sessions_dir: Path
     repo_root: Path = REPO_ROOT
     allow_native: bool = False
+    indy_binary: Path | None = None
+    indy_root: Path | None = None
 
     @staticmethod
     def check_path(label: str, configured: Path | None, requested: Any) -> None:
