@@ -37,7 +37,7 @@ from session_manager import SessionManager
 from network_sessions import network_specs
 from indy import indy_doctor, indy_inspect_spec, indy_spec
 
-VERSION = "1.8.1"
+VERSION = "1.9.0"
 SERVER_NAME = "openjkdf2-mcp"
 SERVER_INSTRUCTIONS = (
     "OpenJedaii single-player and paired multiplayer MCP server. GNS is local. Live JK Zone campaign tests require explicit opt-in. "
@@ -46,6 +46,7 @@ SERVER_INSTRUCTIONS = (
     "For two players use network_start followed by network_state, network_input, network_capture or network_graphics_run, and network_stop. "
     "Use session_start or run_scenario for DroidWorks missions with --droidworks-root. "
     "Use indy_inspect for maps and materials, indy_run for isolated play with licensed data. "
+    "Continue an Indy quicksave with its quickSave.resume, same level and any original level_sha256. "
     "Never mutates source JK/MotS/DroidWorks installations; all sessions run in private 0700 isolated staging directories."
 )
 

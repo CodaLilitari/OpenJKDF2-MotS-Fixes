@@ -5,6 +5,7 @@
 #include "ojIndyRuntime.h"
 #include "indyLevel.h"
 
+#include <Jones3D/Main/JonesData.h>
 #include <Jones3D/Main/JonesDataLocate.h>
 #include <sith/Cog/sithCog.h>
 #include <sith/Dss/sithGamesave.h>
@@ -24,6 +25,7 @@
 
 static unsigned selected;
 static const char *levelFile;
+static char levelDigest[JONESDATA_HASH_SIZE];
 static int fileRead;
 static int shot = -1;
 static int probe = -1;
@@ -96,10 +98,13 @@ int ojIndy_RuntimeOptions(int *argc, char **argv, int headless)
         }
     }
     if (levelFile && !selected) return invalid("launch the file through the OpenJedaii player");
-    if (loading && selected) return invalid("choose only one of --file, --level and --load");
+    if (loading && selected && !levelFile)
+        return invalid("choose --load or --level, not both");
     if ((shot >= 0 || probe >= 0 || view >= 0) && (!headless || fixed || runs))
         return invalid("gameplay probes require one headless run without --fixed-tick or --runs");
     if (shot >= 0 && !gpu) return invalid("--oj-shot requires --render gpu");
+    if (levelFile && !JonesData_Sha256File(levelFile, levelDigest, sizeof(levelDigest)))
+        return invalid("cannot identify the selected CND");
     *argc = kept;
     argv[kept] = NULL;
     return 1;
@@ -107,7 +112,32 @@ int ojIndy_RuntimeOptions(int *argc, char **argv, int headless)
 
 unsigned ojIndy_StartLevel(void)
 {
-    return selected;
+    /* A loose CND can accompany a save. Retain its logical mission for
+     * JonesFile, but start through the restore path to keep the inventory. */
+    return loading ? 0 : selected;
+}
+
+int ojIndy_CheckSaveLevel(const char *name)
+{
+    if (loading && levelFile && ojIndy_LevelNumber(name) != selected)
+        return invalid("the save and the selected CND belong to different missions");
+    return 1;
+}
+
+/* The active override follows the mission, not the name of its export.
+ * Stock includes later missions when playing on from a custom level. */
+const char *ojIndy_LevelDigest(const char *name)
+{
+    return levelFile && ojIndy_LevelNumber(name) == selected ? levelDigest : NULL;
+}
+
+int ojIndy_CheckEdit(void)
+{
+    char current[JONESDATA_HASH_SIZE];
+    if (!levelFile) return 1;
+    return (JonesData_Sha256File(levelFile, current, sizeof(current)) &&
+            !strcmp(current, levelDigest)) ||
+           invalid("the CND changed during play. Reopen the original export");
 }
 
 int ojIndy_LoadSave(void)

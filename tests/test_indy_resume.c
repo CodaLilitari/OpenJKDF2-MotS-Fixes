@@ -1,6 +1,9 @@
 /* SPDX-License-Identifier: AGPL-3.0-only */
 #include "../tools/indy/ojIndyAwareness.h"
 #include "../tools/indy/ojIndyRandom.h"
+#include "../tools/indy/ojIndyCamera.h"
+#include "../tools/indy/ojIndyVector.h"
+#include "../tools/indy/ojIndySource.h"
 
 #include <assert.h>
 #include <stdio.h>
@@ -114,8 +117,139 @@ static void check_game_random(void)
     assert(ojIndy_Rand() == 38);
 }
 
+static void check_camera(void)
+{
+    OjView v = {
+        .thing = 9, .signature = 42, .flags = OJ_VIEW_ORBIT | OJ_VIEW_FOCUS,
+        .yaw = 315, .pitch = -35, .step = 0.034f, .speed = 0.35f,
+        .focusTime = 0.034f, .eye = { -0.9f, 1.25f, 4.26f },
+        .position = { -0.8f, 1.4f, 4.2f }, .focus = { -0.7f, 1.5f, 4.3f }
+    };
+    uint8_t wire[OJ_RECORD_HEADER + OJ_VIEW_BYTES], copy[sizeof(wire)];
+    assert(!ojView_Encode(&v, wire, sizeof(wire) - 1));
+    assert(ojView_Encode(&v, wire, sizeof(wire)) == sizeof(wire));
+    assert(!memcmp(wire, "OJCM\x48\0\0\0", OJ_RECORD_HEADER));
+    uint8_t *body = wire + OJ_RECORD_HEADER;
+    assert(ojResume_U32(body + 8) == 5 && ojResume_U32(body + 12) == 0x439d8000u);
+    OjView decoded = {0};
+    for (size_t length = 0; length < OJ_VIEW_BYTES; ++length)
+        assert(!ojView_Decode(body, length, &decoded));
+    assert(!ojView_Decode(body, OJ_VIEW_BYTES + 1, &decoded));
+    assert(ojView_Decode(body, OJ_VIEW_BYTES, &decoded));
+    assert(ojView_Encode(&decoded, copy, sizeof(copy)) == sizeof(copy));
+    assert(!memcmp(wire, copy, sizeof(wire)));
+    const uint32_t bad[][2] = {
+        {0, 0xffffffffu}, {8, 8}, {12, 0x43b40000u}, {12, 0xbf800000u},
+        {16, 0xc2100000u}, {16, 0x424c0000u}, {20, 0x3f800000u},
+        {24, 0}, {28, 0xbf800000u}, {32, 0x7f800000u}, {68, 0x7f7fffffu}
+    };
+    for (unsigned i = 0; i < sizeof(bad)/sizeof(bad[0]); ++i) {
+        memcpy(copy, body, OJ_VIEW_BYTES);
+        ojResume_Put(copy + bad[i][0], bad[i][1]);
+        assert(!ojView_Decode(copy, OJ_VIEW_BYTES, &decoded));
+    }
+    for (unsigned i = 12; i < OJ_VIEW_BYTES; i += 4) {
+        memcpy(copy, body, OJ_VIEW_BYTES);
+        ojResume_Put(copy + i, 0x7fc00000u);
+        assert(!ojView_Decode(copy, OJ_VIEW_BYTES, &decoded));
+    }
+    assert(decoded.yaw == 315 && decoded.pitch == -35);
+}
+
+static int find_component(const void *p, const char *name)
+{
+    (void)p;
+    if (!strcmp(name, "red")) return 0;
+    if (!strcmp(name, "green2")) return 1;
+    if (!strcmp(name, "_blue")) return 2;
+    if (!strcmp(name, "oversize")) return 65536;
+    return -1;
+}
+
+static bool read_component(const void *p, unsigned id, float *result)
+{
+    if (!p || id >= 3) return false;
+    *result = ((const float *)p)[id];
+    return true;
+}
+
+static void check_vectors(void)
+{
+    uint32_t words[3];
+    float v[3];
+    const char *equivalent[] = {"'-.25 2 1e-2'", "'-.25,2,1e-2'", "'  -.25 , 2\t+1e-2 '"};
+    const float expected[] = {-0.25f, 2.0f, 0.01f};
+    for (size_t i = 0; i < sizeof(equivalent) / sizeof(*equivalent); ++i) {
+        assert(ojVector_Compile(equivalent[i], NULL, NULL, words));
+        assert(!memcmp(words, expected, sizeof(words)));
+        assert(ojVector_Evaluate(words, NULL, NULL, v));
+        assert(!memcmp(v, expected, sizeof(v)));
+    }
+    float first[] = {0.3f, 0.3f, 0.2f};
+    float second[] = {0.4f, 0.8f, 0.5f};
+    assert(ojVector_Compile("'RED, Green2, _blue'", NULL, find_component, words));
+    assert(ojVector_Evaluate(words, first, read_component, v));
+    assert(!memcmp(v, first, sizeof(v)));
+    assert(ojVector_Evaluate(words, second, read_component, v));
+    assert(!memcmp(v, second, sizeof(v)));
+    assert(ojVector_Compile("'_blue, 0 -1.0'", NULL, find_component, words));
+    assert(ojVector_Evaluate(words, first, read_component, v));
+    assert(v[0] == first[2] && v[1] == 0 && v[2] == -1);
+    const char *bad[] = {NULL, "", "''", "'1,2'", "'1 2 3", "'1 2 3 4'", "'1 2 3'x",
+                         "'1,,2,3'", "'1-2 3'", "'1,2,3,'", "'unknown 0 0'", "'oversize 0 0'",
+                         "'1 2 +inf'", "'1 2 -nan'", "'1 2 1e99'",
+                         "'abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqrstuvwxyzabcdefghijkl 1 2'"};
+    for (size_t i = 0; i < sizeof(bad) / sizeof(*bad); ++i) {
+        uint32_t before[3];
+        memcpy(before, words, sizeof(before));
+        assert(!ojVector_Compile(bad[i], NULL, find_component, words));
+        assert(!memcmp(before, words, sizeof(before)));
+    }
+    words[2] = OJ_VECTOR_LOCAL | 3;
+    assert(!ojVector_Evaluate(words, first, read_component, v));
+    words[2] = UINT32_C(0x7fc00000);
+    assert(!ojVector_Evaluate(words, first, read_component, v));
+    words[2] = OJ_VECTOR_LOCAL | 1;
+    uint32_t inf = UINT32_C(0x7f800000);
+    memcpy(&first[1], &inf, sizeof(inf));
+    assert(!ojVector_Evaluate(words, first, read_component, v));
+    assert(!ojVector_Evaluate(words, NULL, NULL, v));
+    assert(v[0] == first[2] && v[1] == 0 && v[2] == -1);
+}
+
+static void check_level_source(void)
+{
+    static const char a[] = "1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdef";
+    static const char b[] = "1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcde0";
+    uint8_t tail[OJ_SOURCE_BYTES] = {0};
+    assert(ojSource_Match(tail, NULL) == OJ_SOURCE_UNKNOWN);
+    assert(ojSource_Match(tail, a) == OJ_SOURCE_UNKNOWN);
+    assert(!ojSource_Encode(tail, ""));
+    assert(!ojSource_Encode(tail, "bad"));
+    assert(ojSource_Encode(tail, NULL));
+    assert(!memcmp(tail, "OJLV\x40\0\0\0", 8));
+    assert(ojSource_Match(tail, NULL) == OJ_SOURCE_MATCH);
+    assert(ojSource_Match(tail, a) == OJ_SOURCE_MISMATCH);
+    tail[9] = '1';
+    assert(ojSource_Match(tail, NULL) == OJ_SOURCE_INVALID);
+    assert(ojSource_Encode(tail, a));
+    assert(!memcmp(tail + 8, a, 64));
+    assert(ojSource_Match(tail, a) == OJ_SOURCE_MATCH);
+    assert(ojSource_Match(tail, NULL) == OJ_SOURCE_MISMATCH);
+    assert(ojSource_Match(tail, b) == OJ_SOURCE_MISMATCH);
+    tail[7] = 1;
+    assert(ojSource_Match(tail, a) == OJ_SOURCE_INVALID);
+    tail[7] = 0;
+    tail[OJ_SOURCE_BYTES - 1] = 'x';
+    assert(ojSource_Match(tail, a) == OJ_SOURCE_INVALID);
+    assert(!ojSource_Encode(tail, "1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdez"));
+}
+
 int main(void)
 {
+    check_level_source();
+    check_vectors();
+    check_camera();
     check_game_random();
     check_perception();
     static const uint8_t cart[] = {

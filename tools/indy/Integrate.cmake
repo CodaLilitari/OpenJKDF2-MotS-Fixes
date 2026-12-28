@@ -42,6 +42,11 @@ function(oj_indy_replace target file sha kind)
         string(REPLACE "sscanf_s(lpCmdLine, \"%\" J3D_SCN_SIZE, &JonesMain_curLevelNum);"
             "if ( ojIndy_StartLevel() ) JonesMain_curLevelNum = ojIndy_StartLevel();\n            else sscanf_s(lpCmdLine, \"%\" J3D_SCN_SIZE, &JonesMain_curLevelNum);"
             code "${code}")
+        # Startup reads the NDS level twice. Reject a mismatch before
+        # opening the saved world with an unrelated editor override.
+        string(REPLACE "        JonesMain_Restore(JonesMain_aNdsFilename);"
+            "        if ( JonesMain_Restore(JonesMain_aNdsFilename) || !ojIndy_CheckSaveLevel(JonesMain_state.aCurLevelFilename) ) return 1;"
+            code "${code}")
         string(REPLACE "sithGamesave_NotifyRestored(JonesMain_aNdsFilename);"
             "sithGamesave_NotifyRestored(ojIndy_SaveName(JonesMain_aNdsFilename));" code "${code}")
         string(REPLACE "streq(pNdsFilename, aQSaveFilename)"
@@ -61,6 +66,32 @@ function(oj_indy_replace target file sha kind)
         string(REPLACE "JonesMain_PrintFramerate();\n        stdDisplay_Update();"
             "JonesMain_PrintFramerate();\n        int ojPresentResult = stdDisplay_Update();\n        if ( !ojIndy_AfterPresent(JonesMain_frameCount, ojSceneDrawn, ojPresentResult) ) return -1;"
             code "${code}")
+    elseif(kind STREQUAL "vec-parse")
+        set(preamble "#include \"ojIndyVector.inc\"\n")
+        string(REPLACE [=[    rdVector3 vec;
+    sscanf_s(pString, "'%f %f %f'", &vec.x, &vec.y, &vec.z);
+    yylval.vecValue = vec;]=]
+            [=[    uint32_t words[3];
+    if (!ojVector_Compile(pString, pCurrentSymbols, ojVector_FindLocal, words)) {
+        SITHLOG_ERROR("COG %s: invalid vector literal, using zero.\n", pCurrentScript->aName);
+        memset(words, 0, sizeof(words));
+    }
+    memcpy(&yylval.vecValue, words, sizeof(words));]=] code "${code}")
+        string(REPLACE [=[pNewNode->vecValue = *pVect;]=]
+            [=[memcpy(&pNewNode->vecValue, pVect, sizeof(*pVect));]=] code "${code}")
+        string(REPLACE [=[rdVector_Copy3((rdVector3*)&pCurrentCode[codepos], &pNode->vecValue);]=]
+            [=[memcpy(&pCurrentCode[codepos], &pNode->vecValue, sizeof(pNode->vecValue));]=] code "${code}")
+    elseif(kind STREQUAL "vec-exec")
+        set(preamble "#include \"ojIndyVector.inc\"\n")
+        string(REPLACE [=[    rdVector_Copy3(&value.val.vecValue, (const rdVector3*)&pCog->pScript->pCode[pCog->execPos]);]=]
+            [=[    uint32_t words[3];
+    float xyz[3];
+    memcpy(words, &pCog->pScript->pCode[pCog->execPos], sizeof(words));
+    if (!ojVector_Evaluate(words, pCog->pSymbolTable, ojVector_ReadLocal, xyz)) {
+        SITHLOG_ERROR("COG %s: invalid vector operand, using zero.\n", pCog->aName);
+        memset(xyz, 0, sizeof(xyz));
+    }
+    memcpy(&value.val.vecValue, xyz, sizeof(xyz));]=] code "${code}")
     elseif(kind STREQUAL "resources")
         # Keep normal resource precedence for every other game file. A failed
         # explicit open must never fall through to another loose copy or GOB.
@@ -71,6 +102,32 @@ function(oj_indy_replace target file sha kind)
             "return ojIndy_LevelRead(pHandle->aName, JonesFile_pHS->pFileRead(pHandle->hFile, pDst, size));"
             code "${code}")
     elseif(kind STREQUAL "save")
+        # Check F8 before queueing a deferred load, then check the actual
+        # opened file too, before applying indices to a different world.
+        string(REPLACE "#define SITHSAVEGAME_ENDFILE"
+            "#include \"ojIndySource.inc\"\n\n#define SITHSAVEGAME_ENDFILE" code "${code}")
+        string(REPLACE [=[    stdConffile_Close();
+
+    // If restoring from active game]=] [=[    if (sithWorld_g_pCurrentWorld) {
+        NdsHeader peek;
+        if (!stdConffile_Read(&peek, sizeof(peek)) ||
+            !ojSource_Check(stdConffile_GetFileHandle(), &peek, false)) {
+            stdConffile_Close();
+            return 1;
+        }
+    }
+    stdConffile_Close();
+
+    // If restoring from active game]=] code "${code}")
+        string(REPLACE "    sithGamesave_bThumbnail = header.bThumbnail;"
+            [=[    if (!ojSource_Check(fh, &header, true)) {
+        stdConffile_Close();
+        return 1;
+    }
+    sithGamesave_bThumbnail = header.bThumbnail;]=] code "${code}")
+        string(REPLACE "        if ( (sithMain_g_sith_mode.debugModeFlags & SITHDEBUG_INEDITOR) == 0 )\n        {\n            if ( sithCog_g_pMasterCog )"
+            "        if ( !bError && (sithMain_g_sith_mode.debugModeFlags & SITHDEBUG_INEDITOR) == 0 )\n        {\n            if ( sithCog_g_pMasterCog )"
+            code "${code}")
         # DSS stores relative delays. sithEvent_CreateEvent adds the current
         # clock, which would otherwise still belong to the freshly opened map.
         # Keep the final SetGameTime too, to exclude load time from frame one.
@@ -131,25 +188,64 @@ SithEventTask *ojIndy_SoundTask(void)
 }
 #endif
 ]=])
+    elseif(kind STREQUAL "camera")
+        # F5 snapshots the world before drawing. The restored frame has zero
+        # simulation time. Let the external camera finish only its missing step.
+        string(REPLACE "void sithCamera_ResetGlobals(void)\n{" [=[static float ojIndy_cameraStep;
+
+void ojIndy_PrimeCamera(float step)
+{
+    ojIndy_cameraStep = step;
+}
+
+void sithCamera_ResetGlobals(void)
+{
+    ojIndy_cameraStep = 0.0f;]=] code "${code}")
+        string(REPLACE "void sithCamera_Close(void)\n{"
+            "void sithCamera_Close(void)\n{\n    ojIndy_cameraStep = 0.0f;" code "${code}")
+        string(REPLACE "    secFrameTime = sithTime_g_frameTimeFlex;"
+            "    secFrameTime = sithTime_g_frameTimeFlex;\n    const float cameraStep = ojIndy_cameraStep;\n    ojIndy_cameraStep = 0.0f;" code "${code}")
+        string(REPLACE "    switch ( pCamera->focusInterpState )"
+            "    if (secFrameTime == 0.0f && pCamera == sithCamera_g_pCurCamera) secFrameTime = cameraStep;\n    switch ( pCamera->focusInterpState )" code "${code}")
+        # The desktop starts its canvas after loading the file. Preserve
+        # this frame's focus history and perform one update at the draw site,
+        # just as F8 does on an already open canvas. Ordinary resizes keep
+        # the original focus reset.
+        string(REPLACE "        pCamera->focusInterpState = -1;"
+            "        if (!ojIndy_cameraStep || pCamera != sithCamera_g_pCurCamera) pCamera->focusInterpState = -1;"
+            code "${code}")
+        string(REPLACE "    sithCamera_ResetAllCameras();\n    sithCamera_Update(sithCamera_g_pCurCamera);"
+            "    sithCamera_ResetAllCameras();\n    if (!ojIndy_cameraStep) sithCamera_Update(sithCamera_g_pCurCamera);"
+            code "${code}")
     elseif(kind STREQUAL "extra")
         # Extend the upstream versioned trailer. Preserve its existing
         # records, unknown-block handling and damaged-trailer fallback.
         string(REPLACE "int J3DAPI sithGamesaveExtra_Save(tFileHandle fh)"
             "#include \"ojIndySave.inc\"\n\nint J3DAPI sithGamesaveExtra_Save(tFileHandle fh)"
             code "${code}")
-        string(REPLACE "    if ( !bSlots && !bHeal )"
-            "    OjResumeBatch resume = {0};\n    ojResume_Capture(&resume);\n    size_t count = resume.count + (resume.hasAwareness ? 1u : 0u) + (bSlots ? 1u : 0u) + (bHeal ? 1u : 0u);\n    if ( !count )"
+        string(REPLACE "    if ( !bSlots && !bHeal )\n    {\n        return 0;\n    }"
+            "    OjResumeBatch resume = {0};\n    ojResume_Capture(&resume);\n    size_t count = 1u + resume.count + (resume.hasView ? 1u : 0u) + (resume.hasAwareness ? 1u : 0u) + (bSlots ? 1u : 0u) + (bHeal ? 1u : 0u);"
             code "${code}")
         string(REPLACE "(uint8_t)((bSlots ? 1u : 0u) + (bHeal ? 1u : 0u)), 0u,"
             "(uint8_t)count, (uint8_t)(count >> 8)," code "${code}")
         string(REPLACE "    if ( bSlots )"
             "    if ( !ojResume_Write(fh, &resume) ) return 1;\n    if ( bSlots )"
             code "${code}")
+        # Keep OJLV last. Read it before opening the world, and leave it
+        # skippable by the regular J3EX reader and older modules.
+        string(REPLACE "    return 0;\n#else\n    J3D_UNUSED(fh);\n    return 0;"
+            [=[    uint8_t tail[OJ_SOURCE_BYTES];
+    const char *digest = ojIndy_LevelDigest(sithWorld_g_pCurrentWorld->aName);
+    return !ojSource_Encode(tail, digest) ||
+           !sithGamesaveExtra_WriteBytes(fh, tail, sizeof(tail));
+#else
+    J3D_UNUSED(fh);
+    return 0;]=] code "${code}")
         string(REPLACE "    for ( uint32_t block = 0u;"
             "    OjResumeBatch resume = {0};\n    for ( uint32_t block = 0u;"
             code "${code}")
         string(REPLACE "        if ( memcmp(aBlockHeader, \"WSLT\", 4u) == 0 )"
-            "        if ( ojResume_Size(aBlockHeader) || !memcmp(aBlockHeader, \"OJAI\", 4) )\n        {\n            if ( !ojResume_Read(fh, aBlockHeader, length, &resume) ) goto damaged;\n            remaining -= length;\n        }\n        else if ( memcmp(aBlockHeader, \"WSLT\", 4u) == 0 )"
+            "        if ( ojResume_Size(aBlockHeader) || !memcmp(aBlockHeader, \"OJAI\", 4) || !memcmp(aBlockHeader, \"OJCM\", 4) )\n        {\n            if ( !ojResume_Read(fh, aBlockHeader, length, &resume) ) goto damaged;\n            remaining -= length;\n        }\n        else if ( memcmp(aBlockHeader, \"WSLT\", 4u) == 0 )"
             code "${code}")
         string(REPLACE "    return;\n\ndamaged:" "    ojResume_Apply(&resume);\n    return;\n\ndamaged:"
             code "${code}")
@@ -195,6 +291,14 @@ function(oj_indy_integrate)
     oj_indy_replace(sith Gameplay/sithTime.c
         17f553b45ff2454b7e7eb3be0645ba05660e8bdb2a089d942dc5cbabaf9cc8c1 time)
     if(JONES3D_QOL_IMPROVEMENTS)
+        # Bytecode addresses also occur in saves. Retain the four-word
+        # PUSHVECTOR instruction, including for per-instance components.
+        oj_indy_replace(sith Cog/sithCogParse.c
+            8f08211d32fd33a0eeb6f6e6280c3c1a605b2a249884b0c85e7416f4ffa35556 vec-parse)
+        oj_indy_replace(sith Cog/sithCogExec.c
+            f370dd1f64725682205ad9788c42406ceead0893372ca97e96235f2b8ccfc808 vec-exec)
+        oj_indy_replace(sith Engine/sithCamera.c
+            5a925e2252fd7ce77cce1acb69f19844ac3a88a83ebf6ebb25a4d675851b181a camera)
         oj_indy_replace(sith AI/sithAIAwareness.c
             0ba0fbb9e48716d4f331b444341b3f752586f5d55ce513d00e5776eb063510da sounds)
         oj_indy_replace(sith Gameplay/sithEvent.c

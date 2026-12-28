@@ -1,7 +1,7 @@
 """Opt-in native level inspection and bounded Infernal Machine gameplay."""
 from __future__ import annotations
 
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 import hashlib
 import json
 import math
@@ -32,6 +32,7 @@ ARCHIVES = ("Jones3D.GOB", "CD1.GOB", "CD2.GOB")
 MAX_LOG = 2 * 1024 * 1024
 MAX_STATE = 4 * 1024 * 1024
 MAX_SAVE = 16 * 1024 * 1024
+SAVE_PATH = "user/SaveGames/QUICKSAVE.nds"
 # sith/types.h NdsHeader v13. Keep only version, level, milliseconds and thumbnail flag.
 NDS_HEADER = struct.Struct("<i64x128s128xI592xi264x")
 NDS_THUMBNAIL_BYTES = 128 * 96 * 3
@@ -131,19 +132,19 @@ def _level_bytes(config: ServerConfig) -> tuple[str, bytes]:
 
 
 @contextmanager
-def _observe_read(path: Path):
+def _observe_read(path: Path, label: str):
     """Watch one new private file, only during the runner's lifetime."""
     import ctypes
     access, changed = 0x01, 0x02 | 0x04 | 0x400 | 0x800  # access, modify/attrib/delete/move self
     libc = ctypes.CDLL(None, use_errno=True)
     if not hasattr(libc, "inotify_init1") or not hasattr(libc, "inotify_add_watch"):
-        raise ToolExecutionError("Test levels require Linux inotify")
+        raise ToolExecutionError("Staged Indy inputs require Linux inotify")
     fd = libc.inotify_init1(os.O_CLOEXEC | os.O_NONBLOCK)
     if fd < 0:
-        raise ToolExecutionError("Cannot open the test level read monitor")
+        raise ToolExecutionError(f"Cannot open the {label} read monitor")
     try:
         if libc.inotify_add_watch(fd, os.fsencode(path), access | changed) < 0:
-            raise ToolExecutionError("Cannot monitor reads of the staged test level")
+            raise ToolExecutionError(f"Cannot monitor reads of the staged {label}")
         yield
         try:
             events = os.read(fd, 4096)
@@ -152,7 +153,7 @@ def _observe_read(path: Path):
         # This watch covers one file, so these events have no filename.
         # Reject invalidation, queue overflow, or any change to the staged copy.
         if not events or any(mask != access or length for _, mask, _, length in struct.iter_unpack("iIII", events)):
-            raise ToolExecutionError("No confirmed read of the unchanged test level. Refusing a possible stock fallback")
+            raise ToolExecutionError(f"No confirmed read of the unchanged {label}. Refusing a possible stock fallback")
     finally:
         os.close(fd)
 
@@ -183,23 +184,32 @@ def _indy_session(config: ServerConfig, args: dict[str, Any], *, isolate_saves: 
         return
     receipt = {"level": level, "sha256": digest, "bytes": len(data), "readObserved": False}
     directory = work / ("candidate" if _integrated(config) else "ndy")
+    snapshot = _private_input(directory, level, data, "test level")
+    del data
+    with snapshot:
+        yield work, receipt
+    receipt["readObserved"] = True
+
+
+@contextmanager
+def _private_input(directory: Path, name: str, data: bytes, label: str):
+    """Expose a read-only snapshot to one launch, then remove that exact file."""
     directory.mkdir(mode=0o700)
     parent = os.open(directory, os.O_DIRECTORY | os.O_NOFOLLOW)
     try:
-        fd = os.open(level, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o400, dir_fd=parent)
+        fd = os.open(name, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o400, dir_fd=parent)
         inode = os.fstat(fd).st_ino
         try:
             with os.fdopen(fd, "wb") as target:
                 target.write(data)
             del data
-            with _observe_read(directory / level):
-                yield work, receipt
-            receipt["readObserved"] = True
+            with _observe_read(directory / name, label):
+                yield directory / name
         finally:
             # Do not follow replaced paths or retain game content in receipts.
             try:
-                if os.stat(level, dir_fd=parent, follow_symlinks=False).st_ino == inode:
-                    os.unlink(level, dir_fd=parent)
+                if os.stat(name, dir_fd=parent, follow_symlinks=False).st_ino == inode:
+                    os.unlink(name, dir_fd=parent)
             except FileNotFoundError:
                 pass
     finally:
@@ -284,18 +294,7 @@ def _saved_task_delays(raw: bytes, offset: int) -> list[int]:
     raise ToolExecutionError("Missing or incomplete world section in the Indy quicksave")
 
 
-def _quicksave(work: Path, level: str, quick: dict[str, int], log: str, levels: list[str]) -> dict[str, Any]:
-    """Distinguish input delivery from a committed save and a completed restore."""
-    path = work / "user" / "SaveGames" / "QUICKSAVE.nds"
-    validate_absolute_path(str(path), label="quicksave", reject_ancestor_symlinks=True, must_exist=False)
-    # sithGamesave_Process records lastSaveGame only after SaveFile succeeds.
-    # Jones.cfg can use backslashes even on POSIX. Never open its path.
-    cfg = read_regular_json(work / "user" / "Jones.cfg") or {}
-    gameplay = cfg.get("gameplay")
-    last = gameplay.get("lastSaveGame") if isinstance(gameplay, dict) else None
-    if not isinstance(last, str) or last.replace("\\", "/") != str(path):
-        raise ToolExecutionError("F5 did not commit a quicksave here. Try after the opening with control enabled")
-    raw = read_regular_bytes(path, MAX_SAVE)
+def _save_info(raw: bytes | None, level: str, edit: str | None = None) -> dict[str, Any]:
     # Fixed-width NdsHeader (sith/types.h), optional 128x96 RGB thumbnail,
     # then world data. Only an actual restore proves the game can read it.
     if not raw or len(raw) <= NDS_HEADER.size:
@@ -305,27 +304,55 @@ def _quicksave(work: Path, level: str, quick: dict[str, int], log: str, levels: 
             or thumbnail not in (0, 1) or len(raw) <= NDS_HEADER.size + thumbnail * NDS_THUMBNAIL_BYTES):
         raise ToolExecutionError("Indy quicksave header or level mismatch")
     saved_delays = _saved_task_delays(raw, NDS_HEADER.size + thumbnail * NDS_THUMBNAIL_BYTES)
-    load_requested = "F8" in quick
-    successes = re.findall(r"^sithGamesave\.c\(\d+\): RESTORE: returning SUCCESS!$", log, re.M)
-    mission_loads = [n.lower() for n in levels if n.lower() != "jones3dstatic.cnd"]
-    if len(successes) != int(load_requested) or mission_loads != [level] * (1 + len(successes)):
-        raise ToolExecutionError("The game did not confirm the requested quicksave/restore sequence")
+    info = {"level": level, "version": version, "gameTimeMs": game_ms, "savedTaskDelaysMs": saved_delays,
+            "bytes": len(raw), "sha256": hashlib.sha256(raw).hexdigest()}
+    # OJLV stays last, so the native loader can check it before opening the
+    # world. Older modules produce no block. Still require the session receipt.
+    if raw[-72:-68] == b"OJLV":
+        length, source = struct.unpack_from("<I64s", raw, len(raw) - 68)
+        if length != 64 or (source != bytes(64) and not re.fullmatch(rb"[0-9a-f]{64}", source)):
+            raise ToolExecutionError("Invalid Indy save level identity")
+        digest = None if source == bytes(64) else source.decode("ascii")
+        if digest != edit:
+            raise ToolExecutionError("Indy save belongs to a different stock or edited level")
+        info["levelSource"] = {"kind": "file", "sha256": digest} if digest else {"kind": "stock"}
+    return info
+
+
+def _quicksave(work: Path, level: str, quick: dict[str, int], edit: str | None) -> dict[str, Any]:
+    """Distinguish an F5 input from a committed save in this session."""
+    path = work / SAVE_PATH
+    validate_absolute_path(str(path), label="quicksave", reject_ancestor_symlinks=True, must_exist=False)
+    # sithGamesave_Process records lastSaveGame only after SaveFile succeeds.
+    # Jones.cfg can use backslashes even on POSIX. Never open its path.
+    cfg = read_regular_json(work / "user" / "Jones.cfg") or {}
+    gameplay = cfg.get("gameplay")
+    last = gameplay.get("lastSaveGame") if isinstance(gameplay, dict) else None
+    if not isinstance(last, str) or last.replace("\\", "/") != str(path):
+        raise ToolExecutionError("F5 did not commit a quicksave here. Try after the opening with control enabled")
+    raw = read_regular_bytes(path, MAX_SAVE)
+    info = _save_info(raw, level, edit)
+    return {**info, "file": SAVE_PATH, "saveKeyFrame": quick["F5"], "loadKeyFrame": quick.get("F8"),
+            "resume": {"session": work.parent.name, "sha256": info["sha256"]},
+            "restored": False, "nextTaskDelayMs": None}
+
+
+def _restore_info(result: dict[str, Any], log: str) -> None:
+    """Validate diagnostics belonging to exactly one completed restore."""
     delays = re.findall(r"^sithGamesave\.c\(\d+\): RESTORE: next task in (-?\d{1,10}) ms$", log, re.M)
-    if len(delays) > len(successes) or "RESTORE: ignoring damaged savegame extra data" in log:
-        raise ToolExecutionError("Unexpected queue or damaged extra data in the quicksave restore")
+    if len(delays) > 1:
+        raise ToolExecutionError("Unexpected queue in the quicksave restore")
     observed = int(delays[0]) if delays else None
-    if load_requested and saved_delays and saved_delays[0] != observed:
+    saved_delays = result["savedTaskDelaysMs"]
+    if saved_delays and saved_delays[0] != observed:
         raise ToolExecutionError("First restored task does not match the save. Rebuild the Indy game module")
-    result = {"file": str(path.relative_to(work)), "level": level, "version": version, "gameTimeMs": game_ms,
-              "savedTaskDelaysMs": saved_delays, "nextTaskDelayMs": observed,
-              "bytes": len(raw), "sha256": hashlib.sha256(raw).hexdigest(), "saveKeyFrame": quick["F5"],
-              "loadKeyFrame": quick.get("F8"), "restored": bool(successes)}
+    result.update(restored=True, nextTaskDelayMs=observed)
     # Older games and saves have no optional simulation receipt.
     receipts = re.findall(r"^(?:ojIndySave\.inc|sithGamesaveExtra\.c)\(\d+\): RESTORE: simulation (.*)$", log, re.M)
     if receipts:
         fields = re.fullmatch(r"frame=(\d{1,10}) actors=(\d{1,3}) sounds=(\d{1,2}) "
                               r"attacks=(\d{1,3}) projectiles=(\d{1,3}) cart=([01])", receipts[0])
-        if len(receipts) != 1 or not load_requested or not fields:
+        if len(receipts) != 1 or not fields:
             raise ToolExecutionError("Unexpected Indy simulation restore receipt")
         frame, actors, sounds, attacks, shots, cart = map(int, fields.groups())
         if (frame > 0xffffffff or actors > 257 or sounds > 32 or attacks > 256
@@ -335,7 +362,65 @@ def _quicksave(work: Path, level: str, quick: dict[str, int], log: str, levels: 
             "frame": frame, "actors": actors, "sounds": sounds, "delayedAttacks": attacks,
             "projectileOwners": shots, "minecart": bool(cart),
         }
-    return result
+
+
+def _checkpoint(token: Any, config: ServerConfig, level: str, test_digest: str | None,
+                binary: str, module: str, archives: dict[str, int]) -> tuple[bytes, dict[str, Any]]:
+    """Read one confirmed F5 file from this operator's private session tree."""
+    if (not isinstance(token, dict) or set(token) != {"session", "sha256"}
+            or not isinstance(token["session"], str) or not re.fullmatch(r"indy-[a-z0-9_]{8}", token["session"])
+            or not isinstance(token["sha256"], str) or not re.fullmatch(r"[0-9a-f]{64}", token["sha256"])):
+        raise ToolExecutionError("Pass quickSave.resume from an earlier indy_run")
+    root = ensure_private_dir(config.sessions_dir, label="sessions_dir")
+    work = root / token["session"] / "play"
+    record = validate_absolute_path(str(work / "result.json"), label="Indy session receipt",
+                                    expect_file=True, reject_ancestor_symlinks=True)
+    result = read_regular_json(record) or {}
+    quick = result.get("quickSave")
+    if (result.get("ok") is not True or result.get("game") != "indy"
+            or result.get("backend") != "integrated-headless" or result.get("sessionDir") != str(work)
+            or not isinstance(quick, dict) or quick.get("resume") != token or quick.get("sha256") != token["sha256"]
+            or quick.get("file") != SAVE_PATH):
+        raise ToolExecutionError("No matching Indy quicksave receipt")
+    if (result.get("binarySha256") != binary or result.get("moduleSha256") != module
+            or result.get("archiveBytes") != archives):
+        raise ToolExecutionError("Indy player, game module or archive sizes changed since the save")
+    if (not isinstance(result.get("level"), str) or result["level"].lower() != level
+            or quick.get("level") != level):
+        raise ToolExecutionError("Select the same mission as the Indy quicksave")
+    if "testLevel" in result or test_digest is not None:
+        edit = result.get("testLevel")
+        if (not isinstance(edit, dict) or not isinstance(test_digest, str) or edit.get("sha256") != test_digest
+                or edit.get("level") != level or edit.get("readObserved") is not True or edit.get("gameRead") is not True):
+            raise ToolExecutionError("Use the original stock level or the exact saved level_sha256")
+    file = validate_absolute_path(str(work / SAVE_PATH), label="saved Indy quicksave",
+                                  expect_file=True, reject_ancestor_symlinks=True)
+    raw = read_regular_bytes(file, MAX_SAVE)
+    if not raw or hashlib.sha256(raw).hexdigest() != token["sha256"]:
+        raise ToolExecutionError("Saved Indy quicksave changed")
+    info = _save_info(raw, level, test_digest)
+    if any(quick.get(k) != value for k, value in info.items()):
+        raise ToolExecutionError("Indy save differs from the original receipt")
+    return raw, {"session": token["session"], **info}
+
+
+def _confirm_restores(log: str, levels: list[str], level: str, loaded: dict[str, Any] | None,
+                      saved: dict[str, Any] | None) -> None:
+    """An initial --load and a later F8 can restore two distinct files."""
+    reload_key = saved is not None and saved["loadKeyFrame"] is not None
+    expected = ([loaded] if loaded is not None else []) + ([saved] if reload_key else [])
+    successes = list(re.finditer(r"^sithGamesave\.c\(\d+\): RESTORE: returning SUCCESS!$", log, re.M))
+    loads = [n.lower() for n in levels if n.lower() != "jones3dstatic.cnd"]
+    if len(successes) != len(expected) or loads != [level] * (1 + int(reload_key)):
+        raise ToolExecutionError("The game did not confirm the requested quicksave/restore sequence")
+    if "RESTORE: ignoring damaged savegame extra data" in log:
+        raise ToolExecutionError("Damaged extra data in the quicksave restore")
+    start = 0
+    for receipt, end in zip(expected, successes):
+        _restore_info(receipt, log[start:end.start()])
+        start = end.end()
+    if re.search(r"RESTORE: (?:simulation |next task in )", log[start:]):
+        raise ToolExecutionError("Unexpected restore diagnostics after the last confirmed load")
 
 
 def _finite(value: str) -> float:
@@ -553,7 +638,7 @@ def _observation(log: str, level: str, surface: int | None, capture: int | None)
 
 
 def indy_run(args: dict[str, Any], config: ServerConfig, registry: ProcessRegistry):
-    if set(args) - {*LIMITS, "keys", "level_sha256", "level", "surface", "capture_frame"}:
+    if set(args) - {*LIMITS, "keys", "resume", "level_sha256", "level", "surface", "capture_frame"}:
         raise ToolExecutionError("Unsupported Indy run field")
     options = {k: check_whole_int(k, args.get(k, default), low, high)
                for k, (low, high, default) in LIMITS.items()}
@@ -564,14 +649,20 @@ def indy_run(args: dict[str, Any], config: ServerConfig, registry: ProcessRegist
     surface = check_whole_int("surface", args["surface"], 0, MAX_INDEX) if "surface" in args else None
     binary, data, sizes = _paths(config)
     integrated = _integrated(config)
-    if quick and not integrated:
+    if (quick or "resume" in args) and not integrated:
         raise ToolExecutionError("Quicksave and quickload require the integrated OpenJedaii Indy module")
     if not integrated and (level != OPENING or surface is not None or capture is not None):
         raise ToolExecutionError("Direct level selection, surface probes and captures require OpenJedaii Indy")
     module = _module(binary) if integrated else None
     digest = sha256_file(binary)
     module_digest = sha256_file(module) if module else None
-    with _indy_session(config, args, isolate_saves=bool(quick)) as (work, test_level):
+    loaded = snapshot = None
+    if "resume" in args:
+        snapshot, loaded = _checkpoint(args["resume"], config, level, args.get("level_sha256"),
+                                       digest, module_digest, sizes)
+    with ExitStack() as inputs:
+        session = _indy_session(config, args, isolate_saves=bool(quick) or loaded is not None)
+        work, test_level = inputs.enter_context(session)
         user = ensure_private_dir(work / "user")
         atomic_write_json(user / "Jones.cfg", {"version": "1.0.0", "startMode": 0})
         command = [str(binary)]
@@ -579,7 +670,12 @@ def indy_run(args: dict[str, Any], config: ServerConfig, registry: ProcessRegist
             command.extend(["-indy", "--headless", "--oj-view", str(capture or frames)])
             if test_level is not None:
                 command.extend(["--file", str(work / "candidate" / level)])
-            else:
+            if snapshot is not None:
+                path = inputs.enter_context(_private_input(work / "checkpoint", "QUICKSAVE.nds",
+                                                            snapshot, "quicksave"))
+                del snapshot
+                command.extend(["--load", str(path)])
+            elif test_level is None:
                 command.extend(["--level", level])
             if surface is not None:
                 command.extend(["--oj-probe", str(surface)])
@@ -617,8 +713,13 @@ def indy_run(args: dict[str, Any], config: ServerConfig, registry: ProcessRegist
     }
     if (integrated or test_level is not None) and levels[-1].lower() != level:
         raise ToolExecutionError("The runner did not finish in the requested level")
-    if quick:
-        result["quickSave"] = _quicksave(work, level, quick, log, levels)
+    if quick or loaded is not None:
+        saved = _quicksave(work, level, quick, args.get("level_sha256")) if quick else None
+        _confirm_restores(log, levels, level, loaded, saved)
+        if saved is not None:
+            result["quickSave"] = saved
+        if loaded is not None:
+            result["loadedSave"] = {**loaded, "readObserved": True}
     if test_level is not None:
         if integrated:
             # The player itself inspects the header and geometry first. An
@@ -686,6 +787,15 @@ def indy_spec(config: ServerConfig, registry: ProcessRegistry) -> ToolSpec:
     fields = {k: {"type": "integer", "minimum": lo, "maximum": hi, "default": default}
               for k, (lo, hi, default) in LIMITS.items()}
     fields.update(_selection_schema())
+    fields["resume"] = {
+        "type": "object", "additionalProperties": False, "required": ["session", "sha256"],
+        "description": "Copy quickSave.resume from a successful integrated run. Repeat level and any "
+                       "level_sha256. The game opens a verified copy in a new profile. No file paths.",
+        "properties": {
+            "session": {"type": "string", "pattern": "^indy-[a-z0-9_]{8}$"},
+            "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+        },
+    }
     fields["capture_frame"] = {
         "type": "integer", "minimum": 1, "maximum": LIMITS["frames"][1],
         "description": "Return one rendered gameplay frame as PNG. Must be <= frames. Requires the integrated "
@@ -706,7 +816,7 @@ def indy_spec(config: ServerConfig, registry: ProcessRegistry) -> ToolSpec:
     return ToolSpec(
         name="indy_run",
         description="Start an isolated Infernal Machine run. Verify keys, return player state and trace hash. "
-                    "OpenJedaii Indy adds direct levels, live material probes and an optional PNG capture.",
+                    "Use quickSave.resume to continue an earlier run. Supports levels, probes and a PNG capture.",
         input_schema={"type": "object", "additionalProperties": False, "properties": fields},
         handler=lambda args: indy_run(args, config, registry),
     )

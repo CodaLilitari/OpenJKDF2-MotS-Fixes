@@ -2,7 +2,7 @@
 
 `tools/openjkdf2-mcp/server.py` is a **Python 3.11+ standard-library-only** (zero external `pip` dependencies) local stdio [Model Context Protocol (MCP)](https://modelcontextprotocol.io/) server for `OpenJedaii`.
 
-Version 1.8.1 exposes 18 tools. For [DroidWorks](#droidworks), use the native mission runner. For [Indy](#indiana-jones-and-the-infernal-machine), use the OpenJedaii player and optional headless game module. For a local two-player test, start with [Local co-op and multiplayer pairs](#local-co-op-and-multiplayer-pairs).
+Version 1.9.0 exposes 18 tools. For [DroidWorks](#droidworks), use the native mission runner. For [Indy](#indiana-jones-and-the-infernal-machine), use the OpenJedaii player and optional headless game module. For a local two-player test, start with [Local co-op and multiplayer pairs](#local-co-op-and-multiplayer-pairs).
 
 - **`-capture` (`sed-engine-capture-v1` + `sdl-offscreen` EGL)**: posed multi-shot camera inspection in JK1 and MotS (single-player and `-mp` character model checks).
 - **`-renderprobe`**: post-composite backbuffer PNG captures with bloom/SSAO toggles, `.png.txt` metadata sidecars, and `RENDERPROBE_JKGM_UPLOAD` JSON receipts.
@@ -225,6 +225,12 @@ position, sector and health, and that the game clock rolls back. The three
 save files must match. Add `--level-sha256` and the configured digest to the
 second command to repeat this on a compatible Canyonlands edit.
 
+Add `--compare-load` to check the same save in a new game process. The
+test also presses Down 35 frames after both loads and compares the two
+camera views and player states at frame 42. Indy can turn independently
+of the free camera. The same position with a different camera angle can
+make the next input move him in the opposite direction.
+
 For a visual check after the restore, add a two-frame `Insert` at frame
 1,045, set both `frames` and `capture_frame` to 1,100 and use
 `timeout_seconds: 300`. Compare the stock and edited runs. The default
@@ -243,17 +249,23 @@ list (1–17). Run the movement comparison separately with
 Add `--compare-resume` to compare a restored player with a separate run
 that pressed only F5 and stopped 60 frames earlier. The reference must
 use the same level, executable, module, step size and save time.
-Each `uninterrupted` entry records that session and lists differences
-in game time, player position, sector, health, visibility and controls.
+Each `uninterrupted` entry records that session. The test also checks
+that both F5 files match byte for byte (`sameSaveBytes`). This caught
+inconsistent light colors even when the player was standing still.
+Add `--compare-load` to compare F8 to a new process that loads the exact
+F5 file. Each `restart` includes the save read and world probe. Either
+comparison fails if the clock, position, sector, health, visibility or
+control flags differ. It also fails for any `cameraDifferences` in camera
+index, sector, eye or forward vector at the precision the game reports.
 
 To exercise a save with a shot already in flight in Meroë Pyramids, use
 the twelfth mission on the tested disc set. The CND name is `11_pyr.cnd`.
-This presses F5 on frame 1,832 and F8 on 1,892. Both runs sample 200
+This presses F5 on frame 1,832 and F8 on 1,892. All three runs sample 200
 frames after the save point in game time.
 
 ```sh
 python3 -B tools/openjkdf2-mcp/tests/live_indy.py --config "$config" \
-  --campaign --mission 12 --quicksave --compare-resume \
+  --campaign --mission 12 --quicksave --compare-resume --compare-load \
   --campaign-frames 2092 --resume-frames 200
 ```
 
@@ -286,11 +298,58 @@ the optional module if it predates this check. Damaged optional save data
 and a blocked F5 during a cinematic both fail the check, even if the engine
 acknowledged the key events.
 
+With the current default build, `quickSave.levelSource` and
+`loadedSave.levelSource` identify the source recorded in the save.
+`{"kind":"stock"}` means no `--file` override. A rebuilt mission returns
+`{"kind":"file","sha256":"…"}` with the full CND digest. The tool checks
+it against the requested edit. This is separate from the SHA-256 of the
+save itself. Older modules can omit the source record.
+
 Keep `sessionDir/user/SaveGames/QUICKSAVE.nds` private. This check expects
 the file and folder names used by our English data. Use the [native player's
-`--load` option](INDY.md#play-and-test) for a trusted stock save from a
-previous run. The tool accepts no external save path. For an edited world,
-restore inside the same run while the matching CND is still staged.
+`--load` option](INDY.md#play-and-test) for a trusted external save.
+
+### Continue an Indy run
+
+Use the integrated player and keep the original session directory. Copy the
+`quickSave.resume` object from a successful `indy_run` into `resume` on
+another call. Repeat the mission and, for a RED or Prism edit, the original
+`level_sha256`. Here is a complete CLI example using the [steps.json input
+above](#verify-an-indy-quicksave) in a fresh private directory.
+
+```sh
+python3 -B "$server" --config "$config" --call indy_run \
+  --args "$(cat steps.json)" > step-result.json
+python3 - <<'PY_RESUME' > continue.json
+import json
+from pathlib import Path
+result = json.loads(Path("step-result.json").read_text())
+args = {"level": result["level"], "resume": result["quickSave"]["resume"],
+        "step_ms": result["stepMs"], "frames": 42, "surface": 626,
+        "keys": [{"frame": 35, "key": "Down", "duration": 3}]}
+if "testLevel" in result:
+    args["level_sha256"] = result["testLevel"]["sha256"]
+print(json.dumps(args))
+PY_RESUME
+python3 -B "$server" --config "$config" --call indy_run --args "$(cat continue.json)"
+```
+
+The session name and file SHA-256 identify a save in this server's
+`sessions_dir`. The tool checks the successful receipt, both executable
+hashes, archive sizes, level, edit digest and save header. It hashes the
+actual save and stages a private copy for the new process. The game must
+open the staged file and report a successful restore. The server removes
+the copy and leaves the original available for another branch. Archive
+sizes cannot detect same-size changes to the game data. Keep using the
+same installation.
+
+`loadedSave` describes this initial restore. The input frame numbers start
+over at one. The game clock continues from the save. A new F5 writes a
+separate `quickSave` and produces its own resume object. An F8 in that
+call reloads the new F5. Each restore has its own timer and simulation
+observations. Arbitrary save paths and saves from a different module build
+are outside this interface. A resume object stops working when its source
+session is removed.
 
 ### Check the ledge behind the starting camera
 
@@ -367,7 +426,7 @@ For a RED or Prism edit, [turn the camera](#check-the-ledge-behind-the-starting-
 to see the slope and [repeat after F8](#verify-an-indy-quicksave) to
 test a reload. The frame 935 example above verifies the binding while
 the slope is behind the camera. For a save check without rendering, add
-`--quicksave` to the last command. Keep the edit staged for the entire
+`--quicksave --compare-load` to the last command. Keep the edit staged for the entire
 run so that the game can reopen the same world.
 
 ---
@@ -639,7 +698,8 @@ without opening the game. Uses the configured Indy GOBs or one verified test CND
 
 [Run the selected world](#reproduce-the-canyonlands-check) in a private
 headless process. This tool returns a receipt, optionally with a PNG.
-It exits after the requested frames. It has no persistent session ID.
+The game process exits after the requested frames. [Continue from F5](#continue-an-indy-run)
+with `resume` in a new run.
 
 ## Safety & Isolation Boundaries
 

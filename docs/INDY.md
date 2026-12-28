@@ -53,7 +53,9 @@ COGs, initialize the JK engine or write a player profile.
 
 A direct start skips the introductory movie and runs the selected level's
 own scripted opening. Choosing a later level directly does not reconstruct
-inventory or prior story progress. Use `--load` by itself to restore a save.
+inventory or prior story progress. Restore a stock save with `--load`.
+For an edited level, [supply the matching file](#playtest-a-red-or-prism-edit)
+as well. The launcher rejects an explicit `--level` together with `--load`.
 Default saves and preferences use SDL's `OpenJedaii/Indy` profile. To keep
 a test separate, supply `--user-dir` and an explicit writable directory.
 Use a fresh working directory to keep any loose files out of the search path.
@@ -92,26 +94,37 @@ After the opening returns control, press F5 to save and F8 to load.
 For an agent, [verify the quicksave](OPENJKDF2_MCP.md#verify-an-indy-quicksave)
 in a fresh session. The raw headless input file uses engine key numbers
 63 and 66 for these two keys. MCP and its CLI accept the names `F5` and `F8`.
+Pass [`quickSave.resume`](OPENJKDF2_MCP.md#continue-an-indy-run) back to
+`indy_run` to continue that save in another process. Each branch keeps
+its own profile.
 
-We checked five quicksaves in both directions between Windows x64 and
-Linux x86-64 on the same data. Each pair of files was byte-identical.
-A fresh load of the other platform's file matched an in-game F8 on
-game clock, player position, sector and health at each sample.
+We made the following six saves on both Windows x64 and Linux x86-64
+using the same game data and inputs. Each pair was byte-identical. We
+loaded every file on the other system. The game clock, player position,
+sector, health, camera position and direction matched the in-game F8
+sample. The edited run used the exact same CND on both systems.
 
 | Mission | F5 frame | Frames from load | File size (bytes) |
 | --- | ---: | ---: | ---: |
-| Canyonlands, after a step | 955 | 24 | 130,660 |
-| Palawan Lagoon | 1,800 | 40 | 243,284 |
-| Meroë Pyramids, delayed attack | 1,800 | 40 | 447,922 |
-| Meroë Pyramids, shot in flight | 1,832 | 200 | 448,197 |
-| Solomon's Mines, moving cart | 1,800 | 40 | 675,415 |
+| Canyonlands, after a step | 955 | 24 | 130,812 |
+| Canyonlands, RED edit of surface 626 | 955 | 24 | 130,812 |
+| Palawan Lagoon | 1,800 | 40 | 243,436 |
+| Meroë Pyramids, delayed attack | 1,800 | 40 | 448,074 |
+| Meroë Pyramids, shot in flight | 1,832 | 200 | 448,349 |
+| Solomon's Mines, moving cart | 1,800 | 40 | 675,567 |
 
-Both modules also returned to the player camera after loading the
-other platform's Canyonlands level-start save. We tested older files
-and opened the five new files with the earlier OpenJedaii module at
-`b89ca56`. An older module skips records it does not recognize. The
-checks cover these builds, inputs and data. Retail executables and
-arbitrary mod saves need separate tests. Keep your original saves.
+In both Canyonlands tests, pressing Down for three frames after either
+load moved the player from `(-0.744993, 1.400580, 4.200974)` to
+`(-0.761031, 1.384518, 4.200974)`. The material on surface 626 remained
+58 on the stock map and 111 in the edit.
+
+Both systems also returned to the player camera after loading the
+other system's Canyonlands level-start save. Both read older saves.
+We opened the five new stock saves with the earlier OpenJedaii module
+at `b89ca56`. That module skips unknown records, so later events can
+differ. These results cover the tested builds, inputs and data. Retail
+executables and arbitrary mod saves need separate tests. Keep your
+original saves.
 
 ### What the game preserves across a load
 
@@ -137,6 +150,31 @@ The default build can store these optional records in the version 1
 | `OJWP` | Projectile and shooter IDs and signatures | A shot still inside the actor that fired it can leave without hitting its owner. |
 | `OJAI` | Simulation frame, gameplay random state, sight and idle timers, hearing interval and queued sounds | Reloading keeps an actor's prior sight of a target and the sounds waiting for its next hearing check. |
 | `OJMC` | Player ID and signature, current minecart drag | The cart keeps its acceleration on the next slope. |
+| `OJCM` | Player ID and signature, free camera yaw and pitch, previous eye, position and focus, interpolation states and timing | Camera-relative input keeps its direction. On a moving cart the camera continues to follow the saved position. |
+| `OJLV` | Stock selection or exact CND digest | Keeps the same mission name from masking a different edit. |
+
+The final block is `OJLV`. Its 64-byte payload contains either 64 zero
+bytes for the ordinary resource path or the lowercase hexadecimal SHA-256
+of the selected `--file` export. The native player checks this fixed-size
+record before loading a world. It also checks before queueing F8. If a
+different CND is selected, the load stops before the game applies saved
+surface and object indices. The digest follows the selected mission. Other
+missions still use their ordinary resources.
+
+This check catches mistakes with intact saves. It does not authenticate
+files, verify the installed GOBs or cover other loose assets. Old saves
+and saves without a recognizable final block have no such guarantee.
+Keep track of the original export, including for backups.
+
+In the modern control scheme Indy can face the camera. Turning around does
+not turn the view. On an early build a fresh process inferred the camera
+direction from the player and pressing Down took him back the other way.
+The game now restores the saved orbit when the player and control mode
+match. The external camera takes its outstanding step on the first draw
+without advancing the simulation. Opening the display preserves the
+restored focus for that draw. Ordinary canvas changes still reset it.
+Scripted cameras and distant camera positions keep the game's placement
+rules.
 
 During loading, replaying world records can produce new sound events.
 The game discards these before restoring the real queue. It resets the AI
@@ -146,8 +184,11 @@ list, changing which actor receives the next random choice. The game and HUD
 use a local implementation of the original 15-bit sequence on Windows and
 Linux. The change is confined to the optional game.
 
-The loader waits for the entire trailer to pass validation before applying
-these records. It checks both ends of a projectile link and only reconnects
+The simulation and camera records take effect after the full trailer
+passes validation. With a truncated block, invalid hearing interval,
+out-of-range yaw or non-finite pitch, both players reported the damaged trailer and
+loaded the base save without those records. An agent run rejects that
+fallback. It checks both ends of a projectile link and only reconnects
 a weapon to a directly identified actor or player. Each sound retains its
 place in the queue. A stale source, invalid sector or reused thing slot is
 skipped. The loader rebuilds the free object list before creating cart lights.
@@ -155,7 +196,8 @@ skipped. The loader rebuilds the free object list before creating cart lights.
 An older save cannot supply state that was never written. Missing records
 leave the corresponding game defaults in place. Only the default build
 writes the extra state. The actor snapshot holds up to 257 entries and the
-sound queue holds up to 32. The other tags share a limit of 513 entries,
+sound queue holds up to 32. A save has at most one `OJCM` record.
+`OJAF`, `OJWP` and `OJMC` share a limit of 513 entries,
 with the cart and pending attacks taking priority. This is a single-player
 compatibility extension. Save a copy before testing across versions.
 
@@ -172,9 +214,22 @@ edit="/work/exports/cliff test.cnd"
 ```
 
 The player inspects the file before launch and chooses a campaign mission
-from its internal name. You can name the export freely. Use `--file` on
-its own in place of `--level` or `--load`. Only that mission's CND is
-redirected. Other resources keep their ordinary search order. The game
+from its internal name. You can name the export freely. To continue an
+edited level, keep the exact export and pass both files on the command
+line. Use a save made with that export.
+
+```sh
+"$player" -indy --data "$game" --file "$edit" --load "/path/to/QUICKSAVE.nds"
+```
+
+The module checks the mission name. New saves from the default build
+also identify the export. Renaming it is fine. Rebuilding it can change
+the digest, even if the filename is identical. Older saves lack this
+check. The [agent interface](OPENJKDF2_MCP.md#continue-an-indy-run)
+checks the original edit digest against the session receipt as well.
+
+The override applies to the selected mission's CND. Other resources keep
+their ordinary search order. The game
 reads the edit in place and writes preferences and saves to
 `OpenJedaii/IndyTest` by default. Select a new `--user-dir` for each test
 to avoid mixing saves between edits.
@@ -185,6 +240,23 @@ repeatable check. For Canyonlands, look for
 The launcher's preflight cannot produce that line. Confirm the name and
 size from `--oj-probe 626` as well. If the selected file cannot be opened,
 the game refuses to substitute the archive version.
+
+We tested three Canyonlands saves against all three level selections
+on each platform. Each system used saves from the other one.
+
+| Level used for F5 | Stock | RED export | Prism export |
+| --- | --- | --- | --- |
+| Stock | Slot 58, 128 × 128 | Refused | Refused |
+| RED export | Refused | Slot 111, 256 × 256 | Refused |
+| Prism export | Refused | Refused | Slot 111, 128 × 128 |
+
+The RED and Prism files have the same internal name and use the same
+material slot on the slope. Before the source check, the RED save could
+open the Prism map and display the wrong texture. With the check, all
+six mismatches on each system stopped before entering a world. For the
+three matches we also pressed Insert at frame 35 after a direct load
+and checked the rendered slope at frame 90. Both systems reported
+camera 1 in sector 75 and the player in sector 72.
 
 ## Build the game module
 
@@ -234,7 +306,8 @@ cmake --build "$out" --target openjedaii-indy --parallel 2
 The target builds the ordinary player and invokes a second CMake build
 under `OPENJEDAII_INDY_BUILD` (default `<build>/indy-build`). It installs
 both executables, UI data and license files together in `indy/` next to
-the player. On Windows it includes the MinGW POSIX thread runtime. Keep the entire directory alongside the normal player files.
+the player. On Windows it includes the MinGW POSIX thread runtime. Keep the
+entire directory alongside the normal player files.
 `-indy --version` and `-indy --headless --version` report the underlying
 game version. No retail GOB, script, movie or music is included.
 
@@ -256,11 +329,16 @@ python3 -B tools/openjkdf2-mcp/tests/live_indy_player.py \
 ```
 
 With the headless module installed, compare a stock Canyonlands quicksave
-in three temporary profiles. The first steps on the ledge and saves.
+in five temporary profiles. The first steps on the ledge and saves.
 The second starts from that file with `--load`. The third repeats the
 step and F5, then presses F8. The test checks the saved position, sector,
-health and file digest and compares the two restore clocks 24 frames in.
-The test removes its temporary files on exit.
+health and file digest. It compares the clock and camera 24 frames after
+each load. Two further runs press Down 35 frames after each restore and
+compare the resulting player and camera at frame 42. Add
+`--gameplay --test-file "$edit"` to repeat on a compatible Canyonlands
+export. The test verifies the final `OJLV` block and tries the wrong
+save in both directions. Both attempts must fail before the game reads
+a world. The test removes its temporary files on exit.
 
 ```sh
 python3 -B tools/openjkdf2-mcp/tests/live_indy_player.py \
@@ -282,8 +360,8 @@ The optional game is a separate executable because Indy's world, scripting,
 camera, save and rendering interfaces differ from JK's. The player only
 starts the designated sibling executable. The integration checks the Git
 revision when available and the contents of each modified source file
-(ten with default settings). It writes into the build directory and retains the
-upstream runtime guards. For the opening autosave, it waits past the
+(thirteen with default settings). It writes into the build directory and
+retains the upstream runtime guards. For the opening autosave, it waits past the
 one-millisecond startup yield before delivering the save notification to a
 sleeping master COG. This prevents Canyonlands from returning to the
 cinematic camera after the introduction. It leaves the retail COGs unchanged.
@@ -292,6 +370,24 @@ A sound channel attached to a moving object gets its environment flags
 from the object's sector. The mixer now initializes those flags on every
 update. Unused bits previously varied in the two minecart sound records
 written to the Solomon's Mines quicksave.
+
+The default build also accepts whitespace, commas or both between the
+three components of a quoted COG vector. On this disc set we found 1,916
+such expressions in 1,132 scripts after excluding comments and strings.
+Nineteen used commas with numbers. One, in `TEM_DynaLight.cog`, used
+three names. The old scanner expected three numbers separated by spaces.
+When conversion failed, uninitialized components reached the game and
+varied between saves on `07_tem.cnd`.
+
+The compiler preserves the four-word instruction and existing jump and
+save offsets. A numeric component keeps its float bits. A named component
+refers to an integer or flex in the running COG instance, so two copies of
+a script can have different values. Invalid vectors produce a diagnostic
+and a zero vector. This applies to quoted vectors in code. Level arguments
+still use the game's own vector reader. Six Temple lights now receive the
+configured RGB values, and repeated saves on this map matched byte for
+byte. This interpretation follows the shipped scripts. It has not been
+compared to the original game's rendering.
 
 On our disc set the 17 maps matched independent [Urgon](https://github.com/smlu/Urgon)
 NDY exports for vertex, UV, sector, surface and adjoin counts. The native
@@ -328,11 +424,20 @@ occupied different sectors in eight runs. Each pass produced the same
   used an invalid thing (496) for gas-can mesh and user-data operations.
   The game printed two messages on the same line.
 
-We also compared [reloading and uninterrupted play](OPENJKDF2_MCP.md#verify-an-indy-quicksave)
-on Linux. Each run pressed F5 at frame 1,800. One pressed F8 at 1,860.
-The uninterrupted run stopped 60 frames earlier to sample the same game
-clock. At both 40 and 312 frames after loading, all 17 pairs matched on
-the clock, player position, sector, health, visibility and control flags.
+We compared [three ways to reach the same moment](OPENJKDF2_MCP.md#verify-an-indy-quicksave)
+on Linux. Two runs pressed F5 at frame 1,800. One pressed F8 at 1,860.
+The uninterrupted run stopped 60 frames earlier. A third process opened
+the first save directly. At both 40 and 312 frames after loading, all
+17 missions matched on clock, player position, sector, health, visibility,
+control flags, camera index, camera sector, eye and look direction. Each
+pair of independent F5 files matched byte for byte.
+
+We repeated the 40-frame test on Windows. All 17 saves matched the Linux
+files byte for byte, totaling 5,694,735 bytes on each system. We loaded
+each Windows file on Linux and each Linux file on Windows, starting a new
+process per load. The same player and camera fields matched in all 34
+transfers.
+
 In Solomon's Mines the player was still on the moving cart. In Meroë the
 unguarded player had died at the later sample.
 

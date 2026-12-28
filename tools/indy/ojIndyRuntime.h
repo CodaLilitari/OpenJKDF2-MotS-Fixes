@@ -13,6 +13,9 @@ extern "C" {
 int ojIndy_RuntimeOptions(int *argc, char **argv, int headless);
 unsigned ojIndy_StartLevel(void);
 int ojIndy_LoadSave(void);
+int ojIndy_CheckSaveLevel(const char *name);
+const char *ojIndy_LevelDigest(const char *name);
+int ojIndy_CheckEdit(void);
 const char *ojIndy_SaveName(const char *path);
 int ojIndy_DeferStartSave(void);
 const char *ojIndy_LevelFile(const char *path, const char *mode);

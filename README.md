@@ -50,13 +50,15 @@ With a current desktop build and a folder containing your three GOB files, run
 [optional game module](docs/INDY.md#build-the-game-module) installed, replace
 `--list` with `--level 00_cyn.cnd` to start Canyonlands. Use
 [`--file /path/to/edit.cnd`](docs/INDY.md#playtest-a-red-or-prism-edit)
-to play a rebuilt level in a separate profile. Older downloads predate
-this integration. The module builds from a pinned
+to play a rebuilt level in a separate profile. To return to that edit, supply
+the same file together with `--load /path/to/save.nds`. The default build
+checks the export digest in new saves before applying the saved state.
+Older downloads predate this integration. The module builds from a pinned
 [Jones3DEX](https://github.com/seelenkuchen/Jones3DEX) revision, based on
 [OpenJones3D](https://github.com/smlu/OpenJones3D). We also maintain an
 [OpenJones3D fork](https://github.com/CodaLilitari/OpenJones3D).
 
-## Campaign fixes and [MCP 1.8.1](docs/OPENJKDF2_MCP.md)
+## Campaign fixes and [MCP 1.9.0](docs/OPENJKDF2_MCP.md)
 
 Use matching builds on both seats. Co-op now keeps the exact campaign
 step across movies, processes the party’s Ready messages, and fixes a
@@ -67,11 +69,13 @@ positions. Campaign co-op remains experimental.
 The developer kit follows the current map on both seats and can compare
 renderer settings and frames during a paired session. In Infernal Machine,
 agents can [save, move and restore](docs/OPENJKDF2_MCP.md#verify-an-indy-quicksave)
-in an isolated run and check the resulting player state. The optional game
+in an isolated run. Pass `quickSave.resume` to
+[continue in a fresh process](docs/OPENJKDF2_MCP.md#continue-an-indy-run),
+including on the same rebuilt CND. The optional game
 [restores pending timers](docs/INDY.md#what-the-game-preserves-across-a-load)
-and keeps track of enemy sight, sounds, attacks, projectiles and minecart
-drag across new saves. Compare a single mission or all 17 against
-uninterrupted play.
+and keeps track of enemy sight, sounds, attacks, projectiles, minecart
+drag and the free camera's direction. Compare a single mission or all 17
+against uninterrupted play and a fresh load.
 
 ### Also included from 2026.12.19.4
 
