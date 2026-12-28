@@ -21,7 +21,7 @@ SERVER = (
     "server.py", "session_manager.py", "tests/live_droidworks.py", "tests/live_indy.py",
     "tests/live_indy_player.py", "tests/live_network.py", "tests/test_mcp_server.py",
 )
-README = """# OpenJedaii MCP 1.7.0
+README = """# OpenJedaii MCP 1.7.1
 
 Use this Python 3.11+ kit on Linux or WSL to inspect a game or test both
 players together. It includes 18 tools, a sample configuration, smoke tests

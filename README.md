@@ -56,7 +56,7 @@ this integration. The module builds from a pinned
 [OpenJones3D](https://github.com/smlu/OpenJones3D). We also maintain an
 [OpenJones3D fork](https://github.com/CodaLilitari/OpenJones3D).
 
-## Campaign fixes and [MCP 1.7.0](docs/OPENJKDF2_MCP.md)
+## Campaign fixes and [MCP 1.7.1](docs/OPENJKDF2_MCP.md)
 
 Use matching builds on both seats. Co-op now keeps the exact campaign
 step across movies, processes the party’s Ready messages, and fixes a

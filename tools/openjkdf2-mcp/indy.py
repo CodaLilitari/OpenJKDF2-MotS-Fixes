@@ -23,7 +23,11 @@ from paths import (
     sha256_file, validate_absolute_path,
 )
 
-KEYS = ("Up", "Down", "Left", "Right", "Space", "Ctrl", "Alt", "Shift", "Enter", "Mouse1", "Mouse2")
+# JonesHeadless.c accepts a fixed set of names plus engine key numbers.
+# Look defaults to Insert (STDKEY_INSERT in stdKeys.h). Only accept names
+# from clients, even for keys without a named headless spelling.
+KEYS = ("Up", "Down", "Left", "Right", "Space", "Ctrl", "Alt", "Shift", "Enter", "Mouse1", "Mouse2", "Insert")
+KEY_TOKENS = {"Insert": str(0xD2)}
 ARCHIVES = ("Jones3D.GOB", "CD1.GOB", "CD2.GOB")
 MAX_LOG = 2 * 1024 * 1024
 MAX_STATE = 4 * 1024 * 1024
@@ -237,7 +241,8 @@ def _script(presses: Any, frames: int) -> list[str]:
             raise ToolExecutionError("Order presses by frame, separate repeats and release before the final frame")
         releases[key] = end
         previous = start
-        events.extend(((start, key, "down"), (end, key, "up")))
+        token = KEY_TOKENS.get(key, key)
+        events.extend(((start, token, "down"), (end, token, "up")))
     return [f"frame {f}: key {key} {action}" for f, key, action in sorted(events, key=lambda row: row[0])]
 
 
@@ -569,7 +574,8 @@ def indy_spec(config: ServerConfig, registry: ProcessRegistry) -> ToolSpec:
     }
     fields["keys"] = {
         "type": "array", "maxItems": MAX_PRESSES,
-        "description": "Ordered presses. Duration is in frames. Release before the last frame.",
+        "description": "Ordered presses. Duration is in frames. Release before the last frame. "
+                       "Insert activates Look with the default controls.",
         "items": {
             "type": "object", "additionalProperties": False, "required": ["key", "frame", "duration"],
             "properties": {"key": {"type": "string", "enum": list(KEYS)},

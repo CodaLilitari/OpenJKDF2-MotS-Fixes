@@ -1082,6 +1082,31 @@ class TestIndy(unittest.TestCase):
         self.assertEqual(json.loads((folder / "result.json").read_text()), result)
         self.assertEqual(self.invoke({"surface": 0})["world"]["surface"]["frame"], 1)
 
+    def test_look_key_is_named_and_confirmed(self):
+        self.integrated()
+        tools = self.server.handle_message({"jsonrpc": "2.0", "id": 1, "method": "tools/list"})["result"]["tools"]
+        spec = next(t for t in tools if t["name"] == "indy_run")
+        names = spec["inputSchema"]["properties"]["keys"]["items"]["properties"]["key"]["enum"]
+        self.assertIn("Insert", names)
+        self.assertNotIn("210", names)
+        keys = [{"frame": 900, "key": "Down", "duration": 3},
+                {"frame": 914, "key": "Insert", "duration": 2}]
+        result = self.invoke({"frames": 965, "keys": keys})
+        self.assertEqual(result["eventsConfirmed"], 4)
+        self.assertEqual((Path(result["sessionDir"]) / "input.txt").read_text().splitlines(), [
+            "frame 900: key Down down", "frame 903: key Down up",
+            "frame 914: key 210 down", "frame 916: key 210 up"])
+        self.fake("dropped")
+        self.invoke({"keys": keys}, failure=True)
+
+    def test_look_does_not_accept_arbitrary_key_numbers(self):
+        self.integrated()
+        with mock.patch("subprocess.Popen") as launch:
+            for key in (210, "210", "0xd2", "Insert 1", "Insert\n", "Insert "):
+                with self.subTest(key=key):
+                    self.invoke({"keys": [{"frame": 0, "key": key, "duration": 2}]}, failure=True)
+            launch.assert_not_called()
+
     def test_camera_and_player_can_occupy_different_sectors(self):
         self.integrated()
         result = self.invoke({})

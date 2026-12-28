@@ -76,6 +76,7 @@ mkdir user
 - `--oj-probe I` reports the actual surface material, dimensions and cel at
   the requested shot or at the first frame when no shot is requested. A
   surface visited by the renderer can still be clipped or obscured.
+  To see Canyonlands surface 626, [turn the camera with Look](OPENJKDF2_MCP.md#check-the-ledge-behind-the-starting-camera).
 - `--oj-shot N` saves `frame-N.bmp` once and refuses an existing path.
   The one-based counter covers gameplay presents, including scripted
   openings. Loading screen and menu presents are excluded. Use one headless

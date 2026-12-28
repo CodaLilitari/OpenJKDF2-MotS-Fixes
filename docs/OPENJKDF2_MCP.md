@@ -2,7 +2,7 @@
 
 `tools/openjkdf2-mcp/server.py` is a **Python 3.11+ standard-library-only** (zero external `pip` dependencies) local stdio [Model Context Protocol (MCP)](https://modelcontextprotocol.io/) server for `OpenJedaii`.
 
-Version 1.7.0 exposes 18 tools. For [DroidWorks](#droidworks), use the native mission runner. For [Indy](#indiana-jones-and-the-infernal-machine), use the OpenJedaii player and optional headless game module. For a local two-player test, start with [Local co-op and multiplayer pairs](#local-co-op-and-multiplayer-pairs).
+Version 1.7.1 exposes 18 tools. For [DroidWorks](#droidworks), use the native mission runner. For [Indy](#indiana-jones-and-the-infernal-machine), use the OpenJedaii player and optional headless game module. For a local two-player test, start with [Local co-op and multiplayer pairs](#local-co-op-and-multiplayer-pairs).
 
 - **`-capture` (`sed-engine-capture-v1` + `sdl-offscreen` EGL)**: posed multi-shot camera inspection in JK1 and MotS (single-player and `-mp` character model checks).
 - **`-renderprobe`**: post-composite backbuffer PNG captures with bloom/SSAO toggles, `.png.txt` metadata sidecars, and `RENDERPROBE_JKGM_UPLOAD` JSON receipts.
@@ -161,7 +161,8 @@ can block a step. Inspect the two camera and player states in that case.
 | `keys` | `[]` | Up to 64 ordered presses, each with `frame`, `key` and `duration` in frames |
 
 Input starts at frame zero. Allowed keys are `Up`, `Down`, `Left`, `Right`,
-`Space`, `Ctrl`, `Alt`, `Shift`, `Enter`, `Mouse1` and `Mouse2`. Leave a gap
+`Space`, `Ctrl`, `Alt`, `Shift`, `Enter`, `Mouse1`, `Mouse2` and `Insert`.
+Use the key names even when the engine log shows a number. Leave a gap
 before repeating the same key and release it before the run ends. The server
 checks every down and up event, the data directory, world, frame count and
 state trace. Check the actual position or view for the effect of a press.
@@ -191,6 +192,34 @@ route from 72 to 2 is 72 → 71 → 70 → 2. It describes connectivity, without
 recording the player's path. Both CD archives produced unknown-release hash
 warnings. The integrated module fixed the ten opening COG warnings seen
 with the earlier standalone setup.
+
+### Check the ledge behind the starting camera
+
+A material can be bound and visited while the face is out of view.
+In Canyonlands all seven vertices of surface 626 are behind the camera
+at frame 935 with no input. For an edit on that slope, try the following
+`indy_run` arguments with the integrated module and the default Enhanced
+controls. Repeat with the edit's `level_sha256` added to the same arguments.
+
+```json
+{
+  "frames": 965, "capture_frame": 965, "surface": 626, "timeout_seconds": 300,
+  "keys": [
+    {"frame": 900, "key": "Down", "duration": 3},
+    {"frame": 914, "key": "Insert", "duration": 2}
+  ]
+}
+```
+
+Down turns the player. Insert activates Look and puts the camera behind
+the player. Confirm four input events and compare the camera position and
+forward vector in addition to the state hash. In our test, omitting Look
+produced the same final state hash but left the camera facing away.
+
+On Windows the turned view put the camera in sector 75 and the player in
+72. Changing that face from slot 58 to 111 in RED changed 98,132 of 307,200
+pixels. The unturned views were identical. These counts describe the
+tested scene and renderer. Use matching settings for both captures.
 
 ### Test a rebuilt Canyonlands level
 

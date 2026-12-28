@@ -1,6 +1,6 @@
 # openjkdf2-mcp
 
-Version 1.7.0 provides 18 local stdio tools for `OpenJedaii` using the Python 3.11+ standard library.
+Version 1.7.1 provides 18 local stdio tools for `OpenJedaii` using the Python 3.11+ standard library.
 
 ## Files
 
