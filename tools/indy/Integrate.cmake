@@ -218,6 +218,33 @@ function(oj_indy_replace target file sha kind)
         # current sector, with every unused bit clear in the sound record.
         string(REPLACE "SoundEnvFlags envflags = pThingInfo->envflags;"
             "SoundEnvFlags envflags = 0;" code "${code}")
+    elseif(kind STREQUAL "key-rates")
+        string(REPLACE "void J3DAPI sithPuppet_KeyCacheAdd(rdKeyframe* pKeyframe)\n{"
+            "#include \"ojIndyRates.inc\"\n\nvoid J3DAPI sithPuppet_KeyCacheAdd(rdKeyframe* pKeyframe)\n{"
+            code "${code}")
+        string(REPLACE "    stdHashtbl_Add(sithPuppet_pKeyHashtable, pKeyframe->aName, pKeyframe);"
+            "    ojIndy_KeyLoaded(pKeyframe);\n    stdHashtbl_Add(sithPuppet_pKeyHashtable, pKeyframe->aName, pKeyframe);"
+            code "${code}")
+    elseif(kind STREQUAL "slot-order")
+        set(stack "static size_t sithThing_aFreeThingIdxs[SITHTHING_MAXTHINGS];")
+        string(REPLACE "${stack}" "${stack}\n#include \"ojIndySlots.inc\"" code "${code}")
+        # Reset on world initialization and on a post-load rebuild, even
+        # for saves with no J3EX extensions. Clear holds on actual reuse.
+        string(REPLACE "    sithThing_numFreeThings = 0;"
+            "    sithThing_numFreeThings = 0;\n    memset(&ojSlotTimers, 0, sizeof(ojSlotTimers));"
+            code "${code}")
+        set(pop "    size_t freeThingIndex = sithThing_aFreeThingIdxs[--sithThing_numFreeThings];")
+        string(REPLACE "${pop}" "${pop}\n    ojSlots_Forget(&ojSlotTimers, freeThingIndex);" code "${code}")
+        # Expire in the same order as the live thing loop, including
+        # particles that previously extended past the last surviving ID.
+        set(skip "        if ( pThing->type == SITH_THING_FREE )\n        {\n")
+        string(REPLACE "${skip}            continue;"
+            "${skip}            ojIndy_TickSlot((size_t)i, msecDeltaTime);\n            continue;"
+            code "${code}")
+        set(tail "        sithPuppet_UpdatePuppet(pThing, secDeltaTime);\n    }")
+        string(REPLACE "${tail}\n}"
+            "${tail}\n    for ( size_t id = (size_t)(lastThingIdx + 1); id < ojSlotTimers.end; ++id )\n        ojIndy_TickSlot(id, msecDeltaTime);\n}"
+            code "${code}")
     elseif(kind STREQUAL "sounds")
         string(APPEND code "\n#include \"ojIndyAwareness.inc\"\n")
     elseif(kind STREQUAL "clock")
@@ -268,7 +295,7 @@ void sithCamera_ResetGlobals(void)
             "#include \"ojIndySave.inc\"\n\nint J3DAPI sithGamesaveExtra_Save(tFileHandle fh)"
             code "${code}")
         string(REPLACE "    if ( !bSlots && !bHeal )\n    {\n        return 0;\n    }"
-            "    OjResumeBatch resume = {0};\n    ojResume_Capture(&resume);\n    size_t count = 1u + resume.count + (resume.hasView ? 1u : 0u) + (resume.hasAwareness ? 1u : 0u) + (bSlots ? 1u : 0u) + (bHeal ? 1u : 0u);"
+            "    OjResumeBatch resume = {0};\n    ojResume_Capture(&resume);\n    size_t count = 1u + resume.count + (resume.hasView ? 1u : 0u) + (resume.hasAwareness ? 1u : 0u) + (resume.hasRates ? 1u : 0u) + (resume.hasSlots ? 1u : 0u) + (bSlots ? 1u : 0u) + (bHeal ? 1u : 0u);"
             code "${code}")
         string(REPLACE "(uint8_t)((bSlots ? 1u : 0u) + (bHeal ? 1u : 0u)), 0u,"
             "(uint8_t)count, (uint8_t)(count >> 8)," code "${code}")
@@ -289,7 +316,7 @@ void sithCamera_ResetGlobals(void)
             "    OjResumeBatch resume = {0};\n    for ( uint32_t block = 0u;"
             code "${code}")
         string(REPLACE "        if ( memcmp(aBlockHeader, \"WSLT\", 4u) == 0 )"
-            "        if ( ojResume_Size(aBlockHeader) || !memcmp(aBlockHeader, \"OJAI\", 4) || !memcmp(aBlockHeader, \"OJCM\", 4) )\n        {\n            if ( !ojResume_Read(fh, aBlockHeader, length, &resume) ) goto damaged;\n            remaining -= length;\n        }\n        else if ( memcmp(aBlockHeader, \"WSLT\", 4u) == 0 )"
+            "        if ( ojResume_Size(aBlockHeader) || !memcmp(aBlockHeader, \"OJAI\", 4) || !memcmp(aBlockHeader, \"OJCM\", 4) || !memcmp(aBlockHeader, \"OJKF\", 4) || !memcmp(aBlockHeader, \"OJSL\", 4) )\n        {\n            if ( !ojResume_Read(fh, aBlockHeader, length, &resume) ) goto damaged;\n            remaining -= length;\n        }\n        else if ( memcmp(aBlockHeader, \"WSLT\", 4u) == 0 )"
             code "${code}")
         string(REPLACE "    return;\n\ndamaged:" "    ojResume_Apply(&resume);\n    return;\n\ndamaged:"
             code "${code}")
@@ -347,6 +374,10 @@ function(oj_indy_integrate)
             8f08211d32fd33a0eeb6f6e6280c3c1a605b2a249884b0c85e7416f4ffa35556 vec-parse)
         oj_indy_replace(sith Engine/sithCamera.c
             5a925e2252fd7ce77cce1acb69f19844ac3a88a83ebf6ebb25a4d675851b181a camera)
+        oj_indy_replace(sith Engine/sithPuppet.c
+            736fda118361caa5905062b30d3af757133ceaad56a5bdd61ffb2f257c2f0a28 key-rates)
+        oj_indy_replace(sith World/sithThing.c
+            e51b78ef82fc554cf239b683477c1d951494703b74a4b3e11590b405c0322cc4 slot-order)
         oj_indy_replace(sith AI/sithAIAwareness.c
             0ba0fbb9e48716d4f331b444341b3f752586f5d55ce513d00e5776eb063510da sounds)
         oj_indy_replace(sith Gameplay/sithEvent.c

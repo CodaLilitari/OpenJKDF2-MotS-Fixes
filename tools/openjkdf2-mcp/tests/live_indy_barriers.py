@@ -156,18 +156,10 @@ def digest(raw):
     return hashlib.sha256(raw).hexdigest()
 
 
-def route(player, data, folder, case, cut):
-    folder.mkdir()
-    frames, lines = inputs(case, cut)
-    raw = ("\n".join(lines) + "\n").encode("ascii")
-    (folder / "input.txt").write_bytes(raw)
-    log, original, state = play(player, data, folder, case, frames, case.faces[0], [
-        "--level", case.level + ".cnd", "--oj-cog", case.slot, "--oj-view", frames, "--input", "input.txt"])
+def check_route(case, cut, log, state, frames, lines):
     receipts = [f"input frame={line.split(':')[0].split()[1]} {line}" for line in lines]
     require([line for line in log.splitlines() if line.startswith("input frame=")] == receipts,
             "Incomplete or reordered input")
-    require(original["cels"] == 2 and original["cel"] == -1, "Barrier did not start intact")
-    events, cue = check_handlers(log, case, cut)
     final = _parse_state(state, frames)
     require(final["playerHealth"] > 0 and final["playerSector"] == case.sectors[int(cut)],
             f"Wrong outcome after movement: {final}")
@@ -176,6 +168,75 @@ def route(player, data, folder, case, cut):
         expected = 7.369555 if cut else 7.765670
         require(block and abs(float(block[1]) - expected) < .001, "Unexpected block displacement")
     require("submode -1" not in log, "Player tried to animate the FireProjectile skip sentinel")
+    return final
+
+
+def continue_save(player, data, folder, case, cut, save, frames, lines, original, saved):
+    # F5 records the completed simulation step. Both load paths receive
+    # the same movement relative to that step. Never repeat the warp.
+    save_frame, = [int(s.split()[1][:-1]) for s in lines if s.endswith(": key 63 down")]
+    pivot = save_frame + 24
+    in_game = []
+    moves = []
+    for line in lines:
+        prefix, action = line.split(": ", 1)
+        delta = int(prefix.split()[1]) - save_frame
+        if delta <= 0 or action.startswith("key 63 "):
+            in_game.append(line)
+        else:
+            require(delta > 5 and action.startswith("key "), "Unexpected setup after the save")
+            moves.append((delta, action))
+
+    # Scan code 66 is F8. Re-run the F5 setup in a private second profile,
+    # then load *that* save in the running game before continuing.
+    in_game.extend([f"frame {pivot}: key 66 down", f"frame {pivot + 2}: key 66 up"])
+    direct = []
+    if case.level == "06_vol":
+        # Invulnerability is a process-local test setting. Restore it in
+        # the fresh process and leave developer mode before movement.
+        direct.extend(["frame 3: cmd devmode 1", "frame 4: cmd invul 1", "frame 5: cmd devmode 0"])
+
+    results = {}
+    for name, keys, offset, options in (
+        ("direct", direct, 0, ["--load", save]),
+        ("inGame", in_game, pivot, ["--level", case.level + ".cnd"]),
+    ):
+        target = folder / name
+        target.mkdir()
+        last = offset + frames - save_frame
+        keys.extend(f"frame {offset + delta}: {action}" for delta, action in moves)
+        raw = ("\n".join(keys) + "\n").encode("ascii")
+        (target / "input.txt").write_bytes(raw)
+        log, probe, state = play(player, data, target, case, last, case.faces[0],
+                                 [*options, "--oj-view", last, "--input", "input.txt"])
+        if not offset:
+            require(probe == dict(original, cel=1 if cut else -1), "Wrong barrier at restart")
+        else:
+            other = target / "user" / "SaveGames" / "QUICKSAVE.nds"
+            require(digest(other.read_bytes()) == saved, "F8 path used a different save")
+        for marker in ("RESTORE: free slot order=", "RESTORE: shared keyframe rates="):
+            require(log.count(marker) == 1, f"{name} missing or repeated {marker}")
+        final = check_route(case, cut, log, state, last, keys)
+        # Local launcher frame numbers differ. Keep time, positions,
+        # health, sector and every reported thing in the comparison.
+        comparable, count = re.subn(rb"^frame \d+\r?$", b"frame", state, flags=re.M)
+        require(count == 1, "Unexpected frame header")
+        results[name] = {"frames": last, "inputSha256": digest(raw), "traceSha256": digest(state),
+                         "worldSha256": digest(comparable), "playerSector": final["playerSector"]}
+    require(results["direct"]["worldSha256"] == results["inGame"]["worldSha256"],
+            "Continued world state differs between fresh load and F8")
+    return results
+
+
+def route(player, data, folder, case, cut):
+    folder.mkdir()
+    frames, lines = inputs(case, cut)
+    raw = ("\n".join(lines) + "\n").encode("ascii")
+    (folder / "input.txt").write_bytes(raw)
+    log, original, state = play(player, data, folder, case, frames, case.faces[0], [
+        "--level", case.level + ".cnd", "--oj-cog", case.slot, "--oj-view", frames, "--input", "input.txt"])
+    events, cue = check_handlers(log, case, cut)
+    final = check_route(case, cut, log, state, frames, lines)
 
     save = folder / "user" / "SaveGames" / "QUICKSAVE.nds"
     saved = digest(save.read_bytes())
@@ -195,7 +256,10 @@ def route(player, data, folder, case, cut):
         cels.append(probe["cel"])
     require(snapshots[0] == snapshots[1] and digest(save.read_bytes()) == saved,
             "Changing the observed face changed the restored state or save")
+    continued = continue_save(player, data, folder, case, cut, save, frames, lines, original, saved)
+    require(digest(save.read_bytes()) == saved, "Continuation overwrote the input save")
     return {"frames": frames, "inputSha256": digest(raw), "cue": cue, "messages": events,
+            "continuation": continued,
             "traceSha256": digest(state), "saveSha256": saved, "restoredSha256": snapshots[0],
             "restoredCels": cels, "playerSector": final["playerSector"]}
 
@@ -220,7 +284,7 @@ def main():
             except (ValueError, RuntimeError, OSError, subprocess.SubprocessError) as exc:
                 raise SystemExit(f"{case.name} / {branch}: {exc}") from exc
         results.append(report)
-        print(f"{case.name} passed both routes and four restores", file=sys.stderr, flush=True)
+        print(f"{case.name} passed both routes, four face checks and four continuations", file=sys.stderr, flush=True)
     print(json.dumps(results, indent=2))
 
 

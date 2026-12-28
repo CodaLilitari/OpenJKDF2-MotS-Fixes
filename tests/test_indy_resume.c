@@ -1,5 +1,6 @@
 /* SPDX-License-Identifier: AGPL-3.0-only */
 #include "../tools/indy/ojIndyAwareness.h"
+#include "../tools/indy/ojIndyDynamicsIO.h"
 #include "../tools/indy/ojIndyRandom.h"
 #include "../tools/indy/ojIndyCamera.h"
 #include "../tools/indy/ojIndyVector.h"
@@ -245,8 +246,101 @@ static void check_level_source(void)
     assert(!ojSource_Encode(tail, "1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdez"));
 }
 
+static void check_slots(void)
+{
+    /* Two free indices and two particles missing from the main save. */
+    const OjSlots before = { .worldSize = 12, .count = 4,
+        .stack = {{4, 35}, {8, 1}, {10, 0}, {6, 0}} };
+    static const uint8_t wire[] = {
+        'O','J','S','L',20,0,0,0, 12,0,0,0, 4,0,35,0, 8,0,1,0, 10,0,0,0, 6,0,0,0
+    };
+    uint8_t buf[sizeof(wire)];
+    OjSlots slots;
+    OjSlotTimers timers = {0};
+    assert(ojSlots_Encode(&before, buf, sizeof(buf) - 1) == 0);
+    assert(ojSlots_Encode(&before, buf, sizeof(buf)) == sizeof(wire));
+    assert(!memcmp(buf, wire, sizeof(wire)));
+    assert(!ojSlots_Decode(buf + 8, sizeof(buf) - 9, &slots));
+    assert(ojSlots_Decode(buf + 8, sizeof(buf) - 8, &slots));
+    size_t ids[] = {10, 8, 6, 4};
+    assert(!ojSlots_Apply(&slots, 13, ids, 4, &timers));
+    assert(!ojSlots_Apply(&slots, 12, ids, 3, &timers));
+    ids[1] = 5; /* An occupied slot cannot join the free pool. */
+    assert(!ojSlots_Apply(&slots, 12, ids, 4, &timers));
+    assert(ids[0] == 10 && ids[1] == 5 && timers.end == 0);
+    ids[1] = 8;
+    assert(ojSlots_Apply(&slots, 12, ids, 4, &timers));
+    assert(ids[3] == 6 && timers.end == 9);
+    ojSlots_Tick(&timers, 4, 34, ids, 4); /* Expire, then release next tick. */
+    assert(timers.wait[4] == 1 && ids[3] == 6);
+    ojSlots_Tick(&timers, 8, 34, ids, 4);
+    assert(ids[3] == 8 && timers.end == 5);
+    ojSlots_Tick(&timers, 4, 34, ids, 4);
+    assert(ids[3] == 4 && ids[2] == 8 && timers.end == 0);
+    assert(ojSlots_Apply(&slots, 12, ids, 4, &timers));
+    ojSlots_Forget(&timers, ids[1]); /* Under pressure even held slots can be used. */
+    ojSlots_Tick(&timers, 8, 34, ids, 1);
+    assert(ids[0] == 4 && timers.end == 5);
+
+    buf[16] = 4;
+    assert(!ojSlots_Decode(buf + 8, sizeof(buf) - 8, &slots)); /* Duplicate. */
+    buf[16] = 12;
+    assert(!ojSlots_Decode(buf + 8, sizeof(buf) - 8, &slots)); /* Out of range. */
+    buf[16] = 8;
+    buf[15] = 255;
+    assert(!ojSlots_Decode(buf + 8, sizeof(buf) - 8, &slots)); /* Excessive hold. */
+    memcpy(buf, wire, sizeof(buf));
+    buf[26] = 2;
+    assert(!ojSlots_Decode(buf + 8, sizeof(buf) - 8, &slots)); /* Hold above ordinary slots. */
+
+    slots.worldSize = OJ_SLOT_LIMIT;
+    slots.count = OJ_SLOT_LIMIT;
+    for (size_t i = 0; i < slots.count; ++i)
+        slots.stack[i] = (OjSlot){(uint16_t)i, i < OJ_EFFECT_LIMIT ? OJ_MAX_WAIT : 0};
+    assert(ojSlots_Valid(&slots));
+    slots.stack[OJ_EFFECT_LIMIT].wait = 1;
+    assert(!ojSlots_Valid(&slots));
+    slots.count = OJ_SLOT_LIMIT + 1;
+    assert(!ojSlots_Valid(&slots));
+    slots.count = 0;
+    assert(ojSlots_Encode(&slots, buf, sizeof(buf)) == 12);
+    assert(ojSlots_Decode(buf + 8, 4, &slots) && !slots.count);
+    assert(ojSlots_Apply(&slots, OJ_SLOT_LIMIT, NULL, 0, &timers));
+    assert(timers.end == 0);
+}
+
+static void check_key_rates(void)
+{
+    OjRates rates = { .count = 2, .keys = {
+        {7, 30, 50, "local.key"}, {0x8007, 21, 15, "static.key"} } };
+    OjRates out;
+    uint8_t bytes[OJ_RATES_BYTES + OJ_RECORD_HEADER];
+    size_t n = ojRates_Encode(&rates, bytes, sizeof(bytes));
+    assert(n == 12 + 2 * OJ_RATE_BYTES && !memcmp(bytes, "OJKF", 4));
+    assert(ojResume_U32(bytes + 4) == n - 8);
+    assert(!ojRates_Decode(bytes + 8, n - 9, &out));
+    assert(ojRates_Decode(bytes + 8, n - 8, &out));
+    assert(out.count == 2 && out.keys[0].index == 7 && out.keys[0].initial == 30 &&
+           out.keys[0].fps == 50 && !strcmp(out.keys[1].name, "static.key"));
+    ojResume_Put(bytes + 12 + OJ_RATE_BYTES, 7);
+    assert(!ojRates_Decode(bytes + 8, n - 8, &out));
+    assert(ojRates_Encode(&rates, bytes, sizeof(bytes)) == n);
+    ojResume_Put(bytes + 20, 0x7fc00000u); /* NaN */
+    assert(!ojRates_Decode(bytes + 8, n - 8, &out));
+    rates.keys[0].fps = 0;
+    assert(!ojRates_Encode(&rates, bytes, sizeof(bytes)));
+    rates.keys[0].fps = 50;
+    memset(rates.keys[0].name, 'x', sizeof(rates.keys[0].name));
+    assert(!ojRates_Encode(&rates, bytes, sizeof(bytes)));
+    rates.count = 0;
+    assert(ojRates_Encode(&rates, bytes, sizeof(bytes)) == 12);
+    assert(ojRates_Decode(bytes + 8, 4, &out) && out.count == 0);
+}
+
 int main(void)
 {
+    check_slots();
+    check_key_rates();
     check_level_source();
     check_vectors();
     check_camera();

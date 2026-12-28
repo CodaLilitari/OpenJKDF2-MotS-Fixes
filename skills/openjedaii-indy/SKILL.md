@@ -26,6 +26,13 @@ together so a run can be reproduced.
 python -B tools/openjkdf2-mcp/tests/live_indy_player.py --player "$PLAYER" --data "$DATA" --gameplay
 ```
 
+- For a vine or web regression, run the
+  [nine live placements](../../docs/INDY.md#cut-the-nine-vine-and-web-barriers)
+  with the matching game module. Use
+  `python -B tools/openjkdf2-mcp/tests/live_indy_barriers.py --player "$PLAYER" --data "$DATA"`.
+  Add `--case 06_vol-22` to isolate the guarded block. Check the cut and
+  intact routes, both faces and movement after fresh load and F8. Report
+  developer positioning, equipment and the Volcano protection setting.
 - For a material edit, check the original and changed surface bindings in
   `indy_inspect`, then confirm `world.surface` in `indy_run`. Compare
   the same camera and frame before describing a visual change. Use

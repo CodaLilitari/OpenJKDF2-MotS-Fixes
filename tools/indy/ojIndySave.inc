@@ -5,6 +5,7 @@
 #ifdef J3D_QOL_IMPROVEMENTS
 #include "ojIndyAwareness.h"
 #include "ojIndyCamera.h"
+#include "ojIndyDynamicsIO.h"
 #include "ojIndyRuntime.h"
 #include "ojIndySource.h"
 #include <math.h>
@@ -25,7 +26,9 @@ extern bool ojIndy_RestoreAwareness(const OjAwareness *a, unsigned *actors, unsi
 typedef struct {
     OjAwareness awareness;
     OjView view;
-    bool hasAwareness, hasView;
+    OjRates rates;
+    OjSlots slots;
+    bool hasAwareness, hasView, hasRates, hasSlots;
     size_t count;
     OjResumeRecord entries[STD_ARRAYLEN(sithAI_g_aControlBlocks) + 1 + 256];
 } OjResumeBatch;
@@ -115,6 +118,8 @@ static void ojResume_Capture(OjResumeBatch *batch)
 {
     batch->hasAwareness = ojIndy_CaptureAwareness(&batch->awareness);
     batch->hasView = ojResume_View(&batch->view);
+    batch->hasRates = ojIndy_CaptureRates(&batch->rates);
+    batch->hasSlots = ojIndy_CaptureSlots(&batch->slots);
     const SithThing *p = sithPlayer_g_pLocalPlayerThing;
     if (ojResume_IsCart(p) && sithThing_CanSyncThing(p) && p->userblock.pMinecar &&
         p->userblock.pMinecar->type == SITHMINECAR_PLAYER) {
@@ -161,7 +166,17 @@ static void ojResume_Capture(OjResumeBatch *batch)
 
 static bool ojResume_Write(tFileHandle fh, const OjResumeBatch *batch)
 {
-    uint8_t bytes[OJ_RECORD_HEADER + OJ_AWARE_BYTES];
+    _Static_assert(OJ_SLOTS_BYTES >= (int)OJ_AWARE_BYTES && OJ_SLOTS_BYTES >= OJ_RATES_BYTES,
+                   "Indy save scratch must fit all records");
+    uint8_t bytes[OJ_RECORD_HEADER + OJ_SLOTS_BYTES];
+    if (batch->hasRates) {
+        size_t n = ojRates_Encode(&batch->rates, bytes, sizeof(bytes));
+        if (!n || !sithGamesaveExtra_WriteBytes(fh, bytes, n)) return false;
+    }
+    if (batch->hasSlots) {
+        size_t n = ojSlots_Encode(&batch->slots, bytes, sizeof(bytes));
+        if (!n || !sithGamesaveExtra_WriteBytes(fh, bytes, n)) return false;
+    }
     if (batch->hasView) {
         size_t n = ojView_Encode(&batch->view, bytes, sizeof(bytes));
         if (!n || !sithGamesaveExtra_WriteBytes(fh, bytes, n)) return false;
@@ -179,7 +194,21 @@ static bool ojResume_Write(tFileHandle fh, const OjResumeBatch *batch)
 
 static bool ojResume_Read(tFileHandle fh, const uint8_t *tag, uint32_t length, OjResumeBatch *batch)
 {
-    uint8_t bytes[OJ_AWARE_BYTES];
+    uint8_t bytes[OJ_SLOTS_BYTES];
+    if (!memcmp(tag, "OJKF", 4)) {
+        if (batch->hasRates || length < 4 || length > OJ_RATES_BYTES ||
+            !sithGamesaveExtra_ReadExact(fh, bytes, length) ||
+            !ojRates_Decode(bytes, length, &batch->rates)) return false;
+        batch->hasRates = true;
+        return true;
+    }
+    if (!memcmp(tag, "OJSL", 4)) {
+        if (batch->hasSlots || length < 4 || length > OJ_SLOTS_BYTES ||
+            !sithGamesaveExtra_ReadExact(fh, bytes, length) ||
+            !ojSlots_Decode(bytes, length, &batch->slots)) return false;
+        batch->hasSlots = true;
+        return true;
+    }
     if (!memcmp(tag, "OJCM", 4)) {
         if (batch->hasView || length != OJ_VIEW_BYTES ||
             !sithGamesaveExtra_ReadExact(fh, bytes, length) ||
@@ -188,7 +217,7 @@ static bool ojResume_Read(tFileHandle fh, const uint8_t *tag, uint32_t length, O
         return true;
     }
     if (!memcmp(tag, "OJAI", 4)) {
-        if (batch->hasAwareness || length < OJ_AWARE_BASE || length > sizeof(bytes) ||
+        if (batch->hasAwareness || length < OJ_AWARE_BASE || length > OJ_AWARE_BYTES ||
             !sithGamesaveExtra_ReadExact(fh, bytes, length) ||
             !ojAware_Decode(bytes, length, &batch->awareness)) return false;
         batch->hasAwareness = true;
@@ -213,6 +242,10 @@ static bool ojResume_Read(tFileHandle fh, const uint8_t *tag, uint32_t length, O
 static void ojResume_Apply(const OjResumeBatch *batch)
 {
     if (!sithWorld_g_pCurrentWorld) return;
+    if (batch->hasRates && ojIndy_RestoreRates(&batch->rates))
+        SITHLOG_STATUS("RESTORE: shared keyframe rates=%u\n", (unsigned)batch->rates.count);
+    if (batch->hasSlots && ojIndy_RestoreSlots(&batch->slots))
+        SITHLOG_STATUS("RESTORE: free slot order=%u\n", (unsigned)batch->slots.count);
     unsigned actors = 0, sounds = 0, shots = 0, attacks = 0, cart = 0;
     bool restored = batch->hasAwareness && ojIndy_RestoreAwareness(&batch->awareness, &actors, &sounds);
     for (size_t i = 0; i < batch->count; ++i) {

@@ -208,6 +208,8 @@ The default build can store these optional records in the version 1
 | `OJAF` | Actor ID and signature, fire flags, weapon, aim and range | An attack that has started its animation can still reach the hit marker. |
 | `OJWP` | Projectile and shooter IDs and signatures | A shot still inside the actor that fired it can leave without hitting its owner. |
 | `OJAI` | Simulation frame, gameplay random state, sight and idle timers, hearing interval and queued sounds | Reloading keeps an actor's prior sight of a target and the sounds waiting for its next hearing check. |
+| `OJKF` | Changed keyframe rates, with local or static index, asset name and original rate | A later animation uses the speed set by the script. The active track keeps its own playback speed. |
+| `OJSL` | Free thing indices in allocation order and remaining times for short-lived effects | Newly spawned shots retain the index used for the AI hearing schedule. |
 | `OJMC` | Player ID and signature, current minecart drag | The cart keeps its acceleration on the next slope. |
 | `OJCM` | Player ID and signature, free camera yaw and pitch, previous eye, position and focus, interpolation states and timing | Camera-relative input keeps its direction. On a moving cart the camera continues to follow the saved position. |
 | `OJLV` | Stock selection or exact CND digest | Keeps the same mission name from masking a different edit. |
@@ -503,7 +505,7 @@ python3 -B tools/openjkdf2-mcp/tests/live_indy_barriers.py \
   --player "$player" --data "$game"
 ```
 
-Each case has two runs in separate temporary profiles at a 33 ms step.
+Each case starts with two runs in separate temporary profiles at a 33 ms step.
 Developer commands supply equipment and position Indy on the approach side.
 Volcano also enables invulnerability in both runs because guards can kill
 him during the two block pulls. Developer mode ends before the approach.
@@ -512,6 +514,16 @@ presses attack to swing the machete. Both press F5 before attempting to
 cross, then follow the same route. The test checks Volcano's block position
 as well as the player's sector. In Olmec Valley slot 13 the approach
 includes a running jump to reach the sloping barrier.
+
+A load can restore the right texture and still change the puzzle. The test
+therefore checks each face independently, then repeats the remaining inputs
+in two ways. A fresh process loads the original F5 file. A second playthrough
+makes a byte-identical save, waits 24 frames, presses F8 and continues. The
+fresh Volcano process also restores the test's invulnerability setting.
+Both continuations must reach the expected sector alive and agree on every
+reported state line except the launcher's frame number. The test compares
+the game clock and all reported things. It keeps the uninterrupted run
+separate because unrelated actors can move differently after a load.
 
 | Level | COG slot | Surface and back | No swing → swing, final sector |
 | --- | ---: | --- | --- |
@@ -533,10 +545,22 @@ line. That checks the request only. Headless playback cannot verify the
 audible result.
 
 The JSON records messages, sector outcomes, both restored cels and SHA-256
-digests. Windows and Linux agreed on all 18 input sequences, handler and
-state traces, and all 36 restored state traces. Sixteen saves matched byte
-for byte. The two Volcano saves differed in three guards' head yaw values
-by less than 0.000000001. Both builds could reload the other's saves.
+digests. The `continuation` object separates `direct` and `inGame`.
+`traceSha256` covers the original state file, while `worldSha256` replaces
+only the launcher frame number line before hashing. The game clock stays
+in the comparison. This checks the reported world state, which omits
+some internal animation and AI fields.
+
+On Windows x64 and Linux x86-64 the nine placements passed both ways
+after loading. That gives 36 continuations per platform. The 18 direct
+loads and 18 F8 runs agreed in pairs on each platform. Each uninterrupted
+run kept its earlier message sequence, final state trace and saved cels.
+Windows and Linux also agreed on both continuations of every route.
+Sixteen of the 18 saves matched byte for byte. Each Volcano file differed
+by four bytes in three guards' head yaw. The new records matched. Both
+platforms continued both of the other system's Volcano saves with the
+same results as local saves. Use local game and save paths.
+
 These are targeted interactions in OpenJedaii. The reverse approach, the
 original retail executable and a continuous campaign remain untested here.
 
@@ -545,6 +569,39 @@ to skip a second puppet mode. The
 [integration](../tools/indy/Integrate.cmake) checks that sentinel explicitly
 in `sithWeapon.c` because an unsigned enum can otherwise turn it into a
 large positive mode. The test also fails if the player logs `submode -1`.
+
+### Why the Volcano block could stick after loading
+
+The stock vine had already opened. After a reload a guard stepped into
+the pull path. Two independent timing changes affected the guards.
+
+- A COG changes the shared firing animation from 30 to 50 fps. A save
+  already carried the speed of the current track. A fresh process used
+  30 fps for the next shot. Restoring the shared rate allowed the first pull.
+- The base loader rebuilt the free thing indices in numerical order and
+  omitted three sparks and two leaves. A later projectile received a
+  different index. The game emits a weapon sound when the low three bits
+  of the frame plus the projectile index are zero. That changed when the
+  guards heard it and which random choices followed. Restoring allocation
+  order and effect lifetimes allowed the second pull and the crossing.
+
+The loader accepts an index order only if it is a permutation of the live
+free slots. It recreates no effects. The omitted slots remain available
+under pressure and otherwise return to the top of the stack on the
+original expiry schedule. The adapter tracks up to 512 such slots for up
+to 60 seconds each. It can store up to 256 changed keyframes, checking
+each name, index and original rate before applying the set. An empty rate
+set restores defaults on a same-level load. If a set exceeds these limits,
+the game omits that optional record. Older saves without the records
+cannot recover the missing timing. Keep the originals.
+
+In the Linux test, pressing F5 again six frames after loading carried the
+remaining lifetimes into another save. Both routes still matched their
+single-load results. The earlier player (`bf05dde`) could open the new
+files, and this player could open the earlier files. In either mixed
+case the old block obstruction returned. To repeat the corrected route,
+use the updated module to start the level, cut the vines and save before
+moving the block.
 
 ### Opening diagnostics on the tested disc set
 
