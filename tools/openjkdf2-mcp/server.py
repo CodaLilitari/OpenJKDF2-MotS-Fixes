@@ -35,9 +35,9 @@ from paths import (
 )
 from session_manager import SessionManager
 from network_sessions import network_specs
-from indy import indy_doctor, indy_spec
+from indy import indy_doctor, indy_inspect_spec, indy_spec
 
-VERSION = "1.6.0"
+VERSION = "1.7.0"
 SERVER_NAME = "openjkdf2-mcp"
 SERVER_INSTRUCTIONS = (
     "OpenJedaii single-player and paired multiplayer MCP server. GNS is local. Live JK Zone campaign tests require explicit opt-in. "
@@ -45,7 +45,7 @@ SERVER_INSTRUCTIONS = (
     "OPENJKDF2_PUPPET_TRACE=1, and agent_scenario/agent_report workflows. "
     "For two players use network_start followed by network_state, network_input, network_capture or network_graphics_run, and network_stop. "
     "Use session_start or run_scenario for DroidWorks missions with --droidworks-root. "
-    "Use indy_run only with a separately configured Jones3D EX headless runner and licensed game data. "
+    "Use indy_inspect for maps and materials, indy_run for isolated play with licensed data. "
     "Never mutates source JK/MotS/DroidWorks installations; all sessions run in private 0700 isolated staging directories."
 )
 
@@ -63,11 +63,11 @@ def load_config(argv: list[str] | None = None) -> ServerConfig:
 
 def _parse_options(argv: list[str] | None) -> tuple[ServerConfig, argparse.Namespace]:
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
-    parser.add_argument("--call", choices=("engine_doctor", "indy_run"), help="Run a standalone tool once and print JSON")
+    parser.add_argument("--call", choices=("engine_doctor", "indy_inspect", "indy_run"), help="Run a standalone tool once and print JSON")
     parser.add_argument("--args", help="JSON object for --call (default {})")
-    parser.add_argument("--indy-binary", help="Pinned path to Jones3D-headless (OPENJKDF2_MCP_INDY_BINARY)")
+    parser.add_argument("--indy-binary", help="Use the same path as --binary for integrated Indy or pin legacy Jones3D-headless")
     parser.add_argument("--droidworks-root", help="Flat DroidWorks GOB set (OPENJKDF2_MCP_DROIDWORKS_ROOT)")
-    parser.add_argument("--indy-test-level", help="Optional operator-selected Canyonlands CND for verified test runs")
+    parser.add_argument("--indy-test-level", help="Optional operator-selected campaign CND for verified tests")
     parser.add_argument("--indy-root", help="Indy install or Resource directory (OPENJKDF2_MCP_INDY_ROOT)")
     parser.add_argument("--config", help="Optional JSON config file for engine, game paths, sessions and display policy")
     parser.add_argument("--binary", help="Pinned path to openjkdf2 binary (env: OPENJKDF2_MCP_BINARY)")
@@ -520,6 +520,7 @@ def build_tool_specs(
             },
             handler=lambda a: run_scenario_tool(a, config, registry),
         ),
+        indy_inspect_spec(config, registry),
         indy_spec(config, registry),
         *network_specs(manager, input_step_schema, shared_options),
     ]

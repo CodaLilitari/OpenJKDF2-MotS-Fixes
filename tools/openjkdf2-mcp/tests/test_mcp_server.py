@@ -61,11 +61,13 @@ from png_util import (
     inspect_png_bytes,
     frame_levels,
     parse_ppm,
+    parse_indy_bmp,
     ppm_to_png_bytes,
 )
 from server import create_mcp_server, load_config
 
 EXPECTED_TOOLS = {
+    "indy_inspect",
     "indy_run",
     "engine_doctor",
     "capture_view",
@@ -695,6 +697,26 @@ class TestIndy(unittest.TestCase):
             from pathlib import Path
             def option(key):
                 return sys.argv[sys.argv.index("--" + key) + 1]
+            integrated = sys.argv[1:2] == ["-indy"]
+            if integrated and "--list" in sys.argv:
+                print(json.dumps({"game": "indy", "count": 1, "levels": [{"level": "01_bab.cnd"}]}))
+                sys.exit(0)
+            if integrated and "--inspect" in sys.argv:
+                if "--shared" in sys.argv:
+                    assert option("material") == "324" and "--level" not in sys.argv
+                    print(json.dumps({"game": "indy", "level": "jones3dstatic.cnd", "version": 3}))
+                    sys.exit(0)
+                if "--file" in sys.argv:
+                    candidate = Path(option("file"))
+                    assert candidate == Path.cwd() / "candidate" / "01_bab.cnd"
+                    assert candidate.read_bytes()[-8:] == b"from RED"
+                else:
+                    assert option("level") == "01_bab.cnd" and Path(option("data")).name == "Resource"
+                route = sys.argv.index("--route")
+                assert sys.argv[route+1:route+3] == ["72", "70"]
+                assert option("surface") == "626" and option("material") == "111"
+                print(json.dumps({"game": "indy", "level": "01_bab.cnd", "version": 3}))
+                sys.exit(0)
             data = Path(option("data"))
             assert data.name == "Resource" and (data / "cd1.gob").is_file()
             user = Path(option("user-dir"))
@@ -724,8 +746,45 @@ class TestIndy(unittest.TestCase):
             print("Game data: using '%s' (found by the --data option)." % ("/elsewhere" if mode == "wrong-root" else data))
             print("Game data: 'CD1.GOB' does not match a known release.")
             print("sithWorld.c(1): 0.300000 seconds to load 00_cyn.cnd.")
+            if integrated:
+                assert "--headless" in sys.argv
+                if "--file" in sys.argv:
+                    assert "--level" not in sys.argv and not test_map.exists()
+                    candidate = Path(option("file"))
+                    name = candidate.name
+                    assert candidate.parent == Path.cwd() / "candidate"
+                    if mode != "no-file-access":
+                        assert candidate.read_bytes()[-8:] == b"from RED"
+                    if mode != "preflight-only":
+                        print("OpenJedaii file read level=%s" % name)
+                else:
+                    name = option("level")
+                if "--oj-shot" in sys.argv:
+                    import struct
+                    assert option("render") == "gpu" and os.environ["SDL_VIDEODRIVER"] == "offscreen"
+                    frame = int(option("oj-shot"))
+                    bmp = struct.pack("<2sIIIIiiHHII16x", b"BM", 70, 0, 54, 40, 2, 2, 1, 24, 0, 16) + bytes(range(16))
+                    file = Path("frame-%d.bmp" % frame)
+                    if mode == "linked-bmp":
+                        file.symlink_to(data / "cd1.gob")
+                    else:
+                        file.write_bytes(bmp[:-1] if mode == "damaged-bmp" else bmp)
+                    if mode != "missed":
+                        print("OpenJedaii capture frame=%d file=%s" % (frame, file))
+                else:
+                    frame = 1
+                if "--oj-probe" in sys.argv:
+                    idx = 0 if mode == "wrong-probe" else int(option("oj-probe"))
+                    print("OpenJedaii probe frame=%d surface=%d material=111 width=128 height=128 cels=1 cel=-1 nameHex=612e6d6174" % (frame, idx))
+                observed = 99 if mode == "bad-camera" else int(option("oj-view"))
+                print("OpenJedaii view frame=%d camera=1 sector=72 playerSector=70 controlsDisabled=0 invisible=0 thingDisabled=1 visited=1 pos=0.5,0.5,3.25 forward=0,1,0" % observed)
+                world = "00_cyn.cnd" if mode == "wrong-world" else name
+                print("OpenJedaii world frame=1 level=%s sectors=716 surfaces=7956" % world)
+                print("sithWorld.c(1): 0.300000 seconds to load %s." % name)
             if mode == "next-level":
                 print("sithWorld.c(2): 0.100000 seconds to load 01_bab.cnd.")
+            if mode == "joined-diagnostics":
+                print("sithCog.c(2): Cog Example.COG: Bad mesh.", end="")
             print("sithCogExec.c(1): Cog example.cog: Bad thing index 2 on stack.")
             if "--input" in sys.argv and mode != "dropped":
                 for line in Path(option("input")).read_text().splitlines():
@@ -931,6 +990,127 @@ class TestIndy(unittest.TestCase):
             with self.subTest(mode=mode):
                 self.fake(mode)
                 self.invoke({"keys": [self.move]}, failure=True)
+
+    def integrated(self, mode="normal", *, module=True):
+        self.fake(mode)
+        self.settings["binary"] = str(self.binary)
+        if module:
+            path = self.base / "indy" / "OpenJedaii-Indy-headless"
+            path.parent.mkdir(exist_ok=True)
+            path.write_bytes(b"simulated module")
+            path.chmod(0o700)
+        self.config_file.write_text(json.dumps(self.settings))
+        self.server, manager, registry = create_mcp_server(load_config(["--config", str(self.config_file)]))
+        self.addCleanup(registry.cleanup_all)
+        self.addCleanup(manager.shutdown_all)
+
+    def test_integrated_inspection_without_game_module(self):
+        self.integrated(module=False)
+        doctor = self.invoke({}, name="engine_doctor")["gameRoots"]["indy"]
+        self.assertFalse(doctor["valid"])
+        self.assertTrue(doctor["nativeInspection"])
+        self.invoke({}, failure=True)
+        stock = self.invoke({"list_levels": True}, name="indy_inspect")
+        self.assertEqual(stock["levels"], [{"level": "01_bab.cnd"}])
+        bank = self.invoke({"shared": True, "material": 324}, name="indy_inspect")
+        self.assertEqual(bank["level"], "jones3dstatic.cnd")
+        selection = {"level": "01_BAB.CND", "surface": 626, "material": 111, "route": [72, 70]}
+        result = self.invoke(selection, name="indy_inspect")
+        self.assertEqual(result["level"], "01_bab.cnd")
+        path, first = self.configure_test_level()
+        self.invoke(dict(selection, level_sha256=first), failure=True, name="indy_inspect")
+        data = path.read_bytes().replace(b"00_cyn.cnd", b"01_BAB.cnd")
+        path.write_bytes(data)
+        sha = hashlib.sha256(data).hexdigest()
+        result = self.invoke(dict(selection, level_sha256=sha), name="indy_inspect")
+        self.assertTrue(result["testLevel"]["readObserved"])
+        self.assertEqual(result["testLevel"]["sha256"], sha)
+        self.assertFalse((Path(result["sessionDir"]) / "candidate" / "01_bab.cnd").exists())
+        self.assertEqual(path.read_bytes(), data)
+
+    def test_joined_cog_diagnostics(self):
+        self.integrated(mode="joined-diagnostics")
+        report = self.invoke({})
+        self.assertEqual(report["cogWarnings"], 2)
+        self.assertEqual(report["cogWarningsByScript"], {"example.cog": 2})
+
+    def test_integrated_file_requires_game_read_after_preflight(self):
+        path, sha = self.configure_test_level()
+        self.integrated()
+        report = self.invoke({"level_sha256": sha, "surface": 626})
+        self.assertTrue(report["testLevel"]["gameRead"])
+        self.assertTrue(report["testLevel"]["readObserved"])
+        for mode in ("preflight-only", "no-file-access"):
+            with self.subTest(mode=mode):
+                self.fake(mode)
+                self.invoke({"level_sha256": sha}, failure=True)
+        self.assertFalse(list((self.base / "sessions").glob("indy-*/candidate/*.cnd")))
+        self.assertEqual(hashlib.sha256(path.read_bytes()).hexdigest(), sha)
+
+    def test_capture_and_live_binding(self):
+        self.integrated()
+        args = {"level": "01_bab.cnd", "surface": 626, "capture_frame": 5, "frames": 6}
+        reply = self.server.handle_message({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                                            "params": {"name": "indy_run", "arguments": args}})["result"]
+        self.assertFalse(reply["isError"], reply)
+        text, image = reply["content"]
+        result = json.loads(text["text"])
+        self.assertEqual(result["backend"], "integrated-headless")
+        self.assertEqual(result["moduleSha256"], hashlib.sha256(b"simulated module").hexdigest())
+        self.assertEqual(result["world"]["level"], args["level"])
+        self.assertEqual(result["world"]["surface"], {"frame": 5, "index": 626, "material": 111,
+                                                      "width": 128, "height": 128, "cels": 1, "cel": -1,
+                                                      "name": "a.mat"})
+        self.assertEqual(image["mimeType"], "image/png")
+        png = base64.b64decode(image["data"], validate=True)
+        self.assertEqual(png, Path(result["capture"]["pngPath"]).read_bytes())
+        self.assertEqual(hashlib.sha256(png).hexdigest(), result["capture"]["pngSha256"])
+        self.assertEqual(result["view"]["camera"], 1)
+        self.assertEqual(result["view"]["frame"], 5)
+        self.assertTrue(result["view"]["surfaceVisited"])
+        self.assertTrue(result["view"]["thingDisabled"])
+        self.assertFalse(result["view"]["invisible"])
+        self.assertEqual(result["cogWarningsByScript"], {"example.cog": 1})
+        self.assertEqual(result["otherCogWarnings"], 0)
+        self.assertEqual(result["capture"]["frame"], 5)
+        self.assertEqual(result["state"]["frame"], 6)
+        folder = Path(result["sessionDir"])
+        self.assertEqual(json.loads((folder / "result.json").read_text()), result)
+        self.assertEqual(self.invoke({"surface": 0})["world"]["surface"]["frame"], 1)
+
+    def test_integrated_rejects_unreliable_observations(self):
+        for mode in ("missed", "wrong-probe", "wrong-world", "bad-camera", "damaged-bmp", "linked-bmp"):
+            with self.subTest(mode=mode):
+                self.integrated(mode)
+                self.invoke({"capture_frame": 3, "surface": 626, "level": "01_bab.cnd"}, failure=True)
+
+    def test_indy_operator_boundary(self):
+        with mock.patch("subprocess.Popen") as launch:
+            self.invoke({"list_levels": True}, failure=True, name="indy_inspect")
+            for args in ({"level": "01_bab.cnd"}, {"surface": 0}, {"capture_frame": 1}):
+                self.invoke(args, failure=True)
+            self.integrated()
+            for args in ({"level": "../00_cyn.cnd"}, {"level": None}, {"surface": True}, {"surface": -1},
+                         {"capture_frame": 0}, {"capture_frame": 4, "frames": 3}, {"capture_frame": 1.5},
+                         {"capture_frame": True}, {"path": str(self.binary)}, {"level": "04_bad.cnd"}):
+                self.invoke(args, failure=True)
+            for args in ({"list_levels": True, "surface": 0}, {"list_levels": 1}, {"route": "1 2"},
+                         {"shared": 42}, {"shared": True, "surface": 1}, {"shared": True, "level": "00_cyn.cnd"},
+                         {"level": None}, {"material": -1}, {"surface": 2**32}, {"route": [None, 0]},
+                         {"route": [0]}, {"route": [1, 2, 3]}, {"--file": "/tmp/level"}):
+                self.invoke(args, failure=True, name="indy_inspect")
+            launch.assert_not_called()
+
+    def test_bmp_bottom_up_bgr_padded(self):
+        bmp = struct.pack("<2sIIIIiiHHII16x", b"BM", 70, 0, 54, 40, 2, 2, 1, 24, 0, 16) + bytes(range(16))
+        self.assertEqual(parse_indy_bmp(bmp), (2, 2, bytes([10, 9, 8, 13, 12, 11, 2, 1, 0, 5, 4, 3])))
+        for offset in (0, 2, 6, 10, 14, 18, 22, 26, 28, 30, 34):
+            with self.subTest(offset=offset), self.assertRaises(ImageError):
+                bad = bytearray(bmp)
+                bad[offset] ^= 8
+                parse_indy_bmp(bad)
+        with self.assertRaises(ImageError):
+            parse_indy_bmp(bmp[:-1])
 
     def test_timeout_reaps_process(self):
         self.fake("timeout")

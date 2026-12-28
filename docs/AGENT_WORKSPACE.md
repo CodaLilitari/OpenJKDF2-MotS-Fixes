@@ -1,5 +1,10 @@
 # Linux agent workspace
 
+For **Indiana Jones**, use [the Indy profile](INDY.md) and
+[Indy MCP tools](OPENJKDF2_MCP.md#indiana-jones-and-the-infernal-machine).
+That profile has its own game loop, script input, clock and frame counters.
+The live controller below covers JK, MotS and DroidWorks.
+
 This branch adds an **opt-in local controller for live single-player sessions**.
 It supports ordinary keys and mouse movement, menu input, read-only game state,
 current-view screenshots, and orderly shutdown. A Python tool stages disposable

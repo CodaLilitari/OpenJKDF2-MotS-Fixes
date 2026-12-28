@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
-"""Exercise the real Canyonlands opening three times through local MCP stdio."""
+"""Exercise an operator's licensed Infernal Machine installation through real MCP stdio."""
 import argparse
 import asyncio
+import base64
 import hashlib
 import json
 from pathlib import Path
@@ -10,25 +11,115 @@ import sys
 from live_network import check, run
 
 
-async def exercise(mcp, report, *, level_sha256=None):
+async def census(mcp, report, frames, compare_input):
+    """Check world entry or sample each opening after the same number of frames."""
+    directory, _ = await mcp.tool("indy_inspect", list_levels=True)
+    check(directory["count"] == 17, "Incomplete campaign")
+    check([row["number"] for row in directory["levels"]] == list(range(1, 18)), "Wrong mission order")
+    report["campaignFrames"] = frames
+    report["campaign"] = []
+    unchanged = []
+    for row in directory["levels"]:
+        name = row["level"]
+        info, _ = await mcp.tool("indy_inspect", level=name, surface=0, timeout=45)
+        result, images = await mcp.tool("indy_run", level=name, surface=0, frames=frames,
+                                        timeout=140, timeout_seconds=120)
+        check(not images and result["level"].lower() == name, f"Incorrect world: {name}")
+        for key in ("binarySha256", "moduleSha256", "stepMs"):
+            check(report.setdefault(key, result[key]) == result[key], f"Runtime changed at {name}")
+        world = result["world"]
+        check(all(world[k] == info[k] for k in ("level", "surfaces", "sectors")),
+              f"Live geometry differs from the CND: {name}")
+        check(0 <= result["state"]["playerSector"] < world["sectors"], f"No player in {name}")
+        check(world["surface"]["index"] == 0, "Missing probe")
+        check(result["view"]["frame"] == frames and result["state"]["frame"] == frames,
+              f"Truncated opening: {name}")
+        report["campaign"].append({"level": name, "world": world, "state": result["state"],
+                                   "session": result["sessionDir"], "stateSha256": result["stateSha256"],
+                                   "view": result["view"], "dataWarnings": result["dataWarnings"],
+                                   "cogWarnings": result["cogWarnings"],
+                                   "cogWarningsByScript": result["cogWarningsByScript"]})
+        if not compare_input:
+            continue
+        keys = [{"frame": frames - 35, "key": "Up", "duration": 20}]
+        trial, images = await mcp.tool("indy_run", level=name, surface=0, frames=frames, keys=keys,
+                                      timeout=140, timeout_seconds=120)
+        check(not images and trial["eventsConfirmed"] == 2, f"Input receipt mismatch: {name}")
+        check(trial["sessionDir"] != result["sessionDir"] and trial["state"]["frame"] == frames,
+              f"Invalid second session: {name}")
+        check(all(trial[k] == result[k] for k in ("level", "binarySha256", "moduleSha256", "stepMs")),
+              f"Different engine, level or timing: {name}")
+        moved = result["state"]["playerPos"] != trial["state"]["playerPos"]
+        report["campaign"][-1]["inputTest"] = {
+            "keys": keys, "eventsConfirmed": trial["eventsConfirmed"], "positionChanged": moved,
+            "session": trial["sessionDir"], "state": trial["state"], "view": trial["view"],
+            "stateSha256": trial["stateSha256"], "cogWarningsByScript": trial["cogWarningsByScript"],
+        }
+        if not moved:
+            unchanged.append(name)
+    check(not unchanged, f"No position change after Up in {', '.join(unchanged)}")
+
+
+async def exercise(mcp, report, *, level_sha256=None, campaign=False, render=False,
+                   campaign_frames=3, compare_input=False):
     init = await mcp.request("initialize", {"protocolVersion": "2025-03-26"})
     report["server"] = init["serverInfo"]
     await mcp.send(method="notifications/initialized")
     listed = await mcp.request("tools/list", {})
-    check(any(t["name"] == "indy_run" for t in listed["tools"]), "Missing indy_run")
+    check({"indy_inspect", "indy_run"} <= {t["name"] for t in listed["tools"]}, "Missing Indy tools")
+    doctor, _ = await mcp.tool("engine_doctor", timeout=60)
+    indy = doctor["gameRoots"]["indy"]
+    check(indy["valid"], "Check engine_doctor.gameRoots.indy")
+    integrated = indy["nativeInspection"]
+    check(integrated or not (campaign or render), "Use the integrated OpenJedaii Indy module")
+    if campaign:
+        await census(mcp, report, campaign_frames, compare_input)
+        return
     override = {} if level_sha256 is None else {"level_sha256": level_sha256}
+    if integrated:
+        info, _ = await mcp.tool("indy_inspect", timeout=45, surface=626, route=[72, 70], **override)
+        report["inspection"] = info
+        check(info["route"]["sectors"] == [72, 71, 70], "Unexpected directed portal path")
     for name in ("control", "forward", "repeat"):
         keys = [] if name == "control" else [{"frame": 900, "key": "Up", "duration": 20}]
-        result, images = await mcp.tool("indy_run", timeout=140, timeout_seconds=120,
-                                        frames=935, step_ms=33, keys=keys, **override)
+        options = {"surface": 626} if integrated else {}
+        capture = render and name == "control"
+        if capture:
+            options["capture_frame"] = 935
+        seconds = 300 if capture else 120
+        result, images = await mcp.tool("indy_run", timeout=seconds + 20, timeout_seconds=seconds,
+                                        frames=935, step_ms=33, keys=keys, **options, **override)
         if override:
             test_level = result.get("testLevel", {})
             check(test_level.get("readObserved") and test_level.get("sha256") == level_sha256,
                   "Missing read confirmation for the requested test level")
-            check(not (Path(result["sessionDir"]) / "ndy" / "00_cyn.cnd").exists(), "Test level left in session")
+            if integrated:
+                check(test_level.get("gameRead"), "The game did not confirm reading the edited file")
+            for folder in ("candidate", "ndy"):
+                check(not (Path(result["sessionDir"]) / folder / "00_cyn.cnd").exists(), "Test level left in session")
         else:
             check("testLevel" not in result, "Unexpected loose level")
-        check(not images and result["backend"] == "external-headless", "Unexpected backend")
+        check(len(images) == int(capture), "Unexpected capture count")
+        if capture:
+            png = base64.b64decode(images[0]["data"], validate=True)
+            check(images[0]["mimeType"] == "image/png" and png.startswith(b"\x89PNG\r\n\x1a\n")
+                  and hashlib.sha256(png).hexdigest() == result["capture"]["pngSha256"],
+                  "Capture does not match its receipt")
+            check(not result["capture"]["levels"]["allBlack"], "Black camera view")
+        if integrated:
+            check(result["backend"] == "integrated-headless", "Unexpected backend")
+            view = result["view"]
+            check(view["frame"] == 935 and view["camera"] == 1 and not view["controlsDisabled"]
+                  and not view["invisible"] and not view["thingDisabled"],
+                  "Opening did not return to an active player camera")
+            log = (Path(result["sessionDir"]) / "runtime.log").read_text(encoding="utf-8")
+            check("00_cyn_opening.cog:" not in log.lower(), "Canyonlands opening script error")
+            bound, disk = result["world"]["surface"], info["material"]
+            check(bound["name"].lower() == disk["name"].lower()
+                  and all(bound[k] == disk[k] for k in ("width", "height", "cels")),
+                  "The live surface material differs from the inspected CND")
+        else:
+            check(result["backend"] == "external-headless", "Unexpected legacy backend")
         check(result["level"].lower() == "00_cyn.cnd", "Unexpected opening map")
         check(result["eventsConfirmed"] == 2 * len(keys), "Input receipt mismatch")
         check(result["state"]["frame"] == 935, "Incomplete run")
@@ -38,7 +129,8 @@ async def exercise(mcp, report, *, level_sha256=None):
         report[name] = result
 
     control, forward, repeat = (report[name] for name in ("control", "forward", "repeat"))
-    check(len({r["binarySha256"] for r in (control, forward, repeat)}) == 1, "Runtime changed")
+    for key in ("binarySha256", "moduleSha256"):
+        check(len({r.get(key) for r in (control, forward, repeat)}) == 1, "Runtime changed")
     check(control["state"]["playerPos"] != forward["state"]["playerPos"], "Player did not move")
     check(forward["stateSha256"] == repeat["stateSha256"], "Repeat trace changed")
     check(len({r["sessionDir"] for r in (control, forward, repeat)}) == 3, "Session reused")
@@ -47,16 +139,32 @@ async def exercise(mcp, report, *, level_sha256=None):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--config", type=Path, required=True)
-    parser.add_argument("--level-sha256", help="Use the configured rebuilt 00_cyn.cnd with this SHA-256")
+    parser.add_argument("--level-sha256", help="Use a rebuilt Canyonlands CND with this SHA-256")
+    parser.add_argument("--render", action="store_true", help="Capture the player camera in the no-input run")
+    parser.add_argument("--campaign", action="store_true", help="Check all 17 installed maps")
+    parser.add_argument("--campaign-frames", type=int, metavar="N",
+                        help="Run N frames in each world for --campaign (1 to 18000, default 3)")
+    parser.add_argument("--campaign-input", action="store_true",
+                        help="With --campaign, repeat each opening with Up (default 1800 frames per run)")
     args = parser.parse_args()
+    if args.campaign_input:
+        if not args.campaign or (args.campaign_frames is not None and args.campaign_frames < 36):
+            parser.error("--campaign-input requires --campaign and at least 36 frames")
+        args.campaign_frames = args.campaign_frames or 1800
+    if args.campaign_frames is not None and (not args.campaign or not 1 <= args.campaign_frames <= 18000):
+        parser.error("--campaign-frames requires --campaign and a count between 1 and 18000")
+    if args.campaign and (args.level_sha256 or args.render):
+        parser.error("--campaign cannot use --render or --level-sha256")
     report = {"ok": False}
     try:
         async def exercise_selected(mcp, result):
-            await exercise(mcp, result, level_sha256=args.level_sha256)
+            await exercise(mcp, result, level_sha256=args.level_sha256, campaign=args.campaign,
+                           render=args.render, campaign_frames=args.campaign_frames or 3,
+                           compare_input=args.campaign_input)
 
         asyncio.run(run(args.config, report, exercise_selected))
         report["ok"] = True
-    except (AssertionError, RuntimeError, ValueError, EOFError, OSError) as exc:
+    except (AssertionError, RuntimeError, ValueError, EOFError, OSError, KeyError) as exc:
         report["error"] = str(exc) or type(exc).__name__
     print(json.dumps(report, indent=2))
     return 0 if report["ok"] else 1

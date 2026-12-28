@@ -153,15 +153,17 @@ options on the **Vulkan** page.
 
 ## Linux developer tools
 
-Player builds keep agent hooks off. On this branch, the [MCP 1.6.0 kit](OPENJKDF2_MCP.md)
-builds as a separate ZIP with scripts, examples and tests. Its 17 tools
+Player builds keep agent hooks off. On this branch, the [MCP 1.7.0 kit](OPENJKDF2_MCP.md)
+builds as a separate ZIP with scripts, examples and tests. Its 18 tools
 include paired graphics captures, local two-player tests with shared mods and an opt-in live JK Zone
 test for each stock campaign opener. For paired tests, build the same tag
 on Linux with GameNetworkingSockets and `OPENJKDF2_AGENT_HOOKS=ON`.
 Live relay tests also require `PLATFORM_JKZONE`. Playing co-op needs only
-the player download and your game data. The optional [Indy test](OPENJKDF2_MCP.md#indiana-jones-and-the-infernal-machine)
-uses a separate Jones3D EX runtime that you supply. You can also [verify a
-compiled RED edit](OPENJKDF2_MCP.md#test-a-rebuilt-canyonlands-level) by SHA-256.
+the player download and your game data. On main, current x64 desktop
+builds support [Indy inspection](INDY.md) with `-indy --inspect`. The regular
+player archives do not bundle the optional Jones3DEX game module. Build
+that separately for [headless gameplay](OPENJKDF2_MCP.md#indiana-jones-and-the-infernal-machine)
+or to [verify a compiled edit](OPENJKDF2_MCP.md#test-a-rebuilt-canyonlands-level).
 [DroidWorks missions](OPENJKDF2_MCP.md#droidworks) use the native Linux
 agent build and your four game archives. The older releases precede these tests.
 

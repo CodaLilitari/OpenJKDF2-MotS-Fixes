@@ -18,12 +18,13 @@ Bring your own game files. The engine and developer kit include no retail data.
 | **Star Wars Jedi Knight: Dark Forces II** | Play the campaign, load mods and join multiplayer. Campaign co-op is experimental. |
 | **Star Wars Jedi Knight: Mysteries of the Sith** | Use `-motsCompat` with the expansion's data. Includes fixes for campaign progression, weapons and saves. Co-op is experimental. |
 | **Star Wars: DroidWorks** | Experimental native `-droidworks` mode uses software rendering. [Mission tests](docs/OPENJKDF2_MCP.md#droidworks) entered all 15 missions and confirmed a RED gravity edit on Incline. Full campaign play remains unverified. |
-| **Indiana Jones and the Infernal Machine** | Test the [installed Canyonlands opening](docs/OPENJKDF2_MCP.md#indiana-jones-and-the-infernal-machine) or a [compiled RED edit](docs/OPENJKDF2_MCP.md#test-a-rebuilt-canyonlands-level) through CLI or MCP with a separate [Jones3D EX](https://github.com/seelenkuchen/Jones3DEX) executable. We also maintain an [OpenJones3D fork](https://github.com/CodaLilitari/OpenJones3D). The OpenJedaii player cannot run Indy yet. |
+| **Indiana Jones and the Infernal Machine** | On this branch, [`-indy`](docs/INDY.md) lists levels and reads CND geometry, portals and materials on Windows x64 and Linux x86-64. Build the optional game module to play or simulate a chosen level. All 17 retail worlds entered simulation. Full campaign play remains unverified. |
 
-The [Linux and WSL developer kit](docs/OPENJKDF2_MCP.md) on this branch can
-drive Jedi Knight, MotS and DroidWorks, inspect game state and capture frames.
-JK and MotS also support paired sessions.
-It needs a build with agent hooks enabled. Standard player builds leave them off.
+The [Linux and WSL developer kit](docs/OPENJKDF2_MCP.md) can drive all four
+games, inspect state and capture frames. JK and MotS also support paired
+sessions. JK, MotS and DroidWorks need an agent build. Standard players leave
+those hooks off. [Indy tests](docs/OPENJKDF2_MCP.md#indiana-jones-and-the-infernal-machine)
+use an isolated headless process with your own game files.
 For level and material work, see [RED](https://github.com/CodaLilitari/RED)
 and [Coda Prism](https://github.com/CodaLilitari/Coda-Prism).
 
@@ -42,7 +43,20 @@ This is the same fork. Keep your profiles, saves, launch commands and
 On an older build, point [release checks](docs/RELEASE_CHECK.md#older-builds)
 at `CodaLilitari/OpenJedaii` to keep receiving notices.
 
-## Campaign fixes and [MCP 1.6.0](docs/OPENJKDF2_MCP.md)
+## Try Indy on main
+
+With a current desktop build and a folder containing your three GOB files, run
+`openjkdf2 -indy --data "/path/to/Resource" --list`. With the
+[optional game module](docs/INDY.md#build-the-game-module) installed, replace
+`--list` with `--level 00_cyn.cnd` to start Canyonlands. Use
+[`--file /path/to/edit.cnd`](docs/INDY.md#playtest-a-red-or-prism-edit)
+to play a rebuilt level in a separate profile. Older downloads predate
+this integration. The module builds from a pinned
+[Jones3DEX](https://github.com/seelenkuchen/Jones3DEX) revision, based on
+[OpenJones3D](https://github.com/smlu/OpenJones3D). We also maintain an
+[OpenJones3D fork](https://github.com/CodaLilitari/OpenJones3D).
+
+## Campaign fixes and [MCP 1.7.0](docs/OPENJKDF2_MCP.md)
 
 Use matching builds on both seats. Co-op now keeps the exact campaign
 step across movies, processes the party’s Ready messages, and fixes a

@@ -2,7 +2,7 @@
 
 `tools/openjkdf2-mcp/server.py` is a **Python 3.11+ standard-library-only** (zero external `pip` dependencies) local stdio [Model Context Protocol (MCP)](https://modelcontextprotocol.io/) server for `OpenJedaii`.
 
-Version 1.6.0 exposes 17 tools. For [DroidWorks](#droidworks), use the native mission runner. For [Indy](#indiana-jones-and-the-infernal-machine), configure the separate headless runner. For a local two-player test, start with [Local co-op and multiplayer pairs](#local-co-op-and-multiplayer-pairs).
+Version 1.7.0 exposes 18 tools. For [DroidWorks](#droidworks), use the native mission runner. For [Indy](#indiana-jones-and-the-infernal-machine), use the OpenJedaii player and optional headless game module. For a local two-player test, start with [Local co-op and multiplayer pairs](#local-co-op-and-multiplayer-pairs).
 
 - **`-capture` (`sed-engine-capture-v1` + `sdl-offscreen` EGL)**: posed multi-shot camera inspection in JK1 and MotS (single-player and `-mp` character model checks).
 - **`-renderprobe`**: post-composite backbuffer PNG captures with bloom/SSAO toggles, `.png.txt` metadata sidecars, and `RENDERPROBE_JKGM_UPLOAD` JSON receipts.
@@ -65,96 +65,124 @@ shots and render probes are outside this mode.
 
 ## Indiana Jones and the Infernal Machine
 
-Use `indy_run` for a repeatable headless test of the opening level.
-The MCP server calls a separate [Jones3D EX executable](https://github.com/seelenkuchen/Jones3DEX).
-It does not load Indy in the JK player or offer screenshots, arbitrary console commands,
-save selection or network play. The engine hook build below is only needed for the
-OpenJedaii tools. No Jones3D code, binaries or game archives ship in this kit.
+Use `indy_inspect` for the installed campaign, a particular level or the
+shared material bank. Use `indy_run` to run the game for a fixed number of
+frames in a fresh session. Both tools work over MCP stdio or as one-shot CLI
+commands. They take the same JSON arguments in either mode.
 
-### Setup
+### Connect the player
 
-Build or install a trusted Linux `Jones3D-headless`. Our check used
-[revision 989d554](https://github.com/seelenkuchen/Jones3DEX/tree/989d5546cf05f5151c3e00855424035fc039ca18)
-with the null renderer. With a checkout at that revision and its prerequisites,
-these commands build the target in a separate directory.
-
-```sh
-cmake -S . -B "$HOME/.cache/jones3dex-null" -G Ninja \
-  -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ \
-  -DCMAKE_BUILD_TYPE=MinSizeRel -DJONES3D_PLATFORM_BABYLON=OFF \
-  -DJONES3D_BUILD_BABYLON=OFF -DJONES3D_BUILD_TESTS=OFF -DJONES3D_RUNTIME_GUARDS=ON
-cmake --build "$HOME/.cache/jones3dex-null" --target Jones3D-headless
-```
-
-Put the following keys in a private JSON configuration. Use absolute paths
-and regular files. The operator selects both paths, never the calling model.
-The equivalent flags are `--indy-binary` and `--indy-root`. The environment
-variables are `OPENJKDF2_MCP_INDY_BINARY` and `OPENJKDF2_MCP_INDY_ROOT`.
+Build the [OpenJedaii player and optional Indy game module](INDY.md).
+Point `binary` and `indy_binary` at **the same current Linux player**.
+Supply absolute paths in a private JSON file. For example, a minimal setup is
 
 ```json
 {
-  "indy_binary": "/home/me/.cache/jones3dex-null/Jones3D/Jones3D-headless",
-  "indy_root": "/games/Infernal Machine",
-  "sessions_dir": "/home/me/.local/state/openjedaii/sessions"
+  "binary": "/home/me/build/openjkdf2",
+  "indy_binary": "/home/me/build/openjkdf2",
+  "indy_root": "/games/Infernal Machine/Resource",
+  "sessions_dir": "/home/me/openjedaii-sessions"
 }
 ```
 
-Point `indy_root` at the folder containing your original `Jones3D.GOB`,
-`CD1.GOB` and `CD2.GOB` or its parent if they live in `Resource`. Keep the
-session tree separate. Use trusted local data. Reads go directly to the
-configured game directory. Each run uses a new private working directory,
-a clean user profile and a minimal environment. This separation is not an
-OS sandbox. A read-only mount is useful for archival material.
-
-### Reproduce the Canyonlands check
-
-Run the following from the OpenJedaii checkout or the extracted kit.
-`engine_doctor` inspects the configured paths and archive headers without
-starting Jones3D EX. The JK binary and display warnings do not apply to Indy.
+Use the directory holding `Jones3D.GOB`, `CD1.GOB` and `CD2.GOB`, or its
+parent if it is named `Resource`. Keep session and game directories separate.
+Use regular files and directories without symlinks. The server runs on
+Linux or WSL. Use the Windows [player CLI](INDY.md) for native Windows use.
+Indy has its own headless game loop and does not need JK's `-agent` hooks.
 
 ```sh
 server=tools/openjkdf2-mcp/server.py
 config=/absolute/path/to/config.json
 python3 -B "$server" --config "$config" --call engine_doctor
-python3 -B "$server" --config "$config" --call indy_run
-python3 -B "$server" --config "$config" --call indy_run \
-  --args '{"keys":[{"frame":900,"key":"Up","duration":20}]}'
-python3 -B tools/openjkdf2-mcp/tests/live_indy.py --config "$config"
+python3 -B "$server" --config "$config" --call indy_inspect --args '{"list_levels":true}'
+python3 -B "$server" --config "$config" --call indy_inspect \
+  --args '{"level":"00_cyn.cnd","surface":626,"route":[72,70]}'
+python3 -B "$server" --config "$config" --call indy_inspect --args '{"shared":true,"material":7}'
+python3 -B "$server" --config "$config" --call indy_run --args '{"level":"01_bab.cnd","frames":3}'
 ```
 
-`--call` runs one tool, prints its JSON result and exits. Omit it to use
-stdio MCP. The same arguments work in `tools/call`. Here the default
-935 frames leave time for the introduction to finish before input.
-`live_indy.py` checks that a control and a move give different positions
-and the repeated move produces a byte-identical state file.
+`engine_doctor.gameRoots.indy` reports paths, archive headers and module
+availability. It does not start Indy. If the module is missing, the game
+check fails but `nativeInspection` can still be true. Check that the player
+understands `-indy --help` before using a new config. Older players may
+interpret an unknown argument as a normal launch. A distinct `indy_binary`
+path selects the legacy standalone Jones3D EX headless runner. That mode
+retains the Canyonlands opening and input test only.
 
-| Argument | Default | Limits |
+### Inspect an Indy world
+
+Use `list_levels: true` alone to see campaign names in game order, duplicate
+copies and their GOB offsets. Otherwise choose `level` (default `00_cyn.cnd`)
+or `shared: true` (optionally with a `material` slot). A level accepts
+
+- `surface` for the containing sector, adjoining sector, material and normal.
+- `material` for an explicit local slot. Omit it to follow the selected
+  surface, including a reference into `jones3dstatic.cnd`.
+- `route: [from, to]` for the shortest chain of movement-enabled adjoins.
+  The chain is directional. It does not model collision, locked doors,
+  triggers or jumping. Long paths return up to 256 sectors and a truncation flag.
+- `level_sha256` for the operator-selected test file, as described below.
+
+### Reproduce the Canyonlands check
+
+```sh
+python3 -B "$server" --config "$config" --call indy_run \
+  --args '{"surface":626,"keys":[{"frame":900,"key":"Up","duration":20}]}'
+python3 -B "$server" --config "$config" --call indy_run \
+  --args '{"surface":626,"capture_frame":935,"timeout_seconds":300}'
+python3 -B tools/openjkdf2-mcp/tests/live_indy.py --config "$config" --render
+python3 -B tools/openjkdf2-mcp/tests/live_indy.py --config "$config" --campaign
+```
+
+`--call` prints JSON and exits. Omit it to serve MCP. The live check compares
+a stationary run with two movement runs, including the exact state hashes.
+`--render` also verifies the stationary PNG through the MCP image block.
+`--campaign` instead starts each of 17 worlds for three frames, compares
+the live world to the CND, and checks the initial player sector. Add
+`--campaign-frames 1800` to sample the camera, input flags and scripts
+later in each opening. Each map starts independently with no saved progress.
+
+Use `--campaign --campaign-input` for a longer check. It runs paired
+sessions per map, 1,800 frames each by default. One session holds Up for 20
+frames starting 35 frames before the end. Both key events must arrive and
+the final positions must differ. A wall, cutscene or special movement mode
+can block a step. Inspect the two camera and player states in that case.
+
+| `indy_run` argument | Default | Limits |
 | --- | --- | --- |
-| `frames` | 935 | 1–18,000 simulation frames |
-| `step_ms` | 33 | 1–100 ms of virtual time per processing step |
+| `level` | `00_cyn.cnd` | One campaign filename from `indy_inspect` |
+| `frames` | 935 | 1–18,000 gameplay frames |
+| `step_ms` | 33 | 1–100 ms per processing step |
 | `timeout_seconds` | 90 | 1–300 wall-clock seconds per child process |
-| `level_sha256` | omitted | 64 lowercase hex digits for a [rebuilt opening](#test-a-rebuilt-canyonlands-level) |
+| `surface` | omitted | Probe one material binding on the capture frame or the first gameplay frame |
+| `capture_frame` | omitted | 1 through `frames`. Needs the GPU backend, including a compatible software Vulkan driver |
+| `level_sha256` | omitted | 64 lowercase hex digits for a [rebuilt level](#test-a-rebuilt-canyonlands-level) |
 | `keys` | `[]` | Up to 64 ordered presses, each with `frame`, `key` and `duration` in frames |
 
-Keys are `Up`, `Down`, `Left`, `Right`, `Space`, `Ctrl`, `Alt`, `Shift`,
-`Enter`, `Mouse1` and `Mouse2`. A press generates a down and an up event.
-Allow a gap before repeating a key and release all keys before the last
-frame. The server checks the runtime's selected data directory, reported
-events, map, exit and frame count. It rejects incomplete or non-finite
-traces. Input delivery alone does not prove a particular in-game effect.
+Input starts at frame zero. Allowed keys are `Up`, `Down`, `Left`, `Right`,
+`Space`, `Ctrl`, `Alt`, `Shift`, `Enter`, `Mouse1` and `Mouse2`. Leave a gap
+before repeating the same key and release it before the run ends. The server
+checks every down and up event, the data directory, world, frame count and
+state trace. Check the actual position or view for the effect of a press.
 
-The receipt includes the final player position, sector and health, thing
-counts, binary and trace SHA-256, reported data mismatches and COG warning
-count. Inspect `result.json`, `state.txt`, `runtime.log` and, for movement,
-`input.txt` under `sessionDir`. Keep local logs private if they include paths.
+`state` records the final player position, sector, health and thing counts.
+`view` samples the camera at `capture_frame` or the last frame. A true
+`surfaceVisited` means the renderer visited the face. It can still be
+occluded or clipped. A PNG is saved under `sessionDir` and attached to the
+stdio result when requested. Keep `result.json`, `state.txt`, `runtime.log`
+and optional `input.txt` private if they contain local paths.
 
-Our Linux run with owned disc data loaded `00_cyn.cnd`. With no input the
-player ended in sector 72. Holding Up at frames 900–919 ended in sector 70.
-The control and movement traces each matched a separate command-line run.
-Jones3D EX did not recognize the two CD archive hashes and logged ten
-opening COG warnings. This establishes input and state reporting for this
-opening only. Other releases, scripting fidelity and campaign completion
-remain unverified.
+Compare `cogWarningsByScript` with the [disc diagnostics](INDY.md#opening-diagnostics-on-the-tested-disc-set).
+The summary lists up to 32 script names. `otherCogWarnings` counts the rest.
+`view.thingDisabled` tracks the player's disabled bit independently of the
+invisibility and controls flags.
+
+The tested opening returned to the player camera with controls enabled in
+sector 72. Up at frames 900–919 ended in sector 70. Both CD archives produced
+unknown-release hash warnings. The integrated module fixed the ten opening
+COG warnings seen with the earlier standalone setup. These checks cover the
+tested disc set and opening sequence.
 
 ### Test a rebuilt Canyonlands level
 
@@ -162,48 +190,48 @@ Start with a trusted copy of Canyonlands. Edit the NDY in
 [RED](https://github.com/CodaLilitari/RED/blob/red/main/docs/indy.md#visibility-and-layout).
 Keep the original visibility data for a surface edit. Review `missionPlacement`
 if you move a start. A `missionNoPortalRoute` warning can mean an opening
-cutscene can no longer reach the player. Compile the NDY with
-[Urgon cndtool](https://github.com/smlu/Urgon/releases/tag/v0.11.0)
-in a separate working directory. Keep the CND outside both the game and
-session trees. The test accepts a regular file up to 128 MiB with a matching
-version 3 size, name and header. These checks do not validate level contents.
+cutscene can no longer reach the player. Compile with
+[Urgon cndtool](https://github.com/smlu/Urgon/releases/tag/v0.11.0) in a
+separate working directory. You can also use [Prism](https://github.com/CodaLilitari/Coda-Prism)
+to replace an embedded material on a copy. Keep that CND outside both the
+game and session trees. Supply a regular file up to 128 MiB with a matching
+version 3 size, name and header. Use trusted mods only.
 
-The operator chooses one file using `--indy-test-level`, `indy_test_level` in
-the private JSON config or `OPENJKDF2_MCP_INDY_TEST_LEVEL`, in that order of
-precedence. The caller chooses whether to use it. With no `level_sha256`,
-`indy_run` always uses the installed level. A tool call cannot supply a path.
+The operator chooses a file with `--indy-test-level`, `indy_test_level` in
+the private config or `OPENJKDF2_MCP_INDY_TEST_LEVEL`, in that order.
+Tools accept its digest only. Omitting `level_sha256` selects installed data.
+For other missions pass `level` matching the CND's internal campaign filename.
 
 ```sh
-server=tools/openjkdf2-mcp/server.py
-config=/absolute/path/to/config.json
 level=/absolute/path/to/rebuilt/00_cyn.cnd
 digest=$(sha256sum < "$level" | cut -c1-64)
 python3 -B "$server" --config "$config" --indy-test-level "$level" \
-  --call indy_run --args "{\"level_sha256\":\"$digest\"}"
+  --call indy_inspect --args "{\"level_sha256\":\"$digest\",\"surface\":626}"
+python3 -B "$server" --config "$config" --indy-test-level "$level" \
+  --call indy_run --args "{\"level_sha256\":\"$digest\",\"surface\":626,\"capture_frame\":935,\"timeout_seconds\":300}"
 OPENJKDF2_MCP_INDY_TEST_LEVEL="$level" python3 -B \
   tools/openjkdf2-mcp/tests/live_indy.py --config "$config" --level-sha256 "$digest"
 ```
 
-For stdio, check `gameRoots.indy.testLevel` in `engine_doctor` for `valid`,
-`bytes` and `sha256`. Compare the hash with the intended build and pass it as
-`level_sha256` to `indy_run`. Each request stages a read-only snapshot as
-`ndy/00_cyn.cnd` for one session. No additional scripts are staged. The
-server removes the copy at the end of the run, including on handled failures.
+For stdio, check `gameRoots.indy.testLevel` in `engine_doctor`. Each tool
+stages a verified copy for one session, watches for a read with Linux
+inotify and removes the copy on exit. The integrated runtime uses
+[`--file`](INDY.md#playtest-a-red-or-prism-edit) outside the resource
+search path. Only the legacy runtime uses `ndy/`. No extra scripts are
+staged. A successful result includes `testLevel.sha256` and
+`testLevel.readObserved`. For integrated play, also require
+`testLevel.gameRead`. This confirms the game itself read the file after
+the launcher's inspection. Compare the observed `world.surface` with the
+inspection report and check matching camera frames before claiming a visual
+change. On our Canyonlands test, RED changed surface 626 from slot 58 to 111.
+The live binding then matched a Prism replacement of slot 111, including
+the change from 256×256 to 128×128.
 
-A successful receipt includes `testLevel.sha256` and `testLevel.readObserved`.
-Linux inotify records access to the private file while the runner is active.
-The check rejects a changed input, a missing read, modifications to the staged
-file or a different final level. A read alone cannot prove a visual change.
-
-We used a RED edit to a material, UV coordinates and vertex light. Urgon
-preserved the PVS. All three runs observed a read of the rebuilt CND. The
-control ended in sector 72 and both Up runs ended in 70 with the same trace
-hash as the installed level under matching input. The two CD warnings and
-ten opening script warnings remained.
+---
 
 ## Prerequisites & Build
 
-Build a separate Linux x64 executable with `-DOPENJKDF2_AGENT_HOOKS=ON`. Player builds leave the hooks off. Keep the build tree outside the checkout.
+For JK, MotS and DroidWorks, build a separate Linux x64 executable with `-DOPENJKDF2_AGENT_HOOKS=ON`. Player builds leave the hooks off. Keep the build tree outside the checkout.
 
 ```sh
 git submodule update --init --recursive
@@ -234,6 +262,9 @@ The server accepts configuration via CLI flags, `--config <json>`, or environmen
 | `--jk-root` | `jk_root` | `OPENJKDF2_MCP_JK_ROOT` | Required for this game |
 | `--mots-root` | `mots_root` | `OPENJKDF2_MCP_MOTS_ROOT` | Required for this game |
 | `--droidworks-root` | `droidworks_root` | `OPENJKDF2_MCP_DROIDWORKS_ROOT` | For native DroidWorks missions |
+| `--indy-binary` | `indy_binary` | `OPENJKDF2_MCP_INDY_BINARY` | Same as `binary` for integrated Indy, set explicitly |
+| `--indy-root` | `indy_root` | `OPENJKDF2_MCP_INDY_ROOT` | For the three Indy game archives |
+| `--indy-test-level` | `indy_test_level` | `OPENJKDF2_MCP_INDY_TEST_LEVEL` | Optional compiled test CND |
 | `--sessions-dir` | `sessions_dir` | `OPENJKDF2_MCP_SESSIONS_DIR` | `/tmp/openjkdf2-mcp-sessions-<uid>` (`0700`) |
 | `--allow-native` | `allow_native` | — | `false` |
 
@@ -272,6 +303,10 @@ Protocol support:
 ---
 
 ## Tool reference
+
+For the two Indy tools see [`indy_inspect`](#inspect-an-indy-world) and
+[`indy_run`](#reproduce-the-canyonlands-check). A requested Indy capture
+includes a PNG automatically.
 
 Where available, optional `binary`, `data_root`, `jk_root`, `mots_root` and `droidworks_root` arguments serve as path checks. Omit them or supply the exact configured absolute path. A mismatch or an argument for an unconfigured path fails before launching the engine. Visual tools (`capture_view`, `render_probe`, `session_capture`) return PNG file paths and metadata in JSON, and additionally attach MCP `image/png` base64 content blocks when `include_image: true` is passed.
 
@@ -452,11 +487,22 @@ Use `--graphics` with the included live_network.py test for an additional metada
 
 ---
 
+### 17. `indy_inspect`
+
+[Read a campaign directory, sector route, face or texture](#inspect-an-indy-world)
+without opening the game. Uses the configured Indy GOBs or one verified test CND.
+
+### 18. `indy_run`
+
+[Run the selected world](#reproduce-the-canyonlands-check) in a private
+headless process. This tool returns a receipt, optionally with a PNG.
+It exits after the requested frames. It has no persistent session ID.
+
 ## Safety & Isolation Boundaries
 
 - **Observation and control.** State queries read the current game. Input uses the ordinary SDL event and binding path with a two-second input lease.
 - **Session boundaries.** Standalone live sessions use single-player mode. Multiplayer input is limited to an explicitly launched local pair and is blocked during synchronization. The separate `capture_view` character check remains an offline inspection.
-- **Source installations are never mutated**: Every session copies only explicit clean resource/episode trees into a new `0700` directory outside the source install, sets `HOME` and `XDG_*` inside the session, and never imports `player/` or `controls/` (preventing stale or empty `.plr` files from breaking startup).
+- **Game files.** Indy reads the operator's original archives directly, with writable user state and any test CND isolated in the private session. JK, MotS and DroidWorks sessions copy only explicit clean resource/episode trees into a new `0700` directory outside the source install, set `HOME` and `XDG_*` inside the session, and never import `player/` or `controls/` (preventing stale or empty `.plr` files from breaking startup).
 - **Path & link validation**: All path parameters must be absolute POSIX paths free of `..`, NUL bytes, control characters, and forbidden symlinks. Staging targets and output directories reject symlinked ancestors.
 - **Process cleanup**: Every child engine, scenario runner, and private Xvfb runs in its own process group (`start_new_session=True`), tracked in a server-wide registry and reaped on `session_stop`, `max_seconds` expiry, MCP stdin `EOF`, `SIGINT`, `SIGTERM`, and `atexit`.
 

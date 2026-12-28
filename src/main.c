@@ -12,6 +12,9 @@
 #include "General/stdMath.h"
 #include "Main/stdCapture.h"
 #include "Main/stdAgent.h"
+#ifdef OPENJEDAII_INDY_DESKTOP
+#include "Indy/indyDesktop.h"
+#endif
 
 #ifndef NO_JK_MMAP
 #include "Cog/sithCog.h"
@@ -369,6 +372,11 @@ static void clear_restart_options(int argc, char** argv, int mode)
 
 int main(int argc, char** argv)
 {
+#ifdef OPENJEDAII_INDY_DESKTOP
+    // Added: keep Indy data, startup and configuration separate from JK preferences.
+    int indyResult = ojIndy_TryMain(argc, argv);
+    if (indyResult >= 0) return indyResult;
+#endif
 #ifdef TARGET_DREAMCAST
     // Added: on-screen CPU fault reporter (KOS default only prints to serial)
     dcFault_Install();

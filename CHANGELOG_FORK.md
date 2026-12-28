@@ -6,11 +6,28 @@ the fork-specific delta and the evidence used to justify it.
 
 ## Unreleased · OpenJedaii
 
-- MCP 1.6.0 can [test a rebuilt Canyonlands level](docs/OPENJKDF2_MCP.md#test-a-rebuilt-canyonlands-level)
-  with a separate Jones3D EX runner. Select one file in the operator config
-  and request it by SHA-256. Three runs confirmed reads of a RED surface
-  edit and reproduced the installed opening's movement and script warnings.
-  Omitting the digest keeps the installed level selected.
+- Added [Indy](docs/INDY.md) to the Windows x64 and Linux x86-64 player.
+  Inspect v20 GOBs, v3 CNDs, directional sector connections and shared
+  materials in the player. The optional `openjedaii-indy` build target
+  adds windowed play and headless simulation through a separate Jones3DEX
+  game module. Each of the 17 retail worlds was checked at startup.
+- Play a [RED or Prism edit](docs/INDY.md#playtest-a-red-or-prism-edit)
+  with `-indy --data GAME --file EDIT.cnd`. The header selects the mission.
+  Read the file in place, preserve its resource name, use a separate profile
+  and require confirmation from the game's file reader.
+- Pass the explicit game folder to the first windowed setup check, so
+  a new profile can open the selected level without reinstalling data.
+- Fixed the Canyonlands opening returning to the cinematic camera. Delay
+  the level-start autosave while the master COG finishes its one-millisecond
+  startup yield. Keep the level scripts and normal save behavior intact.
+- Recognize both slash styles in level-start save paths. This restores
+  the scripted handoff to the player camera when loading an autosave
+  by absolute path on Linux.
+- MCP 1.7.0 adds `indy_inspect` and extends `indy_run` with direct map
+  selection, camera and live material checks and gameplay-frame PNGs.
+  [Test a RED or Prism edit](docs/OPENJKDF2_MCP.md#test-a-rebuilt-canyonlands-level)
+  by digest without writing to the installation. Existing Jones3D EX
+  headless configurations retain the opening test.
 - Renamed OpenJKDF2-MotS-Fixes to OpenJedaii on GitHub and GitLab. The
   original release tags, executable names, profiles and save locations remain.
 - Updated download, build and developer guides. The release check recognizes

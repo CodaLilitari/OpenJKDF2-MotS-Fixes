@@ -14,6 +14,8 @@ on:
       - .github/workflows/windows-x64-retail-fidelity.yml
       - scripts/ci/package_release_mcp.py
       - tools/openjkdf2-mcp/**
+      - src/Indy/**
+      - docs/INDY.md
       - scripts/agent_*.py
       - scripts/ci/package_release_linux.sh
       - scripts/ci/release_graphics.sh
@@ -81,6 +83,7 @@ jobs:
           sha256sum -c SHA256SUMS.txt
           test "$(cat SOURCE_COMMIT.txt)" = "$GITHUB_SHA"
           python3 -B tools/openjkdf2-mcp/tests/test_mcp_server.py
+          python3 -B tools/openjkdf2-mcp/tests/live_indy_player.py --help
           echo "asset=$RUNNER_TEMP/kit/$name" >> "$GITHUB_OUTPUT"
       - name: Keep the verified kit with the run
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -185,6 +188,7 @@ jobs:
           CXX: clang++
         run: |
           bash scripts/check_desktop_source_build.sh "$RUNNER_TEMP/game-build" "$RUNNER_TEMP/receipts"
+          python3 -B tools/openjkdf2-mcp/tests/live_indy_player.py --player "$RUNNER_TEMP/game-build/openjkdf2"
           test -s "$RUNNER_TEMP/game-build/generated/vk_shaders_spv.h"
       - name: Package it
         id: package

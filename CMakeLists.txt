@@ -247,6 +247,15 @@ file(GLOB GAME_MAIN_SOURCE_FILES ${PROJECT_SOURCE_DIR}/src/main.c)
 file(GLOB TEST_SRCS ${PROJECT_SOURCE_DIR}/src/Tests/*.c)
 list(REMOVE_ITEM ENGINE_SOURCE_FILES ${TEST_SRCS})
 list(REMOVE_ITEM ENGINE_SOURCE_FILES ${PROJECT_SOURCE_DIR}/src/main.c)
+if(PLAT_LINUX_64 OR PLAT_MINGW_X86_64)
+    # Read GOB/CND without a second game install. The optional Indy player
+    # has its own build and licensing boundary (tools/indy).
+    add_compile_definitions(OPENJEDAII_INDY_DESKTOP=1)
+else()
+    list(REMOVE_ITEM ENGINE_SOURCE_FILES
+        ${PROJECT_SOURCE_DIR}/src/Indy/indyLevel.c
+        ${PROJECT_SOURCE_DIR}/src/Indy/indyDesktop.c)
+endif()
 if(NOT OPENJKDF2_AGENT_HOOKS)
     list(REMOVE_ITEM ENGINE_SOURCE_FILES
         ${PROJECT_SOURCE_DIR}/src/Main/stdAgent.c
@@ -591,3 +600,8 @@ include(cmake_modules/misc_stdcpp_fs_fix.cmake)
 
 # Runs all the target_link_libraries, platform-specific post-build packaging, etc
 plat_link_and_package()
+
+set(OPENJEDAII_INDY_SOURCE "" CACHE PATH "Opt in to the Indy module with a local Jones3DEX source tree")
+if(OPENJEDAII_INDY_SOURCE)
+    include(cmake_modules/indy_game.cmake)
+endif()

@@ -1,8 +1,9 @@
-"""Bounded, opt-in Infernal Machine runs via a separate Jones3D EX executable."""
+"""Opt-in native level inspection and bounded Infernal Machine gameplay."""
 from __future__ import annotations
 
 from contextlib import contextmanager
 import hashlib
+import json
 import math
 import os
 from pathlib import Path
@@ -16,6 +17,7 @@ from typing import Any
 
 from engine_ops import ProcessRegistry, ServerConfig, stop_process_group
 from mcp_stdio import ToolExecutionError, ToolSpec
+from png_util import convert_indy_bmp_to_png, encode_base64_png
 from paths import (
     atomic_write_json, check_whole_int, ensure_private_dir, read_regular_bytes,
     sha256_file, validate_absolute_path,
@@ -27,11 +29,39 @@ MAX_LOG = 2 * 1024 * 1024
 MAX_STATE = 4 * 1024 * 1024
 LIMITS = {"frames": (1, 18000, 935), "step_ms": (1, 100, 33), "timeout_seconds": (1, 300, 90)}
 MAX_PRESSES = 64
+LEVELS = ("00_cyn.cnd", "01_bab.cnd", "02_riv.cnd", "03_shs.cnd", "05_lag.cnd",
+          "06_vol.cnd", "07_tem.cnd", "16_jep.cnd", "08_teo.cnd", "09_olv.cnd",
+          "10_sea.cnd", "11_pyr.cnd", "12_sol.cnd", "13_nub.cnd", "14_inf.cnd",
+          "15_aet.cnd", "17_pru.cnd")
+OPENING = LEVELS[0]
+MAX_TEST_LEVEL = 128 * 1024 * 1024
+MAX_INDEX = 2**31 - 1
+
+
+def _level(args: dict[str, Any]) -> str:
+    level = args.get("level", OPENING)
+    if not isinstance(level, str) or level.lower() not in LEVELS:
+        raise ToolExecutionError("Choose an Indy campaign filename from indy_inspect with list_levels")
+    return level.lower()
+
+
+def _integrated(config: ServerConfig) -> bool:
+    # Explicitly pointing both options at the same player enables -indy.
+    # Never try a new command on an arbitrary JK or legacy Jones executable.
+    return config.binary is not None and config.indy_binary == config.binary
+
+
+def _module(player: Path) -> Path:
+    file = player.parent / "indy" / "OpenJedaii-Indy-headless"
+    if not file.is_file() or not os.access(file, os.X_OK):
+        raise ToolExecutionError("Install the optional OpenJedaii-Indy-headless module in indy/ beside the player")
+    return validate_absolute_path(str(file), label="Indy runtime", expect_file=True,
+                                  reject_ancestor_symlinks=True)
 
 
 def _paths(config: ServerConfig) -> tuple[Path, Path, dict[str, int]]:
     if config.indy_binary is None or config.indy_root is None:
-        raise ToolExecutionError("Set both indy_binary (Jones3D-headless) and indy_root in the operator config")
+        raise ToolExecutionError("Set indy_binary to the OpenJedaii player or Jones3D-headless and set indy_root")
     binary = validate_absolute_path(str(config.indy_binary), label="indy_binary",
                                     expect_file=True, reject_ancestor_symlinks=True)
     if not os.access(binary, os.X_OK):
@@ -71,13 +101,9 @@ def _paths(config: ServerConfig) -> tuple[Path, Path, dict[str, int]]:
     return binary, root, sizes
 
 
-# Jones3D EX opens the loose ndy/00_cyn.cnd before the archive version.
-# The name in the log is identical for both, so require a real read as well.
-OPENING = "00_cyn.cnd"
-MAX_TEST_LEVEL = 128 * 1024 * 1024
-
-
-def _opening_bytes(config: ServerConfig) -> bytes:
+# Only the legacy game discovers loose files in ndy/. An integrated run
+# passes the approved copy explicitly, outside the resource search path.
+def _level_bytes(config: ServerConfig) -> tuple[str, bytes]:
     if config.indy_test_level is None:
         raise ToolExecutionError("Configure indy_test_level before requesting a test level")
     file = validate_absolute_path(str(config.indy_test_level), label="indy_test_level",
@@ -85,12 +111,15 @@ def _opening_bytes(config: ServerConfig) -> bytes:
     if file.is_relative_to(config.sessions_dir) or (config.indy_root and file.is_relative_to(config.indy_root)):
         raise ToolExecutionError("Keep the test CND outside the game and session trees")
     data = read_regular_bytes(file, MAX_TEST_LEVEL)
-    # Urgon writes the total size, internal world name and version in the
-    # fixed CND v3 header. This is a profile check, not a full level parser.
+    # Retail headers may contain a path. Never use that path for staging.
     if (not data or len(data) < 1568 or struct.unpack_from("<I", data, 0)[0] != len(data)
-            or data[1220:1231].lower() != b"00_cyn.cnd\0" or struct.unpack_from("<I", data, 1288)[0] != 3):
-        raise ToolExecutionError("Expected a rebuilt Canyonlands 00_cyn.cnd with a matching version 3 header")
-    return data
+            or b"\0" not in data[1220:1284] or struct.unpack_from("<I", data, 1288)[0] != 3):
+        raise ToolExecutionError("Expected a complete campaign CND with a matching version 3 header")
+    field = data[1220:1284].split(b"\0", 1)[0].replace(b"\\", b"/").split(b"/")[-1].lower()
+    level = next((name for name in LEVELS if name.encode("ascii") == field), None)
+    if not level or (not _integrated(config) and level != OPENING):
+        raise ToolExecutionError("Unsupported campaign level for this Indy runtime")
+    return level, data
 
 
 @contextmanager
@@ -123,11 +152,14 @@ def _observe_read(path: Path):
 @contextmanager
 def _indy_session(config: ServerConfig, args: dict[str, Any]):
     """Validate the exact snapshot before allocating any session files."""
+    level = _level(args)
     if "level_sha256" in args:
         digest = args["level_sha256"]
         if not isinstance(digest, str) or not re.fullmatch("[0-9a-f]{64}", digest):
             raise ToolExecutionError("level_sha256 must be 64 lowercase hex digits")
-        data = _opening_bytes(config)
+        internal, data = _level_bytes(config)
+        if internal != level:
+            raise ToolExecutionError("The test CND header does not match the requested level")
         if hashlib.sha256(data).hexdigest() != digest:
             raise ToolExecutionError("The current indy_test_level differs from the requested SHA-256")
     else:
@@ -137,25 +169,25 @@ def _indy_session(config: ServerConfig, args: dict[str, Any]):
     if data is None:
         yield work, None
         return
-    receipt = {"level": OPENING, "sha256": digest, "bytes": len(data), "readObserved": False}
-    directory = work / "ndy"
+    receipt = {"level": level, "sha256": digest, "bytes": len(data), "readObserved": False}
+    directory = work / ("candidate" if _integrated(config) else "ndy")
     directory.mkdir(mode=0o700)
     parent = os.open(directory, os.O_DIRECTORY | os.O_NOFOLLOW)
     try:
-        fd = os.open(OPENING, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o400, dir_fd=parent)
+        fd = os.open(level, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o400, dir_fd=parent)
         inode = os.fstat(fd).st_ino
         try:
             with os.fdopen(fd, "wb") as target:
                 target.write(data)
             del data
-            with _observe_read(directory / OPENING):
+            with _observe_read(directory / level):
                 yield work, receipt
             receipt["readObserved"] = True
         finally:
             # Do not follow replaced paths or retain game content in receipts.
             try:
-                if os.stat(OPENING, dir_fd=parent, follow_symlinks=False).st_ino == inode:
-                    os.unlink(OPENING, dir_fd=parent)
+                if os.stat(level, dir_fd=parent, follow_symlinks=False).st_ino == inode:
+                    os.unlink(level, dir_fd=parent)
             except FileNotFoundError:
                 pass
     finally:
@@ -166,12 +198,19 @@ def indy_doctor(config: ServerConfig) -> dict[str, Any]:
     """Inspect the operator's paths. A positive result does not imply a tested runtime."""
     try:
         binary, data, sizes = _paths(config)
-        report = {"valid": True, "runtime": "Jones3D EX", "binary": str(binary),
-                  "resourceDir": str(data), "archiveBytes": sizes, "probe": "paths-and-headers"}
+        integrated = _integrated(config)
+        report = {"valid": True, "runtime": "OpenJedaii Indy" if integrated else "Jones3D EX",
+                  "binary": str(binary), "resourceDir": str(data), "archiveBytes": sizes,
+                  "probe": "paths-and-headers", "nativeInspection": integrated}
+        if integrated:
+            try:
+                report["module"] = str(_module(binary))
+            except (ValueError, ToolExecutionError, OSError) as exc:
+                report.update(valid=False, error=str(exc))
         if config.indy_test_level is not None:
             try:
-                content = _opening_bytes(config)
-                report["testLevel"] = {"valid": True, "level": OPENING, "bytes": len(content),
+                level, content = _level_bytes(config)
+                report["testLevel"] = {"valid": True, "level": level, "bytes": len(content),
                                        "sha256": hashlib.sha256(content).hexdigest()}
             except (ValueError, ToolExecutionError, OSError) as exc:
                 report["testLevel"] = {"valid": False, "error": str(exc)}
@@ -265,39 +304,171 @@ def _read_process(child: subprocess.Popen, timeout: int) -> str:
     except subprocess.TimeoutExpired as exc:
         raise ToolExecutionError("Indy run timed out") from exc
     if code != 0:
-        raise ToolExecutionError(f"Jones3D-headless exited with status {code}")
+        reason = re.search(rb"^OpenJedaii Indy: ([ -~]{1,180})$", buf, re.M)
+        detail = ": " + reason[1].decode("ascii") if reason else ""
+        raise ToolExecutionError(f"Indy process exited with status {code}{detail}")
     return buf.decode("utf-8", "replace")
 
 
-def indy_run(args: dict[str, Any], config: ServerConfig, registry: ProcessRegistry) -> dict[str, Any]:
-    if set(args) - {*LIMITS, "keys", "level_sha256"}:
-        raise ToolExecutionError("Only frames, step_ms, timeout_seconds, keys and level_sha256 are accepted")
+def _launch(command: list[str], work: Path, registry: ProcessRegistry, timeout: int) -> str:
+    env = {k: str(work) for k in ("HOME", "TMPDIR", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME",
+                                   "XDG_RUNTIME_DIR")}
+    env.update({"PATH": os.defpath, "LC_ALL": "C.UTF-8", "SDL_VIDEODRIVER": "offscreen",
+                "SDL_AUDIODRIVER": "dummy", "LP_NUM_THREADS": "4"})
+    child = subprocess.Popen(command, cwd=work, env=env, stdin=subprocess.DEVNULL,
+                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True)
+    try:
+        registry.register(child)
+        return _read_process(child, timeout)
+    finally:
+        stop_process_group(child, grace=0.5)
+        registry.unregister(child)
+        if child.stdout is not None:
+            child.stdout.close()
+
+
+def indy_inspect(args: dict[str, Any], config: ServerConfig, registry: ProcessRegistry) -> dict[str, Any]:
+    """Use the native player only. Inspection never invokes an external game process."""
+    if set(args) - {"list_levels", "shared", "level", "level_sha256", "surface", "material", "route"}:
+        raise ToolExecutionError("Unsupported Indy inspection field")
+    listing = args.get("list_levels", False)
+    if not isinstance(listing, bool) or (listing and len(args) != 1):
+        raise ToolExecutionError("Use list_levels=true alone to enumerate the installed campaign")
+    shared = args.get("shared", False)
+    if not isinstance(shared, bool) or (shared and set(args) - {"shared", "material"}):
+        raise ToolExecutionError("Use shared=true optionally with a static material slot")
+    if not _integrated(config):
+        raise ToolExecutionError("Set indy_binary to the same OpenJedaii player as binary for native inspection")
+    level = "jones3dstatic.cnd" if shared else _level(args)
+    options = []
+    for key in ("surface", "material"):
+        if key in args:
+            options.extend(["--" + key, str(check_whole_int(key, args[key], 0, MAX_INDEX))])
+    if "route" in args:
+        pair = args["route"]
+        if not isinstance(pair, list) or len(pair) != 2:
+            raise ToolExecutionError("route must contain the start and end sector indices")
+        options.extend(["--route", *(str(check_whole_int("sector", n, 0, MAX_INDEX)) for n in pair)])
+    binary, data, _ = _paths(config)
+    with _indy_session(config, args) as (work, test_level):
+        command = [str(binary), "-indy", "--list" if listing else "--inspect", "--data", str(data)]
+        if test_level:
+            command.extend(["--file", str(work / "candidate" / level)])
+        elif shared:
+            command.append("--shared")
+        elif not listing:
+            command.extend(["--level", level])
+        raw = _launch(command + options, work, registry, 30)
+    result = json.loads(raw)
+    if not isinstance(result, dict) or result.get("game") != "indy":
+        raise ToolExecutionError("Invalid native Indy inspection report")
+    if listing:
+        maps = result.get("levels")
+        if (not isinstance(maps, list) or not maps or len(maps) > len(LEVELS) or result.get("count") != len(maps)
+                or any(not isinstance(row, dict) or row.get("level") not in LEVELS for row in maps)
+                or len({row["level"] for row in maps}) != len(maps)):
+            raise ToolExecutionError("Invalid campaign directory")
+    elif result.get("level") != level or result.get("version") != 3:
+        raise ToolExecutionError("Inspection returned the wrong Indy level or version")
+    if test_level is not None:
+        result["testLevel"] = test_level
+    result.update(ok=True, sessionDir=str(work), binarySha256=sha256_file(binary))
+    atomic_write_json(work / "result.json", result)
+    return result
+
+
+def _cog_summary(log: str) -> dict[str, Any]:
+    """Keep the count and the most frequent script names. Leave free-form log text on disk."""
+    warnings = 0
+    counts: dict[str, int] = {}
+    # Some retail diagnostics omit the trailing newline. A Jeep cutscene
+    # can report two different failing operations on a single output line.
+    for match in re.finditer(r"\bCog ([^:\r\n]{1,255}\.[Cc][Oo][Gg]):", log, re.ASCII):
+        warnings += 1
+        name = match[1]
+        if re.fullmatch(r"[\w.-]{1,123}\.[Cc][Oo][Gg]", name, re.ASCII):
+            name = name.lower()
+            counts[name] = counts.get(name, 0) + 1
+    first = sorted(counts.items(), key=lambda pair: (-pair[1], pair[0]))[:32]
+    return {"cogWarnings": warnings, "cogWarningsByScript": dict(first),
+            "otherCogWarnings": warnings - sum(count for _, count in first)}
+
+
+def _camera(log: str, frame: int) -> dict[str, Any]:
+    rows = re.findall(r"^OpenJedaii view frame=(\d+) camera=(-?\d+) sector=(-?\d+) playerSector=(-?\d+) "
+                      r"controlsDisabled=([01]) invisible=([01]) thingDisabled=([01]) visited=(-1|0|1) pos=(\S+) forward=(\S+)$",
+                      log, re.M)
+    if len(rows) != 1 or int(rows[0][0]) != frame:
+        raise ToolExecutionError("Missing or inconsistent Indy camera sample")
+    _, index, sector, player, disabled, invisible, thing_disabled, visited, position, forward = rows[0]
+    xyz = [[_finite(n) for n in vector.split(",")] for vector in (position, forward)]
+    if any(len(v) != 3 for v in xyz):
+        raise ToolExecutionError("Invalid Indy camera vector")
+    return {"frame": frame, "camera": int(index), "sector": int(sector), "playerSector": int(player),
+            "controlsDisabled": disabled == "1", "invisible": invisible == "1",
+            "thingDisabled": thing_disabled == "1",
+            "surfaceVisited": None if visited == "-1" else visited == "1",
+            "position": xyz[0], "forward": xyz[1]}
+
+
+def _observation(log: str, level: str, surface: int | None, capture: int | None) -> dict[str, Any]:
+    world = re.findall(r"^OpenJedaii world frame=1 level=(\S+) sectors=(\d+) surfaces=(\d+)$", log, re.M)
+    if len(world) != 1 or world[0][0] != level:
+        raise ToolExecutionError("No matching live Indy world at the first gameplay frame")
+    result = {"level": level, "sectors": int(world[0][1]), "surfaces": int(world[0][2])}
+    if surface is not None:
+        probes = re.findall(r"^OpenJedaii probe frame=(\d+) surface=(\d+) material=(-?\d+) width=(\d+) "
+                            r"height=(\d+) cels=(\d+) cel=(-?\d+) nameHex=([0-9a-f]{0,128})$", log, re.M)
+        if (len(probes) != 1 or int(probes[0][0]) != (capture or 1) or int(probes[0][1]) != surface
+                or surface >= result["surfaces"]):
+            raise ToolExecutionError("Missing or inconsistent live surface probe")
+        frame, _, slot, width, height, cels, cel, name = probes[0]
+        result["surface"] = {"frame": int(frame), "index": surface, "material": int(slot),
+                             "name": bytes.fromhex(name).decode("latin-1"), "width": int(width),
+                             "height": int(height), "cels": int(cels), "cel": int(cel)}
+    if capture is not None and log.splitlines().count(
+            f"OpenJedaii capture frame={capture} file=frame-{capture}.bmp") != 1:
+        raise ToolExecutionError("No confirmed capture at the requested gameplay frame")
+    return result
+
+
+def indy_run(args: dict[str, Any], config: ServerConfig, registry: ProcessRegistry):
+    if set(args) - {*LIMITS, "keys", "level_sha256", "level", "surface", "capture_frame"}:
+        raise ToolExecutionError("Unsupported Indy run field")
     options = {k: check_whole_int(k, args.get(k, default), low, high)
                for k, (low, high, default) in LIMITS.items()}
     frames = options["frames"]
     script = _script(args.get("keys", []), frames)
+    level = _level(args)
+    capture = check_whole_int("capture_frame", args["capture_frame"], 1, frames) if "capture_frame" in args else None
+    surface = check_whole_int("surface", args["surface"], 0, MAX_INDEX) if "surface" in args else None
     binary, data, sizes = _paths(config)
+    integrated = _integrated(config)
+    if not integrated and (level != OPENING or surface is not None or capture is not None):
+        raise ToolExecutionError("Direct level selection, surface probes and captures require OpenJedaii Indy")
+    module = _module(binary) if integrated else None
     digest = sha256_file(binary)
+    module_digest = sha256_file(module) if module else None
     with _indy_session(config, args) as (work, test_level):
         user = ensure_private_dir(work / "user")
         atomic_write_json(user / "Jones.cfg", {"version": "1.0.0", "startMode": 0})
-        command = [str(binary), "--user-dir", str(user), "--data", str(data), "--frames", str(frames),
-                   "--step", str(options["step_ms"]), "--state", "state.txt"]
+        command = [str(binary)]
+        if integrated:
+            command.extend(["-indy", "--headless", "--oj-view", str(capture or frames)])
+            if test_level is not None:
+                command.extend(["--file", str(work / "candidate" / level)])
+            else:
+                command.extend(["--level", level])
+            if surface is not None:
+                command.extend(["--oj-probe", str(surface)])
+            if capture is not None:
+                command.extend(["--render", "gpu", "--oj-shot", str(capture)])
+        command.extend(["--user-dir", str(user), "--data", str(data), "--frames", str(frames),
+                        "--step", str(options["step_ms"]), "--state", "state.txt"])
         if script:
             (work / "input.txt").write_text("\n".join(script) + "\n", encoding="ascii")
             command.extend(["--input", "input.txt"])
-        env = {k: str(work) for k in ("HOME", "TMPDIR", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME")}
-        env.update({"PATH": os.defpath, "LC_ALL": "C.UTF-8"})
-        child = subprocess.Popen(command, cwd=work, env=env, stdin=subprocess.DEVNULL,
-                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True)
-        try:
-            registry.register(child)
-            log = _read_process(child, options["timeout_seconds"])
-        finally:
-            stop_process_group(child, grace=0.5)
-            registry.unregister(child)
-            if child.stdout is not None:
-                child.stdout.close()
+        log = _launch(command, work, registry, options["timeout_seconds"])
 
     (work / "runtime.log").write_text(log, encoding="utf-8")
     if f"Game data: using '{data}' (found by the --data option)." not in log:
@@ -320,23 +491,71 @@ def indy_run(args: dict[str, Any], config: ServerConfig, registry: ProcessRegist
         "stateSha256": hashlib.sha256(raw).hexdigest(), "binarySha256": digest, "archiveBytes": sizes,
         "stepMs": options["step_ms"], "eventsConfirmed": len(expected),
         "dataWarnings": [name for name in ARCHIVES if f"'{name}' does not match a known release" in log],
-        "cogWarnings": sum("Cog " in line and ".cog:" in line.lower() for line in log.splitlines()),
+        **_cog_summary(log),
     }
+    if (integrated or test_level is not None) and levels[-1].lower() != level:
+        raise ToolExecutionError("The runner did not finish in the requested level")
     if test_level is not None:
-        if levels[-1].lower() != OPENING:
-            raise ToolExecutionError("The runner did not finish in the requested level")
+        if integrated:
+            # The player itself inspects the header and geometry first. An
+            # inotify event alone cannot establish a read by the game.
+            if f"OpenJedaii file read level={level}" not in log.splitlines():
+                raise ToolExecutionError("The game did not confirm a read of the selected CND")
+            test_level["gameRead"] = True
         result["testLevel"] = test_level
+    if integrated:
+        result.update(runtime="OpenJedaii Indy", backend="integrated-headless", moduleSha256=module_digest,
+                      world=_observation(log, level, surface, capture), view=_camera(log, capture or frames))
+    if capture is not None:
+        info = convert_indy_bmp_to_png(work / f"frame-{capture}.bmp", work / f"frame-{capture}.png")
+        png = info.pop("_raw_png")
+        result["capture"] = {"frame": capture, **info}
     atomic_write_json(work / "result.json", result)
+    if capture is not None:
+        return result, [encode_base64_png(png)]
     return result
+
+
+def _selection_schema() -> dict[str, Any]:
+    return {
+        "level": {"type": "string", "enum": list(LEVELS), "default": OPENING,
+                  "description": "Campaign CND filename in engine order. Legacy Jones supports only 00_cyn.cnd."},
+        "level_sha256": {
+            "type": "string", "pattern": "^[0-9a-f]{64}$", "minLength": 64, "maxLength": 64,
+            "description": "Opt into the operator's compiled test CND by exact hash. Match level to its header. "
+                           "Omit for retail. Check engine_doctor.gameRoots.indy.testLevel.",
+        },
+        "surface": {"type": "integer", "minimum": 0, "maximum": MAX_INDEX,
+                    "description": "World surface to inspect or probe at capture_frame (otherwise frame 1)."},
+    }
+
+
+def indy_inspect_spec(config: ServerConfig, registry: ProcessRegistry) -> ToolSpec:
+    fields = _selection_schema()
+    fields["list_levels"] = {"type": "boolean", "description": "Use true alone for the installed campaign."}
+    fields["shared"] = {"type": "boolean", "description": "Read jones3dstatic.cnd, optionally with material."}
+    fields["material"] = {"type": "integer", "minimum": 0, "maximum": MAX_INDEX,
+                          "description": "Local material slot. Defaults to the selected surface's local material."}
+    fields["route"] = {"type": "array", "minItems": 2, "maxItems": 2,
+                       "items": {"type": "integer", "minimum": 0, "maximum": MAX_INDEX},
+                       "description": "Start and end sectors for a structural movement check, ignoring COG state."}
+    return ToolSpec(
+        name="indy_inspect",
+        description="Inspect Infernal Machine GOBs or a hash-pinned CND in the OpenJedaii player without starting "
+                    "a game. List maps or read geometry, surface, material, mip and sector connectivity data.",
+        input_schema={"type": "object", "additionalProperties": False, "properties": fields},
+        handler=lambda args: indy_inspect(args, config, registry),
+    )
 
 
 def indy_spec(config: ServerConfig, registry: ProcessRegistry) -> ToolSpec:
     fields = {k: {"type": "integer", "minimum": lo, "maximum": hi, "default": default}
               for k, (lo, hi, default) in LIMITS.items()}
-    fields["level_sha256"] = {
-        "type": "string", "pattern": "^[0-9a-f]{64}$", "minLength": 64, "maxLength": 64,
-        "description": "Opt into the operator's compiled 00_cyn.cnd with its exact SHA-256. "
-                       "Omit to use the installed level. Check engine_doctor.gameRoots.indy.testLevel.",
+    fields.update(_selection_schema())
+    fields["capture_frame"] = {
+        "type": "integer", "minimum": 1, "maximum": LIMITS["frames"][1],
+        "description": "Return one rendered gameplay frame as PNG. Must be <= frames. Requires the integrated "
+                       "game module and a GPU backend. Intro sequences count. Allow time for rendering.",
     }
     fields["keys"] = {
         "type": "array", "maxItems": MAX_PRESSES,
@@ -350,8 +569,8 @@ def indy_spec(config: ServerConfig, registry: ProcessRegistry) -> ToolSpec:
     }
     return ToolSpec(
         name="indy_run",
-        description="Start a fresh Infernal Machine game in the separately configured Jones3D EX headless runtime. "
-                    "Confirm scripted key delivery and return final player state, diagnostics and trace hash. No images.",
+        description="Start an isolated Infernal Machine run. Verify keys, return player state and trace hash. "
+                    "OpenJedaii Indy adds direct levels, live material probes and an optional PNG capture.",
         input_schema={"type": "object", "additionalProperties": False, "properties": fields},
         handler=lambda args: indy_run(args, config, registry),
     )

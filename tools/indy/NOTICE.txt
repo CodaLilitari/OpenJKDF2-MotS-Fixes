@@ -1,0 +1,24 @@
+OpenJedaii Indy game module
+Modified 2026-12-28 by the OpenJedaii contributors
+
+This directory contains a separate build of Jones3DEX v0.10.0 based on
+OpenJones3D. The game and the OpenJedaii runtime hooks are distributed under
+the GNU Affero General Public License version 3. Babylon is licensed under
+the Mozilla Public License 2.0. See licenses/ and the upstream README.md
+for the license texts, contributors and other third-party notices.
+
+The integration modifies both entry points, JonesMain and JonesFile in
+the build directory. It honors --data on first launch and fixes level-start save
+timing and path handling. It adds campaign and loose level selection, frame capture
+and camera, player and surface diagnostics. The OpenJedaii desktop
+player starts this program as a separate process.
+
+Source and instructions to rebuild this module:
+  https://github.com/seelenkuchen/Jones3DEX/tree/989d5546cf05f5151c3e00855424035fc039ca18
+  https://github.com/CodaLilitari/OpenJedaii
+  See docs/INDY.md, tools/indy/, src/Indy/ and cmake_modules/indy_game.cmake
+  in the matching OpenJedaii source revision. If distributing binaries,
+  make the exact corresponding source and build scripts available too.
+
+No retail game data is included. The player supplies a licensed copy of
+Indiana Jones and the Infernal Machine.

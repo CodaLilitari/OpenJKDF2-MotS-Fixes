@@ -1,0 +1,380 @@
+/*
+ * OpenJedaii — Infernal Machine v3.
+ *
+ * These are disk offsets, never addresses in a running SithWorld. In particular
+ * the unused pointer fields in the header are four bytes on every host. The
+ * format notes and independent readback references are in docs/INDY.md.
+ */
+#include "indyLevel.h"
+
+#include <stdlib.h>
+#include <string.h>
+
+static const char *const missions[OJ_INDY_LEVELS] = {
+    "00_cyn.cnd", "01_bab.cnd", "02_riv.cnd", "03_shs.cnd", "05_lag.cnd",
+    "06_vol.cnd", "07_tem.cnd", "16_jep.cnd", "08_teo.cnd", "09_olv.cnd",
+    "10_sea.cnd", "11_pyr.cnd", "12_sol.cnd", "13_nub.cnd", "14_inf.cnd",
+    "15_aet.cnd", "17_pru.cnd"
+};
+
+static char lowerAscii(char ch)
+{
+    return ch >= 'A' && ch <= 'Z' ? (char)(ch + ('a' - 'A')) : ch;
+}
+
+static int equals(const char *text, const char *canonical)
+{
+    while (*text && lowerAscii(*text) == *canonical) { ++text; ++canonical; }
+    return !*text && !*canonical;
+}
+
+const char *ojIndy_LevelName(unsigned number)
+{
+    return number > 0 && number <= OJ_INDY_LEVELS ? missions[number - 1] : NULL;
+}
+
+unsigned ojIndy_LevelNumber(const char *name)
+{
+    if (name)
+        for (unsigned i = 0; i < OJ_INDY_LEVELS; ++i)
+            if (equals(name, missions[i])) return i + 1;
+    return 0;
+}
+
+static uint32_t u32(const uint8_t *p)
+{
+    return (uint32_t)p[0] | ((uint32_t)p[1] << 8) |
+           ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
+}
+
+static float f32(const uint8_t *p)
+{
+    uint32_t n = u32(p);
+    float v;
+    memcpy(&v, &n, sizeof(v));
+    return v;
+}
+
+/* Check IEEE exponent bits even in engine builds with fast math enabled. */
+static int finiteFloats(const uint8_t *p, size_t n)
+{
+    for (size_t i = 0; i < n; ++i)
+        if ((u32(p + i*4) & 0x7f800000u) == 0x7f800000u) return 0;
+    return 1;
+}
+
+int ojIndy_IndexGob(const uint8_t header[12], uint64_t size,
+                    const uint8_t *dir, size_t bytes, ojIndyDirectory *out)
+{
+    if (!header || !dir || !out || size < 16 || bytes < 4 ||
+        memcmp(header, "GOB ", 4) || u32(header + 4) != 20) return 0;
+    uint32_t offset = u32(header+8), count = u32(dir);
+    if (offset < 12 || offset > size || count > OJ_INDY_MAX_GOB_FILES ||
+        bytes != 4 + count * OJ_INDY_GOB_ENTRY_SIZE || bytes > size - offset) return 0;
+    memset(out, 0, sizeof(*out));
+    for (uint32_t i = 0; i < count; ++i) {
+        const uint8_t *row = dir + 4 + i*OJ_INDY_GOB_ENTRY_SIZE;
+        uint32_t start = u32(row), length = u32(row + 4);
+        uint64_t end = (uint64_t)start + length;
+        const char *key = (const char *)row + 8;
+        if (end > size || (length && (start < 12 || (start < offset+bytes && end > offset))))
+            return 0;
+        if (!memchr(key, 0, 128)) return 0;
+        if (lowerAscii(key[0]) != 'n' || lowerAscii(key[1]) != 'd' ||
+            lowerAscii(key[2]) != 'y' || (key[3] != '\\' && key[3] != '/')) continue;
+        unsigned level = ojIndy_LevelNumber(key + 4);
+        ojIndyEntry *entry;
+        if (level) entry = &out->maps[level - 1];
+        else if (equals(key+4, "jones3dstatic.cnd")) entry = &out->shared;
+        else continue;
+        if (entry->length || length < OJ_INDY_HEADER_SIZE || length > OJ_INDY_MAX_LEVEL) return 0;
+        entry->offset = start;
+        entry->length = length;
+    }
+    return 1;
+}
+
+typedef struct {
+    const uint8_t *p;
+    size_t left;
+} Cursor;
+
+static const uint8_t *take(Cursor *c, uint32_t count, size_t unit)
+{
+    if (count > c->left / unit) return NULL;
+    const uint8_t *result = c->p;
+    c->p += count * unit;
+    c->left -= count * unit;
+    return result;
+}
+
+static const char *classify(const uint8_t *info)
+{
+    uint32_t bpp = u32(info+4), r = u32(info+8), g = u32(info+12), b = u32(info+16);
+    uint32_t rs = u32(info+20), gs = u32(info+24), bs = u32(info+28);
+    uint32_t alpha = u32(info+44), shift = u32(info+48);
+    if (bpp == 8 && !u32(info)) return "indexed";
+    if (bpp == 16 && r == 5 && g == 6 && b == 5 && !alpha && rs == 11 && gs == 5 && !bs)
+        return "rgb565";
+    if (bpp == 16 && r == 5 && g == 5 && b == 5 && alpha == 1) {
+        if (rs == 11 && gs == 6 && bs == 1 && !shift) return "rgba5551";
+        if (rs == 10 && gs == 5 && !bs && shift == 15) return "argb1555";
+    }
+    if (bpp == 16 && r == 4 && g == 4 && b == 4 && alpha == 4) {
+        if (rs == 12 && gs == 8 && bs == 4 && !shift) return "rgba4444";
+        if (rs == 8 && gs == 4 && !bs && shift == 12) return "argb4444";
+    }
+    return "packed";
+}
+
+/* The entire sound bank precedes descriptors. All local textures share a
+ * single packed pixel buffer, in slot / cel / mip order. */
+typedef struct {
+    const uint8_t *descriptors, *pixels;
+    uint32_t bytes;
+} MaterialTable;
+
+static const char *table(Cursor *c, uint32_t count, MaterialTable *out)
+{
+    const uint8_t *bank = take(c, 1, 8);
+    if (!bank || !take(c, u32(bank), 48) || !take(c, u32(bank+4), 1) || !take(c, 1, 4))
+        return "truncated sound bank";
+    const uint8_t *length = take(c, 1, 4);
+    const uint8_t *descriptors = take(c, count, 136);
+    if (!length || !descriptors || count > OJ_INDY_SHARED_BIT) return "invalid material table";
+    uint32_t bytes = u32(length);
+    const uint8_t *pixels = take(c, bytes, 1);
+    if (!pixels) return "truncated material pixels";
+    out->descriptors = descriptors;
+    out->pixels = pixels;
+    out->bytes = bytes;
+    return NULL;
+}
+
+static const char *materials(const uint8_t *data, const MaterialTable *t, ojIndyLevel *r)
+{
+    uint32_t used = 0;
+    for (uint32_t i = 0; i < r->materials; ++i) {
+        const uint8_t *d = t->descriptors + i*136;
+        uint32_t w = u32(d+64), h = u32(d+68), cels = u32(d+72), levels = u32(d+76);
+        uint32_t bits = u32(d+84);
+        uint64_t size = 0;
+        if (cels && levels) {
+            if (w > 65536 || h > 65536 || cels > 65536 || levels > 17 ||
+                (bits != 8 && bits != 16 && bits != 24 && bits != 32))
+                return "invalid texture layout";
+            for (unsigned mip = 0; mip < levels; ++mip) {
+                if (!(w >> mip) || !(h >> mip)) return "mip beyond texture dimensions";
+                size += (uint64_t)(w >> mip) * (h >> mip) * cels * (bits/8);
+            }
+            if (size > t->bytes - used) return "material extends beyond pixel table";
+        }
+        if ((int)i == r->materialIndex) {
+            ojIndyMaterial *m = &r->material;
+            memcpy(m->name,d,64);
+            m->width = w; m->height = h; m->cels = cels; m->mips = levels; m->bits = bits;
+            m->firstByte = (uint32_t)(t->pixels-data) + used;
+            m->pixelBytes = (uint32_t)size;
+            m->format = size ? classify(d+80) : "reference";
+            m->alphaBits = u32(d+124); m->alphaShift = u32(d+128);
+        }
+        used += (uint32_t)size;
+    }
+    return used == t->bytes ? NULL : "material pixel count mismatch";
+}
+
+typedef struct {
+    const uint8_t *portal, *face, *sector;
+    uint32_t *owner;
+} Mesh;
+
+static int neighbor(const Mesh *mesh, uint32_t edge)
+{
+    if (edge == UINT32_MAX) return -1;
+    uint32_t mirror = u32(mesh->portal + edge*12 + 4);
+    return (int)mesh->owner[mirror];
+}
+
+/* Only movement adjoins participate. Script gates, mover positions and
+ * collision clearances still need to be checked in the game. */
+static int route(const Mesh *mesh, ojIndyLevel *r, uint32_t start, uint32_t goal)
+{
+    uint32_t *queue = (uint32_t *)calloc(r->sectors, 2*sizeof(*queue));
+    if (!queue) return -2;
+    uint32_t *parent = queue + r->sectors;
+    uint32_t head = 0, tail = 1;
+    queue[0] = start;
+    parent[start] = start+1; /* zero marks undiscovered vertices */
+    while (head < tail && !parent[goal]) {
+        uint32_t current = queue[head++];
+        const uint8_t *sector = mesh->sector + 244*current;
+        uint32_t first = u32(sector+216), count = u32(sector+220);
+        for (uint32_t i = 0; i < count; ++i) {
+            uint32_t edge = u32(mesh->face + 56*(first+i) + 20);
+            if (edge == UINT32_MAX || !(u32(mesh->portal+12*edge) & 2)) continue;
+            int next = neighbor(mesh, edge);
+            if (parent[next]) continue;
+            parent[next] = current+1;
+            queue[tail++] = (uint32_t)next;
+        }
+    }
+    uint32_t length = 0;
+    if (parent[goal]) {
+        /* Reuse the queue for the reverse path. Every sector is visited once. */
+        for (uint32_t i = goal; ; i = parent[i]-1) {
+            queue[length++] = i;
+            if (i == start) break;
+        }
+        r->routeLength = length < OJ_INDY_ROUTE_CAP ? length : OJ_INDY_ROUTE_CAP;
+        for (uint32_t i = 0; i < r->routeLength; ++i)
+            r->route[i] = queue[length-1-i];
+    }
+    free(queue);
+    return (int)length-1;
+}
+
+static const char *topology(const ojIndyRequest *q, Mesh *mesh, ojIndyLevel *r)
+{
+    for (uint32_t i = 0; i < r->adjoins; ++i) {
+        const uint8_t *edge = mesh->portal + i*12;
+        const uint32_t mirror = u32(edge+4);
+        if (mirror >= r->adjoins || mirror == i || u32(mesh->portal+12*mirror+4) != i)
+            return "invalid portal mirror";
+        mesh->owner[i] = UINT32_MAX;
+        if (u32(edge) & 2) ++r->movingPortals;
+    }
+    uint32_t seen = 0, vertices = 0, corners = 0;
+    for (uint32_t i = 0; i < r->sectors; ++i) {
+        const uint8_t *sector = mesh->sector + 244*i;
+        uint32_t first = u32(sector+216), count = u32(sector+220), points = u32(sector+224);
+        if (first != seen || count > r->surfaces - seen || points > r->sectorVertices - vertices ||
+            !finiteFloats(sector+200,4)) return "invalid sector range or bounds";
+        seen += count;
+        vertices += points;
+        for (uint32_t j = first; j < seen; ++j) {
+            const uint8_t *face = mesh->face + 56*j;
+            uint32_t material = u32(face), edge = u32(face+20), n = u32(face+52);
+            if (n < 3 || n > r->corners - corners || !finiteFloats(face+24,7))
+                return "invalid surface points or lighting";
+            corners += n;
+            if (material != UINT32_MAX) {
+                if (material >= OJ_INDY_SHARED_BIT && material <= 0xffff) {
+                    ++r->staticReferences;
+                    if (q->surface >= 0 && material == u32(mesh->face + 56*q->surface))
+                        ++r->sharedSlotReferences;
+                } else if (material >= r->materials) return "material slot outside level";
+                ++r->texturedSurfaces;
+                if (r->materialIndex >= 0 && material == (uint32_t)r->materialIndex)
+                    ++r->material.references;
+            }
+            if (edge != UINT32_MAX) {
+                if (edge >= r->adjoins || mesh->owner[edge] != UINT32_MAX)
+                    return "invalid or repeated portal reference";
+                mesh->owner[edge] = i;
+            }
+            if ((int)j == q->surface) {
+                ojIndySurface *s = &r->surface;
+                s->sector = i;
+                s->material = material == UINT32_MAX ? -1 : (int32_t)material;
+                s->adjoin = edge == UINT32_MAX ? -1 : (int32_t)edge;
+                s->flags = u32(face+4); s->faceFlags = u32(face+8);
+                s->vertices = n;
+                for (unsigned k = 0; k < 3; ++k) s->normal[k] = f32(face+40+4*k);
+            }
+        }
+    }
+    if (seen != r->surfaces || vertices != r->sectorVertices || corners != r->corners)
+        return "geometry totals disagree";
+    for (uint32_t i = 0; i < r->adjoins; ++i)
+        if (mesh->owner[i] == UINT32_MAX) return "portal without a surface";
+    if (q->surface >= 0) r->surface.neighbor = neighbor(mesh,(uint32_t)r->surface.adjoin);
+    if (q->fromSector >= 0) {
+        r->routeHops = route(mesh,r,(uint32_t)q->fromSector,(uint32_t)q->toSector);
+        if (r->routeHops < -1) return "out of memory walking portals";
+    }
+    return NULL;
+}
+
+const char *ojIndy_ReadLevel(const uint8_t *data, size_t size, const ojIndyRequest *query,
+                             ojIndyLevel *r)
+{
+    static const ojIndyRequest nothing = {-1,-1,-1,-1};
+    const ojIndyRequest *q = query ? query : &nothing;
+    if (!data || !r || size < OJ_INDY_HEADER_SIZE || size > OJ_INDY_MAX_LEVEL ||
+        u32(data) != size || u32(data+1288) != 3 || !finiteFloats(data+1292,1))
+        return "invalid CND v3 header, gravity or length";
+    memset(r,0,sizeof(*r));
+    r->routeHops = -1;
+    r->materialIndex = q->material;
+    size_t nameLength = 0;
+    for (unsigned i = 1220; i < 1284 && data[i]; ++i) {
+        char ch = (char)data[i];
+        if (ch == '\\' || ch == '/') nameLength = 0;
+        else r->name[nameLength++] = lowerAscii(ch);
+    }
+    r->name[nameLength] = 0;
+    if (!nameLength || !memchr(data+1220, 0, 64)) return "invalid CND name";
+    r->bytes = (uint32_t)size;
+    r->gravity = f32(data+1292);
+    r->sounds = u32(data+1364);
+    r->materials = u32(data+1368);
+    r->vertices = u32(data+1384);
+    r->texVertices = u32(data+1400);
+    r->adjoins = u32(data+1416);
+    r->surfaces = u32(data+1424);
+    r->sectors = u32(data+1432);
+    r->models = u32(data+1452);
+    r->scripts = u32(data+1512);
+    r->cogs = u32(data+1524);
+    r->templates = u32(data+1536);
+    r->things = u32(data+1548);
+    r->pvsBytes = u32(data+1560);
+    if (q->surface < -1 || q->material < -1 || q->fromSector < -1 || q->toSector < -1 ||
+        (q->fromSector < 0) != (q->toSector < 0) ||
+        (q->surface >= 0 && (uint32_t)q->surface >= r->surfaces) ||
+        (q->material >= 0 && (uint32_t)q->material >= r->materials) ||
+        (q->fromSector >= 0 && ((uint32_t)q->fromSector >= r->sectors ||
+                                (uint32_t)q->toSector >= r->sectors)))
+        return "selection outside level";
+    Cursor c = {data+OJ_INDY_HEADER_SIZE, size-OJ_INDY_HEADER_SIZE};
+    MaterialTable mat;
+    const char *error = table(&c,r->materials,&mat);
+    if (error) return error;
+    const uint8_t *xyz = take(&c,r->vertices,12);
+    const uint8_t *uv = take(&c,r->texVertices,8);
+    Mesh mesh;
+    mesh.portal = take(&c,r->adjoins,12);
+    mesh.face = take(&c,r->surfaces,56);
+    const uint8_t *word = take(&c,1,4);
+    if (!xyz || !uv || !mesh.portal || !mesh.face || !word || r->adjoins > r->surfaces ||
+        !finiteFloats(xyz,3*r->vertices) || !finiteFloats(uv,2*r->texVertices))
+        return "invalid geometry or adjoin tables";
+    r->corners = u32(word);
+    const uint8_t *corners = take(&c,r->corners,24);
+    mesh.sector = take(&c,r->sectors,244);
+    word = take(&c,1,4);
+    if (!corners || !mesh.sector || !word) return "truncated corners or sectors";
+    r->sectorVertices = u32(word);
+    const uint8_t *indices = take(&c,r->sectorVertices,4);
+    if (!indices || c.left < r->pvsBytes) return "truncated sector references or PVS";
+    r->geometryEnd = (uint32_t)(size-c.left);
+    for (uint32_t i = 0; i < r->corners; ++i) {
+        const uint8_t *v = corners + i*24;
+        uint32_t tex = u32(v+4);
+        if (u32(v) >= r->vertices || (tex != UINT32_MAX && tex >= r->texVertices) ||
+            !finiteFloats(v+8,4)) return "invalid corner reference or lighting";
+    }
+    for (uint32_t i = 0; i < r->sectorVertices; ++i)
+        if (u32(indices+i*4) >= r->vertices) return "invalid sector vertex";
+    if (q->surface >= 0 && q->material == -1) {
+        uint32_t slot = u32(mesh.face + 56*q->surface);
+        if (slot < r->materials) r->materialIndex = (int)slot;
+    }
+    error = materials(data,&mat,r);
+    if (error) return error;
+    mesh.owner = (uint32_t *)calloc(r->adjoins ? r->adjoins : 1,sizeof(*mesh.owner));
+    if (!mesh.owner) return "out of memory mapping portals";
+    error = topology(q,&mesh,r);
+    free(mesh.owner);
+    return error;
+}
