@@ -216,9 +216,11 @@
 #define NUM_JKPLAYER_THINGS (16)
 #endif
 
-// Keep storage large enough for MotS in every build; mode-specific scans and
-// serialized versions still select the exact JK/MotS usable slot counts.
+// Altered: both games expose ACTIVATE0 through ACTIVATE31 to items.dat.
+// Keep the spare storage entry out of the local input and registration loops.
+// The save and DSS widths still come from the serialized version.
 #define SITHINVENTORY_NUM_POWERKEYBINDS (SITHINVENTORY_POWERKEYBIND_COUNT_MOTS+1)
+#define SITHINVENTORY_NUM_HOTKEYS (SITHINVENTORY_NUM_POWERKEYBINDS - 1)
 
 #define SITHBIN_NUMBINS (200)
 

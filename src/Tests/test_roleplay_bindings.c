@@ -1,5 +1,6 @@
 /* Real input registry and player profile codec with no game files or hardware. */
 #include "types.h"
+#include "Gameplay/sithInventoryKeybinds.h"
 #include <assert.h>
 #include <stdarg.h>
 #include <stdio.h>
@@ -24,6 +25,8 @@ static stdControlKeyInfo sithControl_aInputFuncToKeyinfo[INPUT_FUNC_MAX];
 static StdConffileEntry stdConffile_g_entry;
 static char stdConffile_g_aLine[256];
 static unsigned int sithWeapon_controlOptions;
+static SithInventoryType sithInventory_g_aTypes[SITHBIN_NUMBINS];
+static SithControlBinding sithInventory_powerKeybinds[SITHINVENTORY_NUM_POWERKEYBINDS];
 static FILE *profile;
 
 static int stdConffile_Printf(const char *fmt, ...)
@@ -135,11 +138,47 @@ static void checkStrafeBindings(void)
 }
 #endif
 
+// The mod supplies the actions. Switching to a smaller table must also
+// retire held keys and leave USELASTSELECTED and the RP actions alone.
+static void checkInventoryBindings(void)
+{
+    const int counts[] = {20, 26, 32, 35, 17, 0};
+    for (int mots = 0; mots <= 1; ++mots) {
+        Main_bMotsCompat = mots;
+        for (size_t n = 0; n < sizeof(counts) / sizeof(counts[0]); ++n) {
+            memset(sithInventory_g_aTypes, 0, sizeof(sithInventory_g_aTypes));
+            memset(sithControl_inputFuncToControlType, 0, sizeof(sithControl_inputFuncToControlType));
+            for (int i = 0; i < counts[n]; ++i)
+                sithInventory_g_aTypes[3*i + 1].flags = 0x101;
+            for (int i = 0; i < 32; ++i)
+                sithInventory_powerKeybinds[i].idk = 1;
+
+            int count = counts[n] > 32 ? 32 : counts[n];
+            assert(sithInventory_KeybindInit() == count);
+            for (int i = 0; i < 32; ++i) {
+                SithControlBinding *slot = &sithInventory_powerKeybinds[i];
+                assert(slot->enabled == (i < count) && !slot->idk);
+                assert(!!sithControl_inputFuncToControlType[INPUT_FUNC_ACTIVATE0 + i] == (i < count));
+                if (i < count)
+                    assert(slot->binding == 3*i + 1);
+            }
+            assert(!sithInventory_powerKeybinds[32].enabled);
+            for (int i = INPUT_FUNC_ACTIVATE31 + 1; i < INPUT_FUNC_MAX; ++i)
+                assert(!sithControl_inputFuncToControlType[i]);
+        }
+    }
+    assert(sithInventory_GetPowerKeybindCountForSerializedVersion(0x7D0) == 20);
+    assert(sithInventory_GetPowerKeybindCountForSerializedVersion(0x7D6) == 32);
+    puts("JK and MotS inventory hotkeys and serialized widths passed.");
+}
+
 int main(void)
 {
     sithControl_RegisterControlFunctions();
     assert(!sithControl_inputFuncToControlType[75]); // Browser duel slot stays reserved
     checkPerformanceBindings();
+    checkInventoryBindings();
+    sithControl_RegisterControlFunctions();
 #ifdef QOL_IMPROVEMENTS
     checkStrafeBindings();
 #endif
