@@ -1,6 +1,6 @@
 # openjkdf2-mcp
 
-Version 1.7.1 provides 18 local stdio tools for `OpenJedaii` using the Python 3.11+ standard library.
+Version 1.8.0 provides 18 local stdio tools for `OpenJedaii` using the Python 3.11+ standard library.
 
 ## Files
 
@@ -10,7 +10,7 @@ Version 1.7.1 provides 18 local stdio tools for `OpenJedaii` using the Python 3.
 - `png_util.py` — pure-stdlib P6 PPM parser, lossless PNG encoder, and PNG IHDR/CRC inspector
 - `engine_ops.py` — `engine_doctor`, `capture_view`, `render_probe`, `run_scenario`, `PUPTRACE`/`RENDERPROBE` parsers, and process-group/Xvfb lifecycle
 - `session_manager.py` — supervised live `-agent` session manager (`session_start`, `session_state`, `session_input`, `session_capture`, `session_logs`, `session_stop`) with watchdog reaper
-- `indy.py` inspects GOB/CND geometry and materials and checks live worlds, camera frames, traces and inputs. See [Indy setup and CLI](../../docs/OPENJKDF2_MCP.md#indiana-jones-and-the-infernal-machine) and `tests/live_indy.py`. You can also [test a compiled RED edit](../../docs/OPENJKDF2_MCP.md#test-a-rebuilt-canyonlands-level) by SHA-256.
+- `indy.py` inspects GOB/CND geometry and materials and checks live worlds, camera frames, traces and inputs. See [Indy setup and CLI](../../docs/OPENJKDF2_MCP.md#indiana-jones-and-the-infernal-machine) and `tests/live_indy.py`. You can also [verify a quicksave](../../docs/OPENJKDF2_MCP.md#verify-an-indy-quicksave) or [test a compiled RED edit](../../docs/OPENJKDF2_MCP.md#test-a-rebuilt-canyonlands-level) by SHA-256.
 - `network_sessions.py` manages local co-op and multiplayer pairs, checks both rosters and coordinates input.
 - `scenario_runner.py` — isolated subprocess wrapper invoking `scripts/agent_scenario.py`
 - `example_config.json` — sample JSON config for `--config`

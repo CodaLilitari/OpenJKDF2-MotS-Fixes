@@ -7,11 +7,12 @@ the GNU Affero General Public License version 3. Babylon is licensed under
 the Mozilla Public License 2.0. See licenses/ and the upstream README.md
 for the license texts, contributors and other third-party notices.
 
-The integration modifies both entry points, JonesMain and JonesFile in
-the build directory. It honors --data on first launch and fixes level-start save
-timing and path handling. It adds campaign and loose level selection, frame capture
-and camera, player and surface diagnostics. The OpenJedaii desktop
-player starts this program as a separate process.
+The integration modifies both entry points, JonesMain, JonesFile, sithGamesave
+and sithGamesaveExtra in the build directory. It honors --data on first launch,
+fixes save timing and paths, restores relative task delays and preserves delayed
+attacks and minecart drag in optional J3EX records. It adds campaign and loose
+level selection, frame capture and camera, player and surface diagnostics.
+The OpenJedaii desktop player starts this program as a separate process.
 
 Source and instructions to rebuild this module:
   https://github.com/seelenkuchen/Jones3DEX/tree/989d5546cf05f5151c3e00855424035fc039ca18

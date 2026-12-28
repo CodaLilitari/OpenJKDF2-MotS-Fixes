@@ -21,7 +21,7 @@ SERVER = (
     "server.py", "session_manager.py", "tests/live_droidworks.py", "tests/live_indy.py",
     "tests/live_indy_player.py", "tests/live_network.py", "tests/test_mcp_server.py",
 )
-README = """# OpenJedaii MCP 1.7.1
+README = """# OpenJedaii MCP 1.8.0
 
 Use this Python 3.11+ kit on Linux or WSL to inspect a game or test both
 players together. It includes 18 tools, a sample configuration, smoke tests
@@ -31,6 +31,8 @@ For [Indiana Jones](docs/OPENJKDF2_MCP.md#indiana-jones-and-the-infernal-machine
 build the matching [Indy game module](docs/INDY.md) and set both `binary`
 and `indy_binary` to the OpenJedaii player. To check a RED or Prism edit, follow the
 [rebuilt Canyonlands test](docs/OPENJKDF2_MCP.md#test-a-rebuilt-canyonlands-level).
+To [verify F5 and F8](docs/OPENJKDF2_MCP.md#verify-an-indy-quicksave), run
+`python3 -B tools/openjkdf2-mcp/tests/live_indy.py --config /absolute/config.json --quicksave`.
 For [DroidWorks](docs/OPENJKDF2_MCP.md#droidworks),
 add `droidworks_root` to your private config, build with agent hooks and run
 `python3 -B tools/openjkdf2-mcp/tests/live_droidworks.py --config /absolute/config.json`.

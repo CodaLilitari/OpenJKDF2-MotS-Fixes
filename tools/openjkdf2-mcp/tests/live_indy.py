@@ -11,7 +11,17 @@ import sys
 from live_network import check, run
 
 
-async def census(mcp, report, frames, compare_input):
+def verify_save(result, restored):
+    info = result["quickSave"]
+    path = Path(result["sessionDir"]) / "user" / "SaveGames" / "QUICKSAVE.nds"
+    with path.open("rb") as save:
+        check(hashlib.file_digest(save, "sha256").hexdigest() == info["sha256"]
+              and path.stat().st_size == info["bytes"], "Quicksave differs from its receipt")
+    check(info["level"] == result["level"].lower() and info["restored"] == restored,
+          "Unexpected quicksave mission or restore status")
+
+
+async def census(mcp, report, frames, compare_input, check_save, compare_resume):
     """Check world entry or sample each opening after the same number of frames."""
     directory, _ = await mcp.tool("indy_inspect", list_levels=True)
     check(directory["count"] == 17, "Incomplete campaign")
@@ -19,11 +29,17 @@ async def census(mcp, report, frames, compare_input):
     report["campaignFrames"] = frames
     report["campaign"] = []
     unchanged = []
+    differences = []
+    actions = [{"frame": frames - 100, "key": "F5", "duration": 2},
+               {"frame": frames - 40, "key": "F8", "duration": 2}] if check_save else []
     for row in directory["levels"]:
         name = row["level"]
         info, _ = await mcp.tool("indy_inspect", level=name, surface=0, timeout=45)
-        result, images = await mcp.tool("indy_run", level=name, surface=0, frames=frames,
-                                        timeout=140, timeout_seconds=120)
+        try:
+            result, images = await mcp.tool("indy_run", level=name, surface=0, frames=frames, keys=actions,
+                                            timeout=140, timeout_seconds=120)
+        except RuntimeError as exc:
+            raise RuntimeError(f"{name}: {exc}") from exc
         check(not images and result["level"].lower() == name, f"Incorrect world: {name}")
         for key in ("binarySha256", "moduleSha256", "stepMs"):
             check(report.setdefault(key, result[key]) == result[key], f"Runtime changed at {name}")
@@ -39,6 +55,35 @@ async def census(mcp, report, frames, compare_input):
                                    "view": result["view"], "dataWarnings": result["dataWarnings"],
                                    "cogWarnings": result["cogWarnings"],
                                    "cogWarningsByScript": result["cogWarningsByScript"]})
+        if check_save:
+            verify_save(result, restored=True)
+            check(result["eventsConfirmed"] == 4, f"Missing F5/F8 input at {name}")
+            report["campaign"][-1].update(quickSave=result["quickSave"], eventsConfirmed=4)
+            if compare_resume:
+                # F8 discards the 60 frames since F5. Stop a separate run at
+                # the same game clock and compare the actual player state.
+                end = frames - (actions[1]["frame"] - actions[0]["frame"])
+                reference, images = await mcp.tool("indy_run", level=name, surface=0, frames=end,
+                                                   keys=actions[:1], timeout=140, timeout_seconds=120)
+                verify_save(reference, restored=False)
+                check(not images and reference["eventsConfirmed"] == 2 and
+                      reference["sessionDir"] != result["sessionDir"] and reference["state"]["frame"] == end,
+                      f"Missing independent F5 run: {name}")
+                check(all(result[k] == reference[k] for k in ("level", "moduleSha256", "binarySha256", "stepMs"))
+                      and result["quickSave"]["gameTimeMs"] == reference["quickSave"]["gameTimeMs"],
+                      f"Different runtime or save time: {name}")
+                fields = ("gameTime", "playerPos", "playerHealth", "playerSector")
+                changed = [k for k in fields if result["state"][k] != reference["state"][k]]
+                for key in ("controlsDisabled", "invisible", "thingDisabled"):
+                    if result["view"][key] != reference["view"][key]:
+                        changed.append(key)
+                report["campaign"][-1]["uninterrupted"] = {
+                    "session": reference["sessionDir"], "state": reference["state"],
+                    "stateSha256": reference["stateSha256"], "quickSave": reference["quickSave"],
+                    "view": reference["view"], "differences": changed,
+                }
+                if changed:
+                    differences.append(f"{name} ({', '.join(changed)})")
         if not compare_input:
             continue
         keys = [{"frame": frames - 35, "key": "Up", "duration": 20}]
@@ -57,11 +102,42 @@ async def census(mcp, report, frames, compare_input):
         }
         if not moved:
             unchanged.append(name)
+    check(not differences, f"Restored player differs from uninterrupted play: {', '.join(differences)}")
     check(not unchanged, f"No position change after Up in {', '.join(unchanged)}")
 
 
+async def quicksave(mcp, report, override):
+    """Save on solid ground, move again, and prove that F8 undoes the second step."""
+    actions = [{"frame": 900, "key": "Down", "duration": 3},
+               {"frame": 955, "key": "F5", "duration": 2},
+               {"frame": 970, "key": "Down", "duration": 6},
+               {"frame": 1010, "key": "F8", "duration": 2}]
+    runs = {}
+    for count, trial in enumerate(("saved", "continued", "restored"), 2):
+        result, images = await mcp.tool("indy_run", timeout=140, timeout_seconds=120, frames=1040,
+                                        step_ms=33, keys=actions[:count], **override)
+        check(not images and result["eventsConfirmed"] == count * 2, "Missing quicksave inputs")
+        check(result["level"].lower() == "00_cyn.cnd" and result["state"]["frame"] == 1040,
+              "Incomplete Canyonlands run")
+        if override:
+            check(result["testLevel"]["gameRead"] and result["testLevel"]["sha256"] == override["level_sha256"],
+                  "The game did not read the selected level")
+        verify_save(result, restored=(trial == "restored"))
+        for key in ("binarySha256", "moduleSha256"):
+            check(report.setdefault(key, result[key]) == result[key], "Runtime changed")
+        runs[trial] = result
+        report[trial] = result
+    check(len({r["sessionDir"] for r in runs.values()}) == 3, "Session reused")
+    check(len({r["quickSave"]["sha256"] for r in runs.values()}) == 1, "Quicksaves differ")
+    saved, continued, restored = (r["state"] for r in runs.values())
+    check(saved["playerPos"] != continued["playerPos"], "Second step did not move the player")
+    check(all(saved[k] == restored[k] for k in ("playerPos", "playerHealth", "playerSector")),
+          "Quickload did not restore the saved player")
+    check(restored["gameTime"] < continued["gameTime"], "Game clock did not return to the save")
+
+
 async def exercise(mcp, report, *, level_sha256=None, campaign=False, render=False,
-                   campaign_frames=3, compare_input=False):
+                   campaign_frames=3, compare_input=False, check_save=False, compare_resume=False):
     init = await mcp.request("initialize", {"protocolVersion": "2025-03-26"})
     report["server"] = init["serverInfo"]
     await mcp.send(method="notifications/initialized")
@@ -71,11 +147,14 @@ async def exercise(mcp, report, *, level_sha256=None, campaign=False, render=Fal
     indy = doctor["gameRoots"]["indy"]
     check(indy["valid"], "Check engine_doctor.gameRoots.indy")
     integrated = indy["nativeInspection"]
-    check(integrated or not (campaign or render), "Use the integrated OpenJedaii Indy module")
+    check(integrated or not (campaign or render or check_save), "Use the integrated OpenJedaii Indy module")
     if campaign:
-        await census(mcp, report, campaign_frames, compare_input)
+        await census(mcp, report, campaign_frames, compare_input, check_save, compare_resume)
         return
     override = {} if level_sha256 is None else {"level_sha256": level_sha256}
+    if check_save:
+        await quicksave(mcp, report, override)
+        return
     if integrated:
         info, _ = await mcp.tool("indy_inspect", timeout=45, surface=626, route=[72, 70], **override)
         report["inspection"] = info
@@ -141,12 +220,18 @@ def main():
     parser.add_argument("--config", type=Path, required=True)
     parser.add_argument("--level-sha256", help="Use a rebuilt Canyonlands CND with this SHA-256")
     parser.add_argument("--render", action="store_true", help="Capture the player camera in the no-input run")
+    parser.add_argument("--quicksave", action="store_true",
+                        help="Compare three Canyonlands trials or, with --campaign, test F5/F8 in each world")
     parser.add_argument("--campaign", action="store_true", help="Check all 17 installed maps")
     parser.add_argument("--campaign-frames", type=int, metavar="N",
                         help="Run N frames in each world for --campaign (1 to 18000, default 3)")
     parser.add_argument("--campaign-input", action="store_true",
                         help="With --campaign, repeat each opening with Up (default 1800 frames per run)")
+    parser.add_argument("--compare-resume", action="store_true",
+                        help="With --campaign --quicksave, compare each restored player with uninterrupted play")
     args = parser.parse_args()
+    if args.compare_resume and not (args.campaign and args.quicksave):
+        parser.error("--compare-resume requires --campaign --quicksave")
     if args.campaign_input:
         if not args.campaign or (args.campaign_frames is not None and args.campaign_frames < 36):
             parser.error("--campaign-input requires --campaign and at least 36 frames")
@@ -155,12 +240,19 @@ def main():
         parser.error("--campaign-frames requires --campaign and a count between 1 and 18000")
     if args.campaign and (args.level_sha256 or args.render):
         parser.error("--campaign cannot use --render or --level-sha256")
+    if args.quicksave and (args.campaign_input or args.render):
+        parser.error("--quicksave cannot use --campaign-input or --render")
+    if args.campaign and args.quicksave:
+        args.campaign_frames = args.campaign_frames or 1900
+        if args.campaign_frames < 100:
+            parser.error("--campaign --quicksave requires at least 100 frames")
     report = {"ok": False}
     try:
         async def exercise_selected(mcp, result):
             await exercise(mcp, result, level_sha256=args.level_sha256, campaign=args.campaign,
                            render=args.render, campaign_frames=args.campaign_frames or 3,
-                           compare_input=args.campaign_input)
+                           compare_input=args.campaign_input, check_save=args.quicksave,
+                           compare_resume=args.compare_resume)
 
         asyncio.run(run(args.config, report, exercise_selected))
         report["ok"] = True

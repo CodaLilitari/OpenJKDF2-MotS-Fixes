@@ -20,17 +20,21 @@ from mcp_stdio import ToolExecutionError, ToolSpec
 from png_util import convert_indy_bmp_to_png, encode_base64_png
 from paths import (
     atomic_write_json, check_whole_int, ensure_private_dir, read_regular_bytes,
-    sha256_file, validate_absolute_path,
+    read_regular_json, sha256_file, validate_absolute_path,
 )
 
 # JonesHeadless.c accepts a fixed set of names plus engine key numbers.
 # Look defaults to Insert (STDKEY_INSERT in stdKeys.h). Only accept names
 # from clients, even for keys without a named headless spelling.
-KEYS = ("Up", "Down", "Left", "Right", "Space", "Ctrl", "Alt", "Shift", "Enter", "Mouse1", "Mouse2", "Insert")
-KEY_TOKENS = {"Insert": str(0xD2)}
+KEY_TOKENS = {"Insert": str(0xD2), "F5": str(0x3F), "F8": str(0x42)}
+KEYS = ("Up", "Down", "Left", "Right", "Space", "Ctrl", "Alt", "Shift", "Enter", "Mouse1", "Mouse2", *KEY_TOKENS)
 ARCHIVES = ("Jones3D.GOB", "CD1.GOB", "CD2.GOB")
 MAX_LOG = 2 * 1024 * 1024
 MAX_STATE = 4 * 1024 * 1024
+MAX_SAVE = 16 * 1024 * 1024
+# sith/types.h NdsHeader v13. Keep only version, level, milliseconds and thumbnail flag.
+NDS_HEADER = struct.Struct("<i64x128s128xI592xi264x")
+NDS_THUMBNAIL_BYTES = 128 * 96 * 3
 LIMITS = {"frames": (1, 18000, 935), "step_ms": (1, 100, 33), "timeout_seconds": (1, 300, 90)}
 MAX_PRESSES = 64
 LEVELS = ("00_cyn.cnd", "01_bab.cnd", "02_riv.cnd", "03_shs.cnd", "05_lag.cnd",
@@ -154,7 +158,7 @@ def _observe_read(path: Path):
 
 
 @contextmanager
-def _indy_session(config: ServerConfig, args: dict[str, Any]):
+def _indy_session(config: ServerConfig, args: dict[str, Any], *, isolate_saves: bool = False):
     """Validate the exact snapshot before allocating any session files."""
     level = _level(args)
     if "level_sha256" in args:
@@ -170,6 +174,10 @@ def _indy_session(config: ServerConfig, args: dict[str, Any]):
         data = None
     sessions = ensure_private_dir(config.sessions_dir, label="sessions_dir")
     work = Path(tempfile.mkdtemp(prefix="indy-", dir=sessions))
+    if isolate_saves:
+        # Jones migrates ../SaveGames on startup. Keep that directory inside
+        # the fresh session too, so F8 can never pick up a previous quicksave.
+        work = ensure_private_dir(work / "play")
     if data is None:
         yield work, None
         return
@@ -223,11 +231,12 @@ def indy_doctor(config: ServerConfig) -> dict[str, Any]:
         return {"valid": False, "error": str(exc)}
 
 
-def _script(presses: Any, frames: int) -> list[str]:
+def _script(presses: Any, frames: int) -> tuple[list[str], dict[str, int]]:
     if not isinstance(presses, list) or len(presses) > MAX_PRESSES:
         raise ToolExecutionError(f"keys must be a list of at most {MAX_PRESSES} presses")
     events: list[tuple[int, str, str]] = []
     releases: dict[str, int] = {}
+    quick: dict[str, int] = {}
     previous = -1
     for press in presses:
         if not isinstance(press, dict) or set(press) != {"frame", "duration", "key"}:
@@ -239,11 +248,78 @@ def _script(presses: Any, frames: int) -> list[str]:
         end = start + check_whole_int("duration", press["duration"], 1, frames)
         if start < previous or end >= frames or start <= releases.get(key, -1):
             raise ToolExecutionError("Order presses by frame, separate repeats and release before the final frame")
+        if key in ("F5", "F8"):
+            if key in quick or (key == "F8" and ("F5" not in releases or start <= releases["F5"])):
+                raise ToolExecutionError("Use one F5, then optionally one F8 after releasing F5 in this run")
+            quick[key] = start
         releases[key] = end
         previous = start
         token = KEY_TOKENS.get(key, key)
         events.extend(((start, token, "down"), (end, token, "up")))
-    return [f"frame {f}: key {key} {action}" for f, key, action in sorted(events, key=lambda row: row[0])]
+    lines = [f"frame {f}: key {key} {action}" for f, key, action in sorted(events, key=lambda row: row[0])]
+    return lines, quick
+
+
+def _saved_task_delays(raw: bytes, offset: int) -> list[int]:
+    """Walk the v13 DSS stream up to ENDSECTION, leaving audio and other tails opaque."""
+    # Libs/sith/Dss/sithDSS.h and sithGamesave_ReadBlockTypeLength.
+    # The task stream follows queue order, including equal deadlines.
+    delays = []
+    blocks = 0
+    while offset + 6 <= len(raw):
+        kind, size = struct.unpack_from("<HI", raw, offset)
+        offset += 6
+        if kind == 44:
+            if blocks and not size and offset < len(raw):
+                return delays
+            break
+        if not kind or size > 3072 or offset + size > len(raw):
+            break
+        if kind == 23:
+            if size != 22 or len(delays) == 256:
+                raise ToolExecutionError("Invalid Indy task record in the quicksave")
+            delays.append(struct.unpack_from("<i", raw, offset)[0])
+        offset += size
+        blocks += 1
+    raise ToolExecutionError("Missing or incomplete world section in the Indy quicksave")
+
+
+def _quicksave(work: Path, level: str, quick: dict[str, int], log: str, levels: list[str]) -> dict[str, Any]:
+    """Distinguish input delivery from a committed save and a completed restore."""
+    path = work / "user" / "SaveGames" / "QUICKSAVE.nds"
+    validate_absolute_path(str(path), label="quicksave", reject_ancestor_symlinks=True, must_exist=False)
+    # sithGamesave_Process records lastSaveGame only after SaveFile succeeds.
+    # Jones.cfg can use backslashes even on POSIX. Never open its path.
+    cfg = read_regular_json(work / "user" / "Jones.cfg") or {}
+    gameplay = cfg.get("gameplay")
+    last = gameplay.get("lastSaveGame") if isinstance(gameplay, dict) else None
+    if not isinstance(last, str) or last.replace("\\", "/") != str(path):
+        raise ToolExecutionError("F5 did not commit a quicksave here. Try after the opening with control enabled")
+    raw = read_regular_bytes(path, MAX_SAVE)
+    # Fixed-width NdsHeader (sith/types.h), optional 128x96 RGB thumbnail,
+    # then world data. Only an actual restore proves the game can read it.
+    if not raw or len(raw) <= NDS_HEADER.size:
+        raise ToolExecutionError("Missing or truncated Indy quicksave")
+    version, name, game_ms, thumbnail = NDS_HEADER.unpack_from(raw)
+    if (version != 13 or name.split(b"\0", 1)[0].lower() != level.encode("ascii")
+            or thumbnail not in (0, 1) or len(raw) <= NDS_HEADER.size + thumbnail * NDS_THUMBNAIL_BYTES):
+        raise ToolExecutionError("Indy quicksave header or level mismatch")
+    saved_delays = _saved_task_delays(raw, NDS_HEADER.size + thumbnail * NDS_THUMBNAIL_BYTES)
+    load_requested = "F8" in quick
+    successes = re.findall(r"^sithGamesave\.c\(\d+\): RESTORE: returning SUCCESS!$", log, re.M)
+    mission_loads = [n.lower() for n in levels if n.lower() != "jones3dstatic.cnd"]
+    if len(successes) != int(load_requested) or mission_loads != [level] * (1 + len(successes)):
+        raise ToolExecutionError("The game did not confirm the requested quicksave/restore sequence")
+    delays = re.findall(r"^sithGamesave\.c\(\d+\): RESTORE: next task in (-?\d{1,10}) ms$", log, re.M)
+    if len(delays) > len(successes) or "RESTORE: ignoring damaged savegame extra data" in log:
+        raise ToolExecutionError("Unexpected queue or damaged extra data in the quicksave restore")
+    observed = int(delays[0]) if delays else None
+    if load_requested and saved_delays and saved_delays[0] != observed:
+        raise ToolExecutionError("First restored task does not match the save. Rebuild the Indy game module")
+    return {"file": str(path.relative_to(work)), "level": level, "version": version, "gameTimeMs": game_ms,
+            "savedTaskDelaysMs": saved_delays, "nextTaskDelayMs": observed,
+            "bytes": len(raw), "sha256": hashlib.sha256(raw).hexdigest(), "saveKeyFrame": quick["F5"],
+            "loadKeyFrame": quick.get("F8"), "restored": bool(successes)}
 
 
 def _finite(value: str) -> float:
@@ -443,18 +519,20 @@ def indy_run(args: dict[str, Any], config: ServerConfig, registry: ProcessRegist
     options = {k: check_whole_int(k, args.get(k, default), low, high)
                for k, (low, high, default) in LIMITS.items()}
     frames = options["frames"]
-    script = _script(args.get("keys", []), frames)
+    script, quick = _script(args.get("keys", []), frames)
     level = _level(args)
     capture = check_whole_int("capture_frame", args["capture_frame"], 1, frames) if "capture_frame" in args else None
     surface = check_whole_int("surface", args["surface"], 0, MAX_INDEX) if "surface" in args else None
     binary, data, sizes = _paths(config)
     integrated = _integrated(config)
+    if quick and not integrated:
+        raise ToolExecutionError("Quicksave and quickload require the integrated OpenJedaii Indy module")
     if not integrated and (level != OPENING or surface is not None or capture is not None):
         raise ToolExecutionError("Direct level selection, surface probes and captures require OpenJedaii Indy")
     module = _module(binary) if integrated else None
     digest = sha256_file(binary)
     module_digest = sha256_file(module) if module else None
-    with _indy_session(config, args) as (work, test_level):
+    with _indy_session(config, args, isolate_saves=bool(quick)) as (work, test_level):
         user = ensure_private_dir(work / "user")
         atomic_write_json(user / "Jones.cfg", {"version": "1.0.0", "startMode": 0})
         command = [str(binary)]
@@ -500,6 +578,8 @@ def indy_run(args: dict[str, Any], config: ServerConfig, registry: ProcessRegist
     }
     if (integrated or test_level is not None) and levels[-1].lower() != level:
         raise ToolExecutionError("The runner did not finish in the requested level")
+    if quick:
+        result["quickSave"] = _quicksave(work, level, quick, log, levels)
     if test_level is not None:
         if integrated:
             # The player itself inspects the header and geometry first. An
@@ -575,7 +655,8 @@ def indy_spec(config: ServerConfig, registry: ProcessRegistry) -> ToolSpec:
     fields["keys"] = {
         "type": "array", "maxItems": MAX_PRESSES,
         "description": "Ordered presses. Duration is in frames. Release before the last frame. "
-                       "Insert activates Look with the default controls.",
+                       "Insert activates Look. In OpenJedaii Indy, use F5 once after gaining control to save, "
+                       "then optionally F8 once after releasing F5 to restore that run's quicksave.",
         "items": {
             "type": "object", "additionalProperties": False, "required": ["key", "frame", "duration"],
             "properties": {"key": {"type": "string", "enum": list(KEYS)},

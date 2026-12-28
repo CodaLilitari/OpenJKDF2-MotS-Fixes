@@ -86,6 +86,45 @@ mkdir user
   an operator-approved CND by SHA-256 and a campaign check. An ordinary MCP
   call never accepts an arbitrary level path or command line.
 
+### Quicksave and resume
+
+After the opening returns control, press F5 to save and F8 to load.
+For an agent, [verify the quicksave](OPENJKDF2_MCP.md#verify-an-indy-quicksave)
+in a fresh session. The raw headless input file uses engine key numbers
+63 and 66 for these two keys. MCP and its CLI accept the names `F5` and `F8`.
+
+We checked both directions between the Windows x64 and Linux x86-64
+modules on the same data. Each could restore the other's Canyonlands
+level-start save and a quicksave made after a short step. The quicksaves
+were byte-identical (130,504 bytes), and both players restored the same
+position, sector and health. These checks cover this opening and these
+module builds. Other missions, retail executables and arbitrary mod saves
+need separate checks. Keep the original file when testing a restore.
+
+### What the game preserves across a load
+
+The optional game sets the saved clock before replaying task records.
+Otherwise the engine adds each relative delay to the new level's startup
+time. In our Palawan Lagoon test this made six timers due immediately.
+After the fix the first two had 129 ms left and the other four had 333 ms.
+Existing saves benefit from this change.
+
+With the default quality-of-life build, new saves can also carry two
+records in Jones3D EX's version 1 `J3EX` trailer. The original version 13
+header and game blocks are unchanged.
+
+| Tag | Stored state | Why it matters |
+| --- | --- | --- |
+| `OJAF` | Actor index and signature, delayed fire flags, weapon, aim and range | An attack animation can reach its hit marker before the AI makes another decision. |
+| `OJMC` | Local player's index and signature, current minecart drag | Restoring velocity alone changes acceleration on the next slope. |
+
+The loader reads the entire trailer before applying these records. It
+checks each object's identity and rebuilds the world's free object list
+before creating cart lights. An old save without these records uses the
+game's existing defaults. The previous OpenJedaii module also loaded our
+new Meroë (`11_pyr`) and minecart (`12_sol`) saves, skipping the new records.
+This compatibility check does not cover the retail executable.
+
 ### Playtest a RED or Prism edit
 
 Use a **trusted** rebuilt campaign CND. Compile an edited NDY first. The game
@@ -182,6 +221,17 @@ python3 -B tools/openjkdf2-mcp/tests/live_indy_player.py \
   --player "$player" --data "$game" --gameplay
 ```
 
+With the headless module installed, test a stock F5 save in two separate
+processes on either platform. The test steps on the ledge, saves, then
+starts a new player with `--load` in another temporary profile. It compares
+the restored position, sector and health and verifies that the original
+file stayed unchanged. The temporary save is removed when the test exits.
+
+```sh
+python3 -B tools/openjkdf2-mcp/tests/live_indy_player.py \
+  --player "$player" --data "$game" --quicksave
+```
+
 ## Implementation and evidence
 
 `src/Indy` is an independent, read-only C implementation. It understands
@@ -196,7 +246,7 @@ A passing inspection does not make an untrusted mod safe to execute.
 The optional game is a separate executable because Indy's world, scripting,
 camera, save and rendering interfaces differ from JK's. The player only
 starts the designated sibling executable. The integration checks the Git
-revision when available and the contents of all four modified source
+revision when available and the contents of all six modified source
 files. It generates the changes in the build directory and retains the
 upstream runtime guards. For the opening autosave, it waits past the
 one-millisecond startup yield before delivering the save notification to a
@@ -237,6 +287,15 @@ occupied different sectors in eight runs. Each pass produced the same
 - `11_pyr.cnd` added eight `jeep_cutscene_pyr.cog` warnings. The script
   used an invalid thing (496) for gas-can mesh and user-data operations.
   The game printed two messages on the same line.
+
+A separate Linux [save comparison](OPENJKDF2_MCP.md#verify-an-indy-quicksave)
+started each mission twice, with F5 at frame 1,800 in both runs. One run
+used F8 at 1,860 and finished at 1,900. The uninterrupted run stopped at
+1,840. All 17 pairs matched on game clock, player position, sector, health,
+visibility and control flags. In Meroë the hit at the next attack marker
+now lands. In Solomon's Mines the cart follows the same path down the track.
+The save files themselves can differ between runs. These samples do not
+prove deterministic world state or progression between missions.
 
 Use `indy_inspect` to check a face before changing its material. In a live
 run, compare the player's `thingDisabled`, `controlsDisabled` and camera

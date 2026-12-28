@@ -2,7 +2,7 @@
 
 `tools/openjkdf2-mcp/server.py` is a **Python 3.11+ standard-library-only** (zero external `pip` dependencies) local stdio [Model Context Protocol (MCP)](https://modelcontextprotocol.io/) server for `OpenJedaii`.
 
-Version 1.7.1 exposes 18 tools. For [DroidWorks](#droidworks), use the native mission runner. For [Indy](#indiana-jones-and-the-infernal-machine), use the OpenJedaii player and optional headless game module. For a local two-player test, start with [Local co-op and multiplayer pairs](#local-co-op-and-multiplayer-pairs).
+Version 1.8.0 exposes 18 tools. For [DroidWorks](#droidworks), use the native mission runner. For [Indy](#indiana-jones-and-the-infernal-machine), use the OpenJedaii player and optional headless game module. For a local two-player test, start with [Local co-op and multiplayer pairs](#local-co-op-and-multiplayer-pairs).
 
 - **`-capture` (`sed-engine-capture-v1` + `sdl-offscreen` EGL)**: posed multi-shot camera inspection in JK1 and MotS (single-player and `-mp` character model checks).
 - **`-renderprobe`**: post-composite backbuffer PNG captures with bloom/SSAO toggles, `.png.txt` metadata sidecars, and `RENDERPROBE_JKGM_UPLOAD` JSON receipts.
@@ -162,6 +162,7 @@ can block a step. Inspect the two camera and player states in that case.
 
 Input starts at frame zero. Allowed keys are `Up`, `Down`, `Left`, `Right`,
 `Space`, `Ctrl`, `Alt`, `Shift`, `Enter`, `Mouse1`, `Mouse2` and `Insert`.
+The integrated runner also accepts [F5 and F8](#verify-an-indy-quicksave).
 Use the key names even when the engine log shows a number. Leave a gap
 before repeating the same key and release it before the run ends. The server
 checks every down and up event, the data directory, world, frame count and
@@ -192,6 +193,78 @@ route from 72 to 2 is 72 → 71 → 70 → 2. It describes connectivity, without
 recording the player's path. Both CD archives produced unknown-release hash
 warnings. The integrated module fixed the ten opening COG warnings seen
 with the earlier standalone setup.
+
+### Verify an Indy quicksave
+
+Use the integrated player with a fresh Enhanced profile. The Up test above
+can carry Indy over the edge if the run continues. This example uses two
+short steps on solid ground. Pass this JSON to `indy_run` or save it as
+`steps.json` and use the CLI commands below.
+
+```json
+{
+  "frames": 1040, "step_ms": 33, "surface": 626,
+  "keys": [
+    {"frame": 900, "key": "Down", "duration": 3},
+    {"frame": 955, "key": "F5", "duration": 2},
+    {"frame": 970, "key": "Down", "duration": 6},
+    {"frame": 1010, "key": "F8", "duration": 2}
+  ]
+}
+```
+
+```sh
+python3 -B "$server" --config "$config" --call indy_run --args "$(cat steps.json)"
+python3 -B tools/openjkdf2-mcp/tests/live_indy.py --config "$config" --quicksave
+```
+
+The first command expects eight confirmed input events and a `quickSave`
+receipt with `restored: true`. The second compares three fresh runs. It
+checks that the second step moves Indy, that F8 returns him to the saved
+position, sector and health, and that the game clock rolls back. The three
+save files must match. Add `--level-sha256` and the configured digest to the
+second command to repeat this on a compatible Canyonlands edit.
+
+For a visual check after the restore, add a two-frame `Insert` at frame
+1,045, set both `frames` and `capture_frame` to 1,100 and use
+`timeout_seconds: 300`. Compare the stock and edited runs. The default
+probe without a capture samples frame 1, before F8. Our RED export still
+showed slot 111 on surface 626 after reloading. We checked the PNG against
+the stock view on both platforms with the same final player and camera.
+
+To sample the whole campaign, run
+`python3 -B tools/openjkdf2-mcp/tests/live_indy.py --config "$config" --campaign --quicksave`.
+This starts each map from scratch and presses F5 and F8 on frames 1,800
+and 1,860. It checks the file and the restore in each world. A custom
+`--campaign-frames N` shifts the presses to N−100 and N−40. Run the
+movement comparison separately with `--campaign --campaign-input`.
+
+Add `--compare-resume` to `--campaign --quicksave` to check what happens
+after the load. Each mission gets a second, uninterrupted run with the same
+F5 input and 60 fewer frames. The test compares the game clock, position,
+sector, health, visibility and control flags. Each `uninterrupted` entry
+records the reference session and lists differences. The comparison covers
+the player at the sample time. Other actors and the full world can differ.
+
+Use one F5 after control returns, then optionally one F8 after F5 is released.
+The server isolates the working directory and its parent to prevent legacy
+save migration. It checks the game's last successful save, the version 13
+header, mission and thumbnail bounds, then records the relative file path,
+size, SHA-256 and game time. The key frames describe the inputs. A completed
+restore also requires one successful engine restore and a second load of the
+same mission. The server reads the queued delays from the save in order
+(`savedTaskDelaysMs`). If there are saved tasks and F8 was requested, it
+checks the engine's first restored delay (`nextTaskDelayMs`) against the
+first saved delay. A null observation means no timer was reported. Rebuild
+the optional module if it predates this check. Damaged optional save data
+and a blocked F5 during a cinematic both fail the check, even if the engine
+acknowledged the key events.
+
+Keep `sessionDir/user/SaveGames/QUICKSAVE.nds` private. This check expects
+the file and folder names used by our English data. Use the [native player's
+`--load` option](INDY.md#play-and-test) for a trusted stock save from a
+previous run. The tool accepts no external save path. For an edited world,
+restore inside the same run while the matching CND is still staged.
 
 ### Check the ledge behind the starting camera
 
@@ -263,6 +336,13 @@ inspection report and check matching camera frames before claiming a visual
 change. On our Canyonlands test, RED changed surface 626 from slot 58 to 111.
 The live binding then matched a Prism replacement of slot 111, including
 the change from 256×256 to 128×128.
+
+For a RED or Prism edit, [turn the camera](#check-the-ledge-behind-the-starting-camera)
+to see the slope and [repeat after F8](#verify-an-indy-quicksave) to
+test a reload. The frame 935 example above verifies the binding while
+the slope is behind the camera. For a save check without rendering, add
+`--quicksave` to the last command. Keep the edit staged for the entire
+run so that the game can reopen the same world.
 
 ---
 

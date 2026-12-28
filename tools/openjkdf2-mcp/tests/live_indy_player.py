@@ -149,23 +149,72 @@ def check(player, data, gameplay, root, edited=None):
     return report
 
 
+def quicksave(player, data, root):
+    """Write a stock Canyonlands quicksave, then resume it in a different process."""
+    actions = ["frame 900: key Down down", "frame 903: key Down up",
+               "frame 955: key 63 down", "frame 957: key 63 up"]  # STDKEY_F5
+    path = root / "step" / "user" / "SaveGames" / "QUICKSAVE.nds"
+    report = {}
+    for name, frames in (("step", 980), ("resume", 24)):
+        folder = root / name
+        profile = folder / "user"
+        profile.mkdir(parents=True)
+        if name == "step":
+            (folder / "input.txt").write_text("\n".join(actions) + "\n", encoding="ascii")
+            options = ["--level", "00_cyn.cnd", "--input", "input.txt"]
+        else:
+            options = ["--load", path]
+        out, err = command(player, folder, "--headless", "--data", data, "--user-dir", profile,
+                           *options, "--frames", frames, "--step", 33, "--state", "trace.txt", "--oj-view", frames)
+        log = out + "\n" + err
+        require("OpenJedaii world frame=1 level=00_cyn.cnd " in log, "Wrong quicksave world")
+        require(f"stopped: frame limit reached (frames={frames})" in log, "Quicksave run ended early")
+        require(f"OpenJedaii view frame={frames} camera=1 " in log and
+                "playerSector=72 controlsDisabled=0 invisible=0 thingDisabled=0" in log,
+                "Player did not regain control on the starting ledge")
+        state = (folder / "trace.txt").read_bytes()
+        fields = dict(row.split(" ", 1) for row in state.decode().splitlines()
+                      if row.startswith(("playerPos ", "playerSector ", "playerHealth ")))
+        require(len(fields) == 3 and fields["playerSector"] == "72", "Missing quicksave player state")
+        report[name] = {"player": fields, "traceSha256": hashlib.sha256(state).hexdigest()}
+        require(path.is_file() and not path.is_symlink() and path.stat().st_size > 1188, "No quicksave")
+        with path.open("rb") as save:
+            digest = hashlib.file_digest(save, "sha256").hexdigest()
+        if name == "step":
+            require([s for s in log.splitlines() if s.startswith("input frame=")] ==
+                    [f"input frame={s.split()[1][:-1]} {s}" for s in actions], "Unconfirmed step or F5")
+            report.update(sha256=digest, bytes=path.stat().st_size)
+        else:
+            require("RESTORE: returning SUCCESS!" in log, "The game did not confirm a restore")
+            require(report["sha256"] == digest, "The original quicksave changed")
+            require(report["step"]["player"] == fields, "Restored player differs from the saved player")
+    return report
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--player", type=Path, required=True)
     parser.add_argument("--data", type=Path, help="Licensed game directory. Omit for the synthetic CLI check.")
     parser.add_argument("--gameplay", action="store_true", help="Also exercise the installed headless module")
     parser.add_argument("--test-file", type=Path, help="Also playtest this trusted Canyonlands CND")
+    parser.add_argument("--quicksave", action="store_true",
+                        help="Exercise F5 in stock Canyonlands and restore in a fresh process")
     args = parser.parse_args()
     try:
         if args.gameplay and not args.data:
             parser.error("--gameplay requires --data")
+        if args.quicksave and not args.data:
+            parser.error("--quicksave requires --data")
         if args.test_file and not args.gameplay:
             parser.error("--test-file requires --gameplay")
         edited = args.test_file.resolve(strict=True) if args.test_file else None
         player = args.player.resolve(strict=True)
         data = args.data.resolve(strict=True) if args.data else None
         with tempfile.TemporaryDirectory(prefix="OpenJedaii Indy ") as temp:
-            report = check(player, data, args.gameplay, Path(temp).resolve(), edited)
+            root = Path(temp).resolve()
+            report = check(player, data, args.gameplay, root, edited)
+            if args.quicksave:
+                report["quickSave"] = quicksave(player, data, root)
     except (OSError, ValueError, KeyError, subprocess.TimeoutExpired) as exc:
         print(json.dumps({"ok": False, "error": str(exc)}))
         return 1

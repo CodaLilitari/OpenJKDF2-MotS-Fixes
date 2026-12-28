@@ -745,7 +745,8 @@ class TestIndy(unittest.TestCase):
             count = int(option("frames"))
             print("Game data: using '%s' (found by the --data option)." % ("/elsewhere" if mode == "wrong-root" else data))
             print("Game data: 'CD1.GOB' does not match a known release.")
-            print("sithWorld.c(1): 0.300000 seconds to load 00_cyn.cnd.")
+            if not integrated:
+                print("sithWorld.c(1): 0.300000 seconds to load 00_cyn.cnd.")
             if integrated:
                 assert "--headless" in sys.argv
                 if "--file" in sys.argv:
@@ -791,6 +792,56 @@ class TestIndy(unittest.TestCase):
             if "--input" in sys.argv and mode != "dropped":
                 for line in Path(option("input")).read_text().splitlines():
                     print("input frame=" + line.split()[1][:-1], line)
+                    if line.endswith("key 63 down") and mode != "ignored-save":
+                        import struct
+                        assert not (Path.cwd().parent / "SaveGames").exists()
+                        save = user / "SaveGames" / "QUICKSAVE.nds"
+                        save.parent.mkdir()
+                        buf = bytearray(1188 + 64)
+                        struct.pack_into("<i", buf, 0, 10 if mode == "old-save" else 13)
+                        level = "01_bab.cnd" if mode == "wrong-save" else name
+                        struct.pack_into("<128s", buf, 68, level.encode())
+                        struct.pack_into("<I", buf, 324, 32471)
+                        if mode in ("short-thumbnail", "bad-thumbnail"):
+                            struct.pack_into("<i", buf, 920, 1 if mode == "short-thumbnail" else -1)
+                        start = 1188
+                        if mode == "good-thumbnail":
+                            struct.pack_into("<i", buf, 920, 1)
+                            start += 128 * 96 * 3
+                        stream = struct.pack("<HIi", 1, 4, 0)
+                        if mode in ("queued-save", "wrong-delay", "missing-delay", "bad-timer", "good-thumbnail"):
+                            for delay in (129, 129, 333):
+                                stream += struct.pack("<HIiiiiiH", 23, 21 if mode == "bad-timer" else 22,
+                                                      delay, 47, 1, 0, 0, 1)
+                        if mode == "big-block":
+                            stream += struct.pack("<HI", 15, 3073) + bytes(3073)
+                        if mode != "no-end":
+                            stream += struct.pack("<HI", 44, 0) + bytes(16)
+                        buf = buf[:1188] + bytearray(start - 1188) + stream
+                        if mode == "save-link":
+                            save.symlink_to(data / "cd1.gob")
+                        else:
+                            save.write_bytes(buf[:1188] if mode == "short-save" else buf)
+                        if mode != "uncommitted-save":
+                            last = str(user) + r"\SaveGames\QUICKSAVE.nds"
+                            if mode == "foreign-save":
+                                last = "/elsewhere/SaveGames/QUICKSAVE.nds"
+                            (user / "Jones.cfg").write_text(json.dumps({"gameplay": {"lastSaveGame": last}}))
+                    if line.endswith("key 66 down") and mode != "ignored-load":
+                        if mode != "no-reload":
+                            print("sithWorld.c(2): 0.020000 seconds to load %s." % name)
+                        if mode == "wrong-delay":
+                            print("sithGamesave.c(659): RESTORE: next task in -59550 ms")
+                        if mode in ("queued-save", "double-queue", "good-thumbnail"):
+                            print("sithGamesave.c(659): RESTORE: next task in 129 ms")
+                        if mode == "double-queue":
+                            print("sithGamesave.c(659): RESTORE: next task in 333 ms")
+                        if mode == "damaged-extra":
+                            print("sithGamesaveExtra.c(292): RESTORE: ignoring damaged savegame extra data.")
+                        if mode != "failed-load":
+                            print("sithGamesave.c(656): RESTORE: returning SUCCESS!")
+                        if mode == "double-load":
+                            print("sithGamesave.c(657): RESTORE: returning SUCCESS!")
             if mode == "undelivered":
                 print("WARNING: Jones3D-headless: input frame=900: key 200 can't be delivered on this platform")
             if mode == "short":
@@ -1105,6 +1156,81 @@ class TestIndy(unittest.TestCase):
             for key in (210, "210", "0xd2", "Insert 1", "Insert\n", "Insert "):
                 with self.subTest(key=key):
                     self.invoke({"keys": [{"frame": 0, "key": key, "duration": 2}]}, failure=True)
+            launch.assert_not_called()
+
+    save = {"frame": 955, "key": "F5", "duration": 2}
+    restore = {"frame": 1010, "key": "F8", "duration": 2}
+
+    def test_quicksave_receipt_and_quickload(self):
+        self.integrated()
+        # The runtime migrates ../SaveGames. Keep even a matching old file out.
+        legacy = self.base / "sessions" / "SaveGames" / "QUICKSAVE.nds"
+        legacy.parent.mkdir(parents=True, exist_ok=True)
+        legacy.write_bytes(b"existing player's save")
+        for actions in ([self.save], [self.save, self.restore]):
+            with self.subTest(keys=actions):
+                result = self.invoke({"frames": 1040, "keys": actions})
+                folder = Path(result["sessionDir"])
+                self.assertEqual(result["eventsConfirmed"], len(actions) * 2)
+                self.assertEqual((folder / "input.txt").read_text().splitlines(), [
+                    "frame 955: key 63 down", "frame 957: key 63 up",
+                    "frame 1010: key 66 down", "frame 1012: key 66 up"][:2 * len(actions)])
+                name = "user/SaveGames/QUICKSAVE.nds"
+                save = (folder / name).read_bytes()
+                self.assertEqual(result["quickSave"], {
+                    "file": name, "level": "00_cyn.cnd", "version": 13, "gameTimeMs": 32471,
+                    "bytes": len(save), "sha256": hashlib.sha256(save).hexdigest(),
+                    "saveKeyFrame": 955, "loadKeyFrame": 1010 if len(actions) == 2 else None,
+                    "restored": len(actions) == 2, "savedTaskDelaysMs": [], "nextTaskDelayMs": None})
+                self.assertEqual(json.loads((folder / "result.json").read_text()), result)
+        self.assertEqual(legacy.read_bytes(), b"existing player's save")
+        self.assertNotIn("quickSave", self.invoke({}))
+
+    def test_quicksave_includes_restored_queue_delay_when_available(self):
+        self.integrated()
+        for mode in ("queued-save", "good-thumbnail"):
+            self.fake(mode)
+            for actions in ([self.save], [self.save, self.restore]):
+                with self.subTest(mode=mode, keys=actions):
+                    receipt = self.invoke({"frames": 1040, "keys": actions})["quickSave"]
+                    self.assertEqual(receipt["savedTaskDelaysMs"], [129, 129, 333])
+                    self.assertEqual(receipt["nextTaskDelayMs"], 129 if len(actions) == 2 else None)
+
+    def test_quicksave_uses_the_staged_level_and_reports_named_keys(self):
+        self.integrated()
+        tools = self.server.handle_message({"jsonrpc": "2.0", "id": 1, "method": "tools/list"})["result"]["tools"]
+        spec = next(t for t in tools if t["name"] == "indy_run")
+        names = spec["inputSchema"]["properties"]["keys"]["items"]["properties"]["key"]["enum"]
+        self.assertTrue({"F5", "F8"} <= set(names))
+        self.assertFalse({"63", "66"} & set(names))
+        path, digest = self.configure_test_level()
+        result = self.invoke({"level_sha256": digest, "frames": 1040, "keys": [self.save, self.restore]})
+        self.assertTrue(result["quickSave"]["restored"])
+        self.assertTrue(result["testLevel"]["gameRead"] and result["testLevel"]["readObserved"])
+        self.assertFalse((Path(result["sessionDir"]) / "candidate" / "00_cyn.cnd").exists())
+        self.assertEqual(hashlib.sha256(path.read_bytes()).hexdigest(), digest)
+
+    def test_quicksave_requires_a_completed_save_and_requested_restore(self):
+        self.integrated()
+        for mode in ("ignored-save", "old-save", "wrong-save", "short-save", "save-link",
+                     "short-thumbnail", "bad-thumbnail",
+                     "uncommitted-save", "foreign-save", "ignored-load", "failed-load",
+                     "no-reload", "double-load", "dropped", "double-queue", "damaged-extra",
+                     "wrong-delay", "missing-delay", "bad-timer", "big-block", "no-end"):
+            with self.subTest(mode=mode):
+                self.fake(mode)
+                self.invoke({"frames": 1040, "keys": [self.save, self.restore]}, failure=True)
+
+    def test_quicksave_fails_before_launch_for_invalid_sequences_or_legacy_engine(self):
+        with mock.patch("subprocess.Popen") as launch:
+            self.invoke({"frames": 1040, "keys": [self.save]}, failure=True)
+            self.integrated()
+            for actions in ([self.restore], [self.save, dict(self.restore, frame=957)],
+                            [self.save, dict(self.save, frame=970)],
+                            [self.save, self.restore, dict(self.restore, frame=1020)],
+                            [dict(self.save, key="63")], [dict(self.save, key="66")]):
+                with self.subTest(keys=actions):
+                    self.invoke({"frames": 1040, "keys": actions}, failure=True)
             launch.assert_not_called()
 
     def test_camera_and_player_can_occupy_different_sectors(self):
