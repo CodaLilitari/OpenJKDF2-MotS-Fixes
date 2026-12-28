@@ -21,7 +21,7 @@ SERVER = (
     "server.py", "session_manager.py", "tests/live_droidworks.py", "tests/live_indy.py",
     "tests/live_indy_player.py", "tests/live_network.py", "tests/test_mcp_server.py",
 )
-README = """# OpenJedaii MCP 1.8.0
+README = """# OpenJedaii MCP {server_version}
 
 Use this Python 3.11+ kit on Linux or WSL to inspect a game or test both
 players together. It includes 18 tools, a sample configuration, smoke tests
@@ -32,7 +32,10 @@ build the matching [Indy game module](docs/INDY.md) and set both `binary`
 and `indy_binary` to the OpenJedaii player. To check a RED or Prism edit, follow the
 [rebuilt Canyonlands test](docs/OPENJKDF2_MCP.md#test-a-rebuilt-canyonlands-level).
 To [verify F5 and F8](docs/OPENJKDF2_MCP.md#verify-an-indy-quicksave), run
-`python3 -B tools/openjkdf2-mcp/tests/live_indy.py --config /absolute/config.json --quicksave`.
+`python3 -B tools/openjkdf2-mcp/tests/live_indy.py --config /absolute/config.json --quicksave --compare-load`.
+[Continue from a save](docs/OPENJKDF2_MCP.md#continue-an-indy-run) with
+`quickSave.resume`. For a rebuilt CND, repeat the exact level digest.
+
 For [DroidWorks](docs/OPENJKDF2_MCP.md#droidworks),
 add `droidworks_root` to your private config, build with agent hooks and run
 `python3 -B tools/openjkdf2-mcp/tests/live_droidworks.py --config /absolute/config.json`.
@@ -73,6 +76,14 @@ def digest(data):
     return hashlib.sha256(data).hexdigest()
 
 
+def kit_readme(server):
+    """The kit version follows the packaged server, independently of the engine release."""
+    versions = re.findall(rb'^VERSION = "([0-9]+\.[0-9]+\.[0-9]+)"\r?$', server, re.MULTILINE)
+    if len(versions) != 1:
+        raise SystemExit("Expected exactly one MCP version in the packaged server")
+    return README.format(server_version=versions[0].decode("ascii")).encode()
+
+
 def main(version, output):
     if not re.fullmatch(r"[0-9]+(?:\.[0-9]+){3}", version):
         raise SystemExit("Expected a four-part release number")
@@ -88,7 +99,7 @@ def main(version, output):
             if not tree.getmember(name).isfile():
                 raise SystemExit(f"Expected regular file for {name}")
             files[name] = tree.extractfile(name).read()
-    files["README.md"] = README.encode()
+    files["README.md"] = kit_readme(files["tools/openjkdf2-mcp/server.py"])
     files["SOURCE_COMMIT.txt"] = (commit + "\n").encode()
     files["SHA256SUMS.txt"] = "".join(
         f"{digest(data)}  {name}\n" for name, data in sorted(files.items())

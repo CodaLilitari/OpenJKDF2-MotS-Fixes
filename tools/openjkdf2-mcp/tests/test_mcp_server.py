@@ -758,8 +758,34 @@ class TestIndy(unittest.TestCase):
                         assert candidate.read_bytes()[-8:] == b"from RED"
                     if mode != "preflight-only":
                         print("OpenJedaii file read level=%s" % name)
+                elif "--load" in sys.argv:
+                    name = "00_cyn.cnd"
                 else:
                     name = option("level")
+                if "--load" in sys.argv:
+                    path = Path(option("load"))
+                    assert "--level" not in sys.argv and path == Path.cwd() / "checkpoint" / "QUICKSAVE.nds"
+                    assert not (path.stat().st_mode & 0o222)
+                    if mode != "resume-no-read":
+                        loaded = path.read_bytes()[68:196].split(b"\0", 1)[0].decode()
+                        if "--file" in sys.argv:
+                            assert loaded == name
+                        name = loaded
+                    if mode == "resume-changed":
+                        path.chmod(0o600)
+                        path.write_bytes(b"changed")
+                    if mode == "resume-exit":
+                        sys.exit(7)
+                    print("ojIndySave.inc(169): RESTORE: simulation frame=956 actors=18 sounds=0 attacks=1 projectiles=0 cart=0")
+                    if mode in ("queued-save", "resume-bad-clock"):
+                        print("sithGamesave.c(659): RESTORE: next task in %d ms" %
+                              (31 if mode == "resume-bad-clock" else 129))
+                    if mode == "resume-damaged":
+                        print("sithGamesaveExtra.c(292): RESTORE: ignoring damaged savegame extra data.")
+                    if mode != "resume-ignored":
+                        print("sithGamesave.c(656): RESTORE: returning SUCCESS!")
+                    if mode == "resume-duplicate":
+                        print("sithGamesave.c(656): RESTORE: returning SUCCESS!")
                 if "--oj-shot" in sys.argv:
                     import struct
                     assert option("render") == "gpu" and os.environ["SDL_VIDEODRIVER"] == "offscreen"
@@ -809,7 +835,7 @@ class TestIndy(unittest.TestCase):
                             struct.pack_into("<i", buf, 920, 1)
                             start += 128 * 96 * 3
                         stream = struct.pack("<HIi", 1, 4, 0)
-                        if mode in ("queued-save", "wrong-delay", "missing-delay", "bad-timer", "good-thumbnail"):
+                        if mode in ("queued-save", "wrong-delay", "missing-delay", "bad-timer", "good-thumbnail", "resume-bad-clock"):
                             for delay in (129, 129, 333):
                                 stream += struct.pack("<HIiiiiiH", 23, 21 if mode == "bad-timer" else 22,
                                                       delay, 47, 1, 0, 0, 1)
@@ -818,6 +844,15 @@ class TestIndy(unittest.TestCase):
                         if mode != "no-end":
                             stream += struct.pack("<HI", 44, 0) + bytes(16)
                         buf = buf[:1188] + bytearray(start - 1188) + stream
+                        if mode.startswith("source-"):
+                            import hashlib
+                            digest = (hashlib.sha256(candidate.read_bytes()).hexdigest().encode()
+                                      if "--file" in sys.argv else bytes(64))
+                            if mode == "source-wrong":
+                                digest = b"1" * 64
+                            elif mode == "source-bad":
+                                digest = b"!" * 64
+                            buf += struct.pack("<4sI64s", b"OJLV", 65 if mode == "source-size" else 64, digest)
                         if mode == "save-link":
                             save.symlink_to(data / "cd1.gob")
                         else:
@@ -830,6 +865,13 @@ class TestIndy(unittest.TestCase):
                     if line.endswith("key 66 down") and mode != "ignored-load":
                         if mode != "no-reload":
                             print("sithWorld.c(2): 0.020000 seconds to load %s." % name)
+                        if mode.startswith("simulation-"):
+                            count_actors = 258 if mode == "simulation-large" else 23
+                            receipt = ("ojIndySave.inc(169): RESTORE: simulation frame=956 actors=%d "
+                                       "sounds=2 attacks=1 projectiles=3 cart=0") % count_actors
+                            print(receipt)
+                            if mode == "simulation-twice":
+                                print(receipt)
                         if mode == "wrong-delay":
                             print("sithGamesave.c(659): RESTORE: next task in -59550 ms")
                         if mode in ("queued-save", "double-queue", "good-thumbnail"):
@@ -844,12 +886,14 @@ class TestIndy(unittest.TestCase):
                             print("sithGamesave.c(657): RESTORE: returning SUCCESS!")
             if mode == "undelivered":
                 print("WARNING: Jones3D-headless: input frame=900: key 200 can't be delivered on this platform")
-            if mode == "short":
+            if mode.startswith("finish-") or mode == "short":
                 count -= 1
             state = ("cvar game.profile enhanced\nframe %d\ngameTime 31.81\n"
                      "playerPos 1.25 2 -3\nplayerSector 70\nplayerHealth 1000\n"
                      "things 2\nactiveThings 1\nthing 0 10 1.25 2 -3\n") % count
-            if mode == "nan":
+            if mode.startswith("finish-"):
+                state = state.replace("playerHealth 1000", "playerHealth 0")
+            if mode in ("nan", "finish-invalid"):
                 state = state.replace("1.25", "nan")
             if mode == "empty":
                 state = state.replace("playerSector 70", "playerSector -1")
@@ -863,6 +907,12 @@ class TestIndy(unittest.TestCase):
                 Path(option("state")).symlink_to(data / "cd1.gob")
             else:
                 Path(option("state")).write_text(state)
+            if mode.startswith("finish-"):
+                stopped = "stopped: JonesMain_Process() returned 1 (finish requested) (frames=%d)"
+                print(stopped % (count - 1 if mode == "finish-stale" else count))
+                if mode == "finish-twice":
+                    print(stopped % count)
+                sys.exit(2 if mode == "finish-status" else 1)
             print("stopped: frame limit reached (frames=%d)" % count)
         """))
         self.binary.chmod(0o700)
@@ -876,6 +926,32 @@ class TestIndy(unittest.TestCase):
         return json.loads(result["content"][0]["text"])
 
     move = {"frame": 900, "key": "Up", "duration": 20}
+
+    def test_live_campaign_arguments(self):
+        script = MCP_DIR / "tests" / "live_indy.py"
+        for options in (["--compare-load"], ["--mission", "12"], ["--campaign", "--mission", "18"],
+                        ["--campaign", "--resume-frames", "100"],
+                        ["--campaign", "--quicksave", "--resume-frames", "2"],
+                        ["--campaign", "--quicksave", "--resume-frames", "17000"],
+                        ["--campaign", "--quicksave", "--campaign-frames", "100", "--resume-frames", "41"]):
+            with self.subTest(options=options):
+                run = subprocess.run([sys.executable, "-B", str(script), "--config", str(self.config_file),
+                                      *options], capture_output=True, text=True, timeout=10)
+                self.assertEqual(run.returncode, 2, run.stderr)
+                self.assertIn("error:", run.stderr)
+
+    def test_early_finish_remains_an_error_with_only_verified_state(self):
+        self.fake("finish-health")
+        message = self.invoke({}, failure=True)["error"]
+        self.assertIn("status 1: game requested finish at frame 934 before requested frame 935", message)
+        self.assertIn("health 0, player sector 70", message)
+        for mode in ("finish-stale", "finish-twice", "finish-invalid", "finish-status"):
+            with self.subTest(mode=mode):
+                self.fake(mode)
+                error = self.invoke({}, failure=True)["error"]
+                self.assertIn("process exited with status", error)
+                self.assertNotIn("health", error)
+                self.assertNotIn("player sector", error)
 
     def test_run_and_diagnostics(self):
         before = {x.name: x.read_bytes() for x in self.data.iterdir()}
@@ -1179,12 +1255,140 @@ class TestIndy(unittest.TestCase):
                 save = (folder / name).read_bytes()
                 self.assertEqual(result["quickSave"], {
                     "file": name, "level": "00_cyn.cnd", "version": 13, "gameTimeMs": 32471,
+                    "resume": {"session": folder.parent.name, "sha256": hashlib.sha256(save).hexdigest()},
                     "bytes": len(save), "sha256": hashlib.sha256(save).hexdigest(),
                     "saveKeyFrame": 955, "loadKeyFrame": 1010 if len(actions) == 2 else None,
                     "restored": len(actions) == 2, "savedTaskDelaysMs": [], "nextTaskDelayMs": None})
                 self.assertEqual(json.loads((folder / "result.json").read_text()), result)
         self.assertEqual(legacy.read_bytes(), b"existing player's save")
         self.assertNotIn("quickSave", self.invoke({}))
+
+    def test_resume_from_verified_save_can_make_an_independent_save(self):
+        self.integrated("queued-save")
+        first = self.invoke({"level": "01_bab.cnd", "frames": 1040, "keys": [self.save]})
+        info = first["quickSave"]
+        source = Path(first["sessionDir"]) / info["file"]
+        before = source.read_bytes()
+        args = {"level": "01_bab.cnd", "resume": info["resume"], "frames": 1040}
+        again = self.invoke(args)
+        self.assertNotIn("quickSave", again)
+        self.assertEqual(again["eventsConfirmed"], 0)
+        self.assertNotEqual(again["sessionDir"], first["sessionDir"])
+        receipt = again["loadedSave"]
+        self.assertTrue(receipt["restored"] and receipt["readObserved"])
+        self.assertEqual(receipt["session"], info["resume"]["session"])
+        self.assertEqual(receipt["sha256"], info["sha256"])
+        self.assertEqual(receipt["nextTaskDelayMs"], 129)
+        self.assertEqual(receipt["restoredSimulation"]["frame"], 956)
+        for actions in ([self.save], [self.save, self.restore]):
+            branch = self.invoke({**args, "keys": actions})
+            self.assertEqual(branch["loadedSave"], receipt)
+            self.assertNotEqual(branch["quickSave"]["resume"]["session"], info["resume"]["session"])
+            self.assertEqual(branch["quickSave"]["restored"], len(actions) == 2)
+            self.assertEqual(branch["quickSave"]["nextTaskDelayMs"], 129 if len(actions) == 2 else None)
+            chained = self.invoke({**args, "resume": branch["quickSave"]["resume"]})
+            self.assertEqual(chained["loadedSave"]["session"], branch["quickSave"]["resume"]["session"])
+        self.assertEqual(source.read_bytes(), before)
+        self.assertFalse(list((self.base / "sessions").glob("indy-*/play/checkpoint/*.nds")))
+
+    def test_resume_checks_read_and_game_confirmation_even_without_keys(self):
+        for mode in ("resume-no-read", "resume-changed", "resume-ignored", "resume-bad-clock",
+                     "resume-damaged", "resume-duplicate", "resume-exit"):
+            with self.subTest(mode=mode):
+                self.integrated(mode)
+                first = self.invoke({"frames": 1040, "keys": [self.save]})
+                source = Path(first["sessionDir"]) / first["quickSave"]["file"]
+                before = source.read_bytes()
+                self.invoke({"resume": first["quickSave"]["resume"]}, failure=True)
+                self.assertEqual(source.read_bytes(), before)
+                self.assertFalse(list((self.base / "sessions").glob("indy-*/play/checkpoint/*.nds")))
+
+    def test_quicksave_records_and_checks_cnd_identity(self):
+        path, digest = self.configure_test_level()
+        request = {"frames": 1040, "keys": [self.save]}
+        self.integrated("source-present")
+        for fields, source in (({}, {"kind": "stock"}),
+                               ({"level_sha256": digest}, {"kind": "file", "sha256": digest})):
+            with self.subTest(source=source):
+                save = self.invoke({**request, **fields})["quickSave"]
+                self.assertEqual(save["levelSource"], source)
+                again = self.invoke({"resume": save["resume"], **fields})
+                self.assertEqual(again["loadedSave"]["levelSource"], source)
+        for mode in ("source-wrong", "source-bad", "source-size"):
+            with self.subTest(mode=mode):
+                self.integrated(mode)
+                self.invoke(request, failure=True)
+                self.invoke({**request, "level_sha256": digest}, failure=True)
+        self.assertEqual(hashlib.sha256(path.read_bytes()).hexdigest(), digest)
+
+    def test_resume_requires_original_stock_or_identical_approved_edit(self):
+        self.integrated()
+        path, digest = self.configure_test_level()
+        opts = {"frames": 1040, "keys": [self.save]}
+        stock = self.invoke(opts)["quickSave"]["resume"]
+        edited = self.invoke({**opts, "level_sha256": digest})["quickSave"]["resume"]
+        again = self.invoke({"resume": edited, "level_sha256": digest, "surface": 626})
+        self.assertEqual(again["loadedSave"]["sha256"], edited["sha256"])
+        self.assertTrue(again["testLevel"]["readObserved"] and again["testLevel"]["gameRead"])
+        self.assertEqual(again["world"]["surface"]["material"], 111)
+        with mock.patch("subprocess.Popen") as launch:
+            self.invoke({"resume": stock, "level_sha256": digest}, failure=True)
+            self.invoke({"resume": edited}, failure=True)
+            other = bytearray(path.read_bytes())
+            other[1389] ^= 1
+            path.write_bytes(other)
+            self.invoke({"resume": edited, "level_sha256": digest}, failure=True)
+            self.invoke({"resume": edited, "level_sha256": hashlib.sha256(other).hexdigest()}, failure=True)
+            launch.assert_not_called()
+
+    def test_resume_rejects_unverified_selection_before_launch(self):
+        self.integrated()
+        first = self.invoke({"frames": 1040, "keys": [self.save]})
+        folder = Path(first["sessionDir"])
+        token = first["quickSave"]["resume"]
+        source = folder / first["quickSave"]["file"]
+        with mock.patch("subprocess.Popen") as launch:
+            for value in (None, False, 1, [], {}, str(source), {**token, "path": str(source)},
+                          {**token, "session": "../" + token["session"]}, {**token, "session": "indy-________"},
+                          {**token, "session": None}, {**token, "sha256": "a" * 64}, {**token, "sha256": 7}):
+                with self.subTest(value=value):
+                    self.invoke({"resume": value}, failure=True)
+            self.invoke({"resume": token, "level": "01_bab.cnd"}, failure=True)
+            receipt = folder / "result.json"
+            for key, value in (("level", None), ("testLevel", None), ("ok", False),
+                               ("moduleSha256", "1" * 64), ("binarySha256", "2" * 64),
+                               ("archiveBytes", {}), ("sessionDir", str(self.base))):
+                receipt.write_text(json.dumps({**first, key: value}))
+                self.invoke({"resume": token}, failure=True)
+            receipt.write_text(json.dumps(first))
+            data = source.read_bytes()
+            source.write_bytes(data[:-1] + bytes([data[-1] ^ 1]))
+            self.invoke({"resume": token}, failure=True)
+            source.unlink()
+            self.invoke({"resume": token}, failure=True)
+            replacement = self.base / "outside.nds"
+            replacement.write_bytes(data)
+            source.symlink_to(replacement)
+            self.invoke({"resume": token}, failure=True)
+            source.unlink()
+            source.write_bytes(data)
+            folder.rename(folder.with_name("previous"))
+            folder.symlink_to(folder.with_name("previous"), target_is_directory=True)
+            self.invoke({"resume": token}, failure=True)
+            launch.assert_not_called()
+
+    def test_quicksave_reports_applied_simulation_records(self):
+        self.integrated()
+        args = {"frames": 1040, "keys": [self.save, self.restore]}
+        self.fake("simulation-good")
+        result = self.invoke(args)
+        self.assertEqual(result["quickSave"]["restoredSimulation"], {
+            "frame": 956, "actors": 23, "sounds": 2, "delayedAttacks": 1,
+            "projectileOwners": 3, "minecart": False})
+        for mode in ("simulation-large", "simulation-twice"):
+            with self.subTest(mode=mode):
+                self.fake(mode)
+                self.assertIn("simulation restore", self.invoke(args, failure=True)["error"])
 
     def test_quicksave_includes_restored_queue_delay_when_available(self):
         self.integrated()

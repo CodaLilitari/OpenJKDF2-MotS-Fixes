@@ -118,7 +118,7 @@ def command_plan(work, cc, cxx):
         "jkzone-text": [python + ["src/Tests/run_jkzone_text_test.py", "--cxx", cxx, "--sanitize"]],
         "release-check": [python + ["src/Tests/run_release_check_test.py", "--cxx", cxx, "--sanitize"]],
         "indy-resume": compiled(cc, ["-std=c11", "-pedantic", *c_flags],
-                                "tests/test_indy_resume.c", "indy-resume"),
+                                "tests/test_indy_resume.c", "indy-resume", ("tools/indy/ojIndyRandom.c",)),
         "indy-level": compiled(cc, ["-std=c11", "-pedantic", *c_flags],
                                "src/Tests/indy_level_test.c", "indy-level", ("src/Indy/indyLevel.c",)),
         "material-rows": compiled(cc, ["-std=c11", *c_flags],

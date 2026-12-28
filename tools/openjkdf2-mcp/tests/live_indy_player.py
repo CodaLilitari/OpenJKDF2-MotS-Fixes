@@ -17,15 +17,19 @@ def require(condition, message):
         raise ValueError(message)
 
 
-def command(player, cwd, *args):
+def run_player(player, cwd, *args):
     env = dict(os.environ, SDL_VIDEODRIVER="offscreen", SDL_AUDIODRIVER="dummy", LC_ALL="C")
     for name in ("HOME", "APPDATA", "LOCALAPPDATA", "XDG_DATA_HOME", "XDG_CONFIG_HOME",
                  "XDG_CACHE_HOME", "XDG_RUNTIME_DIR", "TMPDIR", "TEMP", "TMP"):
         env[name] = str(cwd)
-    run = subprocess.run([str(player), "-indy", *map(str, args)], cwd=cwd, env=env,
+    return subprocess.run([str(player), "-indy", *map(str, args)], cwd=cwd, env=env,
                          stdin=subprocess.DEVNULL, capture_output=True, text=True,
                          encoding="utf-8", errors="replace", timeout=150,
                          creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+
+
+def command(player, cwd, *args):
+    run = run_player(player, cwd, *args)
     require(run.returncode == 0, f"Player exited with {run.returncode}: {run.stderr[-400:]}")
     return run.stdout, run.stderr
 
@@ -149,46 +153,103 @@ def check(player, data, gameplay, root, edited=None):
     return report
 
 
-def quicksave(player, data, root):
-    """Write a stock Canyonlands quicksave, then resume it in a different process."""
+def quicksave(player, data, root, *, edited=None, expected=None):
+    """Check direct load against F8 at rest and after camera-relative movement."""
     actions = ["frame 900: key Down down", "frame 903: key Down up",
                "frame 955: key 63 down", "frame 957: key 63 up"]  # STDKEY_F5
+    reload_keys = ["frame 1015: key 66 down", "frame 1017: key 66 up"]  # STDKEY_F8
     path = root / "step" / "user" / "SaveGames" / "QUICKSAVE.nds"
     report = {}
-    for name, frames in (("step", 980), ("resume", 24)):
+    for name, direct, move in (("step", False, False), ("resume", True, False),
+                               ("inGame", False, False), ("resumeMove", True, True),
+                               ("inGameMove", False, True)):
         folder = root / name
         profile = folder / "user"
         profile.mkdir(parents=True)
-        if name == "step":
-            (folder / "input.txt").write_text("\n".join(actions) + "\n", encoding="ascii")
-            options = ["--level", "00_cyn.cnd", "--input", "input.txt"]
-        else:
-            options = ["--load", path]
+        start = 0 if direct else 1015
+        frames = 980 if name == "step" else start + (42 if move else 24)
+        keys = [] if direct else actions + (reload_keys if name != "step" else [])
+        if move:
+            keys += [f"frame {start + 35}: key Down down", f"frame {start + 38}: key Down up"]
+        options = ["--load", path] if direct else []
+        if keys:
+            (folder / "input.txt").write_text("\n".join(keys) + "\n", encoding="ascii")
+            options.extend(["--input", "input.txt"])
+        if not direct and edited is None:
+            options.extend(["--level", "00_cyn.cnd"])
+        if edited is not None:
+            options.extend(["--file", edited, "--oj-probe", 626])
         out, err = command(player, folder, "--headless", "--data", data, "--user-dir", profile,
                            *options, "--frames", frames, "--step", 33, "--state", "trace.txt", "--oj-view", frames)
         log = out + "\n" + err
         require("OpenJedaii world frame=1 level=00_cyn.cnd " in log, "Wrong quicksave world")
+        if edited is not None:
+            require("OpenJedaii file read level=00_cyn.cnd" in log.splitlines(), "Missing editor file read")
+            binding = expected["binding"]["slot"]
+            require(f"OpenJedaii probe frame=1 surface=626 material={binding} " in log,
+                    "Restored the wrong editor surface binding")
+            with edited.open("rb") as fp:
+                require(hashlib.file_digest(fp, "sha256").hexdigest() == expected["fileSha256"],
+                        "Test CND changed during quicksave")
+            report.update(fileSha256=expected["fileSha256"], surface626=binding)
         require(f"stopped: frame limit reached (frames={frames})" in log, "Quicksave run ended early")
         require(f"OpenJedaii view frame={frames} camera=1 " in log and
                 "playerSector=72 controlsDisabled=0 invisible=0 thingDisabled=0" in log,
                 "Player did not regain control on the starting ledge")
         state = (folder / "trace.txt").read_bytes()
         fields = dict(row.split(" ", 1) for row in state.decode().splitlines()
-                      if row.startswith(("playerPos ", "playerSector ", "playerHealth ")))
-        require(len(fields) == 3 and fields["playerSector"] == "72", "Missing quicksave player state")
-        report[name] = {"player": fields, "traceSha256": hashlib.sha256(state).hexdigest()}
-        require(path.is_file() and not path.is_symlink() and path.stat().st_size > 1188, "No quicksave")
-        with path.open("rb") as save:
+                      if row.startswith(("gameTime ", "playerPos ", "playerSector ", "playerHealth ")))
+        require(len(fields) == 4 and fields["playerSector"] == "72", "Missing quicksave player state")
+        views = [s.split(" pos=", 1)[-1] for s in log.splitlines()
+                 if s.startswith(f"OpenJedaii view frame={frames} camera=1 ")]
+        require(len(views) == 1 and " forward=" in views[0], "Missing camera direction")
+        report[name] = {"gameTime": fields.pop("gameTime"), "player": fields, "view": views[0],
+                        "traceSha256": hashlib.sha256(state).hexdigest()}
+        save_path = path if direct else profile / "SaveGames" / "QUICKSAVE.nds"
+        require(save_path.is_file() and not save_path.is_symlink() and save_path.stat().st_size > 1188,
+                "No quicksave")
+        with save_path.open("rb") as save:
             digest = hashlib.file_digest(save, "sha256").hexdigest()
-        if name == "step":
+        if keys:
             require([s for s in log.splitlines() if s.startswith("input frame=")] ==
-                    [f"input frame={s.split()[1][:-1]} {s}" for s in actions], "Unconfirmed step or F5")
+                    [f"input frame={s.split()[1][:-1]} {s}" for s in keys], "Unconfirmed step, F5 or F8")
+        if name == "step":
+            with path.open("rb") as save:
+                save.seek(-72, os.SEEK_END)
+                data_id = expected["fileSha256"].encode("ascii") if edited else bytes(64)
+                require(save.read() == struct.pack("<4sI64s", b"OJLV", 64, data_id),
+                        "Quicksave did not identify the selected level")
             report.update(sha256=digest, bytes=path.stat().st_size)
         else:
-            require("RESTORE: returning SUCCESS!" in log, "The game did not confirm a restore")
-            require(report["sha256"] == digest, "The original quicksave changed")
-            require(report["step"]["player"] == fields, "Restored player differs from the saved player")
+            require(log.count("RESTORE: returning SUCCESS!") == 1, "Expected one successful restore")
+            require(report["sha256"] == digest, "Quicksave changed or inputs produced a different save")
+            if not move:
+                require(report["step"]["player"] == fields, "Restored player differs from the saved player")
+    for suffix in ("", "Move"):
+        direct, ingame = report["resume" + suffix], report["inGame" + suffix]
+        for field in ("gameTime", "player", "view"):
+            require(direct[field] == ingame[field], f"Direct load and F8 differ in {field}{suffix}")
+    require(report["resumeMove"]["player"]["playerPos"] != report["resume"]["player"]["playerPos"],
+            "Down after restore had no effect")
     return report
+
+
+def check_mismatches(player, data, root, edited):
+    """The level name is identical for both saves. Detect a wrong CND before world setup."""
+    quick = Path("step/user/SaveGames/QUICKSAVE.nds")
+    for name, path, extra in (("original", root / quick, ["--file", edited]),
+                              ("modified", root / "editor-save" / quick, [])):
+        wd = root / ("mismatch-" + name)
+        profile = wd / "user"
+        profile.mkdir(parents=True)
+        before = path.read_bytes()
+        run = run_player(player, wd, "--headless", "--data", data, "--user-dir", profile,
+                         "--load", path, *extra, "--frames", 3, "--step", 33, "--oj-view", 3)
+        log = run.stdout + "\n" + run.stderr
+        require(run.returncode != 0 and "saved CND differs" in log and
+                "RESTORE: returning SUCCESS!" not in log and "OpenJedaii file read level=" not in log and
+                "OpenJedaii world frame=" not in log, f"Failed to reject {name} save before world setup")
+        require(before == path.read_bytes(), "Rejected save changed")
 
 
 def main():
@@ -198,7 +259,7 @@ def main():
     parser.add_argument("--gameplay", action="store_true", help="Also exercise the installed headless module")
     parser.add_argument("--test-file", type=Path, help="Also playtest this trusted Canyonlands CND")
     parser.add_argument("--quicksave", action="store_true",
-                        help="Exercise F5 in stock Canyonlands and restore in a fresh process")
+                        help="Compare fresh loads with F8 in Canyonlands (also the edit with --test-file)")
     args = parser.parse_args()
     try:
         if args.gameplay and not args.data:
@@ -215,6 +276,11 @@ def main():
             report = check(player, data, args.gameplay, root, edited)
             if args.quicksave:
                 report["quickSave"] = quicksave(player, data, root)
+                if edited:
+                    report["editedQuickSave"] = quicksave(player, data, root / "editor-save",
+                                                         edited=edited, expected=report["edited"])
+                    check_mismatches(player, data, root, edited)
+                    report["rejectedMismatchedSaves"] = True
     except (OSError, ValueError, KeyError, subprocess.TimeoutExpired) as exc:
         print(json.dumps({"ok": False, "error": str(exc)}))
         return 1
