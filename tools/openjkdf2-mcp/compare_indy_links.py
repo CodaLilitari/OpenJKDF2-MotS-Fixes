@@ -46,8 +46,12 @@ def red_rows(data):
         digest(item)
     totals = ("total", "placedCogs", "typedInstances", "resolvedReferences", "nullReferences",
               "invalidReferences", "uncheckedReferences", "candidateEventLinks")
+    if "positionalOnlyInstances" in first:
+        totals += ("positionalOnlyInstances",)
     keys = totals + ("command", "textEncoding", "inputSha256", "bindingResourceRevision", "archiveSha256")
     for i, page in enumerate(pages):
+        require(("positionalOnlyInstances" in page) == ("positionalOnlyInstances" in first),
+                "RED positional counts missing on some pages")
         require(page["ok"] is True and number(page["schemaVersion"]) == 1 and
                 all(page[k] == first[k] for k in keys), "RED page identity or totals changed")
         for k in totals:
@@ -68,6 +72,16 @@ def red_rows(data):
         if record == "instance":
             require(slot not in instances and isinstance(row["script"], str) and 1 <= len(row["script"]) <= 1024
                     and isinstance(row["status"], str) and 1 <= len(row["status"]) <= 64, "Bad RED instance")
+            positional = row.get("positionalOnly", False)
+            require(type(positional) is bool and positional == (row["status"] == "typed" and "schemaIssue" in row),
+                    "Inconsistent RED positional inspection")
+            if "schemaIssue" in row:
+                issue = row["schemaIssue"]
+                require(isinstance(issue, dict) and isinstance(issue["code"], str)
+                        and 1 <= len(issue["code"]) <= 128, "Invalid RED schema issue")
+                number(issue["total"], 1)
+                if issue["line"] is not None:
+                    number(issue["line"], 1)
             instances[slot] = row
         elif record == "binding":
             key = slot, number(row["parameter"])
@@ -75,13 +89,19 @@ def red_rows(data):
             require(row["kind"] in ("thing", "sector", "surface", "cog")
                     and type(row["eventLinkCandidate"]) is bool, "Invalid RED reference")
             require((row["status"] == "null") == (row["index"] == -1), "Inconsistent RED null reference")
-            bindings[key] = (row["kind"], number(row["index"], -1), number(row["effectiveLinkId"], -(2**31)),
-                             number(row["effectiveMask"], 0, 0xffffffff), row["eventLinkCandidate"])
+            link = number(row["effectiveLinkId"], -(2**31))
+            # For a resolved Indy map target, nolink suppresses registration.
+            # A zero mask still registers the link but filters all events.
+            registration = row["status"] == "level" and row["kind"] != "cog" and link >= 0
+            bindings[key] = (row["kind"], number(row["index"], -1), link, number(row["effectiveMask"], 0, 0xffffffff),
+                             row["eventLinkCandidate"], registration)
         else:
             require(record == "messageDeclaration", "Unknown RED record")
     typed = {s for s, row in instances.items() if row["status"] == "typed"}
     require(len(instances) == first["placedCogs"] and len(typed) == first["typedInstances"]
             and all(key[0] in typed for key in bindings), "RED instance counts differ")
+    require(sum(bool(row.get("positionalOnly")) for row in instances.values()) == first.get("positionalOnlyInstances", 0),
+            "RED positional count differs")
     require(first["invalidReferences"] == first["uncheckedReferences"] == 0, "Resolve unchecked or invalid references")
     require(len(bindings) == first["resolvedReferences"] + first["nullReferences"]
             and sum(v[1] == -1 for v in bindings.values()) == first["nullReferences"]
@@ -116,7 +136,7 @@ def world_rows(world):
             require(not inserted or (link >= 0 and value >= 0 and kind != "cog"), "Invalid game link")
             require(ref["eventCandidate"] is (inserted and mask != 0), "Invalid game event flag")
             registered += inserted
-            found[slot, last] = kind, value, link, mask, ref["eventCandidate"]
+            found[slot, last] = kind, value, link, mask, ref["eventCandidate"], inserted
     require(len(found) == number(world["references"], 0, 8192)
             and registered == number(world["registered"])
             and sum(v[4] for v in found.values()) == number(world["eventCandidates"]), "Game link totals differ")
@@ -145,38 +165,46 @@ def compare(data, world):
             differences.append({"cog": slot, "field": "parameterCount", "red": row["actualParameters"],
                                 "expected": row["expectedParameters"], "game": other["parameterCount"]})
 
-    fields = ("kind", "index", "linkId", "mask", "eventCandidate")
-    matched = 0
+    fields = ("kind", "index", "linkId", "mask", "eventCandidate", "registered")
+    matched = registrations = candidates = 0
     for key in sorted(set(wanted) | {k for k in live if k[0] in typed}):
         left, right = wanted.get(key), live.get(key)
         if left == right:
             matched += 1
+            candidates += right[4]
+            registrations += right[5]
         else:
             differences.append({"cog": key[0], "parameter": key[1],
                                 "red": dict(zip(fields, left)) if left else None,
                                 "game": dict(zip(fields, right)) if right else None})
 
     untyped = placed.keys() - typed
-    gaps = []
-    for slot in sorted(untyped)[:32]:
-        row = placed[slot]
-        detail = {"cog": slot, "script": row["script"], "status": row["status"],
-                  "references": len(instances[slot]["references"]) if slot < len(instances) else None}
-        if "schemaIssue" in row:
-            issue = row["schemaIssue"]
-            require(isinstance(issue["code"], str) and 1 <= len(issue["code"]) <= 128, "Invalid RED schema issue")
-            line = issue["line"]
-            detail["schemaIssue"] = {"code": issue["code"], "total": number(issue["total"], 1),
-                                     "line": None if line is None else number(line, 1)}
-        gaps.append(detail)
+    positional = {slot for slot in typed if placed[slot].get("positionalOnly")}
+
+    def details(slots, *, include_status):
+        result = []
+        for slot in sorted(slots)[:32]:
+            row = placed[slot]
+            detail = {"cog": slot, "script": row["script"],
+                      "references": len(instances[slot]["references"]) if slot < len(instances) else None}
+            if include_status:
+                detail["status"] = row["status"]
+            if "schemaIssue" in row:
+                detail["schemaIssue"] = {key: row["schemaIssue"][key] for key in ("code", "line", "total")}
+            result.append(detail)
+        return result
 
     status = "mismatch" if differences else "partial" if untyped else "match"
     return {"ok": status == "match", "status": status, "level": world["level"],
             "ndySha256": header["inputSha256"], "levelSha256": world["levelSha256"],
             "placedCogs": len(placed), "typedInstances": len(typed), "untypedInstances": len(untyped),
-            "untypedReferences": sum(k[0] in untyped for k in live), "untyped": gaps,
+            "positionalOnlyInstances": len(positional),
+            "positionalOnlyReferences": sum(k[0] in positional for k in live),
+            "positionalOnly": details(positional, include_status=False),
+            "untypedReferences": sum(k[0] in untyped for k in live), "untyped": details(untyped, include_status=True),
             "extraWorldSlots": max(0, len(instances) - len(placed)),
-            "matchedReferences": matched, "differenceCount": len(differences), "differences": differences[:32],
+            "matchedReferences": matched, "matchedRegistrations": registrations, "matchedEventCandidates": candidates,
+            "differenceCount": len(differences), "differences": differences[:32],
             "handlerDeliveryVerified": False}
 
 

@@ -67,6 +67,16 @@ python -B tools/openjkdf2-mcp/compare_indy_links.py --game "$REPORT" --sha256 "$
    `schemaIssue` separately. Preserve unresolved declarations. Account for
    `extraWorldSlots` created by the game. The comparison checks indexed
    bindings and cannot prove source identity or event delivery.
+5. On a match, check `positionalOnlyInstances` and `positionalOnlyReferences`.
+   These were compared by position. `positionalOnly` lists up to 32 examples.
+   For a detailed lookup, call `sed_bindings` with the same level and archives,
+   the instance's `cog` and its `scriptSha256` as `expectedScriptSha256`.
+   Identify a parameter by its zero-based index, including non-reference
+   slots in the count. Preserve repeated names and distinguish index `0`
+   from `-1`. Keep `positionalOnly: true` layouts read-only.
+6. Compare `matchedRegistrations` with `matchedEventCandidates`. A zero mask
+   permits a link to register while excluding events. Check the handler before
+   claiming delivery.
 
 ## Test one trigger
 

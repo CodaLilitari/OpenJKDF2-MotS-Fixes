@@ -457,6 +457,40 @@ Canyonlands at a matching gameplay frame. The runtime reported unknown hashes fo
 CD1.GOB and CD2.GOB. These tests do not establish campaign completion,
 full save compatibility or identical behavior on other editions.
 
+### Placed COGs at world opening
+
+We compared RED's NDY bindings to the native module's opening logs on Windows and
+Linux for all 17 missions. The [offline comparison](OPENJKDF2_MCP.md#compare-a-whole-level-with-red)
+matched all 1,710 placed COGs and 13,905 indexed references, including 637 nulls. The
+module added 547 other slots at runtime. Across the placed scripts, 10,111 links
+registered and 10,110 qualified as event candidates. One registered Thing link had
+a mask of zero.
+
+In 13 missions, 65 placements needed [read-only interpretation by position](https://github.com/CodaLilitari/RED/blob/red/main/docs/indy.md#read-an-indy-placement-by-position).
+Of their 1,173 public arguments, 1,095 reference Things (782), surfaces (145), sectors
+(93) or COGs (75). The other 78 occupy slots too. Ten placements repeat at least
+one public name. All 18 second occurrences in this set resolved to index `0` and
+registered. Preserve both occurrences. A null index (`-1`) on the first occurrence
+does not make the second null.
+
+The comparison measures parameter order and initial links. To check message
+delivery separately, we [watched one slot per run](#watch-a-placed-cog) on the
+installed missions for three 33 ms steps with no inputs. For each of the 65 slots,
+two Linux runs and one Windows run agreed on the state trace, link table and handler
+sequence. In each pass, 56 slots ran a handler. There were 55 `startup` entries and
+eight more entries in the following slots.
+
+| Level and COG slot | Handler entries after the level loaded |
+| --- | --- |
+| `07_tem.cnd` · 80 | `TEM_IntroCut.cog` entered `user0` at 35 ms after `startup`. |
+| `12_sol.cnd` · 110 | `SOL_Hints.cog` has no `startup` declaration. Two `boarded` entries at 69 ms had senders 1051 and 799, matching `minePlayer` at parameter 1 and `mineCar` at parameter 0. |
+| `17_pru.cnd` · 108 | `PRU_jagAttack.cog` entered `sighted` for Things 530 and 524 at 1 ms, then 531, 533 and 532 at 35 ms. They match waypoint parameters 10, 9, 14, 17 and 16 in that order. |
+
+The nine quiet placements all declare just `damaged` and `touched` for vines or
+webs. This short run did not exercise those interactions. Sender indices identify
+matching parameters. The trace alone cannot show which argument the handler read
+or what effect it produced.
+
 ### Opening diagnostics on the tested disc set
 
 For a three-frame start on every map, seven COG warnings came from three

@@ -281,18 +281,30 @@ python3 -B tools/openjkdf2-mcp/compare_indy_links.py \
 | 2 | `invalid` | Check the digest, page order, formats and unresolved target indices. |
 | 3 | `partial` | Comparable fields agreed. See `untyped` for up to 32 skipped instances and the first declaration issue when available. |
 
-The comparison joins slot and parameter indices. It checks script names,
-parameter counts for typed instances, target kinds and indices, link IDs,
-masks and event candidates. `extraWorldSlots` counts additional instances
-in the game. A match cannot establish that the two files came from the
-same export, verify script source bytes or prove delivery of a message.
-Keep the build record that ties the NDY to the compiled CND and
-[trace a handler](#trace-a-placed-cog) when behavior matters.
+Join on the zero-based placement and parameter indices. Names can repeat within a
+single script. The comparison checks script names, public argument counts for typed
+placements, target kinds and indices, link IDs, masks, registration and event candidacy.
+For a resolved Thing, surface or sector with a nonnegative link ID, the comparison
+expects registration. A zero mask still allows registration and filters out all events.
+`matchedRegistrations` and `matchedEventCandidates` count these independently among the
+matching references. A discrepancy in either field appears in `differences`.
 
-On our test set, 1,645 placements across 17 maps contributed 12,810
-matching indexed references. The engine also reported 1,095 references
-for 65 placements with incomplete declarations. Keep these observations
-separate from typed bindings when editing.
+A [read-only Indy layout](https://github.com/CodaLilitari/RED/blob/red/main/docs/indy.md#read-an-indy-placement-by-position)
+can match even with a declaration warning. `positionalOnlyInstances` and
+`positionalOnlyReferences` count the compared subset. Inspect `positionalOnly` for
+up to 32 slots with script names, reference counts and first diagnostics. RED keeps
+`schemaComplete: false` for these placements. Use the parameter number to inspect a
+target and resolve the script diagnostics before any named edit. Older RED pages
+without these fields still work. Placements skipped by that build remain `untyped`.
+
+`extraWorldSlots` counts additional instances in the game. A match cannot establish
+that the two files came from the same export, verify script source bytes or prove
+delivery of a message. Keep the build record that ties the NDY to the compiled CND
+and [trace a handler](#trace-a-placed-cog) when behavior matters.
+
+On the [tested disc set](INDY.md#placed-cogs-at-world-opening), all 1,710 placements
+across 17 missions matched. The 65 read-only placements contributed 1,095 of the
+13,905 indexed references. The game registered 889 links from those 65 placements.
 
 ### Verify an Indy quicksave
 

@@ -1652,6 +1652,27 @@ class TestIndy(unittest.TestCase):
         issue = {"code": "duplicateSymbol", "line": 37, "total": 2}
         precise = compare(dict(skipped, items=[dict(unknown, schemaIssue=issue)]), 3)
         self.assertEqual(precise["untyped"][0]["schemaIssue"], issue)
+        self.assertEqual((good["positionalOnlyInstances"], good["positionalOnlyReferences"]), (0, 0))
+        read_only = dict(instance, positionalOnly=True, schemaIssue=issue)
+        positional = dict(first, items=[read_only], positionalOnlyInstances=1)
+        tail = dict(end, positionalOnlyInstances=1)
+        checked = compare([positional, tail], 0)
+        self.assertEqual((checked["positionalOnlyInstances"], checked["positionalOnlyReferences"]), (1, 1))
+        self.assertEqual(checked["positionalOnly"], [
+            {"cog": 0, "script": "GATE.cog", "references": 1, "schemaIssue": issue}])
+        self.assertEqual(checked["untypedInstances"], 0)
+        self.assertFalse(checked["handlerDeliveryVerified"])
+        mismatch = compare([positional, dict(tail, items=[dict(binding, index=18)])], 1)
+        self.assertEqual(mismatch["differences"][0]["parameter"], 0)
+        for bad in (dict(positional, positionalOnlyInstances=0),
+                    dict(positional, items=[dict(instance, positionalOnly=True)]),
+                    dict(positional, items=[dict(read_only, positionalOnly=1)]),
+                    dict(positional, items=[dict(read_only, schemaIssue=dict(issue, line=0))]),
+                    dict(positional, items=[dict(read_only, status="incomplete")]),
+                    dict(positional, items=[dict(instance, schemaIssue=issue)])):
+            compare([bad, tail], 2)
+        compare([positional, end], 2)
+        compare([positional, dict(tail, positionalOnlyInstances=True)], 2)
         for pages in ([first], [end, first], [first, first], [first, dict(end, inputSha256="d" * 64)],
                       [first, dict(end, archiveSha256=["e" * 64])], [first, dict(end, items=[])],
                       [first, dict(end, items=[dict(binding, eventLinkCandidate=1)])], []):
@@ -1663,6 +1684,53 @@ class TestIndy(unittest.TestCase):
         raw = json.dumps(wrong).encode()
         (session / "cog-links.json").write_bytes(raw)
         compare([first, end], 2, sha=hashlib.sha256(raw).hexdigest())
+
+    def test_indy_comparison_distinguishes_repeated_slots_and_zero_mask_registration(self):
+        import compare_indy_links as links
+
+        common = {"record": "binding", "cog": 0, "kind": "thing", "symbol": "latch", "status": "level",
+                  "effectiveLinkId": 4, "effectiveMask": 1025, "eventLinkCandidate": True}
+        first = dict(common, parameter=0, index=17, line=2)
+        second = dict(common, parameter=1, index=21, line=3)
+        masked = dict(common, parameter=2, index=32, line=4, effectiveMask=0, eventLinkCandidate=False)
+        placement = {"record": "instance", "status": "typed", "cog": 0, "script": "gate.cog",
+                     "actualParameters": 3, "expectedParameters": 3, "positionalOnly": True,
+                     "schemaIssue": {"code": "duplicateSymbol", "line": 3, "total": 2}}
+        red = {"ok": True, "command": "cog-links", "schemaVersion": 1, "textEncoding": "ascii-byte-escape-v1",
+               "inputSha256": "a" * 64, "archiveSha256": ["b" * 64], "bindingResourceRevision": "c" * 64,
+               "placedCogs": 1, "typedInstances": 1, "positionalOnlyInstances": 1, "resolvedReferences": 3,
+               "nullReferences": 0, "invalidReferences": 0, "uncheckedReferences": 0, "candidateEventLinks": 2,
+               "offset": 0, "nextOffset": None, "total": 4, "items": [placement, first, second, masked]}
+        ref = {"kind": "thing", "linkId": 4, "mask": 1025, "registered": True, "eventCandidate": True}
+        refs = [dict(ref, parameter=0, value=17), dict(ref, parameter=1, value=21),
+                dict(ref, parameter=2, value=32, mask=0, eventCandidate=False)]
+        game = {"version": 1, "level": "test.cnd", "binarySha256": "d" * 64, "moduleSha256": "e" * 64,
+                "levelSha256": None, "registered": 3, "eventCandidates": 2, "worldSlots": 1, "references": 3,
+                "instances": [{"slot": 0, "worldSlots": 1, "script": "gate.cog", "parameterCount": 3,
+                               "references": refs}]}
+        good = links.compare(red, game)
+        self.assertTrue(good["ok"])
+        self.assertEqual(good["positionalOnlyReferences"], 3)
+        self.assertEqual((good["matchedRegistrations"], good["matchedEventCandidates"]), (3, 2))
+
+        # Identical names, values and flags as a set. Only the two positions changed.
+        swap = dict(red, items=[placement, dict(first, index=21), dict(second, index=17), masked])
+        mismatch = links.compare(swap, game)
+        self.assertEqual(mismatch["status"], "mismatch")
+        self.assertEqual([r["parameter"] for r in mismatch["differences"]], [0, 1])
+        self.assertEqual(mismatch["matchedRegistrations"], 1)
+        with self.assertRaises(ValueError):
+            links.compare(dict(red, items=[placement, first, first, masked]), game)
+
+        # The zero mask suppresses candidacy but does not suppress insertion.
+        refs[2]["registered"] = False
+        mismatch = links.compare(red, dict(game, registered=2))
+        self.assertEqual(mismatch["differenceCount"], 1)
+        delta = mismatch["differences"][0]
+        self.assertEqual(delta["parameter"], 2)
+        self.assertTrue(delta["red"]["registered"])
+        self.assertFalse(delta["game"]["registered"])
+        self.assertFalse(delta["game"]["eventCandidate"])
 
     def test_opening_cog_links_reject_partial_and_inconsistent_maps(self):
         self.integrated()
