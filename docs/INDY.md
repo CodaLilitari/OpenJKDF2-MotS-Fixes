@@ -419,7 +419,7 @@ The optional game is a separate executable because Indy's world, scripting,
 camera, save and rendering interfaces differ from JK's. The player only
 starts the designated sibling executable. The integration checks the Git
 revision when available and the contents of each modified source file
-(fourteen with default settings). It writes into the build directory and
+(fifteen with default settings). It writes into the build directory and
 retains the upstream runtime guards. For the opening autosave, it waits past the
 one-millisecond startup yield before delivering the save notification to a
 sleeping master COG. This prevents Canyonlands from returning to the
@@ -486,10 +486,65 @@ eight more entries in the following slots.
 | `12_sol.cnd` · 110 | `SOL_Hints.cog` has no `startup` declaration. Two `boarded` entries at 69 ms had senders 1051 and 799, matching `minePlayer` at parameter 1 and `mineCar` at parameter 0. |
 | `17_pru.cnd` · 108 | `PRU_jagAttack.cog` entered `sighted` for Things 530 and 524 at 1 ms, then 531, 533 and 532 at 35 ms. They match waypoint parameters 10, 9, 14, 17 and 16 in that order. |
 
-The nine quiet placements all declare just `damaged` and `touched` for vines or
-webs. This short run did not exercise those interactions. Sender indices identify
-matching parameters. The trace alone cannot show which argument the handler read
-or what effect it produced.
+The remaining nine placements listen only for `touched` and `damaged`. They
+need player input. The opening trace alone identifies the sender and source
+of each message but cannot establish what a handler changed.
+
+### Cut the nine vine and web barriers
+
+With the headless game module and installed data, run the
+[barrier test](../tools/openjkdf2-mcp/tests/live_indy_barriers.py) from the
+repository root. Add `--case 06_vol-22` to test just the Volcano block.
+Use the launcher and data paths from
+[Inspect a level without starting the game](#inspect-a-level-without-starting-the-game).
+
+```sh
+python3 -B tools/openjkdf2-mcp/tests/live_indy_barriers.py \
+  --player "$player" --data "$game"
+```
+
+Each case has two runs in separate temporary profiles at a 33 ms step.
+Developer commands supply equipment and position Indy on the approach side.
+Volcano also enables invulnerability in both runs because guards can kill
+him during the two block pulls. Developer mode ends before the approach.
+Movement triggers `touched` on the first surface. Only the second run
+presses attack to swing the machete. Both press F5 before attempting to
+cross, then follow the same route. The test checks Volcano's block position
+as well as the player's sector. In Olmec Valley slot 13 the approach
+includes a running jump to reach the sloping barrier.
+
+| Level | COG slot | Surface and back | No swing → swing, final sector |
+| --- | ---: | --- | --- |
+| `05_lag` | 30 | 4890 ↔ 4905 | 467 → 468 |
+| `05_lag` | 32 | 5179 ↔ 5200 | 495 → 497 |
+| `06_vol` | 22 | 5508 ↔ 5358 | 539 → 526 |
+| `09_olv` | 7 | 2233 ↔ 2241 | 240 → 241 |
+| `09_olv` | 8 | 5573 ↔ 5469 | 592 → 588 |
+| `09_olv` | 9 | 10097 ↔ 6340 | 1007 → 659 |
+| `09_olv` | 10 | 6370 ↔ 6397 | 660 → 662 |
+| `09_olv` | 13 | 8361 ↔ 6283 | 855 → 653 |
+| `09_olv` | 42 | 991 ↔ 5020 | 102 → 548 |
+
+On the tested disc set all nine runs with a swing delivered `damaged` and
+crossed. Every control stayed on the approach side. Reloading each save
+twice, once per face, gave cel `-1` (default) on both intact faces and cel
+`1` on both cut faces. Each run logged one lip-sync request for the contact
+line. That checks the request only. Headless playback cannot verify the
+audible result.
+
+The JSON records messages, sector outcomes, both restored cels and SHA-256
+digests. Windows and Linux agreed on all 18 input sequences, handler and
+state traces, and all 36 restored state traces. Sixteen saves matched byte
+for byte. The two Volcano saves differed in three guards' head yaw values
+by less than 0.000000001. Both builds could reload the other's saves.
+These are targeted interactions in OpenJedaii. The reverse approach, the
+original retail executable and a continuous campaign remain untested here.
+
+The machete COG starts its own swing, then passes `-1` to `FireProjectile`
+to skip a second puppet mode. The
+[integration](../tools/indy/Integrate.cmake) checks that sentinel explicitly
+in `sithWeapon.c` because an unsigned enum can otherwise turn it into a
+large positive mode. The test also fails if the player logs `submode -1`.
 
 ### Opening diagnostics on the tested disc set
 

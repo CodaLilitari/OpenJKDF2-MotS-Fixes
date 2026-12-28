@@ -203,6 +203,11 @@ function(oj_indy_replace target file sha kind)
     ojIndy_ResetAwareness();
 #endif
     sithGamesaveExtra_Restore(fh);]=] code "${code}")
+    elseif(kind STREQUAL "weapon")
+        # The machete COG plays its own swing and passes -1 to FireProjectile.
+        # SithPuppetSubMode can be unsigned, so <= 0 alone misses that sentinel.
+        string(REPLACE "if ( submode <= 0 )"
+            "if ( submode <= 0 || submode == (SithPuppetSubMode)-1 )" code "${code}")
     elseif(kind STREQUAL "time")
         # Remove the unsequenced duplicate write in the fixed-step clock.
         string(REPLACE "sithTime_g_frameTime = sithTime_g_frameTime = STDMATH_CLAMP("
@@ -302,7 +307,7 @@ void sithCamera_ResetGlobals(void)
     # The subdirectory must see the files at configure time (CMP0118).
     # Configure a single variable so upstream C/C++ is never interpreted by CMake.
     file(CONFIGURE OUTPUT "${copy}" CONTENT
-        "/* Modified 2026-12-28 by OpenJedaii for game selection, save and restore, and in-game probes. */\n@preamble@@code@" @ONLY)
+        "/* Modified 2026-12-28 by OpenJedaii for game selection, gameplay, save and restore, and in-game probes. */\n@preamble@@code@" @ONLY)
     get_filename_component(folder "${source}" DIRECTORY)
     get_target_property(inputs ${target} SOURCES)
     list(FIND inputs "${source}" position)
@@ -331,6 +336,8 @@ function(oj_indy_integrate)
         98fc69c144298074b03fb649796434088fa8919e08b6bb93360c5e58a9d8dde4 cog-links)
     oj_indy_replace(sith Cog/sithCogExec.c
         f370dd1f64725682205ad9788c42406ceead0893372ca97e96235f2b8ccfc808 execute)
+    oj_indy_replace(sith World/sithWeapon.c
+        9a88f842a848282618d6d6d130388c6f34851cf727862cd93ddd277e826ac80c weapon)
     oj_indy_replace(sith Gameplay/sithTime.c
         17f553b45ff2454b7e7eb3be0645ba05660e8bdb2a089d942dc5cbabaf9cc8c1 time)
     if(JONES3D_QOL_IMPROVEMENTS)

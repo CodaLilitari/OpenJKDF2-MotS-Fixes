@@ -9,9 +9,11 @@ for the license texts, contributors and other third-party notices.
 
 The integration adapts both entry points, JonesMain, JonesFile, sithGamesave,
 sithGamesaveExtra, sithTime, sithSoundMixer, sithEvent, sithAIAwareness,
-sithCamera, sithCog, sithCogParse and sithCogExec at build time. It reads mixed
-comma and space separators in COG vectors and resolves named components
-from the live script instance. It initializes sound channel environment flags and
+sithCamera, sithWeapon, sithCog, sithCogParse and sithCogExec at build time.
+It honors the -1 animation sentinel in FireProjectile even when the compiler
+uses unsigned puppet modes. It reads mixed comma and space separators in
+COG vectors and resolves named components from the live script instance.
+It initializes sound channel environment flags and
 draws a restored save before the first measured-clock update. An explicit
 level file can accompany a save for the same mission. New saves mark
 stock worlds or record the SHA-256 of the active level export so the
