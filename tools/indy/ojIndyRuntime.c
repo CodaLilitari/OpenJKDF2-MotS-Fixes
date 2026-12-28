@@ -17,6 +17,7 @@
 #include <std/General/stdDisplay.h>
 #include <std/General/stdFnames.h>
 
+#include <inttypes.h>
 #include <limits.h>
 #include <stdio.h>
 #include <string.h>
@@ -182,9 +183,10 @@ static int observeSurface(const SithWorld *world, size_t frame)
         return invalid("surface probe is out of range in the loaded world");
     const rdFace *face = &world->aSurfaces[probe].face;
     const rdMaterial *mat = face->pMaterial;
-    fprintf(stderr, "OpenJedaii probe frame=%zu surface=%d material=%d width=%u height=%u cels=%zu cel=%d nameHex=",
-            frame, probe, mat ? mat->num : -1, mat ? mat->width : 0u,
-            mat ? mat->height : 0u, mat ? mat->numCels : 0, face->matCelNum);
+    fprintf(stderr, "OpenJedaii probe frame=%" PRIu64 " surface=%d material=%d width=%u height=%u "
+                    "cels=%" PRIu64 " cel=%d nameHex=",
+            (uint64_t)frame, probe, mat ? mat->num : -1, mat ? mat->width : 0u,
+            mat ? mat->height : 0u, mat ? (uint64_t)mat->numCels : 0, face->matCelNum);
     if (mat) {
         for (size_t i = 0; i < sizeof(mat->aName) && mat->aName[i]; ++i)
             fprintf(stderr, "%02x", (unsigned)(unsigned char)mat->aName[i]);
@@ -206,9 +208,10 @@ static int observeView(const SithWorld *world, size_t frame, int drewScene)
     int visited = -1;
     if (probe >= 0 && (size_t)probe < world->numSurfaces && world->aSurfaces)
         visited = drewScene && world->aSurfaces[probe].renderTick == sithMain_g_curRenderTick;
-    fprintf(stderr, "OpenJedaii view frame=%zu camera=%d sector=%d playerSector=%d controlsDisabled=%d "
+    fprintf(stderr, "OpenJedaii view frame=%" PRIu64 " camera=%d sector=%d playerSector=%d "
+                    "controlsDisabled=%d "
                     "invisible=%d thingDisabled=%d visited=%d pos=%.6f,%.6f,%.6f forward=%.6f,%.6f,%.6f\n",
-            frame, index, cam->pSector ? sithSector_GetSectorIndex(cam->pSector) : -1,
+            (uint64_t)frame, index, cam->pSector ? sithSector_GetSectorIndex(cam->pSector) : -1,
             p->pInSector ? sithSector_GetSectorIndex(p->pInSector) : -1,
             !!(p->thingInfo.actorInfo.flags & SITH_AF_CONTROLSDISABLED),
             !!(p->flags & SITH_TF_INVISIBLE), !!(p->flags & SITH_TF_DISABLED), visited,
@@ -221,14 +224,14 @@ static int observeView(const SithWorld *world, size_t frame, int drewScene)
 static int saveFrame(size_t frame)
 {
     char path[48];
-    snprintf(path, sizeof(path), "frame-%zu.bmp", frame);
+    snprintf(path, sizeof(path), "frame-%" PRIu64 ".bmp", (uint64_t)frame);
     /* Never silently accept or replace an earlier capture. */
     FILE *reservation = fopen(path, "wbx");
     if (!reservation) return invalid("gameplay capture path exists or is not writable");
     if (fclose(reservation) != 0 || stdDisplay_SaveScreen(path) != 0)
         return invalid("gameplay capture failed");
     captured = 1;
-    fprintf(stderr, "OpenJedaii capture frame=%zu file=%s\n", frame, path);
+    fprintf(stderr, "OpenJedaii capture frame=%" PRIu64 " file=%s\n", (uint64_t)frame, path);
     return 1;
 }
 
@@ -247,8 +250,10 @@ int ojIndy_AfterPresent(size_t frame, int drewScene, int presentResult)
     if (first) {
         if (levelFile && !fileRead) return invalid("the game did not read the selected CND file");
         if (selected && level != selected) return invalid("loaded a different world than requested");
-        fprintf(stderr, "OpenJedaii world frame=%zu level=%s sectors=%zu surfaces=%zu\n",
-                frame, level ? ojIndy_LevelName(level) : "custom", world->numSectors, world->numSurfaces);
+        fprintf(stderr, "OpenJedaii world frame=%" PRIu64 " level=%s "
+                        "sectors=%" PRIu64 " surfaces=%" PRIu64 "\n",
+                (uint64_t)frame, level ? ojIndy_LevelName(level) : "custom",
+                (uint64_t)world->numSectors, (uint64_t)world->numSurfaces);
         loaded = 1;
     }
     if (probe >= 0 && ((first && shot < 0) || due) && !observeSurface(world, frame)) return 0;

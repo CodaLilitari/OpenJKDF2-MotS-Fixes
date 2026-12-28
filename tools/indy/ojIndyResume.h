@@ -10,13 +10,17 @@
 #include <stdint.h>
 #include <string.h>
 
-enum { OJ_CART_BYTES = 12, OJ_FIRE_BYTES = 32, OJ_RECORD_HEADER = 8 };
+enum { OJ_CART_BYTES = 12, OJ_OWNER_BYTES = 16, OJ_FIRE_BYTES = 32, OJ_RECORD_HEADER = 8 };
 enum { OJ_FIRE_DELAYED = 0x08, OJ_FIRE_MASK = 0x7ff };
+
+typedef enum { OJ_ATTACK, OJ_CART, OJ_PROJECTILE } OjResumeKind;
 
 typedef struct {
     int thing;
     uint32_t signature;
-    bool cart;
+    OjResumeKind kind;
+    int owner;
+    uint32_t ownerSignature;
     float drag;
     uint32_t flags, weapon;
     float dot, minimum, maximum, error;
@@ -51,7 +55,9 @@ static void ojResume_PutFloat(uint8_t *b, float value)
 static bool ojResume_Valid(const OjResumeRecord *r)
 {
     if (r->thing < 0) return false;
-    if (r->cart) return r->drag >= 0 && r->drag <= 1000;
+    if (r->kind == OJ_PROJECTILE) return r->owner >= 0 && r->owner != r->thing;
+    if (r->kind == OJ_CART) return r->drag >= 0 && r->drag <= 1000;
+    if (r->kind != OJ_ATTACK) return false;
     return (r->flags & OJ_FIRE_DELAYED) && !(r->flags & ~(uint32_t)OJ_FIRE_MASK) &&
            r->weapon < 4 && r->dot >= -1 && r->dot <= 1 &&
            r->minimum >= 0 && r->minimum <= r->maximum && r->maximum <= 1000000 &&
@@ -61,6 +67,7 @@ static bool ojResume_Valid(const OjResumeRecord *r)
 /* The outer reader already consumes the tag and length before dispatch. */
 static unsigned ojResume_Size(const uint8_t *tag)
 {
+    if (!memcmp(tag, "OJWP", 4)) return OJ_OWNER_BYTES;
     if (!memcmp(tag, "OJMC", 4)) return OJ_CART_BYTES;
     if (!memcmp(tag, "OJAF", 4)) return OJ_FIRE_BYTES;
     return 0;
@@ -68,14 +75,18 @@ static unsigned ojResume_Size(const uint8_t *tag)
 
 static size_t ojResume_Encode(const OjResumeRecord *r, uint8_t *out, size_t capacity)
 {
-    const unsigned n = r->cart ? OJ_CART_BYTES : OJ_FIRE_BYTES;
+    const char *tag = r->kind == OJ_CART ? "OJMC" : r->kind == OJ_PROJECTILE ? "OJWP" : "OJAF";
+    const unsigned n = ojResume_Size((const uint8_t *)tag);
     if (capacity < OJ_RECORD_HEADER + n || !ojResume_Valid(r)) return 0;
-    memcpy(out, r->cart ? "OJMC" : "OJAF", 4);
+    memcpy(out, tag, 4);
     ojResume_Put(out + 4, n);
     uint8_t *b = out + OJ_RECORD_HEADER;
     ojResume_Put(b, (uint32_t)r->thing);
     ojResume_Put(b + 4, r->signature);
-    if (r->cart) {
+    if (r->kind == OJ_PROJECTILE) {
+        ojResume_Put(b + 8, (uint32_t)r->owner);
+        ojResume_Put(b + 12, r->ownerSignature);
+    } else if (r->kind == OJ_CART) {
         ojResume_PutFloat(b + 8, r->drag);
     } else {
         ojResume_Put(b + 8, r->flags);
@@ -94,11 +105,15 @@ static bool ojResume_Decode(const uint8_t *tag, const uint8_t *b, size_t n, OjRe
     OjResumeRecord r = {0};
     r.thing = (int)ojResume_U32(b);
     r.signature = ojResume_U32(b + 4);
-    r.cart = n == OJ_CART_BYTES;
+    r.kind = n == OJ_CART_BYTES ? OJ_CART : n == OJ_OWNER_BYTES ? OJ_PROJECTILE : OJ_ATTACK;
     /* Reject non-finite floats by bits even in builds with fast math. */
-    for (size_t i = r.cart ? 8 : 16; i < n; i += 4)
+    for (size_t i = r.kind == OJ_CART ? 8 : 16; i < n; i += 4)
         if ((ojResume_U32(b + i) & 0x7f800000u) == 0x7f800000u) return false;
-    if (r.cart) {
+    if (r.kind == OJ_PROJECTILE) {
+        if (ojResume_U32(b + 8) > INT_MAX) return false;
+        r.owner = (int)ojResume_U32(b + 8);
+        r.ownerSignature = ojResume_U32(b + 12);
+    } else if (r.kind == OJ_CART) {
         r.drag = ojResume_Float(b + 8);
     } else {
         r.flags = ojResume_U32(b + 8);

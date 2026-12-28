@@ -46,6 +46,13 @@ function(oj_indy_replace target file sha kind)
             "sithGamesave_NotifyRestored(ojIndy_SaveName(JonesMain_aNdsFilename));" code "${code}")
         string(REPLACE "streq(pNdsFilename, aQSaveFilename)"
             "streq(ojIndy_SaveName(pNdsFilename), aQSaveFilename)" code "${code}")
+        # F8 restores after the update and draws the saved state on that
+        # same frame. A direct load arrives before the update. Draw it first,
+        # too, or sithTime_Advance invents a 1 ms tick at zero elapsed time.
+        # The separate fixed-tick branch already starts with zero ticks.
+        string(REPLACE "        else\n        {\n            sithUpdate();\n        }"
+            "        else if ( JonesMain_frameCount != 0 || !ojIndy_LoadSave() )\n        {\n            sithUpdate();\n        }"
+            code "${code}")
         string(REPLACE "!bDeferGamesave && JonesMain_ProcessGamesaveState()"
             "!bDeferGamesave && !ojIndy_DeferStartSave() && JonesMain_ProcessGamesaveState()"
             code "${code}")
@@ -79,6 +86,51 @@ function(oj_indy_replace target file sha kind)
         string(REPLACE "    sithPlayer_SetLocalPlayer(header.localPlayerNum);"
             "    sithPlayer_SetLocalPlayer(header.localPlayerNum);\n    sithGamesaveExtra_Restore(fh);"
             code "${code}")
+        # The initial level is destroyed before DSS rebuilds things in
+        # ascending world order. Its LIFO free list would reverse AI updates.
+        string(REPLACE "    // Parse & restore gamesave file sections" [=[#ifdef J3D_QOL_IMPROVEMENTS
+    if (sithAI_g_lastUsedAIIndex < 0) {
+        extern void sithAI_ResetAllAIs(void);
+        size_t i = 0;
+        for (; i < STD_ARRAYLEN(sithAI_g_aControlBlocks); ++i) {
+            const SithAIControlBlock *ai = &sithAI_g_aControlBlocks[i];
+            if (ai->pOwner || ai->pClass || ai->aFrames) break;
+        }
+        if (i == STD_ARRAYLEN(sithAI_g_aControlBlocks)) sithAI_ResetAllAIs();
+    }
+#endif
+    // Parse & restore gamesave file sections]=] code "${code}")
+        # Sound-class playback while decoding DSS is not player activity.
+        # Older saves have no awareness snapshot. Start with an empty queue.
+        string(REPLACE "    sithGamesaveExtra_Restore(fh);" [=[#ifdef J3D_QOL_IMPROVEMENTS
+    extern void ojIndy_ResetAwareness(void);
+    ojIndy_ResetAwareness();
+#endif
+    sithGamesaveExtra_Restore(fh);]=] code "${code}")
+    elseif(kind STREQUAL "time")
+        # Remove the unsequenced duplicate write in the fixed-step clock.
+        string(REPLACE "sithTime_g_frameTime = sithTime_g_frameTime = STDMATH_CLAMP("
+            "sithTime_g_frameTime = STDMATH_CLAMP(" code "${code}")
+    elseif(kind STREQUAL "environment")
+        # This callback fills an output structure. On channel updates the
+        # caller supplies no initial flags. Set the underwater bit from the
+        # current sector, with every unused bit clear in the sound record.
+        string(REPLACE "SoundEnvFlags envflags = pThingInfo->envflags;"
+            "SoundEnvFlags envflags = 0;" code "${code}")
+    elseif(kind STREQUAL "sounds")
+        string(APPEND code "\n#include \"ojIndyAwareness.inc\"\n")
+    elseif(kind STREQUAL "clock")
+        # Keep aTasks private to the event module. Only expose the AI poll.
+        string(APPEND code [=[
+#ifdef J3D_QOL_IMPROVEMENTS
+#include <sith/AI/sithAIAwareness.h>
+SithEventTask *ojIndy_SoundTask(void)
+{
+    SithEventTask *task = &aTasks[SITHAIAWARENESS_TASKID];
+    return task->startMode == SITHEVENT_TASKINTERVAL && task->msecFrequency == 500u ? task : NULL;
+}
+#endif
+]=])
     elseif(kind STREQUAL "extra")
         # Extend the upstream versioned trailer. Preserve its existing
         # records, unknown-block handling and damaged-trailer fallback.
@@ -86,7 +138,7 @@ function(oj_indy_replace target file sha kind)
             "#include \"ojIndySave.inc\"\n\nint J3DAPI sithGamesaveExtra_Save(tFileHandle fh)"
             code "${code}")
         string(REPLACE "    if ( !bSlots && !bHeal )"
-            "    OjResumeBatch resume = {0};\n    ojResume_Capture(&resume);\n    size_t count = resume.count + (bSlots ? 1u : 0u) + (bHeal ? 1u : 0u);\n    if ( !count )"
+            "    OjResumeBatch resume = {0};\n    ojResume_Capture(&resume);\n    size_t count = resume.count + (resume.hasAwareness ? 1u : 0u) + (bSlots ? 1u : 0u) + (bHeal ? 1u : 0u);\n    if ( !count )"
             code "${code}")
         string(REPLACE "(uint8_t)((bSlots ? 1u : 0u) + (bHeal ? 1u : 0u)), 0u,"
             "(uint8_t)count, (uint8_t)(count >> 8)," code "${code}")
@@ -97,7 +149,7 @@ function(oj_indy_replace target file sha kind)
             "    OjResumeBatch resume = {0};\n    for ( uint32_t block = 0u;"
             code "${code}")
         string(REPLACE "        if ( memcmp(aBlockHeader, \"WSLT\", 4u) == 0 )"
-            "        if ( ojResume_Size(aBlockHeader) )\n        {\n            if ( !ojResume_Read(fh, aBlockHeader, length, &resume) ) goto damaged;\n            remaining -= length;\n        }\n        else if ( memcmp(aBlockHeader, \"WSLT\", 4u) == 0 )"
+            "        if ( ojResume_Size(aBlockHeader) || !memcmp(aBlockHeader, \"OJAI\", 4) )\n        {\n            if ( !ojResume_Read(fh, aBlockHeader, length, &resume) ) goto damaged;\n            remaining -= length;\n        }\n        else if ( memcmp(aBlockHeader, \"WSLT\", 4u) == 0 )"
             code "${code}")
         string(REPLACE "    return;\n\ndamaged:" "    ojResume_Apply(&resume);\n    return;\n\ndamaged:"
             code "${code}")
@@ -137,6 +189,29 @@ function(oj_indy_integrate)
     if(NOT TARGET sith OR NOT TARGET Jones3D OR NOT TARGET Jones3D-headless OR NOT TARGET Jones3DGame
        OR NOT JONES3D_PLATFORM_BABYLON OR NOT JONES3D_RUNTIME_GUARDS OR JONES3D_BUILD_TESTS)
         message(FATAL_ERROR "Use the guarded Babylon game configuration from docs/INDY.md")
+    endif()
+    oj_indy_replace(sith Devices/sithSoundMixer.c
+        79368561c7e645eb18a66b4d684780df708e0c820df6dad40448657b3ab7fb71 environment)
+    oj_indy_replace(sith Gameplay/sithTime.c
+        17f553b45ff2454b7e7eb3be0645ba05660e8bdb2a089d942dc5cbabaf9cc8c1 time)
+    if(JONES3D_QOL_IMPROVEMENTS)
+        oj_indy_replace(sith AI/sithAIAwareness.c
+            0ba0fbb9e48716d4f331b444341b3f752586f5d55ce513d00e5776eb063510da sounds)
+        oj_indy_replace(sith Gameplay/sithEvent.c
+            30c42dee588f4995a4b2fe92367a776c41a15171764dee6ee9ebb6ace506792b clock)
+        # Use the original game's sequence on both platforms. Do not change
+        # the CRT, rendering backend, other executables or dependency targets.
+        target_sources(sith PRIVATE "${CMAKE_CURRENT_FUNCTION_LIST_DIR}/ojIndyRandom.c")
+        if(MSVC)
+            set(force_include "/FI")
+        else()
+            set(force_include "-include")
+        endif()
+        foreach(target sith Jones3DGame)
+            target_compile_definitions(${target} PRIVATE "$<$<COMPILE_LANGUAGE:C>:OJ_INDY_GAME_RANDOM>")
+            target_compile_options(${target} PRIVATE
+                "$<$<COMPILE_LANGUAGE:C>:${force_include}${CMAKE_CURRENT_FUNCTION_LIST_DIR}/ojIndyRandom.h>")
+        endforeach()
     endif()
     oj_indy_replace(sith Dss/sithGamesave.c
         d7c559e4a1bf0e05509430b29c57ce1214b952793382fd20ba2c8ad24800b217 save)

@@ -37,7 +37,7 @@ from session_manager import SessionManager
 from network_sessions import network_specs
 from indy import indy_doctor, indy_inspect_spec, indy_spec
 
-VERSION = "1.8.0"
+VERSION = "1.8.1"
 SERVER_NAME = "openjkdf2-mcp"
 SERVER_INSTRUCTIONS = (
     "OpenJedaii single-player and paired multiplayer MCP server. GNS is local. Live JK Zone campaign tests require explicit opt-in. "

@@ -93,15 +93,34 @@ For an agent, [verify the quicksave](OPENJKDF2_MCP.md#verify-an-indy-quicksave)
 in a fresh session. The raw headless input file uses engine key numbers
 63 and 66 for these two keys. MCP and its CLI accept the names `F5` and `F8`.
 
-We checked both directions between the Windows x64 and Linux x86-64
-modules on the same data. Each could restore the other's Canyonlands
-level-start save and a quicksave made after a short step. The quicksaves
-were byte-identical (130,504 bytes), and both players restored the same
-position, sector and health. These checks cover this opening and these
-module builds. Other missions, retail executables and arbitrary mod saves
-need separate checks. Keep the original file when testing a restore.
+We checked five quicksaves in both directions between Windows x64 and
+Linux x86-64 on the same data. Each pair of files was byte-identical.
+A fresh load of the other platform's file matched an in-game F8 on
+game clock, player position, sector and health at each sample.
+
+| Mission | F5 frame | Frames from load | File size (bytes) |
+| --- | ---: | ---: | ---: |
+| Canyonlands, after a step | 955 | 24 | 130,660 |
+| Palawan Lagoon | 1,800 | 40 | 243,284 |
+| Meroë Pyramids, delayed attack | 1,800 | 40 | 447,922 |
+| Meroë Pyramids, shot in flight | 1,832 | 200 | 448,197 |
+| Solomon's Mines, moving cart | 1,800 | 40 | 675,415 |
+
+Both modules also returned to the player camera after loading the
+other platform's Canyonlands level-start save. We tested older files
+and opened the five new files with the earlier OpenJedaii module at
+`b89ca56`. An older module skips records it does not recognize. The
+checks cover these builds, inputs and data. Retail executables and
+arbitrary mod saves need separate tests. Keep your original saves.
 
 ### What the game preserves across a load
+
+The first draw of a direct `--load` shows the saved state. A normal F8
+restores after an update and draws that state on the same frame. The
+measured clock used to advance one extra millisecond on direct load
+because the first update enforces a minimum step, even when no time has
+elapsed. That was enough to move a minecart. The fixed-tick path already
+starts with zero ticks.
 
 The optional game sets the saved clock before replaying task records.
 Otherwise the engine adds each relative delay to the new level's startup
@@ -109,21 +128,36 @@ time. In our Palawan Lagoon test this made six timers due immediately.
 After the fix the first two had 129 ms left and the other four had 333 ms.
 Existing saves benefit from this change.
 
-With the default quality-of-life build, new saves can also carry two
-records in Jones3D EX's version 1 `J3EX` trailer. The original version 13
-header and game blocks are unchanged.
+The default build can store these optional records in the version 1
+`J3EX` trailer. The original version 13 header and game blocks are unchanged.
 
-| Tag | Stored state | Why it matters |
+| Tag | Stored state | What it preserves |
 | --- | --- | --- |
-| `OJAF` | Actor index and signature, delayed fire flags, weapon, aim and range | An attack animation can reach its hit marker before the AI makes another decision. |
-| `OJMC` | Local player's index and signature, current minecart drag | Restoring velocity alone changes acceleration on the next slope. |
+| `OJAF` | Actor ID and signature, fire flags, weapon, aim and range | An attack that has started its animation can still reach the hit marker. |
+| `OJWP` | Projectile and shooter IDs and signatures | A shot still inside the actor that fired it can leave without hitting its owner. |
+| `OJAI` | Simulation frame, gameplay random state, sight and idle timers, hearing interval and queued sounds | Reloading keeps an actor's prior sight of a target and the sounds waiting for its next hearing check. |
+| `OJMC` | Player ID and signature, current minecart drag | The cart keeps its acceleration on the next slope. |
 
-The loader reads the entire trailer before applying these records. It
-checks each object's identity and rebuilds the world's free object list
-before creating cart lights. An old save without these records uses the
-game's existing defaults. The previous OpenJedaii module also loaded our
-new Meroë (`11_pyr`) and minecart (`12_sol`) saves, skipping the new records.
-This compatibility check does not cover the retail executable.
+During loading, replaying world records can produce new sound events.
+The game discards these before restoring the real queue. It resets the AI
+allocation order only when the old level has released all control blocks.
+Otherwise destroying things in ascending order can leave a reversed free
+list, changing which actor receives the next random choice. The game and HUD
+use a local implementation of the original 15-bit sequence on Windows and
+Linux. The change is confined to the optional game.
+
+The loader waits for the entire trailer to pass validation before applying
+these records. It checks both ends of a projectile link and only reconnects
+a weapon to a directly identified actor or player. Each sound retains its
+place in the queue. A stale source, invalid sector or reused thing slot is
+skipped. The loader rebuilds the free object list before creating cart lights.
+
+An older save cannot supply state that was never written. Missing records
+leave the corresponding game defaults in place. Only the default build
+writes the extra state. The actor snapshot holds up to 257 entries and the
+sound queue holds up to 32. The other tags share a limit of 513 entries,
+with the cart and pending attacks taking priority. This is a single-player
+compatibility extension. Save a copy before testing across versions.
 
 ### Playtest a RED or Prism edit
 
@@ -221,11 +255,12 @@ python3 -B tools/openjkdf2-mcp/tests/live_indy_player.py \
   --player "$player" --data "$game" --gameplay
 ```
 
-With the headless module installed, test a stock F5 save in two separate
-processes on either platform. The test steps on the ledge, saves, then
-starts a new player with `--load` in another temporary profile. It compares
-the restored position, sector and health and verifies that the original
-file stayed unchanged. The temporary save is removed when the test exits.
+With the headless module installed, compare a stock Canyonlands quicksave
+in three temporary profiles. The first steps on the ledge and saves.
+The second starts from that file with `--load`. The third repeats the
+step and F5, then presses F8. The test checks the saved position, sector,
+health and file digest and compares the two restore clocks 24 frames in.
+The test removes its temporary files on exit.
 
 ```sh
 python3 -B tools/openjkdf2-mcp/tests/live_indy_player.py \
@@ -246,12 +281,17 @@ A passing inspection does not make an untrusted mod safe to execute.
 The optional game is a separate executable because Indy's world, scripting,
 camera, save and rendering interfaces differ from JK's. The player only
 starts the designated sibling executable. The integration checks the Git
-revision when available and the contents of all six modified source
-files. It generates the changes in the build directory and retains the
+revision when available and the contents of each modified source file
+(ten with default settings). It writes into the build directory and retains the
 upstream runtime guards. For the opening autosave, it waits past the
 one-millisecond startup yield before delivering the save notification to a
 sleeping master COG. This prevents Canyonlands from returning to the
 cinematic camera after the introduction. It leaves the retail COGs unchanged.
+
+A sound channel attached to a moving object gets its environment flags
+from the object's sector. The mixer now initializes those flags on every
+update. Unused bits previously varied in the two minecart sound records
+written to the Solomon's Mines quicksave.
 
 On our disc set the 17 maps matched independent [Urgon](https://github.com/smlu/Urgon)
 NDY exports for vertex, UV, sector, surface and adjoin counts. The native
@@ -288,14 +328,22 @@ occupied different sectors in eight runs. Each pass produced the same
   used an invalid thing (496) for gas-can mesh and user-data operations.
   The game printed two messages on the same line.
 
-A separate Linux [save comparison](OPENJKDF2_MCP.md#verify-an-indy-quicksave)
-started each mission twice, with F5 at frame 1,800 in both runs. One run
-used F8 at 1,860 and finished at 1,900. The uninterrupted run stopped at
-1,840. All 17 pairs matched on game clock, player position, sector, health,
-visibility and control flags. In Meroë the hit at the next attack marker
-now lands. In Solomon's Mines the cart follows the same path down the track.
-The save files themselves can differ between runs. These samples do not
-prove deterministic world state or progression between missions.
+We also compared [reloading and uninterrupted play](OPENJKDF2_MCP.md#verify-an-indy-quicksave)
+on Linux. Each run pressed F5 at frame 1,800. One pressed F8 at 1,860.
+The uninterrupted run stopped 60 frames earlier to sample the same game
+clock. At both 40 and 312 frames after loading, all 17 pairs matched on
+the clock, player position, sector, health, visibility and control flags.
+In Solomon's Mines the player was still on the moving cart. In Meroë the
+unguarded player had died at the later sample.
+
+An instrumented Linux build also tested six Meroë save points, using F5
+at 1,799, 1,800, 1,801, 1,804, 1,831 or 1,832 and F8 60 frames later.
+Across 2,021 paired samples at the same game time, player health, position,
+velocity and gameplay random state matched. The third hit landed at
+63,173 ms. A [repeatable check](OPENJKDF2_MCP.md#verify-an-indy-quicksave)
+at 1,832 covers a pending sound, an attack and a shot already in flight.
+These checks cover sampled state. They cannot establish deterministic
+world state or progression between missions.
 
 Use `indy_inspect` to check a face before changing its material. In a live
 run, compare the player's `thingDisabled`, `controlsDisabled` and camera

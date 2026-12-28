@@ -316,10 +316,26 @@ def _quicksave(work: Path, level: str, quick: dict[str, int], log: str, levels: 
     observed = int(delays[0]) if delays else None
     if load_requested and saved_delays and saved_delays[0] != observed:
         raise ToolExecutionError("First restored task does not match the save. Rebuild the Indy game module")
-    return {"file": str(path.relative_to(work)), "level": level, "version": version, "gameTimeMs": game_ms,
-            "savedTaskDelaysMs": saved_delays, "nextTaskDelayMs": observed,
-            "bytes": len(raw), "sha256": hashlib.sha256(raw).hexdigest(), "saveKeyFrame": quick["F5"],
-            "loadKeyFrame": quick.get("F8"), "restored": bool(successes)}
+    result = {"file": str(path.relative_to(work)), "level": level, "version": version, "gameTimeMs": game_ms,
+              "savedTaskDelaysMs": saved_delays, "nextTaskDelayMs": observed,
+              "bytes": len(raw), "sha256": hashlib.sha256(raw).hexdigest(), "saveKeyFrame": quick["F5"],
+              "loadKeyFrame": quick.get("F8"), "restored": bool(successes)}
+    # Older games and saves have no optional simulation receipt.
+    receipts = re.findall(r"^(?:ojIndySave\.inc|sithGamesaveExtra\.c)\(\d+\): RESTORE: simulation (.*)$", log, re.M)
+    if receipts:
+        fields = re.fullmatch(r"frame=(\d{1,10}) actors=(\d{1,3}) sounds=(\d{1,2}) "
+                              r"attacks=(\d{1,3}) projectiles=(\d{1,3}) cart=([01])", receipts[0])
+        if len(receipts) != 1 or not load_requested or not fields:
+            raise ToolExecutionError("Unexpected Indy simulation restore receipt")
+        frame, actors, sounds, attacks, shots, cart = map(int, fields.groups())
+        if (frame > 0xffffffff or actors > 257 or sounds > 32 or attacks > 256
+                or attacks + shots + cart > 513):
+            raise ToolExecutionError("Invalid Indy simulation restore counts")
+        result["restoredSimulation"] = {
+            "frame": frame, "actors": actors, "sounds": sounds, "delayedAttacks": attacks,
+            "projectileOwners": shots, "minecart": bool(cart),
+        }
+    return result
 
 
 def _finite(value: str) -> float:
@@ -363,7 +379,27 @@ def _parse_state(raw: bytes, frames: int) -> dict[str, Any]:
     return state
 
 
-def _read_process(child: subprocess.Popen, timeout: int) -> str:
+def _early_finish(log: bytearray, work: Path, requested: int) -> str:
+    """A normal request to finish can precede the frame limit. It is still a failed run."""
+    stops = [line for line in log.splitlines() if line.startswith(b"stopped:")]
+    if len(stops) != 1:
+        return ""
+    match = re.fullmatch(rb"stopped: JonesMain_Process\(\) returned 1 \(finish requested\) \(frames=([0-9]{1,5})\)",
+                         stops[0])
+    if not match or not 0 < (frame := int(match[1])) < requested:
+        return ""
+    try:
+        raw = read_regular_bytes(work / "state.txt", MAX_STATE)
+        if not raw:
+            return ""
+        state = _parse_state(raw, frame)
+    except (OSError, ValueError, ToolExecutionError):
+        return ""
+    return (f": game requested finish at frame {frame} before requested frame {requested} "
+            f"(health {state['playerHealth']:g}, player sector {state['playerSector']})")
+
+
+def _read_process(child: subprocess.Popen, timeout: int, work: Path, frames: int | None) -> str:
     """Drain a combined pipe without retaining unbounded engine output."""
     deadline = time.monotonic() + timeout
     buf = bytearray()
@@ -387,11 +423,14 @@ def _read_process(child: subprocess.Popen, timeout: int) -> str:
     if code != 0:
         reason = re.search(rb"^OpenJedaii Indy: ([ -~]{1,180})$", buf, re.M)
         detail = ": " + reason[1].decode("ascii") if reason else ""
+        if code == 1 and frames and not detail:
+            detail = _early_finish(buf, work, frames)
         raise ToolExecutionError(f"Indy process exited with status {code}{detail}")
     return buf.decode("utf-8", "replace")
 
 
-def _launch(command: list[str], work: Path, registry: ProcessRegistry, timeout: int) -> str:
+def _launch(command: list[str], work: Path, registry: ProcessRegistry, timeout: int,
+            frames: int | None = None) -> str:
     env = {k: str(work) for k in ("HOME", "TMPDIR", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME",
                                    "XDG_RUNTIME_DIR")}
     env.update({"PATH": os.defpath, "LC_ALL": "C.UTF-8", "SDL_VIDEODRIVER": "offscreen",
@@ -400,7 +439,7 @@ def _launch(command: list[str], work: Path, registry: ProcessRegistry, timeout: 
                              stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True)
     try:
         registry.register(child)
-        return _read_process(child, timeout)
+        return _read_process(child, timeout, work, frames)
     finally:
         stop_process_group(child, grace=0.5)
         registry.unregister(child)
@@ -551,7 +590,7 @@ def indy_run(args: dict[str, Any], config: ServerConfig, registry: ProcessRegist
         if script:
             (work / "input.txt").write_text("\n".join(script) + "\n", encoding="ascii")
             command.extend(["--input", "input.txt"])
-        log = _launch(command, work, registry, options["timeout_seconds"])
+        log = _launch(command, work, registry, options["timeout_seconds"], frames)
 
     (work / "runtime.log").write_text(log, encoding="utf-8")
     if f"Game data: using '{data}' (found by the --data option)." not in log:

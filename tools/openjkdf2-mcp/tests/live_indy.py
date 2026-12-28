@@ -21,7 +21,18 @@ def verify_save(result, restored):
           "Unexpected quicksave mission or restore status")
 
 
-async def census(mcp, report, frames, compare_input, check_save, compare_resume):
+def resume_keys(frames, resume_frames):
+    """Allow a longer observation without silently moving the F5 and F8 inputs."""
+    if frames > 18000:
+        raise ValueError("The full campaign run cannot exceed 18000 frames per world")
+    if not 3 <= resume_frames <= frames - 60:
+        raise ValueError("Allow 60 frames between F5 and F8 and at least 3 frames after F8")
+    return [{"frame": frames - resume_frames - 60, "key": "F5", "duration": 2},
+            {"frame": frames - resume_frames, "key": "F8", "duration": 2}]
+
+
+async def census(mcp, report, frames, compare_input, check_save, compare_resume,
+                 mission=None, resume_frames=40):
     """Check world entry or sample each opening after the same number of frames."""
     directory, _ = await mcp.tool("indy_inspect", list_levels=True)
     check(directory["count"] == 17, "Incomplete campaign")
@@ -30,9 +41,16 @@ async def census(mcp, report, frames, compare_input, check_save, compare_resume)
     report["campaign"] = []
     unchanged = []
     differences = []
-    actions = [{"frame": frames - 100, "key": "F5", "duration": 2},
-               {"frame": frames - 40, "key": "F8", "duration": 2}] if check_save else []
-    for row in directory["levels"]:
+    rows = directory["levels"]
+    if mission is not None:
+        rows = [row for row in rows if row["number"] == mission]
+        check(len(rows) == 1, "Requested mission missing")
+        report["mission"] = mission
+    actions = resume_keys(frames, resume_frames) if check_save else []
+    if check_save:
+        report["resumeFrames"] = resume_frames
+        report["keys"] = actions
+    for row in rows:
         name = row["level"]
         info, _ = await mcp.tool("indy_inspect", level=name, surface=0, timeout=45)
         try:
@@ -63,8 +81,11 @@ async def census(mcp, report, frames, compare_input, check_save, compare_resume)
                 # F8 discards the 60 frames since F5. Stop a separate run at
                 # the same game clock and compare the actual player state.
                 end = frames - (actions[1]["frame"] - actions[0]["frame"])
-                reference, images = await mcp.tool("indy_run", level=name, surface=0, frames=end,
-                                                   keys=actions[:1], timeout=140, timeout_seconds=120)
+                try:
+                    reference, images = await mcp.tool("indy_run", level=name, surface=0, frames=end,
+                                                       keys=actions[:1], timeout=140, timeout_seconds=120)
+                except RuntimeError as exc:
+                    raise RuntimeError(f"{name} without F8: {exc}") from exc
                 verify_save(reference, restored=False)
                 check(not images and reference["eventsConfirmed"] == 2 and
                       reference["sessionDir"] != result["sessionDir"] and reference["state"]["frame"] == end,
@@ -137,7 +158,8 @@ async def quicksave(mcp, report, override):
 
 
 async def exercise(mcp, report, *, level_sha256=None, campaign=False, render=False,
-                   campaign_frames=3, compare_input=False, check_save=False, compare_resume=False):
+                   campaign_frames=3, compare_input=False, check_save=False, compare_resume=False,
+                   mission=None, resume_frames=40):
     init = await mcp.request("initialize", {"protocolVersion": "2025-03-26"})
     report["server"] = init["serverInfo"]
     await mcp.send(method="notifications/initialized")
@@ -149,7 +171,8 @@ async def exercise(mcp, report, *, level_sha256=None, campaign=False, render=Fal
     integrated = indy["nativeInspection"]
     check(integrated or not (campaign or render or check_save), "Use the integrated OpenJedaii Indy module")
     if campaign:
-        await census(mcp, report, campaign_frames, compare_input, check_save, compare_resume)
+        await census(mcp, report, campaign_frames, compare_input, check_save, compare_resume,
+                     mission, resume_frames)
         return
     override = {} if level_sha256 is None else {"level_sha256": level_sha256}
     if check_save:
@@ -229,7 +252,16 @@ def main():
                         help="With --campaign, repeat each opening with Up (default 1800 frames per run)")
     parser.add_argument("--compare-resume", action="store_true",
                         help="With --campaign --quicksave, compare each restored player with uninterrupted play")
+    parser.add_argument("--mission", type=int, choices=range(1, 18), metavar="N",
+                        help="With --campaign, test only mission N in the installed list (1 to 17)")
+    parser.add_argument("--resume-frames", type=int, metavar="N",
+                        help="With --campaign --quicksave, stop N frames after F8 (default 40). "
+                             "F5 and F8 stay at 1800 and 1860 unless --campaign-frames sets another end.")
     args = parser.parse_args()
+    if args.mission is not None and not args.campaign:
+        parser.error("--mission requires --campaign")
+    if args.resume_frames is not None and not (args.campaign and args.quicksave):
+        parser.error("--resume-frames requires --campaign --quicksave")
     if args.compare_resume and not (args.campaign and args.quicksave):
         parser.error("--compare-resume requires --campaign --quicksave")
     if args.campaign_input:
@@ -243,16 +275,21 @@ def main():
     if args.quicksave and (args.campaign_input or args.render):
         parser.error("--quicksave cannot use --campaign-input or --render")
     if args.campaign and args.quicksave:
-        args.campaign_frames = args.campaign_frames or 1900
-        if args.campaign_frames < 100:
-            parser.error("--campaign --quicksave requires at least 100 frames")
+        if args.resume_frames is None:
+            args.resume_frames = 40
+        args.campaign_frames = args.campaign_frames or 1860 + args.resume_frames
+        try:
+            resume_keys(args.campaign_frames, args.resume_frames)
+        except ValueError as exc:
+            parser.error(str(exc))
     report = {"ok": False}
     try:
         async def exercise_selected(mcp, result):
             await exercise(mcp, result, level_sha256=args.level_sha256, campaign=args.campaign,
                            render=args.render, campaign_frames=args.campaign_frames or 3,
                            compare_input=args.campaign_input, check_save=args.quicksave,
-                           compare_resume=args.compare_resume)
+                           compare_resume=args.compare_resume, mission=args.mission,
+                           resume_frames=args.resume_frames)
 
         asyncio.run(run(args.config, report, exercise_selected))
         report["ok"] = True

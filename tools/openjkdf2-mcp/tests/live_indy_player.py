@@ -150,20 +150,22 @@ def check(player, data, gameplay, root, edited=None):
 
 
 def quicksave(player, data, root):
-    """Write a stock Canyonlands quicksave, then resume it in a different process."""
+    """Compare the first 24 frames of a direct load and an in-game F8."""
     actions = ["frame 900: key Down down", "frame 903: key Down up",
                "frame 955: key 63 down", "frame 957: key 63 up"]  # STDKEY_F5
+    reload_keys = ["frame 1015: key 66 down", "frame 1017: key 66 up"]  # STDKEY_F8
     path = root / "step" / "user" / "SaveGames" / "QUICKSAVE.nds"
     report = {}
-    for name, frames in (("step", 980), ("resume", 24)):
+    for name, frames in (("step", 980), ("resume", 24), ("inGame", 1015 + 24)):
         folder = root / name
         profile = folder / "user"
         profile.mkdir(parents=True)
-        if name == "step":
-            (folder / "input.txt").write_text("\n".join(actions) + "\n", encoding="ascii")
-            options = ["--level", "00_cyn.cnd", "--input", "input.txt"]
-        else:
+        if name == "resume":
             options = ["--load", path]
+        else:
+            keys = actions + (reload_keys if name == "inGame" else [])
+            (folder / "input.txt").write_text("\n".join(keys) + "\n", encoding="ascii")
+            options = ["--level", "00_cyn.cnd", "--input", "input.txt"]
         out, err = command(player, folder, "--headless", "--data", data, "--user-dir", profile,
                            *options, "--frames", frames, "--step", 33, "--state", "trace.txt", "--oj-view", frames)
         log = out + "\n" + err
@@ -174,20 +176,26 @@ def quicksave(player, data, root):
                 "Player did not regain control on the starting ledge")
         state = (folder / "trace.txt").read_bytes()
         fields = dict(row.split(" ", 1) for row in state.decode().splitlines()
-                      if row.startswith(("playerPos ", "playerSector ", "playerHealth ")))
-        require(len(fields) == 3 and fields["playerSector"] == "72", "Missing quicksave player state")
-        report[name] = {"player": fields, "traceSha256": hashlib.sha256(state).hexdigest()}
-        require(path.is_file() and not path.is_symlink() and path.stat().st_size > 1188, "No quicksave")
-        with path.open("rb") as save:
+                      if row.startswith(("gameTime ", "playerPos ", "playerSector ", "playerHealth ")))
+        require(len(fields) == 4 and fields["playerSector"] == "72", "Missing quicksave player state")
+        report[name] = {"gameTime": fields.pop("gameTime"), "player": fields,
+                        "traceSha256": hashlib.sha256(state).hexdigest()}
+        save_path = profile / "SaveGames" / "QUICKSAVE.nds" if name == "inGame" else path
+        require(save_path.is_file() and not save_path.is_symlink() and save_path.stat().st_size > 1188,
+                "No quicksave")
+        with save_path.open("rb") as save:
             digest = hashlib.file_digest(save, "sha256").hexdigest()
-        if name == "step":
+        if name != "resume":
             require([s for s in log.splitlines() if s.startswith("input frame=")] ==
-                    [f"input frame={s.split()[1][:-1]} {s}" for s in actions], "Unconfirmed step or F5")
+                    [f"input frame={s.split()[1][:-1]} {s}" for s in keys], "Unconfirmed step, F5 or F8")
+        if name == "step":
             report.update(sha256=digest, bytes=path.stat().st_size)
         else:
-            require("RESTORE: returning SUCCESS!" in log, "The game did not confirm a restore")
-            require(report["sha256"] == digest, "The original quicksave changed")
+            require(log.count("RESTORE: returning SUCCESS!") == 1, "Expected one successful restore")
+            require(report["sha256"] == digest, "Quicksave changed or inputs produced a different save")
             require(report["step"]["player"] == fields, "Restored player differs from the saved player")
+    require(report["resume"]["gameTime"] == report["inGame"]["gameTime"],
+            "A direct load and F8 reached different game clocks")
     return report
 
 
@@ -198,7 +206,7 @@ def main():
     parser.add_argument("--gameplay", action="store_true", help="Also exercise the installed headless module")
     parser.add_argument("--test-file", type=Path, help="Also playtest this trusted Canyonlands CND")
     parser.add_argument("--quicksave", action="store_true",
-                        help="Exercise F5 in stock Canyonlands and restore in a fresh process")
+                        help="Compare a fresh load of a Canyonlands quicksave with F8")
     args = parser.parse_args()
     try:
         if args.gameplay and not args.data:

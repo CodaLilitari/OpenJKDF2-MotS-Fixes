@@ -56,7 +56,7 @@ this integration. The module builds from a pinned
 [OpenJones3D](https://github.com/smlu/OpenJones3D). We also maintain an
 [OpenJones3D fork](https://github.com/CodaLilitari/OpenJones3D).
 
-## Campaign fixes and [MCP 1.8.0](docs/OPENJKDF2_MCP.md)
+## Campaign fixes and [MCP 1.8.1](docs/OPENJKDF2_MCP.md)
 
 Use matching builds on both seats. Co-op now keeps the exact campaign
 step across movies, processes the party’s Ready messages, and fixes a
@@ -69,7 +69,9 @@ renderer settings and frames during a paired session. In Infernal Machine,
 agents can [save, move and restore](docs/OPENJKDF2_MCP.md#verify-an-indy-quicksave)
 in an isolated run and check the resulting player state. The optional game
 [restores pending timers](docs/INDY.md#what-the-game-preserves-across-a-load)
-and keeps delayed attacks and minecart drag across new saves.
+and keeps track of enemy sight, sounds, attacks, projectiles and minecart
+drag across new saves. Compare a single mission or all 17 against
+uninterrupted play.
 
 ### Also included from 2026.12.19.4
 

@@ -7,11 +7,15 @@ the GNU Affero General Public License version 3. Babylon is licensed under
 the Mozilla Public License 2.0. See licenses/ and the upstream README.md
 for the license texts, contributors and other third-party notices.
 
-The integration modifies both entry points, JonesMain, JonesFile, sithGamesave
-and sithGamesaveExtra in the build directory. It honors --data on first launch,
-fixes save timing and paths, restores relative task delays and preserves delayed
-attacks and minecart drag in optional J3EX records. It adds campaign and loose
-level selection, frame capture and camera, player and surface diagnostics.
+The integration adapts both entry points, JonesMain, JonesFile, sithGamesave,
+sithGamesaveExtra, sithTime, sithSoundMixer, sithEvent and sithAIAwareness
+at build time. It initializes the sound channel environment flags and
+draws a restored save before the first measured-clock update.
+It honors --data on first launch, fixes save timing and paths, restores
+relative task delays and preserves pending attacks, projectile ownership,
+AI perception and minecart drag in optional J3EX records. The game and HUD
+share a resumable random sequence. The module adds campaign and loose level
+selection, frame capture, camera, player and surface diagnostics.
 The OpenJedaii desktop player starts this program as a separate process.
 
 Source and instructions to rebuild this module:

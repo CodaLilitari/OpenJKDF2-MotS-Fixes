@@ -2,7 +2,7 @@
 
 `tools/openjkdf2-mcp/server.py` is a **Python 3.11+ standard-library-only** (zero external `pip` dependencies) local stdio [Model Context Protocol (MCP)](https://modelcontextprotocol.io/) server for `OpenJedaii`.
 
-Version 1.8.0 exposes 18 tools. For [DroidWorks](#droidworks), use the native mission runner. For [Indy](#indiana-jones-and-the-infernal-machine), use the OpenJedaii player and optional headless game module. For a local two-player test, start with [Local co-op and multiplayer pairs](#local-co-op-and-multiplayer-pairs).
+Version 1.8.1 exposes 18 tools. For [DroidWorks](#droidworks), use the native mission runner. For [Indy](#indiana-jones-and-the-infernal-machine), use the OpenJedaii player and optional headless game module. For a local two-player test, start with [Local co-op and multiplayer pairs](#local-co-op-and-multiplayer-pairs).
 
 - **`-capture` (`sed-engine-capture-v1` + `sdl-offscreen` EGL)**: posed multi-shot camera inspection in JK1 and MotS (single-player and `-mp` character model checks).
 - **`-renderprobe`**: post-composite backbuffer PNG captures with bloom/SSAO toggles, `.png.txt` metadata sidecars, and `RENDERPROBE_JKGM_UPLOAD` JSON receipts.
@@ -235,16 +235,42 @@ the stock view on both platforms with the same final player and camera.
 To sample the whole campaign, run
 `python3 -B tools/openjkdf2-mcp/tests/live_indy.py --config "$config" --campaign --quicksave`.
 This starts each map from scratch and presses F5 and F8 on frames 1,800
-and 1,860. It checks the file and the restore in each world. A custom
-`--campaign-frames N` shifts the presses to N−100 and N−40. Run the
-movement comparison separately with `--campaign --campaign-input`.
+and 1,860. A custom `--campaign-frames N` shifts the presses to N−100
+and N−40 by default. Use `--mission N` to test one entry in the campaign
+list (1–17). Run the movement comparison separately with
+`--campaign --campaign-input`.
 
-Add `--compare-resume` to `--campaign --quicksave` to check what happens
-after the load. Each mission gets a second, uninterrupted run with the same
-F5 input and 60 fewer frames. The test compares the game clock, position,
-sector, health, visibility and control flags. Each `uninterrupted` entry
-records the reference session and lists differences. The comparison covers
-the player at the sample time. Other actors and the full world can differ.
+Add `--compare-resume` to compare a restored player with a separate run
+that pressed only F5 and stopped 60 frames earlier. The reference must
+use the same level, executable, module, step size and save time.
+Each `uninterrupted` entry records that session and lists differences
+in game time, player position, sector, health, visibility and controls.
+
+To exercise a save with a shot already in flight in Meroë Pyramids, use
+the twelfth mission on the tested disc set. The CND name is `11_pyr.cnd`.
+This presses F5 on frame 1,832 and F8 on 1,892. Both runs sample 200
+frames after the save point in game time.
+
+```sh
+python3 -B tools/openjkdf2-mcp/tests/live_indy.py --config "$config" \
+  --campaign --mission 12 --quicksave --compare-resume \
+  --campaign-frames 2092 --resume-frames 200
+```
+
+Without a campaign length, `--resume-frames R` keeps F5 and F8 at
+1,800 and 1,860. With `--campaign-frames N`, F8 moves to N−R and
+F5 to N−R−60. Leave at least three frames for the F8 press and release.
+A comparison checks the sample time. It cannot establish whole-world
+equivalence. Very long unattended runs can end before the requested
+frame. The tool still returns an error. When the engine confirms an
+early finish and the final state agrees, the error includes the stop
+frame, requested frame, health and player sector.
+
+A current module loading a new save can report
+`quickSave.restoredSimulation`. It includes the saved simulation `frame`,
+applied `actors` records, queued `sounds`, `delayedAttacks`,
+`projectileOwners` and a `minecart` flag. These are counts at restore time.
+An older game, an older save or an F5-only run can omit the field.
 
 Use one F5 after control returns, then optionally one F8 after F5 is released.
 The server isolates the working directory and its parent to prevent legacy

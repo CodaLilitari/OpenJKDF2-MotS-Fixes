@@ -830,6 +830,13 @@ class TestIndy(unittest.TestCase):
                     if line.endswith("key 66 down") and mode != "ignored-load":
                         if mode != "no-reload":
                             print("sithWorld.c(2): 0.020000 seconds to load %s." % name)
+                        if mode.startswith("simulation-"):
+                            count_actors = 258 if mode == "simulation-large" else 23
+                            receipt = ("ojIndySave.inc(169): RESTORE: simulation frame=956 actors=%d "
+                                       "sounds=2 attacks=1 projectiles=3 cart=0") % count_actors
+                            print(receipt)
+                            if mode == "simulation-twice":
+                                print(receipt)
                         if mode == "wrong-delay":
                             print("sithGamesave.c(659): RESTORE: next task in -59550 ms")
                         if mode in ("queued-save", "double-queue", "good-thumbnail"):
@@ -844,12 +851,14 @@ class TestIndy(unittest.TestCase):
                             print("sithGamesave.c(657): RESTORE: returning SUCCESS!")
             if mode == "undelivered":
                 print("WARNING: Jones3D-headless: input frame=900: key 200 can't be delivered on this platform")
-            if mode == "short":
+            if mode.startswith("finish-") or mode == "short":
                 count -= 1
             state = ("cvar game.profile enhanced\nframe %d\ngameTime 31.81\n"
                      "playerPos 1.25 2 -3\nplayerSector 70\nplayerHealth 1000\n"
                      "things 2\nactiveThings 1\nthing 0 10 1.25 2 -3\n") % count
-            if mode == "nan":
+            if mode.startswith("finish-"):
+                state = state.replace("playerHealth 1000", "playerHealth 0")
+            if mode in ("nan", "finish-invalid"):
                 state = state.replace("1.25", "nan")
             if mode == "empty":
                 state = state.replace("playerSector 70", "playerSector -1")
@@ -863,6 +872,12 @@ class TestIndy(unittest.TestCase):
                 Path(option("state")).symlink_to(data / "cd1.gob")
             else:
                 Path(option("state")).write_text(state)
+            if mode.startswith("finish-"):
+                stopped = "stopped: JonesMain_Process() returned 1 (finish requested) (frames=%d)"
+                print(stopped % (count - 1 if mode == "finish-stale" else count))
+                if mode == "finish-twice":
+                    print(stopped % count)
+                sys.exit(2 if mode == "finish-status" else 1)
             print("stopped: frame limit reached (frames=%d)" % count)
         """))
         self.binary.chmod(0o700)
@@ -876,6 +891,32 @@ class TestIndy(unittest.TestCase):
         return json.loads(result["content"][0]["text"])
 
     move = {"frame": 900, "key": "Up", "duration": 20}
+
+    def test_live_campaign_arguments(self):
+        script = MCP_DIR / "tests" / "live_indy.py"
+        for options in (["--mission", "12"], ["--campaign", "--mission", "18"],
+                        ["--campaign", "--resume-frames", "100"],
+                        ["--campaign", "--quicksave", "--resume-frames", "2"],
+                        ["--campaign", "--quicksave", "--resume-frames", "17000"],
+                        ["--campaign", "--quicksave", "--campaign-frames", "100", "--resume-frames", "41"]):
+            with self.subTest(options=options):
+                run = subprocess.run([sys.executable, "-B", str(script), "--config", str(self.config_file),
+                                      *options], capture_output=True, text=True, timeout=10)
+                self.assertEqual(run.returncode, 2, run.stderr)
+                self.assertIn("error:", run.stderr)
+
+    def test_early_finish_remains_an_error_with_only_verified_state(self):
+        self.fake("finish-health")
+        message = self.invoke({}, failure=True)["error"]
+        self.assertIn("status 1: game requested finish at frame 934 before requested frame 935", message)
+        self.assertIn("health 0, player sector 70", message)
+        for mode in ("finish-stale", "finish-twice", "finish-invalid", "finish-status"):
+            with self.subTest(mode=mode):
+                self.fake(mode)
+                error = self.invoke({}, failure=True)["error"]
+                self.assertIn("process exited with status", error)
+                self.assertNotIn("health", error)
+                self.assertNotIn("player sector", error)
 
     def test_run_and_diagnostics(self):
         before = {x.name: x.read_bytes() for x in self.data.iterdir()}
@@ -1185,6 +1226,19 @@ class TestIndy(unittest.TestCase):
                 self.assertEqual(json.loads((folder / "result.json").read_text()), result)
         self.assertEqual(legacy.read_bytes(), b"existing player's save")
         self.assertNotIn("quickSave", self.invoke({}))
+
+    def test_quicksave_reports_applied_simulation_records(self):
+        self.integrated()
+        args = {"frames": 1040, "keys": [self.save, self.restore]}
+        self.fake("simulation-good")
+        result = self.invoke(args)
+        self.assertEqual(result["quickSave"]["restoredSimulation"], {
+            "frame": 956, "actors": 23, "sounds": 2, "delayedAttacks": 1,
+            "projectileOwners": 3, "minecart": False})
+        for mode in ("simulation-large", "simulation-twice"):
+            with self.subTest(mode=mode):
+                self.fake(mode)
+                self.assertIn("simulation restore", self.invoke(args, failure=True)["error"])
 
     def test_quicksave_includes_restored_queue_delay_when_available(self):
         self.integrated()
