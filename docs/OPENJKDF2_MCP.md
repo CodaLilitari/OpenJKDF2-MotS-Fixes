@@ -167,8 +167,13 @@ checks every down and up event, the data directory, world, frame count and
 state trace. Check the actual position or view for the effect of a press.
 
 `state` records the final player position, sector, health and thing counts.
-`view` samples the camera at `capture_frame` or the last frame. A true
-`surfaceVisited` means the renderer visited the face. It can still be
+`view` samples the camera at `capture_frame` or the last frame. Use
+`view.sector` for the camera and `view.playerSector` for the player at that
+instant. They can be on opposite sides of a portal. An unplaced object can
+report -1. The server checks sector bounds and compares the player sample
+with `state.playerSector` only when both describe the final frame.
+
+A true `surfaceVisited` means the renderer visited the face. It can still be
 occluded or clipped. A PNG is saved under `sessionDir` and attached to the
 stdio result when requested. Keep `result.json`, `state.txt`, `runtime.log`
 and optional `input.txt` private if they contain local paths.
@@ -178,11 +183,14 @@ The summary lists up to 32 script names. `otherCogWarnings` counts the rest.
 `view.thingDisabled` tracks the player's disabled bit independently of the
 invisibility and controls flags.
 
-The tested opening returned to the player camera with controls enabled in
-sector 72. Up at frames 900–919 ended in sector 70. Both CD archives produced
-unknown-release hash warnings. The integrated module fixed the ten opening
-COG warnings seen with the earlier standalone setup. These checks cover the
-tested disc set and opening sequence.
+On our disc set, stock Canyonlands returned to the player camera with
+controls enabled. At frame 935 the stationary player and camera were both
+in sector 72. After Up on frames 900–919 the player was in sector 2 and the
+camera was in sector 70. The two movement traces matched. The structural
+route from 72 to 2 is 72 → 71 → 70 → 2. It describes connectivity, without
+recording the player's path. Both CD archives produced unknown-release hash
+warnings. The integrated module fixed the ten opening COG warnings seen
+with the earlier standalone setup.
 
 ### Test a rebuilt Canyonlands level
 

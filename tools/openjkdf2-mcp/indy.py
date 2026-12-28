@@ -504,8 +504,18 @@ def indy_run(args: dict[str, Any], config: ServerConfig, registry: ProcessRegist
             test_level["gameRead"] = True
         result["testLevel"] = test_level
     if integrated:
+        world = _observation(log, level, surface, capture)
+        view = _camera(log, capture or frames)
+        final_sector = result["state"]["playerSector"]
+        # The chase camera can remain across a portal. An unplaced camera
+        # or an early player sample can also lack a sector (-1).
+        if (final_sector >= world["sectors"]
+                or any(not -1 <= view[k] < world["sectors"] for k in ("sector", "playerSector"))):
+            raise ToolExecutionError("Indy sector outside the loaded world")
+        if view["frame"] == frames and view["playerSector"] != final_sector:
+            raise ToolExecutionError("Indy final player sector differs from the same-frame view")
         result.update(runtime="OpenJedaii Indy", backend="integrated-headless", moduleSha256=module_digest,
-                      world=_observation(log, level, surface, capture), view=_camera(log, capture or frames))
+                      world=world, view=view)
     if capture is not None:
         info = convert_indy_bmp_to_png(work / f"frame-{capture}.bmp", work / f"frame-{capture}.png")
         png = info.pop("_raw_png")

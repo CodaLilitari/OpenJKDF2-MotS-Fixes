@@ -223,9 +223,13 @@ the log, since different releases or a changed COG can behave differently.
 | `08_teo.cnd` | `TEO_Volod_Scene.cog` | Two actor arguments, `spetzreal4` and `spetzreal7`, are -1. Each causes a thing lookup and a flag warning. |
 | `17_pru.cnd` | `gen_Conveyor.cog` | The last two slots both specify surface 2561. It exists but has material -1. SlideWall needs a material to scroll. |
 
-With 1,800 frames per map and no input, all 17 openings reached camera 1
-with the player visible and enabled, and with controls unlocked. This
-longer sample brought the total to 16 script warnings across five maps.
+We ran each of the 17 openings twice for 1,800 frames at a 33 ms step.
+One run had no input. The other held Up on frames 1,765–1,784. All 34
+runs reached camera 1 with the player visible, enabled and in control.
+Every mission ended with a different player position after Up. Four
+missions also ended in a different player sector. The camera and player
+occupied different sectors in eight runs. Each pass produced the same
+16 script warnings across five maps.
 
 - `05_lag.cnd` added one `lag_intro.cog` warning. `AIWaitForStop` found
   that the actor had already stopped.

@@ -4,7 +4,7 @@ Version 1.7.0 provides 18 local stdio tools for `OpenJedaii` using the Python 3.
 
 ## Files
 
-- `server.py` — executable MCP stdio entry point, config loader, and 17-tool registry (`python3 -B tools/openjkdf2-mcp/server.py`)
+- `server.py` — executable MCP stdio entry point, config loader, and tool registry (`python3 -B tools/openjkdf2-mcp/server.py`)
 - `mcp_stdio.py` — zero-dependency JSON-RPC 2.0 stdio transport (NDJSON + `Content-Length:` framing, strict stdout isolation)
 - `paths.py` — strict local path/symlink validation, JK, MotS and DroidWorks root inspection, and clean `0700` isolated staging
 - `png_util.py` — pure-stdlib P6 PPM parser, lossless PNG encoder, and PNG IHDR/CRC inspector

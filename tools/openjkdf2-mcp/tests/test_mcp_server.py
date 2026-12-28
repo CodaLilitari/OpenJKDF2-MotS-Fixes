@@ -777,7 +777,9 @@ class TestIndy(unittest.TestCase):
                     idx = 0 if mode == "wrong-probe" else int(option("oj-probe"))
                     print("OpenJedaii probe frame=%d surface=%d material=111 width=128 height=128 cels=1 cel=-1 nameHex=612e6d6174" % (frame, idx))
                 observed = 99 if mode == "bad-camera" else int(option("oj-view"))
-                print("OpenJedaii view frame=%d camera=1 sector=72 playerSector=70 controlsDisabled=0 invisible=0 thingDisabled=1 visited=1 pos=0.5,0.5,3.25 forward=0,1,0" % observed)
+                camera = {"off-map": -1, "bad-camera-sector": 716}.get(mode, 72)
+                player = {"moving": 71, "bad-view-sector": 716}.get(mode, 70)
+                print("OpenJedaii view frame=%d camera=1 sector=%d playerSector=%d controlsDisabled=0 invisible=0 thingDisabled=1 visited=1 pos=0.5,0.5,3.25 forward=0,1,0" % (observed, camera, player))
                 world = "00_cyn.cnd" if mode == "wrong-world" else name
                 print("OpenJedaii world frame=1 level=%s sectors=716 surfaces=7956" % world)
                 print("sithWorld.c(1): 0.300000 seconds to load %s." % name)
@@ -800,6 +802,8 @@ class TestIndy(unittest.TestCase):
                 state = state.replace("1.25", "nan")
             if mode == "empty":
                 state = state.replace("playerSector 70", "playerSector -1")
+            if mode == "bad-final-sector":
+                state = state.replace("playerSector 70", "playerSector 716")
             if mode == "truncated":
                 state = state.split("\nthing ")[0]
             if mode == "duplicate":
@@ -1077,6 +1081,30 @@ class TestIndy(unittest.TestCase):
         folder = Path(result["sessionDir"])
         self.assertEqual(json.loads((folder / "result.json").read_text()), result)
         self.assertEqual(self.invoke({"surface": 0})["world"]["surface"]["frame"], 1)
+
+    def test_camera_and_player_can_occupy_different_sectors(self):
+        self.integrated()
+        result = self.invoke({})
+        self.assertEqual(result["view"]["sector"], 72)
+        self.assertEqual(result["view"]["playerSector"], result["state"]["playerSector"])
+        self.fake("off-map")
+        self.assertEqual(self.invoke({})["view"]["sector"], -1)
+
+    def test_player_sector_consistency_depends_on_sample_time(self):
+        self.integrated("moving")
+        earlier = self.invoke({"capture_frame": 5, "frames": 6})
+        self.assertEqual(earlier["view"]["playerSector"], 71)
+        self.assertEqual(earlier["state"]["playerSector"], 70)
+        for args in ({"frames": 6}, {"frames": 6, "capture_frame": 6}):
+            with self.subTest(args=args):
+                self.invoke(args, failure=True)
+
+    def test_integrated_rejects_sectors_outside_the_live_world(self):
+        self.integrated()
+        for mode in ("bad-camera-sector", "bad-view-sector", "bad-final-sector"):
+            with self.subTest(mode=mode):
+                self.fake(mode)
+                self.invoke({"capture_frame": 5, "frames": 6}, failure=True)
 
     def test_integrated_rejects_unreliable_observations(self):
         for mode in ("missed", "wrong-probe", "wrong-world", "bad-camera", "damaged-bmp", "linked-bmp"):
