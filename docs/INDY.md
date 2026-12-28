@@ -79,6 +79,12 @@ mkdir user
   the requested shot or at the first frame when no shot is requested. A
   surface visited by the renderer can still be clipped or obscured.
   To see Canyonlands surface 626, [turn the camera with Look](OPENJKDF2_MCP.md#check-the-ledge-behind-the-starting-camera).
+- `--oj-cog-links` records indexed references and registration for every
+  mission instance at world open. Combine it with `--oj-cog I` for a
+  handler trace from one instance in the same run.
+- `--oj-cog I` follows one zero-based COG **instance** in the opening world.
+  Use it with `--level` or `--file` on a fresh headless start. The switch
+  can accompany the view, surface and capture probes.
 - `--oj-shot N` saves `frame-N.bmp` once and refuses an existing path.
   The one-based counter covers gameplay presents, including scripted
   openings. Loading screen and menu presents are excluded. Use one headless
@@ -87,6 +93,59 @@ mkdir user
   add scripted key presses, session isolation, verified PNGs, validation of
   an operator-approved CND by SHA-256 and a campaign check. An ordinary MCP
   call never accepts an arbitrary level path or command line.
+
+### Watch a placed COG
+
+To inspect the second surface parameter on Canyonlands slot 15, use a
+fresh profile. The input file presses Up for 20 frames after the opening.
+
+```sh
+mkdir cog-user
+printf 'frame 900: key Up down\nframe 920: key Up up\n' > step.txt
+"$player" -indy --headless --data "$game" --user-dir "$PWD/cog-user" \
+  --level 00_cyn.cnd --frames 935 --step 33 --input step.txt \
+  --oj-cog 15 --state cog-state.txt 2> cog-log.txt
+grep '^OpenJedaii \(cog\|handler\)' cog-log.txt
+```
+
+Replace `--level 00_cyn.cnd` with `--file "$edit"` to test an export.
+Use a new working directory for the comparison. The game reports the
+indexed references after parsing and linking the instance, before sending
+its loading message. A `cog-ref` line gives the parameter number, value,
+link ID, decimal mask and whether the link table grew. `cog` gives the
+world slot count, script filename as hex bytes, total parameters and
+reported references. Static COGs use a separate table.
+
+A `handler` line records actual entry at a code address with game time,
+message ID, sender, source and link ID. Only the first 32 are printed.
+The final `handlers` line counts all entries up to world close or the end
+of the run. A sleeping handler resuming execution adds no entry. The
+watch ends before shutdown messages and never follows a reused slot
+into another world. Starting with `--load` is unsupported for this probe.
+
+Use the [MCP comparison](OPENJKDF2_MCP.md#trace-a-placed-cog) to check the
+same edit with and without movement and repeat the step in a fresh process.
+
+### Check a trigger without an MCP client
+
+From the repository root on Windows or Linux, the Python 3.11+ player
+test can write the opening link table into a new file. To compare an edit
+with RED, point `--test-file` at a trusted Canyonlands export. Omit it for
+the installed map. The path after `--cog-links` must be unused.
+
+```sh
+python3 -B tools/openjkdf2-mcp/tests/live_indy_player.py \
+  --player "$player" --data "$game" --gameplay --test-file "$edit" \
+  --cog-index 15 --cog-links game-links.json
+```
+
+`--cog-index` runs the same short walk twice and checks the trace and
+handler entries against each other. For the specific edit that links
+parameter 1 to surface 668, add `--expect-entered 668`. That check
+requires one player entry on the linked surface after Up and none at
+rest. It will fail on the original level. [Compare the JSON file with
+RED](OPENJKDF2_MCP.md#compare-a-whole-level-with-red) to check references
+outside the selected slot as well.
 
 ### Quicksave and resume
 
@@ -360,7 +419,7 @@ The optional game is a separate executable because Indy's world, scripting,
 camera, save and rendering interfaces differ from JK's. The player only
 starts the designated sibling executable. The integration checks the Git
 revision when available and the contents of each modified source file
-(thirteen with default settings). It writes into the build directory and
+(fourteen with default settings). It writes into the build directory and
 retains the upstream runtime guards. For the opening autosave, it waits past the
 one-millisecond startup yield before delivering the save notification to a
 sleeping master COG. This prevents Canyonlands from returning to the

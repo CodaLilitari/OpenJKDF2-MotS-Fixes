@@ -392,7 +392,7 @@ int ojIndy_TryMain(int argc, char **argv)
              "  -indy --inspect (--file COPY.cnd [--data GAME_DIR] | --data GAME_DIR [--level NAME.cnd | --shared])\n"
              "        [--surface INDEX] [--material SLOT] [--route FROM TO]\n"
              "  -indy --headless --data GAME_DIR --level NAME.cnd --frames N --state FILE\n"
-             "        [--oj-probe SURFACE] [--oj-view FRAME] [--render gpu --oj-shot FRAME]\n"
+             "        [--oj-probe SURFACE] [--oj-cog INDEX] [--oj-cog-links] [--oj-view FRAME] [--render gpu --oj-shot FRAME]\n"
              "Inspection is built in. Play and headless simulation require the optional indy/ runtime.");
         return 0;
     }

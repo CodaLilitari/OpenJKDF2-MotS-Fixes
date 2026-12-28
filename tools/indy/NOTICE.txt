@@ -9,7 +9,7 @@ for the license texts, contributors and other third-party notices.
 
 The integration adapts both entry points, JonesMain, JonesFile, sithGamesave,
 sithGamesaveExtra, sithTime, sithSoundMixer, sithEvent, sithAIAwareness,
-sithCamera, sithCogParse and sithCogExec at build time. It reads mixed
+sithCamera, sithCog, sithCogParse and sithCogExec at build time. It reads mixed
 comma and space separators in COG vectors and resolves named components
 from the live script instance. It initializes sound channel environment flags and
 draws a restored save before the first measured-clock update. An explicit
@@ -21,7 +21,10 @@ relative task delays and preserves pending attacks, projectile ownership,
 camera orbit and smoothing, AI perception and minecart drag in optional
 J3EX records. The game and HUD share a resumable random sequence. The
 module adds campaign and loose level selection, frame capture, camera,
-player and surface diagnostics.
+player and surface diagnostics. Headless runs can observe reference values
+and link registrations for one or all opening COG instances before their
+loading messages. For one instance they can also count handler entries
+and report the first 32 until world close.
 The OpenJedaii desktop player starts this program as a separate process.
 
 Source and instructions to rebuild this module:

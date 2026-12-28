@@ -11,6 +11,53 @@ import sys
 from live_network import check, run
 
 
+def add_cog_options(parser):
+    parser.add_argument("--cog-index", type=int, metavar="SLOT",
+                        help="Compare one opening COG slot across both Canyonlands movement runs")
+    parser.add_argument("--expect-entered", type=int, metavar="SURFACE",
+                        help="With --cog-index, require one player entry on this surface only after Up")
+
+
+def check_cog_options(parser, args):
+    if args.expect_entered is not None and args.cog_index is None:
+        parser.error("--expect-entered requires --cog-index")
+    for value in (args.cog_index, args.expect_entered):
+        if value is not None and not 0 <= value <= 2**31 - 1:
+            parser.error("COG slot and surface must be non-negative 32-bit signed indices")
+
+
+def verify_entered(control, forward, surface):
+    """One Canyonlands player entry on a registered surface, only with movement."""
+    check(control["references"] == forward["references"], "Opening COG references changed")
+    links = {ref["linkId"] for ref in control["references"]
+             if ref["kind"] == "surface" and ref["value"] == surface and ref["eventCandidate"]}
+    check(links, f"No enabled link for surface {surface}")
+
+    def entries(sample):
+        trace = sample["messages"]
+        check(not trace["truncated"], "Need the complete handler trace to compare surface entries")
+        # Indy message 6 is entered. Sender type 6 is a surface.
+        # The player in this opening is thing 0 (source type 3).
+        return [item for item in trace["items"]
+                if item["messageId"] == 6 and item["senderType"] == 6 and item["senderIndex"] == surface
+                and item["sourceType"] == 3 and item["sourceIndex"] == 0 and item["linkId"] in links]
+
+    check(not entries(control), "Player entered the surface without input")
+    hits = entries(forward)
+    check(len(hits) == 1, f"Expected one player entry on surface {surface}, saw {len(hits)}")
+    return hits[0]
+
+
+def compare_cogs(report, control, forward, repeat, cog_index, expect_entered):
+    first, moved, again = (r["openingCog"] for r in (control, forward, repeat))
+    check(first["slot"] == moved["slot"] == cog_index and first["script"] == moved["script"],
+          "Opening COG selection changed")
+    check(first["references"] == moved["references"], "Opening COG references changed")
+    check(moved == again, "Repeat COG trace changed")
+    if expect_entered is not None:
+        report["entered"] = verify_entered(first, moved, expect_entered)
+
+
 def verify_save(result, restored):
     info = result["quickSave"]
     path = Path(result["sessionDir"]) / "user" / "SaveGames" / "QUICKSAVE.nds"
@@ -239,7 +286,8 @@ async def quicksave(mcp, report, override, compare_load):
 
 async def exercise(mcp, report, *, level_sha256=None, campaign=False, render=False,
                    campaign_frames=3, compare_input=False, check_save=False, compare_resume=False,
-                   mission=None, resume_frames=40, compare_load=False):
+                   mission=None, resume_frames=40, compare_load=False,
+                   cog_index=None, expect_entered=None):
     init = await mcp.request("initialize", {"protocolVersion": "2025-03-26"})
     report["server"] = init["serverInfo"]
     await mcp.send(method="notifications/initialized")
@@ -249,7 +297,8 @@ async def exercise(mcp, report, *, level_sha256=None, campaign=False, render=Fal
     indy = doctor["gameRoots"]["indy"]
     check(indy["valid"], "Check engine_doctor.gameRoots.indy")
     integrated = indy["nativeInspection"]
-    check(integrated or not (campaign or render or check_save), "Use the integrated OpenJedaii Indy module")
+    check(integrated or not (campaign or render or check_save or cog_index is not None),
+          "Use the integrated OpenJedaii Indy module")
     if campaign:
         await census(mcp, report, campaign_frames, compare_input, check_save, compare_resume,
                      mission, resume_frames, compare_load)
@@ -265,6 +314,8 @@ async def exercise(mcp, report, *, level_sha256=None, campaign=False, render=Fal
     for name in ("control", "forward", "repeat"):
         keys = [] if name == "control" else [{"frame": 900, "key": "Up", "duration": 20}]
         options = {"surface": 626} if integrated else {}
+        if cog_index is not None:
+            options["cog_index"] = cog_index
         capture = render and name == "control"
         if capture:
             options["capture_frame"] = 935
@@ -315,6 +366,8 @@ async def exercise(mcp, report, *, level_sha256=None, campaign=False, render=Fal
         check(len({r.get(key) for r in (control, forward, repeat)}) == 1, "Runtime changed")
     check(control["state"]["playerPos"] != forward["state"]["playerPos"], "Player did not move")
     check(forward["stateSha256"] == repeat["stateSha256"], "Repeat trace changed")
+    if cog_index is not None:
+        compare_cogs(report, control, forward, repeat, cog_index, expect_entered)
     check(len({r["sessionDir"] for r in (control, forward, repeat)}) == 3, "Session reused")
 
 
@@ -339,7 +392,11 @@ def main():
     parser.add_argument("--resume-frames", type=int, metavar="N",
                         help="With --campaign --quicksave, stop N frames after F8 (default 40). "
                              "F5 and F8 stay at 1800 and 1860 unless --campaign-frames sets another end.")
+    add_cog_options(parser)
     args = parser.parse_args()
+    if args.cog_index is not None and (args.campaign or args.quicksave):
+        parser.error("--cog-index requires the Canyonlands movement test")
+    check_cog_options(parser, args)
     if args.mission is not None and not args.campaign:
         parser.error("--mission requires --campaign")
     if args.resume_frames is not None and not (args.campaign and args.quicksave):
@@ -373,7 +430,8 @@ def main():
                            render=args.render, campaign_frames=args.campaign_frames or 3,
                            compare_input=args.campaign_input, check_save=args.quicksave,
                            compare_resume=args.compare_resume, mission=args.mission,
-                           resume_frames=args.resume_frames, compare_load=args.compare_load)
+                           resume_frames=args.resume_frames, compare_load=args.compare_load,
+                           cog_index=args.cog_index, expect_entered=args.expect_entered)
 
         asyncio.run(run(args.config, report, exercise_selected))
         report["ok"] = True

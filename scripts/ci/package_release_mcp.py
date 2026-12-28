@@ -11,13 +11,14 @@ import zipfile
 
 ROOT = Path(__file__).resolve().parents[2]
 FILES = (
+    "skills/openjedaii-indy/SKILL.md",
     "LICENSE.md", "docs/AGENT_WORKSPACE.md", "docs/INDY.md", "docs/OPENJKDF2_MCP.md", "docs/JKZONE_COOP_PROTOCOL.md",
     "scripts/agent_workspace.py", "scripts/agent_report.py", "scripts/agent_scenario.py",
     "examples/agent/jk-smoke.json", "examples/agent/mots-smoke.json", "examples/agent/droidworks-smoke.json",
 )
 SERVER = (
     "README.md", "engine_ops.py", "example_config.json", "mcp_stdio.py",
-    "indy.py", "network_sessions.py", "paths.py", "png_util.py", "scenario_runner.py",
+    "compare_indy_links.py", "indy.py", "network_sessions.py", "paths.py", "png_util.py", "scenario_runner.py",
     "server.py", "session_manager.py", "tests/live_droidworks.py", "tests/live_indy.py",
     "tests/live_indy_player.py", "tests/live_network.py", "tests/test_mcp_server.py",
 )
@@ -31,6 +32,8 @@ For [Indiana Jones](docs/OPENJKDF2_MCP.md#indiana-jones-and-the-infernal-machine
 build the matching [Indy game module](docs/INDY.md) and set both `binary`
 and `indy_binary` to the OpenJedaii player. To check a RED or Prism edit, follow the
 [rebuilt Canyonlands test](docs/OPENJKDF2_MCP.md#test-a-rebuilt-canyonlands-level).
+The [Indy skill](skills/openjedaii-indy/SKILL.md) walks agents through a playtest.
+For an offline comparison, [match the game links against RED](docs/OPENJKDF2_MCP.md#compare-a-whole-level-with-red).
 To [verify F5 and F8](docs/OPENJKDF2_MCP.md#verify-an-indy-quicksave), run
 `python3 -B tools/openjkdf2-mcp/tests/live_indy.py --config /absolute/config.json --quicksave --compare-load`.
 [Continue from a save](docs/OPENJKDF2_MCP.md#continue-an-indy-run) with

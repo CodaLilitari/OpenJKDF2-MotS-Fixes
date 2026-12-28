@@ -803,6 +803,64 @@ class TestIndy(unittest.TestCase):
                 if "--oj-probe" in sys.argv:
                     idx = 0 if mode == "wrong-probe" else int(option("oj-probe"))
                     print("OpenJedaii probe frame=%d surface=%d material=111 width=128 height=128 cels=1 cel=-1 nameHex=612e6d6174" % (frame, idx))
+                if "--oj-cog" in sys.argv and mode == "old-module":
+                    print("ERROR: Jones3D-headless: unknown option '--oj-cog'!")
+                    sys.exit(1)
+                if "--oj-cog-links" in sys.argv:
+                    if mode == "old-module":
+                        print("ERROR: Jones3D-headless: unknown option '--oj-cog-links'!")
+                        sys.exit(1)
+                    row = "OpenJedaii cog slot=%d worldSlots=%d nameHex=676174652e636f67 parameters=1 references=%d"
+                    if mode != "empty-map":
+                        print("OpenJedaii cog-ref slot=0 parameter=0 kind=thing value=17 linkId=3 mask=1025 registered=1")
+                        print(row % (0, 2, 1))
+                        if mode != "missing-end":
+                            print(row % (0 if mode == "dup-slot" else 1, 3 if mode == "world-size" else 2, 0))
+                    if "--oj-cog" in sys.argv:
+                        print("OpenJedaii handlers slot=%d total=0" % int(option("oj-cog")))
+                    if mode != "missing-map":
+                        slots = 0 if mode == "empty-map" else 2
+                        summary = "OpenJedaii links worldSlots=%d references=%d" % (
+                            slots, 7 if mode == "wrong-count" else int(slots > 0))
+                        print(summary)
+                        if mode == "dup-map":
+                            print(summary)
+                        if mode == "after-map":
+                            print(row % (2, 3, 0))
+                elif "--oj-cog" in sys.argv and mode != "no-cog":
+                    slot = int(option("oj-cog"))
+                    if mode == "wrong-cog":
+                        slot += 1
+                    ref = "OpenJedaii cog-ref slot=%d " % slot
+                    header = "OpenJedaii cog slot=%d worldSlots=12 nameHex=676174652e636f67 " % slot
+                    if mode == "no-refs":
+                        print(header + "parameters=2 references=0")
+                    else:
+                        first = ref + "parameter=0 kind=thing value=559 linkId=0 mask=1025 registered=1"
+                        second = ref + "parameter=2 kind=surface value=28 linkId=7 mask=0 registered=1"
+                        third = ref + "parameter=3 kind=cog value=-1 linkId=-1 mask=4294967295 registered=0"
+                        print(first)
+                        print({"repeated-ref": first, "bad-param": second.replace("parameter=2", "parameter=4"),
+                               "bad-mask": second.replace("mask=0", "mask=4294967296"),
+                               "wrong-ref": second.replace("slot=%d" % slot, "slot=11"),
+                               "bad-ref": second + " extra"}.get(mode, second))
+                        if mode != "partial-refs":
+                            print(third.replace("registered=0", "registered=1") if mode == "bad-link" else third)
+                        full = header + "parameters=4 references=3"
+                        print(full.replace("676174652e636f67", "123") if mode == "bad-name" else full)
+                        if mode == "repeated-cog":
+                            print(full)
+                    total = 0 if mode == "no-refs" else (35 if mode == "many-handlers" else 1)
+                    for _ in range(min(total, 32)):
+                        idx = 8 if mode == "wrong-handler" else slot
+                        receipt = ("OpenJedaii handler slot=%d timeMs=30907 message=6 address=0 sender=6:668 "
+                                   "source=3:0 linkId=0" % idx)
+                        print({"bad-time": receipt.replace("30907", "4294967296"),
+                               "bad-sender": receipt.replace(":668", ":-2147483649"),
+                               "bad-event": receipt + " extra"}.get(mode, receipt))
+                    if mode != "no-summary":
+                        reported = 3 if mode == "wrong-total" else total
+                        print("OpenJedaii handlers slot=%d total=%d" % (slot, reported))
                 observed = 99 if mode == "bad-camera" else int(option("oj-view"))
                 camera = {"off-map": -1, "bad-camera-sector": 716}.get(mode, 72)
                 player = {"moving": 71, "bad-view-sector": 716}.get(mode, 70)
@@ -927,9 +985,55 @@ class TestIndy(unittest.TestCase):
 
     move = {"frame": 900, "key": "Up", "duration": 20}
 
+    def test_live_opening_cog_entered_requires_complete_controls(self):
+        with mock.patch.object(sys, "path", [str(MCP_DIR / "tests"), *sys.path]):
+            from live_indy import verify_entered
+
+        surface = {"kind": "surface", "value": 668, "linkId": 0, "eventCandidate": True}
+        event = {"messageId": 6, "senderType": 6, "senderIndex": 668, "sourceType": 3,
+                 "sourceIndex": 0, "linkId": 0, "timeMs": 30907, "address": 0}
+        quiet = {"references": [surface], "messages": {"items": [], "truncated": False}}
+        moved = dict(quiet, messages={"items": [event], "truncated": False})
+        self.assertEqual(verify_entered(quiet, moved, 668), event)
+        for why, before, after in (
+                ("no input effect", quiet, quiet), ("unprompted", moved, moved),
+                ("incomplete control", dict(quiet, messages={"items": [], "truncated": True}), moved),
+                ("incomplete step", quiet, dict(moved, messages={"items": [event], "truncated": True})),
+                ("duplicate", quiet, dict(moved, messages={"items": [event, event], "truncated": False})),
+                ("changed reference", quiet, dict(moved, references=[]))):
+            with self.subTest(why=why), self.assertRaises(AssertionError):
+                verify_entered(before, after, 668)
+        for field in ("senderType", "senderIndex", "sourceType", "sourceIndex", "linkId", "messageId"):
+            bad = dict(event, **{field: 2})
+            with self.subTest(field=field), self.assertRaises(AssertionError):
+                verify_entered(quiet, dict(moved, messages={"items": [bad], "truncated": False}), 668)
+        for change in ({"kind": "thing"}, {"value": 626}, {"linkId": 42}, {"eventCandidate": False}):
+            ref = [dict(surface, **change)]
+            with self.subTest(change=change), self.assertRaises(AssertionError):
+                verify_entered(dict(quiet, references=ref), dict(moved, references=ref), 668)
+
+    def test_live_opening_cog_player_requires_gameplay_and_valid_indices(self):
+        script = MCP_DIR / "tests" / "live_indy_player.py"
+        cases = [
+            (["--cog-index", "0"], "--gameplay"),
+            (["--cog-links", "unused.json"], "--gameplay"),
+            (["--expect-entered", "668"], "--cog-index"),
+            (["--cog-index", "0", "--expect-entered", "-1"], "32-bit"),
+        ]
+        for options, reason in cases:
+            with self.subTest(options=options):
+                run = subprocess.run([sys.executable, "-B", str(script), "--player", "unused",
+                                      *options], capture_output=True, text=True, timeout=10)
+                self.assertEqual(run.returncode, 2, run.stderr)
+                self.assertIn("error: ", run.stderr)
+                self.assertIn(reason, run.stderr.split("error: ", 1)[-1])
+
     def test_live_campaign_arguments(self):
         script = MCP_DIR / "tests" / "live_indy.py"
         for options in (["--compare-load"], ["--mission", "12"], ["--campaign", "--mission", "18"],
+                        ["--expect-entered", "668"], ["--cog-index", "-1"], ["--cog-index", "2147483648"],
+                        ["--cog-index", "15", "--expect-entered", "-1"], ["--campaign", "--cog-index", "0"],
+                        ["--quicksave", "--cog-index", "15"],
                         ["--campaign", "--resume-frames", "100"],
                         ["--campaign", "--quicksave", "--resume-frames", "2"],
                         ["--campaign", "--quicksave", "--resume-frames", "17000"],
@@ -1436,6 +1540,174 @@ class TestIndy(unittest.TestCase):
                 with self.subTest(keys=actions):
                     self.invoke({"frames": 1040, "keys": actions}, failure=True)
             launch.assert_not_called()
+
+    def test_opening_cog_reports_the_observed_slot_and_event_masks(self):
+        self.integrated()
+        self.assertNotIn("openingCog", self.invoke({}))
+        run = self.invoke({"level": "09_olv.cnd", "cog_index": 0, "surface": 626})
+        self.assertEqual(run["openingCog"], {
+            "slot": 0, "worldSlots": 12, "script": "gate.cog", "parameterCount": 4,
+            "messages": {"total": 1, "truncated": False, "items": [
+                {"timeMs": 30907, "messageId": 6, "address": 0, "senderType": 6,
+                 "senderIndex": 668, "sourceType": 3, "sourceIndex": 0, "linkId": 0},
+            ]},
+            "references": [
+                {"parameter": 0, "kind": "thing", "value": 559, "linkId": 0, "mask": 1025,
+                 "registered": True, "eventCandidate": True},
+                {"parameter": 2, "kind": "surface", "value": 28, "linkId": 7, "mask": 0,
+                 "registered": True, "eventCandidate": False},
+                {"parameter": 3, "kind": "cog", "value": -1, "linkId": -1, "mask": 4294967295,
+                 "registered": False, "eventCandidate": False},
+            ],
+        })
+        self.assertEqual(run["world"]["surface"]["index"], 626)
+        self.fake("no-refs")
+        empty = self.invoke({"cog_index": 11})["openingCog"]
+        self.assertEqual(empty["references"], [])
+        self.assertEqual(empty["messages"], {"total": 0, "truncated": False, "items": []})
+        self.invoke({"cog_index": 12}, failure=True)
+
+    def test_opening_cog_bounds_the_handler_trace_and_checks_totals(self):
+        self.integrated("many-handlers")
+        events = self.invoke({"cog_index": 2})["openingCog"]["messages"]
+        self.assertEqual(events["total"], 35)
+        self.assertEqual(len(events["items"]), 32)
+        self.assertTrue(events["truncated"])
+        for mode in ("no-summary", "wrong-total", "wrong-handler", "bad-time", "bad-sender", "bad-event"):
+            with self.subTest(mode=mode):
+                self.fake(mode)
+                self.invoke({"cog_index": 2}, failure=True)
+
+    def test_opening_cog_links_write_a_checked_session_file(self):
+        self.integrated()
+        run = self.invoke({"cog_links": True, "cog_index": 1, "level": "09_olv.cnd"})
+        receipt = run["cogLinks"]
+        path = Path(run["sessionDir"]) / "cog-links.json"
+        raw = path.read_bytes()
+        self.assertEqual(receipt, {"file": path.name, "bytes": len(raw), "sha256": hashlib.sha256(raw).hexdigest(),
+                                   "worldSlots": 2, "references": 1, "registered": 1, "eventCandidates": 1})
+        graph = json.loads(raw)
+        self.assertEqual(graph["version"], 1)
+        self.assertEqual(graph["level"], "09_olv.cnd")
+        self.assertEqual(graph["moduleSha256"], run["moduleSha256"])
+        self.assertEqual(graph["binarySha256"], run["binarySha256"])
+        self.assertIsNone(graph["levelSha256"])
+        self.assertEqual([s["slot"] for s in graph["instances"]], [0, 1])
+        self.assertEqual(graph["instances"][0]["references"][0]["value"], 17)
+        self.assertEqual(graph["instances"][1], {k: v for k, v in run["openingCog"].items() if k != "messages"})
+        self.assertEqual(run["openingCog"]["messages"]["total"], 0)
+        self.assertNotIn("cogLinks", self.invoke({"cog_links": False}))
+        self.fake("empty-map")
+        empty = self.invoke({"cog_links": True})
+        self.assertNotIn("openingCog", empty)
+        self.assertEqual(empty["cogLinks"]["worldSlots"], 0)
+        self.assertEqual(empty["cogLinks"]["references"], 0)
+        self.invoke({"cog_links": True, "cog_index": 0}, failure=True)
+
+    def test_opening_cog_links_compare_with_red_pages(self):
+        self.integrated()
+        run = self.invoke({"cog_links": True})
+        session = Path(run["sessionDir"])
+        digest = run["cogLinks"]["sha256"]
+        instance = {"record": "instance", "status": "typed", "cog": 0, "script": "GATE.cog",
+                    "actualParameters": 1, "expectedParameters": 1}
+        binding = {"record": "binding", "cog": 0, "parameter": 0, "kind": "thing", "index": 17,
+                   "status": "level", "effectiveLinkId": 3, "effectiveMask": 1025, "eventLinkCandidate": True}
+        common = {"ok": True, "command": "cog-links", "schemaVersion": 1, "textEncoding": "ascii-byte-escape-v1",
+                  "inputSha256": "a" * 64, "archiveSha256": ["b" * 64], "bindingResourceRevision": "c" * 64,
+                  "placedCogs": 1, "typedInstances": 1, "resolvedReferences": 1, "nullReferences": 0,
+                  "invalidReferences": 0, "uncheckedReferences": 0, "candidateEventLinks": 1, "total": 2}
+        first = dict(common, offset=0, nextOffset=1, items=[instance])
+        end = dict(common, offset=1, nextOffset=None, items=[binding])
+
+        def compare(pages, expected, sha=digest):
+            red = session / "red.json"
+            red.write_text(json.dumps(pages), encoding="utf-8")
+            run = subprocess.run([sys.executable, "-B", str(MCP_DIR / "compare_indy_links.py"),
+                                  "--game", str(session / "cog-links.json"), "--sha256", sha,
+                                  "--red", str(red)], capture_output=True, text=True, timeout=8)
+            self.assertEqual(run.returncode, expected, (run.stdout, run.stderr))
+            result = json.loads(run.stdout)
+            self.assertEqual(result["ok"], expected == 0)
+            return result
+
+        good = compare([first, end], 0)
+        self.assertEqual((good["matchedReferences"], good["extraWorldSlots"]), (1, 1))
+        self.assertEqual(good["status"], "match")
+        self.assertFalse(good["handlerDeliveryVerified"])
+        mismatch = compare([first, dict(end, items=[dict(binding, index=18)])], 1)
+        self.assertEqual(mismatch["status"], "mismatch")
+        self.assertEqual(mismatch["differences"][0]["parameter"], 0)
+        self.assertEqual(mismatch["differences"][0]["cog"], 0)
+        compare([first, dict(end, items=[dict(binding, effectiveMask=3)])], 1)
+        compare([dict(first, items=[dict(instance, script="wrong.cog")]), end], 1)
+        unknown = dict(instance, status="incomplete", expectedParameters=None)
+        skipped = dict(common, total=1, offset=0, nextOffset=None, items=[unknown], typedInstances=0,
+                       resolvedReferences=0, candidateEventLinks=0)
+        partial = compare(skipped, 3)
+        self.assertEqual(partial["status"], "partial")
+        self.assertEqual((partial["untypedInstances"], partial["untypedReferences"]), (1, 1))
+        self.assertEqual(partial["untyped"][0], {"cog": 0, "script": "GATE.cog", "status": "incomplete",
+                                                 "references": 1})
+        issue = {"code": "duplicateSymbol", "line": 37, "total": 2}
+        precise = compare(dict(skipped, items=[dict(unknown, schemaIssue=issue)]), 3)
+        self.assertEqual(precise["untyped"][0]["schemaIssue"], issue)
+        for pages in ([first], [end, first], [first, first], [first, dict(end, inputSha256="d" * 64)],
+                      [first, dict(end, archiveSha256=["e" * 64])], [first, dict(end, items=[])],
+                      [first, dict(end, items=[dict(binding, eventLinkCandidate=1)])], []):
+            with self.subTest(rows=len(pages)):
+                compare(pages, 2)
+        compare([first, end], 2, sha="0" * 64)
+        wrong = json.loads((session / "cog-links.json").read_text(encoding="utf-8"))
+        wrong["instances"][1]["slot"] = 0
+        raw = json.dumps(wrong).encode()
+        (session / "cog-links.json").write_bytes(raw)
+        compare([first, end], 2, sha=hashlib.sha256(raw).hexdigest())
+
+    def test_opening_cog_links_reject_partial_and_inconsistent_maps(self):
+        self.integrated()
+        for mode in ("missing-end", "dup-slot", "world-size", "missing-map", "wrong-count", "dup-map", "after-map"):
+            with self.subTest(mode=mode):
+                self.fake(mode)
+                self.invoke({"cog_links": True}, failure=True)
+        self.fake("old-module")
+        self.assertIn("--oj-cog-links", self.invoke({"cog_links": True}, failure=True)["error"])
+
+    def test_opening_cog_explains_an_older_module(self):
+        self.integrated("old-module")
+        self.assertIn("--oj-cog", self.invoke({"cog_index": 0}, failure=True)["error"])
+        self.assertNotIn("openingCog", self.invoke({}))
+
+    def test_opening_cog_requires_a_complete_unambiguous_sample(self):
+        self.integrated()
+        for mode in ("no-cog", "wrong-cog", "partial-refs", "repeated-ref", "wrong-ref",
+                     "bad-name", "bad-param", "bad-mask", "bad-link", "bad-ref", "repeated-cog"):
+            with self.subTest(mode=mode):
+                self.fake(mode)
+                self.invoke({"cog_index": 2}, failure=True)
+
+    def test_opening_cog_requires_fresh_integrated_gameplay(self):
+        with mock.patch("subprocess.Popen") as launch:
+            self.invoke({"cog_index": 0}, failure=True)
+            self.invoke({"cog_links": True}, failure=True)
+            self.integrated()
+            for flag in (1, None, "true", [], {}):
+                self.invoke({"cog_links": flag}, failure=True)
+            self.invoke({"cog_index": 0}, name="indy_inspect", failure=True)
+            for index in (True, None, -1, 1.25, "2", 2**31):
+                self.invoke({"cog_index": index}, failure=True)
+            token = {"session": "indy-12345678", "sha256": "a" * 64}
+            self.invoke({"cog_links": True, "resume": token}, failure=True)
+            error = self.invoke({"cog_index": 0, "resume": token}, failure=True)
+            self.assertIn("fresh level", error["error"])
+            launch.assert_not_called()
+        tools = self.server.handle_message({"jsonrpc": "2.0", "id": 1, "method": "tools/list"})["result"]["tools"]
+        fields = {t["name"]: t["inputSchema"]["properties"] for t in tools if t["name"].startswith("indy_")}
+        self.assertEqual(fields["indy_run"]["cog_links"]["type"], "boolean")
+        self.assertNotIn("cog_links", fields["indy_inspect"])
+        self.assertNotIn("cog_index", fields["indy_inspect"])
+        self.assertEqual(fields["indy_run"]["cog_index"]["minimum"], 0)
+        self.assertEqual(fields["indy_run"]["cog_index"]["maximum"], 2**31 - 1)
 
     def test_camera_and_player_can_occupy_different_sectors(self):
         self.integrated()

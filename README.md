@@ -24,7 +24,8 @@ The [Linux and WSL developer kit](docs/OPENJKDF2_MCP.md) can drive all four
 games, inspect state and capture frames. JK and MotS also support paired
 sessions. JK, MotS and DroidWorks need an agent build. Standard players leave
 those hooks off. [Indy tests](docs/OPENJKDF2_MCP.md#indiana-jones-and-the-infernal-machine)
-use an isolated headless process with your own game files.
+use an isolated headless process with your own game files. The [Indy skill](skills/openjedaii-indy/SKILL.md)
+shows agents how to check a world edit and trace a trigger in the game.
 For level and material work, see [RED](https://github.com/CodaLilitari/RED)
 and [Coda Prism](https://github.com/CodaLilitari/Coda-Prism).
 
@@ -53,12 +54,19 @@ With a current desktop build and a folder containing your three GOB files, run
 to play a rebuilt level in a separate profile. To return to that edit, supply
 the same file together with `--load /path/to/save.nds`. The default build
 checks the export digest in new saves before applying the saved state.
+
+For a headless playtest, [follow a placed COG](docs/OPENJKDF2_MCP.md#trace-a-placed-cog)
+from its opening references to the first 32 handler entries. For example,
+you can test whether crossing an edited surface actually fired `entered`.
+[Compare all placed links with RED](docs/OPENJKDF2_MCP.md#compare-a-whole-level-with-red)
+to find a changed parameter or a script the editor could not fully interpret.
+
 Older downloads predate this integration. The module builds from a pinned
 [Jones3DEX](https://github.com/seelenkuchen/Jones3DEX) revision, based on
 [OpenJones3D](https://github.com/smlu/OpenJones3D). We also maintain an
 [OpenJones3D fork](https://github.com/CodaLilitari/OpenJones3D).
 
-## Campaign fixes and [MCP 1.9.0](docs/OPENJKDF2_MCP.md)
+## Campaign fixes and [MCP 1.10.0](docs/OPENJKDF2_MCP.md)
 
 Use matching builds on both seats. Co-op now keeps the exact campaign
 step across movies, processes the party’s Ready messages, and fixes a

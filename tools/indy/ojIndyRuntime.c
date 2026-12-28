@@ -31,6 +31,11 @@ static int shot = -1;
 static int probe = -1;
 static int loading;
 static int view = -1;
+static int cog = -1;
+static int cogLinks, cogStarted, cogFailed;
+static size_t cogSlots, cogRows, cogRefs, cogTotal;
+static const SithCog *watchedCog;
+static uint64_t cogMessages;
 static int observed;
 static int loaded;
 static int captured;
@@ -82,6 +87,13 @@ int ojIndy_RuntimeOptions(int *argc, char **argv, int headless)
             if (!parseIndex(next, &view) || !view)
                 return invalid("--oj-view expects one positive gameplay frame");
             ++i;
+        } else if (!strcmp(arg, "--oj-cog-links")) {
+            if (cogLinks) return invalid("--oj-cog-links may be requested only once");
+            cogLinks = 1;
+        } else if (!strcmp(arg, "--oj-cog")) {
+            if (!parseIndex(next, &cog))
+                return invalid("--oj-cog expects one non-negative world COG index");
+            ++i;
         } else if (!strcmp(arg, "--oj-probe")) {
             if (!parseIndex(next, &probe))
                 return invalid("--oj-probe expects one non-negative world surface index");
@@ -100,7 +112,9 @@ int ojIndy_RuntimeOptions(int *argc, char **argv, int headless)
     if (levelFile && !selected) return invalid("launch the file through the OpenJedaii player");
     if (loading && selected && !levelFile)
         return invalid("choose --load or --level, not both");
-    if ((shot >= 0 || probe >= 0 || view >= 0) && (!headless || fixed || runs))
+    if ((cog >= 0 || cogLinks) && (loading || !selected))
+        return invalid("--oj-cog and --oj-cog-links need a fresh --level or --file start");
+    if ((shot >= 0 || probe >= 0 || view >= 0 || cog >= 0 || cogLinks) && (!headless || fixed || runs))
         return invalid("gameplay probes require one headless run without --fixed-tick or --runs");
     if (shot >= 0 && !gpu) return invalid("--oj-shot requires --render gpu");
     if (levelFile && !JonesData_Sha256File(levelFile, levelDigest, sizeof(levelDigest)))
@@ -108,6 +122,93 @@ int ojIndy_RuntimeOptions(int *argc, char **argv, int headless)
     *argc = kept;
     argv[kept] = NULL;
     return 1;
+}
+
+/* Observe the normal loader once. A later quickload or level transition
+ * must never substitute its slot for a missing one in the opening world. */
+void ojIndy_CogRange(size_t count, size_t *first, size_t *end)
+{
+    *first = *end = 0;
+    if ((cog < 0 && !cogLinks) || cogStarted) return;
+    cogStarted = 1;
+    cogSlots = count;
+    if (cog >= 0 && (size_t)cog >= count) {
+        fprintf(stderr, "\nOpenJedaii Indy: --oj-cog %d outside world with %" PRIu64 " slots\n",
+                cog, (uint64_t)count);
+        cogFailed = 1;
+        return;
+    }
+    if (cogLinks && count > 1024) {
+        invalid("--oj-cog-links exceeds 1024 slots, select one with --oj-cog");
+        cogFailed = 1;
+        return;
+    }
+    *first = cogLinks ? 0 : (size_t)cog;
+    *end = cogLinks ? count : *first + 1;
+}
+
+/* Parameter indices include all nonlocal declarations. Only these four
+ * kinds have a world index. Registration is observed at the insertion
+ * point, independently of whether the mask can match a sender. */
+void ojIndy_CogRef(size_t slot, size_t parameter, const SithCogSymbolRef *ref,
+                   const SithCogSymbol *symbol, size_t added)
+{
+    const char *kind;
+    switch (ref->type) {
+        case SITHCOG_SYM_REF_THING:   kind = "thing"; break;
+        case SITHCOG_SYM_REF_SECTOR:  kind = "sector"; break;
+        case SITHCOG_SYM_REF_SURFACE: kind = "surface"; break;
+        case SITHCOG_SYM_REF_COG:     kind = "cog"; break;
+        default: return;
+    }
+    if (cogFailed) return;
+    if (parameter >= SITHCOGSCRIPT_MAXSYMREFS || added > 1 || cogTotal >= 8192) {
+        invalid("invalid COG observation or more than 8192 indexed references");
+        cogFailed = 1;
+        return;
+    }
+    fprintf(stderr, "\nOpenJedaii cog-ref slot=%u parameter=%u kind=%s value=%d "
+                    "linkId=%d mask=%u registered=%u\n",
+            (unsigned)slot, (unsigned)parameter, kind, symbol->value.val.intValue, ref->linkId,
+            (unsigned)ref->mask, (unsigned)added);
+    ++cogRefs;
+    ++cogTotal;
+}
+
+void ojIndy_CogDone(size_t slot, const SithCog *instance, size_t parameters)
+{
+    if (cogFailed) return;
+    if (parameters > SITHCOGSCRIPT_MAXSYMREFS || cogRefs > parameters) {
+        invalid("inconsistent COG parameter count");
+        cogFailed = 1;
+        return;
+    }
+    const char *name = instance->pScript->aName;
+    fprintf(stderr, "\nOpenJedaii cog slot=%u worldSlots=%" PRIu64 " nameHex=", (unsigned)slot, (uint64_t)cogSlots);
+    for (size_t i = 0; i < sizeof(instance->pScript->aName) && name[i]; ++i)
+        fprintf(stderr, "%02x", (unsigned)(unsigned char)name[i]);
+    fprintf(stderr, " parameters=%u references=%u\n", (unsigned)parameters, (unsigned)cogRefs);
+    ++cogRows;
+    cogRefs = 0;
+    if (cog >= 0 && slot == (size_t)cog) watchedCog = instance;
+}
+
+/* Count every accepted handler, including nested sends, but never let a
+ * per-frame message flood the log. Resuming a sleeping handler is not entry. */
+void ojIndy_CogHandler(const SithCog *instance)
+{
+    if (!watchedCog || instance != watchedCog) return;
+    if (++cogMessages <= 32)
+        fprintf(stderr, "\nOpenJedaii handler slot=%d timeMs=%" PRIu32 " message=%d address=%" PRIu64
+                        " sender=%d:%d source=%d:%d linkId=%d\n",
+                cog, (uint32_t)sithTime_g_msecGameTime, (int)instance->execMsgType,
+                (uint64_t)instance->execPos, (int)instance->senderType, (int)instance->senderIdx,
+                (int)instance->sourceType, (int)instance->sourceIdx, (int)instance->linkId);
+}
+
+void ojIndy_CogStop(void)
+{
+    watchedCog = NULL;
 }
 
 unsigned ojIndy_StartLevel(void)
@@ -295,10 +396,19 @@ int ojIndy_AfterPresent(size_t frame, int drewScene, int presentResult)
 
 int ojIndy_Finish(int result)
 {
+    if (!result && (cog >= 0 || cogLinks) &&
+        (cogFailed || !cogStarted || cogRows != (cogLinks ? cogSlots : 1))) {
+        if (!cogFailed) invalid("no complete COG observation in the opening world");
+        return 2;
+    }
     if (!result && ((shot >= 0 && !captured) || (view >= 0 && !observed) ||
                     ((selected || loading || probe >= 0) && !loaded))) {
         invalid("run ended before the requested world or gameplay frame");
         return 2;
     }
+    if (!result && cogLinks)
+        fprintf(stderr, "\nOpenJedaii links worldSlots=%u references=%u\n", (unsigned)cogRows, (unsigned)cogTotal);
+    if (!result && cog >= 0)
+        fprintf(stderr, "\nOpenJedaii handlers slot=%d total=%" PRIu64 "\n", cog, cogMessages);
     return result;
 }

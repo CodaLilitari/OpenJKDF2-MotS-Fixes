@@ -2,7 +2,7 @@
 
 `tools/openjkdf2-mcp/server.py` is a **Python 3.11+ standard-library-only** (zero external `pip` dependencies) local stdio [Model Context Protocol (MCP)](https://modelcontextprotocol.io/) server for `OpenJedaii`.
 
-Version 1.9.0 exposes 18 tools. For [DroidWorks](#droidworks), use the native mission runner. For [Indy](#indiana-jones-and-the-infernal-machine), use the OpenJedaii player and optional headless game module. For a local two-player test, start with [Local co-op and multiplayer pairs](#local-co-op-and-multiplayer-pairs).
+Version 1.10.0 exposes 18 tools. For [DroidWorks](#droidworks), use the native mission runner. For [Indy](#indiana-jones-and-the-infernal-machine), use the OpenJedaii player and optional headless game module. For a local two-player test, start with [Local co-op and multiplayer pairs](#local-co-op-and-multiplayer-pairs).
 
 - **`-capture` (`sed-engine-capture-v1` + `sdl-offscreen` EGL)**: posed multi-shot camera inspection in JK1 and MotS (single-player and `-mp` character model checks).
 - **`-renderprobe`**: post-composite backbuffer PNG captures with bloom/SSAO toggles, `.png.txt` metadata sidecars, and `RENDERPROBE_JKGM_UPLOAD` JSON receipts.
@@ -156,6 +156,8 @@ can block a step. Inspect the two camera and player states in that case.
 | `step_ms` | 33 | 1–100 ms per processing step |
 | `timeout_seconds` | 90 | 1–300 wall-clock seconds per child process |
 | `surface` | omitted | Probe one material binding on the capture frame or the first gameplay frame |
+| `cog_links` | `false` | [Save all opening links](#compare-a-whole-level-with-red) in this session. Integrated fresh starts only |
+| `cog_index` | omitted | [Watch one opening COG](#trace-a-placed-cog) by zero-based slot. Integrated fresh starts only |
 | `capture_frame` | omitted | 1 through `frames`. Needs the GPU backend, including a compatible software Vulkan driver |
 | `level_sha256` | omitted | 64 lowercase hex digits for a [rebuilt level](#test-a-rebuilt-canyonlands-level) |
 | `keys` | `[]` | Up to 64 ordered presses, each with `frame`, `key` and `duration` in frames |
@@ -193,6 +195,104 @@ route from 72 to 2 is 72 → 71 → 70 → 2. It describes connectivity, without
 recording the player's path. Both CD archives produced unknown-release hash
 warnings. The integrated module fixed the ten opening COG warnings seen
 with the earlier standalone setup.
+
+### Trace a placed COG
+
+Use the game module with [`--oj-cog` support](INDY.md#watch-a-placed-cog)
+and MCP 1.10 or later. Start from the installed mission or a verified
+[rebuilt level](#test-a-rebuilt-canyonlands-level). Omit `resume`. A slot
+identifies an instance in that world. Several slots can run the same script.
+
+```sh
+python3 -B "$server" --config "$config" --call indy_run \
+  --args '{"level":"00_cyn.cnd","frames":3,"cog_index":15}'
+python3 -B tools/openjkdf2-mcp/tests/live_indy.py --config "$config" --cog-index 15
+```
+
+Read `openingCog` in the result. Compare `script` and `slot` with the
+placement in [RED](https://github.com/CodaLilitari/RED/blob/red/main/docs/indy.md).
+`worldSlots` includes instances the engine added. `parameterCount` includes
+all non-local parameters. `references` reports only thing, surface,
+sector and COG parameters, keeping their original zero-based positions.
+
+- `registered` means the engine inserted the link. `eventCandidate`
+  also requires a nonzero mask. Other conditions can still block delivery.
+- `messages.items` lists the first 32 handler entries in execution order.
+  Check `messages.total` and `messages.truncated` before using an absence
+  as evidence. `timeMs` is the game clock. `address` is the handler's
+  code offset. `senderType` and `sourceType` are engine reference kinds.
+  The trace records entry, so check state or a camera frame for consequences.
+
+For a controlled test on our Canyonlands export, we changed slot 15 of
+`CYN_sparkles.cog`, parameter 1, from -1 to surface 668. To test a
+corresponding edit, set `level` to the rebuilt CND. Use an absolute path.
+
+```sh
+digest=$(sha256sum < "$level" | cut -c1-64)
+OPENJKDF2_MCP_INDY_TEST_LEVEL="$level" python3 -B \
+  tools/openjkdf2-mcp/tests/live_indy.py --config "$config" \
+  --level-sha256 "$digest" --cog-index 15 --expect-entered 668
+```
+
+The test compares an idle run with two runs holding Up on frames 900–919.
+The two movement traces and handler records must repeat. On the tested
+export, both reached `entered` (message 6) once at 30,907 game milliseconds.
+The sender was surface 668, the source was player thing 0 and the link ID
+was 0. No matching entry occurred at rest. Binding surface 626 instead
+registered a link but produced no player entry for that surface. Leaving
+the parameter at -1 produced no link. The assertion requires a complete
+trace and applies only to this Canyonlands movement test. For other levels,
+use `indy_run` with a suitable input sequence and compare the records.
+
+### Compare a whole level with RED
+
+One fresh start records the mission's link table in a private file. This
+also covers scripts whose declarations RED could not type. No extra code
+runs in those scripts. Add `cog_index` to trace a selected instance too.
+
+```sh
+python3 -B "$server" --config "$config" --call indy_run \
+  --args '{"level":"01_bab.cnd","frames":3,"cog_links":true}'
+```
+
+Use `sessionDir/cog-links.json` and `cogLinks.sha256` from that run.
+For an edit, include the [export digest](#test-a-rebuilt-canyonlands-level).
+The [native test on Windows and Linux](INDY.md#check-a-trigger-without-an-mcp-client)
+writes the same format. The game stops the report at 1,024 instances
+or 8,192 indexed references and signals an error if either limit is
+exceeded. Use `cog_index` alone for a larger world.
+
+Collect all [RED cog-links pages](https://github.com/CodaLilitari/RED/blob/red/main/docs/indy.md#audit-placed-scripts)
+from the corresponding NDY. Save a complete page or a JSON array of pages
+in order, starting at offset zero and ending at `nextOffset: null`. Keep
+the level, archives and their order unchanged between pages. To compare
+locally, set `links` to the game report path and `link_hash` to its
+recorded digest. Each file can be up to 16 MiB.
+
+```sh
+python3 -B tools/openjkdf2-mcp/compare_indy_links.py \
+  --game "$links" --sha256 "$link_hash" --red red-pages.json
+```
+
+| Exit | Status | Meaning |
+| --- | --- | --- |
+| 0 | `match` | Every placed script was typed and its indexed references agreed. |
+| 1 | `mismatch` | Inspect `differences` for the first 32 differing slots or parameters. |
+| 2 | `invalid` | Check the digest, page order, formats and unresolved target indices. |
+| 3 | `partial` | Comparable fields agreed. See `untyped` for up to 32 skipped instances and the first declaration issue when available. |
+
+The comparison joins slot and parameter indices. It checks script names,
+parameter counts for typed instances, target kinds and indices, link IDs,
+masks and event candidates. `extraWorldSlots` counts additional instances
+in the game. A match cannot establish that the two files came from the
+same export, verify script source bytes or prove delivery of a message.
+Keep the build record that ties the NDY to the compiled CND and
+[trace a handler](#trace-a-placed-cog) when behavior matters.
+
+On our test set, 1,645 placements across 17 maps contributed 12,810
+matching indexed references. The engine also reported 1,095 references
+for 65 placements with incomplete declarations. Keep these observations
+separate from typed bindings when editing.
 
 ### Verify an Indy quicksave
 
@@ -698,6 +798,7 @@ without opening the game. Uses the configured Indy GOBs or one verified test CND
 
 [Run the selected world](#reproduce-the-canyonlands-check) in a private
 headless process. This tool returns a receipt, optionally with a PNG.
+Use `cog_index` to [trace an opening script](#trace-a-placed-cog).
 The game process exits after the requested frames. [Continue from F5](#continue-an-indy-run)
 with `resume` in a new run.
 

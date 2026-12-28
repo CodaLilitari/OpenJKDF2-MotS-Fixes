@@ -66,6 +66,36 @@ function(oj_indy_replace target file sha kind)
         string(REPLACE "JonesMain_PrintFramerate();\n        stdDisplay_Update();"
             "JonesMain_PrintFramerate();\n        int ojPresentResult = stdDisplay_Update();\n        if ( !ojIndy_AfterPresent(JonesMain_frameCount, ojSceneDrawn, ojPresentResult) ) return -1;"
             code "${code}")
+    elseif(kind STREQUAL "cog-links")
+        # The static world has its own loop. Observe only the requested range
+        # in the mission world. Leave the original linker call in place.
+        set(preamble "#include \"ojIndyRuntime.h\"\n")
+        set(loop "    for ( size_t cogNum = 0; cogNum < pWorld->numCogs; ++cogNum )")
+        string(REPLACE "${loop}"
+            "    size_t ojFirst, ojEnd;\n    ojIndy_CogRange(pWorld->numCogs, &ojFirst, &ojEnd);\n${loop}" code "${code}")
+        string(REPLACE "        size_t cogRefNum = 0;"
+            "        const int ojWatch = cogNum >= ojFirst && cogNum < ojEnd;\n        size_t cogRefNum = 0;" code "${code}")
+        string(REPLACE "                sithCog_LinkCog(pWorld, pCog, pRef, pSymbol);"
+[=[                const size_t prior = ojWatch ? numThingLinks + numSurfLinks + numSectorLinks : 0;
+                sithCog_LinkCog(pWorld, pCog, pRef, pSymbol);
+                if ( ojWatch )
+                    ojIndy_CogRef(cogNum, cogRefNum - 1, pRef, pSymbol, numThingLinks + numSurfLinks + numSectorLinks - prior);]=]
+            code "${code}")
+        set(before_load "\n        sithCog_SendMessage(pCog, SITHCOG_MSG_LOADING,")
+        string(REPLACE "${before_load}"
+            "\n        if ( ojWatch ) ojIndy_CogDone(cogNum, pCog, cogRefNum);${before_load}" code "${code}")
+        # Slot numbers and even addresses can be reused after a level change.
+        set(close "void sithCog_Close(void)\n{")
+        string(REPLACE "${close}" "${close}\n    ojIndy_CogStop();" code "${code}")
+        set(free_cogs "void J3DAPI sithCog_FreeWorldCogs(SithWorld* pWorld)\n{")
+        string(REPLACE "${free_cogs}" "${free_cogs}\n    if ( pWorld == sithWorld_g_pCurrentWorld ) ojIndy_CogStop();"
+            code "${code}")
+        foreach(hook IN ITEMS CogRange CogRef CogDone CogStop)
+            string(FIND "${code}" "ojIndy_${hook}(" pos)
+            if(pos LESS 0)
+                message(FATAL_ERROR "Missing Indy COG hook ${hook}")
+            endif()
+        endforeach()
     elseif(kind STREQUAL "vec-parse")
         set(preamble "#include \"ojIndyVector.inc\"\n")
         string(REPLACE [=[    rdVector3 vec;
@@ -81,9 +111,17 @@ function(oj_indy_replace target file sha kind)
             [=[memcpy(&pNewNode->vecValue, pVect, sizeof(*pVect));]=] code "${code}")
         string(REPLACE [=[rdVector_Copy3((rdVector3*)&pCurrentCode[codepos], &pNode->vecValue);]=]
             [=[memcpy(&pCurrentCode[codepos], &pNode->vecValue, sizeof(pNode->vecValue));]=] code "${code}")
-    elseif(kind STREQUAL "vec-exec")
-        set(preamble "#include \"ojIndyVector.inc\"\n")
-        string(REPLACE [=[    rdVector_Copy3(&value.val.vecValue, (const rdVector3*)&pCog->pScript->pCode[pCog->execPos]);]=]
+    elseif(kind STREQUAL "execute")
+        set(preamble "#include \"ojIndyRuntime.h\"\n")
+        # After the engine accepts the handler and selects its code address.
+        set(handler "    pCog->execMsgType = pScript->aHandlers[handlerNum].type;")
+        string(REPLACE "${handler}" "${handler}\n    ojIndy_CogHandler(pCog);" code "${code}")
+        if(NOT code MATCHES "ojIndy_CogHandler")
+            message(FATAL_ERROR "Missing Indy COG handler hook")
+        endif()
+        if(JONES3D_QOL_IMPROVEMENTS)
+            string(APPEND preamble "#include \"ojIndyVector.inc\"\n")
+            string(REPLACE [=[    rdVector_Copy3(&value.val.vecValue, (const rdVector3*)&pCog->pScript->pCode[pCog->execPos]);]=]
             [=[    uint32_t words[3];
     float xyz[3];
     memcpy(words, &pCog->pScript->pCode[pCog->execPos], sizeof(words));
@@ -92,6 +130,7 @@ function(oj_indy_replace target file sha kind)
         memset(xyz, 0, sizeof(xyz));
     }
     memcpy(&value.val.vecValue, xyz, sizeof(xyz));]=] code "${code}")
+        endif()
     elseif(kind STREQUAL "resources")
         # Keep normal resource precedence for every other game file. A failed
         # explicit open must never fall through to another loose copy or GOB.
@@ -288,6 +327,10 @@ function(oj_indy_integrate)
     endif()
     oj_indy_replace(sith Devices/sithSoundMixer.c
         79368561c7e645eb18a66b4d684780df708e0c820df6dad40448657b3ab7fb71 environment)
+    oj_indy_replace(sith Cog/sithCog.c
+        98fc69c144298074b03fb649796434088fa8919e08b6bb93360c5e58a9d8dde4 cog-links)
+    oj_indy_replace(sith Cog/sithCogExec.c
+        f370dd1f64725682205ad9788c42406ceead0893372ca97e96235f2b8ccfc808 execute)
     oj_indy_replace(sith Gameplay/sithTime.c
         17f553b45ff2454b7e7eb3be0645ba05660e8bdb2a089d942dc5cbabaf9cc8c1 time)
     if(JONES3D_QOL_IMPROVEMENTS)
@@ -295,8 +338,6 @@ function(oj_indy_integrate)
         # PUSHVECTOR instruction, including for per-instance components.
         oj_indy_replace(sith Cog/sithCogParse.c
             8f08211d32fd33a0eeb6f6e6280c3c1a605b2a249884b0c85e7416f4ffa35556 vec-parse)
-        oj_indy_replace(sith Cog/sithCogExec.c
-            f370dd1f64725682205ad9788c42406ceead0893372ca97e96235f2b8ccfc808 vec-exec)
         oj_indy_replace(sith Engine/sithCamera.c
             5a925e2252fd7ce77cce1acb69f19844ac3a88a83ebf6ebb25a4d675851b181a camera)
         oj_indy_replace(sith AI/sithAIAwareness.c

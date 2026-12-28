@@ -11,6 +11,8 @@ import subprocess
 import sys
 import tempfile
 
+from live_indy import add_cog_options, check_cog_options, compare_cogs
+
 
 def require(condition, message):
     if not condition:
@@ -34,7 +36,7 @@ def command(player, cwd, *args):
     return run.stdout, run.stderr
 
 
-def opening(player, data, folder, *, save=None, edited=None):
+def opening(player, data, folder, *, save=None, edited=None, cog_index=None, step=False, links=False):
     """Use a new writable profile, including when restoring another profile's save."""
     folder.mkdir(exist_ok=True)
     profile = folder / "user"
@@ -42,6 +44,13 @@ def opening(player, data, folder, *, save=None, edited=None):
     options = ["--level", "00_cyn.cnd"] if save is None else ["--load", save]
     if edited is not None:
         options = ["--file", edited]
+    if links:
+        options.append("--oj-cog-links")
+    if cog_index is not None:
+        options.extend(["--oj-cog", cog_index])
+    if step:
+        (folder / "step.txt").write_bytes(b"frame 900: key Up down\nframe 920: key Up up\n")
+        options.extend(["--input", "step.txt"])
     out, err = command(player, folder, "--headless", "--data", data, "--user-dir", profile,
                        *options, "--frames", 935, "--step", 33, "--state", "trace.txt",
                        "--oj-view", 935, "--oj-probe", 626)
@@ -49,14 +58,33 @@ def opening(player, data, folder, *, save=None, edited=None):
     require("OpenJedaii world frame=1 level=00_cyn.cnd " in log, "Wrong opening world")
     require("stopped: frame limit reached (frames=935)" in log, "Run ended early")
     require("00_cyn_opening.cog:" not in log.lower(), "Opening script warning")
-    expected = ("OpenJedaii view frame=935 camera=1 sector=72 playerSector=72 "
-                "controlsDisabled=0 invisible=0 thingDisabled=0 ")
-    require(expected in log, "The opening did not return to the player on the ledge")
+    view = re.findall(r"^OpenJedaii view frame=935 camera=1 sector=(\d+) playerSector=(\d+) "
+                      r"controlsDisabled=0 invisible=0 thingDisabled=0 ", log, re.M)
+    require(len(view) == 1, "The opening did not return to an active player camera")
+    sector, player_sector = map(int, view[0])
+    require(step or sector == player_sector == 72, "Unexpected starting sector")
     state = (folder / "trace.txt").read_bytes()
-    require(b"frame 935" in state and b"playerSector 72" in state, "Invalid final player trace")
-    report = {"traceSha256": hashlib.sha256(state).hexdigest(), "camera": 1, "sector": 72,
+    lines = state.splitlines()
+    require(b"frame 935" in lines and f"playerSector {player_sector}".encode() in lines, "Invalid player trace")
+    report = {"traceSha256": hashlib.sha256(state).hexdigest(), "camera": 1, "sector": sector,
               "dataWarnings": log.count("does not match a known release"),
               "cogWarnings": len(re.findall(r"Cog .+?\.cog:", log, re.I))}
+    if cog_index is not None or links:
+        # Reuse the MCP log checks without starting a server or using Linux inotify.
+        tools = str(Path(__file__).resolve().parents[1])
+        if tools not in sys.path:
+            sys.path.insert(0, tools)
+        from indy import _cog_table, _opening_cog
+        if links:
+            report["instances"] = _cog_table(log)
+    if cog_index is not None:
+        inputs = [line for line in log.splitlines() if line.startswith("input frame=")]
+        expected = ["input frame=900 frame 900: key Up down", "input frame=920 frame 920: key Up up"] if step else []
+        require(inputs == expected, "Unexpected input receipt")
+        positions = [line.split()[1:] for line in lines if line.startswith(b"playerPos ")]
+        require(len(positions) == 1 and len(positions[0]) == 3, "Missing player position")
+        report.update(playerPos=list(map(float, positions[0])), playerSector=player_sector,
+                      eventsConfirmed=len(inputs), openingCog=_opening_cog(log, cog_index, report.get("instances")))
     if edited is not None:
         require("OpenJedaii file read level=00_cyn.cnd" in log.splitlines(), "Missing game read")
         match = re.search(r"OpenJedaii probe frame=1 surface=626 material=(-?\d+) width=(\d+) "
@@ -98,7 +126,7 @@ def smoke(player, root):
     return {"fixture": "triangle", "geometryEnd": world["geometryEnd"]}
 
 
-def check(player, data, gameplay, root, edited=None):
+def check(player, data, gameplay, root, edited=None, cog_index=None, expect_entered=None, links=False):
     report = {}
     usage, _ = command(player, root, "--help")
     require("OpenJedaii -indy" in usage, "This player predates the Indy profile")
@@ -125,7 +153,8 @@ def check(player, data, gameplay, root, edited=None):
     require(shared["level"] == "jones3dstatic.cnd" and shared["materials"], "Missing static materials")
     report["sharedMaterials"] = shared["materials"]
     if gameplay:
-        report["control"] = opening(player, data, root / "new")
+        report["control"] = opening(player, data, root / "new", cog_index=cog_index if edited is None else None,
+                                    links=links and edited is None)
         save = root / "new" / "user" / "SaveGames" / "start_01_CANYON.nds"
         require(save.is_file() and not save.is_symlink(), "Missing level-start autosave")
         original = save.read_bytes()
@@ -144,12 +173,22 @@ def check(player, data, gameplay, root, edited=None):
             info = json.loads(command(player, root, "--data", data, "--inspect", "--file", edited,
                                       "--surface", 626)[0])
             require(info["level"] == "00_cyn.cnd" and info.get("material"), "Expected textured Canyonlands")
-            trial = opening(player, data, root / "edited", edited=edited)
+            trial = opening(player, data, root / "edited", edited=edited, cog_index=cog_index, links=links)
             bound, disk = trial["binding"], info["material"]
             require(bound["name"].lower() == disk["name"].lower() and
                     all(bound[k] == disk[k] for k in ("width", "height", "cels")), "Live binding mismatch")
             require(digest() == before, "The edit changed during the test")
             report["edited"] = dict(trial, fileSha256=before)
+        if cog_index is not None:
+            still = report["edited" if edited is not None else "control"]
+            for name in ("forward", "repeat"):
+                report[name] = opening(player, data, root / name, edited=edited, cog_index=cog_index, step=True)
+            if edited is not None:
+                require(digest() == before, "The edit changed during the movement check")
+            moved, again = report["forward"], report["repeat"]
+            require(still["playerPos"] != moved["playerPos"], "Player did not move")
+            require(moved["traceSha256"] == again["traceSha256"], "Repeat trace changed")
+            compare_cogs(report, still, moved, again, cog_index, expect_entered)
     return report
 
 
@@ -252,6 +291,23 @@ def check_mismatches(player, data, root, edited):
         require(before == path.read_bytes(), "Rejected save changed")
 
 
+def export_links(root, player, report, destination):
+    """Use the same private report format as indy_run. Never replace a user's existing report."""
+    from indy import _save_cog_links
+    from paths import sha256_file
+
+    source = report.get("edited", report["control"])
+    module = player.parent / "indy" / ("OpenJedaii-Indy-headless.exe" if os.name == "nt"
+                                       else "OpenJedaii-Indy-headless")
+    identity = {"level": "00_cyn.cnd", "binarySha256": sha256_file(player), "moduleSha256": sha256_file(module),
+                "testLevel": {"sha256": source.get("fileSha256")}}
+    summary = _save_cog_links(root, identity, source.pop("instances"))
+    content = (root / summary["file"]).read_bytes()
+    with os.fdopen(os.open(destination, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "wb") as stream:
+        stream.write(content)
+    report["cogLinks"] = dict(summary, file=destination.name)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--player", type=Path, required=True)
@@ -260,7 +316,15 @@ def main():
     parser.add_argument("--test-file", type=Path, help="Also playtest this trusted Canyonlands CND")
     parser.add_argument("--quicksave", action="store_true",
                         help="Compare fresh loads with F8 in Canyonlands (also the edit with --test-file)")
+    add_cog_options(parser)
+    parser.add_argument("--cog-links", type=Path, metavar="NEW_FILE",
+                        help="With --gameplay, save all opening Canyonlands links as a new JSON file")
     args = parser.parse_args()
+    check_cog_options(parser, args)
+    if (args.cog_index is not None or args.cog_links) and not args.gameplay:
+        parser.error("COG probes require --gameplay")
+    if args.cog_links and (args.cog_links.exists() or args.cog_links.is_symlink()):
+        parser.error("--cog-links needs a new output path")
     try:
         if args.gameplay and not args.data:
             parser.error("--gameplay requires --data")
@@ -273,7 +337,8 @@ def main():
         data = args.data.resolve(strict=True) if args.data else None
         with tempfile.TemporaryDirectory(prefix="OpenJedaii Indy ") as temp:
             root = Path(temp).resolve()
-            report = check(player, data, args.gameplay, root, edited)
+            report = check(player, data, args.gameplay, root, edited, args.cog_index, args.expect_entered,
+                           links=args.cog_links is not None)
             if args.quicksave:
                 report["quickSave"] = quicksave(player, data, root)
                 if edited:
@@ -281,7 +346,9 @@ def main():
                                                          edited=edited, expected=report["edited"])
                     check_mismatches(player, data, root, edited)
                     report["rejectedMismatchedSaves"] = True
-    except (OSError, ValueError, KeyError, subprocess.TimeoutExpired) as exc:
+            if args.cog_links:
+                export_links(root, player, report, args.cog_links)
+    except (AssertionError, RuntimeError, OSError, ValueError, KeyError, subprocess.TimeoutExpired) as exc:
         print(json.dumps({"ok": False, "error": str(exc)}))
         return 1
     print(json.dumps({"ok": True, **report}, indent=2))

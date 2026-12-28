@@ -19,7 +19,7 @@ from engine_ops import ProcessRegistry, ServerConfig, stop_process_group
 from mcp_stdio import ToolExecutionError, ToolSpec
 from png_util import convert_indy_bmp_to_png, encode_base64_png
 from paths import (
-    atomic_write_json, check_whole_int, ensure_private_dir, read_regular_bytes,
+    atomic_write_json, check_bool, check_whole_int, ensure_private_dir, read_regular_bytes,
     read_regular_json, sha256_file, validate_absolute_path,
 )
 
@@ -508,6 +508,10 @@ def _read_process(child: subprocess.Popen, timeout: int, work: Path, frames: int
     if code != 0:
         reason = re.search(rb"^OpenJedaii Indy: ([ -~]{1,180})$", buf, re.M)
         detail = ": " + reason[1].decode("ascii") if reason else ""
+        if frames and b"Jones3D-headless: unknown option '--oj-cog-links'" in buf:
+            raise ToolExecutionError("Update the OpenJedaii Indy module for --oj-cog-links support or omit cog_links")
+        if frames and b"Jones3D-headless: unknown option '--oj-cog'" in buf:
+            raise ToolExecutionError("Update the OpenJedaii Indy module for --oj-cog support or omit cog_index")
         if code == 1 and frames and not detail:
             detail = _early_finish(buf, work, frames)
         raise ToolExecutionError(f"Indy process exited with status {code}{detail}")
@@ -616,6 +620,117 @@ def _camera(log: str, frame: int) -> dict[str, Any]:
             "position": xyz[0], "forward": xyz[1]}
 
 
+def _cog_messages(log: str, slot: int) -> dict[str, Any]:
+    """Check the bounded list even when a slot had no handlers to report."""
+    rows = [line for line in log.splitlines() if line.startswith("OpenJedaii handler")]
+    summary = re.fullmatch(r"OpenJedaii handlers slot=([0-9]{1,10}) total=([0-9]{1,20})",
+                           rows[-1] if rows else "")
+    if not summary or int(summary[1]) != slot:
+        raise ToolExecutionError("Missing handler count for the selected COG")
+    total = int(summary[2])
+    if total >= 2**64 or len(rows) - 1 != min(total, 32):
+        raise ToolExecutionError("Inconsistent COG handler count")
+    items = []
+    for row in rows[:-1]:
+        match = re.fullmatch(
+            r"OpenJedaii handler slot=([0-9]{1,10}) timeMs=([0-9]{1,10}) message=([0-9]{1,10}) "
+            r"address=([0-9]{1,10}) sender=(-?[0-9]{1,10}):(-?[0-9]{1,10}) "
+            r"source=(-?[0-9]{1,10}):(-?[0-9]{1,10}) linkId=(-?[0-9]{1,10})", row)
+        if not match:
+            raise ToolExecutionError("Malformed COG handler record")
+        selected, time_ms, message, address, sender, sender_idx, source, source_idx, link = map(int, match.groups())
+        if (selected != slot or time_ms > 0xffffffff or message > MAX_INDEX or address > MAX_INDEX
+                or any(n < -(2**31) or n > MAX_INDEX for n in (sender, sender_idx, source, source_idx, link))):
+            raise ToolExecutionError("Invalid COG handler record")
+        items.append({"timeMs": time_ms, "messageId": message, "address": address,
+                      "senderType": sender, "senderIndex": sender_idx, "sourceType": source,
+                      "sourceIndex": source_idx, "linkId": link})
+    return {"total": total, "truncated": total > len(items), "items": items}
+
+
+def _cog_instance(rows: list[str], slot: int) -> dict[str, Any]:
+    """Read one mission instance just before its loading message, never a later reload."""
+    header = re.fullmatch(
+        r"OpenJedaii cog slot=([0-9]{1,10}) worldSlots=([0-9]{1,10}) nameHex=((?:[0-9a-f]{2}){1,64}) "
+        r"parameters=([0-9]{1,3}) references=([0-9]{1,3})", rows[-1] if rows else "")
+    if not header:
+        raise ToolExecutionError("Missing COG observation. Use an OpenJedaii Indy module with --oj-cog support")
+    selected, slots, params, count = map(int, header.group(1, 2, 4, 5))
+    name = bytes.fromhex(header[3]).decode("latin-1")
+    if (selected != slot or not slot < slots <= MAX_INDEX or not len(rows) - 1 == count <= params <= 256):
+        raise ToolExecutionError("Inconsistent opening COG slot or reference count")
+    references = []
+    previous = -1
+    for line in rows[:-1]:
+        match = re.fullmatch(
+            r"OpenJedaii cog-ref slot=([0-9]{1,10}) parameter=([0-9]{1,3}) kind=(thing|sector|surface|cog) "
+            r"value=(-?[0-9]{1,10}) linkId=(-?[0-9]{1,10}) mask=([0-9]{1,10}) registered=([01])", line)
+        if not match:
+            raise ToolExecutionError("Malformed opening COG reference")
+        observed, parameter, value, link, mask = map(int, match.group(1, 2, 4, 5, 6))
+        kind, registered = match[3], match[7] == "1"
+        if (observed != slot or not previous < parameter < params
+                or not -(2**31) <= value <= MAX_INDEX or not -(2**31) <= link <= MAX_INDEX
+                or mask > 0xffffffff or (registered and (kind == "cog" or link < 0 or value < 0))):
+            raise ToolExecutionError("Inconsistent opening COG reference")
+        previous = parameter
+        references.append({"parameter": parameter, "kind": kind, "value": value,
+                           "linkId": link, "mask": mask, "registered": registered,
+                           "eventCandidate": registered and mask != 0})
+    return {"slot": slot, "worldSlots": slots, "script": name, "parameterCount": params,
+            "references": references}
+
+
+def _opening_cog(log: str, slot: int, instances: list[dict[str, Any]] | None = None) -> dict[str, Any]:
+    if instances is None:
+        instance = _cog_instance([s for s in log.splitlines() if s.startswith("OpenJedaii cog")], slot)
+    elif 0 <= slot < len(instances):
+        instance = instances[slot]
+    else:
+        raise ToolExecutionError("Selected COG is outside the opening world")
+    return {**instance, "messages": _cog_messages(log, slot)}
+
+
+def _cog_table(log: str) -> list[dict[str, Any]]:
+    """Require consecutive slots, including instances with no indexed parameters."""
+    rows = [s for s in log.splitlines() if s.startswith(("OpenJedaii cog", "OpenJedaii links"))]
+    summary = re.fullmatch(r"OpenJedaii links worldSlots=([0-9]{1,4}) references=([0-9]{1,4})",
+                           rows[-1] if rows else "")
+    if not summary:
+        raise ToolExecutionError("Missing opening link table summary. Check --oj-cog-links support")
+    slots, count = map(int, summary.groups())
+    if slots > 1024 or count > 8192 or len(rows) != slots + count + 1:
+        raise ToolExecutionError("Unexpected opening link table size")
+    instances = []
+    start = 0
+    for index, line in enumerate(rows[:-1]):
+        if line.startswith("OpenJedaii cog-ref "):
+            continue
+        instance = _cog_instance(rows[start:index + 1], len(instances))
+        if instance["worldSlots"] != slots:
+            raise ToolExecutionError("Opening world slot count changed")
+        instances.append(instance)
+        start = index + 1
+    if start != len(rows) - 1 or len(instances) != slots:
+        raise ToolExecutionError("Incomplete opening link table")
+    return instances
+
+
+def _save_cog_links(work: Path, result: dict[str, Any], instances: list[dict[str, Any]]) -> dict[str, Any]:
+    # Only the digest and counts travel over stdio. An agent can join the
+    # private file to RED's placement and parameter indices locally.
+    path = work / "cog-links.json"
+    refs = [r for instance in instances for r in instance["references"]]
+    counts = {"worldSlots": len(instances), "references": len(refs),
+              "registered": sum(r["registered"] for r in refs),
+              "eventCandidates": sum(r["eventCandidate"] for r in refs)}
+    atomic_write_json(path, {"version": 1, "level": result["level"],
+                             "levelSha256": result.get("testLevel", {}).get("sha256"),
+                             "binarySha256": result["binarySha256"], "moduleSha256": result["moduleSha256"],
+                             **counts, "instances": instances})
+    return {**counts, "file": path.name, "bytes": path.stat().st_size, "sha256": sha256_file(path)}
+
+
 def _observation(log: str, level: str, surface: int | None, capture: int | None) -> dict[str, Any]:
     world = re.findall(r"^OpenJedaii world frame=1 level=(\S+) sectors=(\d+) surfaces=(\d+)$", log, re.M)
     if len(world) != 1 or world[0][0] != level:
@@ -638,7 +753,7 @@ def _observation(log: str, level: str, surface: int | None, capture: int | None)
 
 
 def indy_run(args: dict[str, Any], config: ServerConfig, registry: ProcessRegistry):
-    if set(args) - {*LIMITS, "keys", "resume", "level_sha256", "level", "surface", "capture_frame"}:
+    if set(args) - {*LIMITS, "keys", "resume", "level_sha256", "level", "surface", "capture_frame", "cog_index", "cog_links"}:
         raise ToolExecutionError("Unsupported Indy run field")
     options = {k: check_whole_int(k, args.get(k, default), low, high)
                for k, (low, high, default) in LIMITS.items()}
@@ -649,6 +764,10 @@ def indy_run(args: dict[str, Any], config: ServerConfig, registry: ProcessRegist
     surface = check_whole_int("surface", args["surface"], 0, MAX_INDEX) if "surface" in args else None
     binary, data, sizes = _paths(config)
     integrated = _integrated(config)
+    cog = check_whole_int("cog_index", args["cog_index"], 0, MAX_INDEX) if "cog_index" in args else None
+    links = check_bool("cog_links", args.get("cog_links", False))
+    if (links or cog is not None) and (not integrated or "resume" in args):
+        raise ToolExecutionError("COG probes require a fresh level start in the integrated Indy module")
     if (quick or "resume" in args) and not integrated:
         raise ToolExecutionError("Quicksave and quickload require the integrated OpenJedaii Indy module")
     if not integrated and (level != OPENING or surface is not None or capture is not None):
@@ -679,6 +798,10 @@ def indy_run(args: dict[str, Any], config: ServerConfig, registry: ProcessRegist
                 command.extend(["--level", level])
             if surface is not None:
                 command.extend(["--oj-probe", str(surface)])
+            if links:
+                command.append("--oj-cog-links")
+            if cog is not None:
+                command.extend(["--oj-cog", str(cog)])
             if capture is not None:
                 command.extend(["--render", "gpu", "--oj-shot", str(capture)])
         command.extend(["--user-dir", str(user), "--data", str(data), "--frames", str(frames),
@@ -730,6 +853,9 @@ def indy_run(args: dict[str, Any], config: ServerConfig, registry: ProcessRegist
         result["testLevel"] = test_level
     if integrated:
         world = _observation(log, level, surface, capture)
+        instances = _cog_table(log) if links else None
+        if cog is not None:
+            result["openingCog"] = _opening_cog(log, cog, instances)
         view = _camera(log, capture or frames)
         final_sector = result["state"]["playerSector"]
         # The chase camera can remain across a portal. An unplaced camera
@@ -741,6 +867,8 @@ def indy_run(args: dict[str, Any], config: ServerConfig, registry: ProcessRegist
             raise ToolExecutionError("Indy final player sector differs from the same-frame view")
         result.update(runtime="OpenJedaii Indy", backend="integrated-headless", moduleSha256=module_digest,
                       world=world, view=view)
+        if instances is not None:
+            result["cogLinks"] = _save_cog_links(work, result, instances)
     if capture is not None:
         info = convert_indy_bmp_to_png(work / f"frame-{capture}.bmp", work / f"frame-{capture}.png")
         png = info.pop("_raw_png")
@@ -787,6 +915,17 @@ def indy_spec(config: ServerConfig, registry: ProcessRegistry) -> ToolSpec:
     fields = {k: {"type": "integer", "minimum": lo, "maximum": hi, "default": default}
               for k, (lo, hi, default) in LIMITS.items()}
     fields.update(_selection_schema())
+    fields["cog_links"] = {
+        "type": "boolean", "default": False,
+        "description": "Write every opening world slot and indexed reference to the private cog-links.json "
+                       "and return counts and SHA-256. Integrated fresh starts only. Can accompany cog_index.",
+    }
+    fields["cog_index"] = {
+        "type": "integer", "minimum": 0, "maximum": MAX_INDEX,
+        "description": "Observe one zero-based world COG slot before its loading handler. Returns indexed "
+                       "references, link registrations and the first 32 handler entries with a total count. "
+                       "Requires --oj-cog support and a fresh start without resume.",
+    }
     fields["resume"] = {
         "type": "object", "additionalProperties": False, "required": ["session", "sha256"],
         "description": "Copy quickSave.resume from a successful integrated run. Repeat level and any "
@@ -816,7 +955,7 @@ def indy_spec(config: ServerConfig, registry: ProcessRegistry) -> ToolSpec:
     return ToolSpec(
         name="indy_run",
         description="Start an isolated Infernal Machine run. Verify keys, return player state and trace hash. "
-                    "Use quickSave.resume to continue an earlier run. Supports levels, probes and a PNG capture.",
+                    "Use quickSave.resume to continue an earlier run. Probe surfaces, opening COG links or a PNG frame.",
         input_schema={"type": "object", "additionalProperties": False, "properties": fields},
         handler=lambda args: indy_run(args, config, registry),
     )
