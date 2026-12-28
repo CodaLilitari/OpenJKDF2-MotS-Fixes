@@ -1,6 +1,7 @@
 """Bounded, opt-in Infernal Machine runs via a separate Jones3D EX executable."""
 from __future__ import annotations
 
+from contextlib import contextmanager
 import hashlib
 import math
 import os
@@ -70,12 +71,111 @@ def _paths(config: ServerConfig) -> tuple[Path, Path, dict[str, int]]:
     return binary, root, sizes
 
 
+# Jones3D EX opens the loose ndy/00_cyn.cnd before the archive version.
+# The name in the log is identical for both, so require a real read as well.
+OPENING = "00_cyn.cnd"
+MAX_TEST_LEVEL = 128 * 1024 * 1024
+
+
+def _opening_bytes(config: ServerConfig) -> bytes:
+    if config.indy_test_level is None:
+        raise ToolExecutionError("Configure indy_test_level before requesting a test level")
+    file = validate_absolute_path(str(config.indy_test_level), label="indy_test_level",
+                                  expect_file=True, reject_ancestor_symlinks=True)
+    if file.is_relative_to(config.sessions_dir) or (config.indy_root and file.is_relative_to(config.indy_root)):
+        raise ToolExecutionError("Keep the test CND outside the game and session trees")
+    data = read_regular_bytes(file, MAX_TEST_LEVEL)
+    # Urgon writes the total size, internal world name and version in the
+    # fixed CND v3 header. This is a profile check, not a full level parser.
+    if (not data or len(data) < 1568 or struct.unpack_from("<I", data, 0)[0] != len(data)
+            or data[1220:1231].lower() != b"00_cyn.cnd\0" or struct.unpack_from("<I", data, 1288)[0] != 3):
+        raise ToolExecutionError("Expected a rebuilt Canyonlands 00_cyn.cnd with a matching version 3 header")
+    return data
+
+
+@contextmanager
+def _observe_read(path: Path):
+    """Watch one new private file, only during the runner's lifetime."""
+    import ctypes
+    access, changed = 0x01, 0x02 | 0x04 | 0x400 | 0x800  # access, modify/attrib/delete/move self
+    libc = ctypes.CDLL(None, use_errno=True)
+    if not hasattr(libc, "inotify_init1") or not hasattr(libc, "inotify_add_watch"):
+        raise ToolExecutionError("Test levels require Linux inotify")
+    fd = libc.inotify_init1(os.O_CLOEXEC | os.O_NONBLOCK)
+    if fd < 0:
+        raise ToolExecutionError("Cannot open the test level read monitor")
+    try:
+        if libc.inotify_add_watch(fd, os.fsencode(path), access | changed) < 0:
+            raise ToolExecutionError("Cannot monitor reads of the staged test level")
+        yield
+        try:
+            events = os.read(fd, 4096)
+        except BlockingIOError:
+            events = b""
+        # This watch covers one file, so these events have no filename.
+        # Reject invalidation, queue overflow, or any change to the staged copy.
+        if not events or any(mask != access or length for _, mask, _, length in struct.iter_unpack("iIII", events)):
+            raise ToolExecutionError("No confirmed read of the unchanged test level. Refusing a possible stock fallback")
+    finally:
+        os.close(fd)
+
+
+@contextmanager
+def _indy_session(config: ServerConfig, args: dict[str, Any]):
+    """Validate the exact snapshot before allocating any session files."""
+    if "level_sha256" in args:
+        digest = args["level_sha256"]
+        if not isinstance(digest, str) or not re.fullmatch("[0-9a-f]{64}", digest):
+            raise ToolExecutionError("level_sha256 must be 64 lowercase hex digits")
+        data = _opening_bytes(config)
+        if hashlib.sha256(data).hexdigest() != digest:
+            raise ToolExecutionError("The current indy_test_level differs from the requested SHA-256")
+    else:
+        data = None
+    sessions = ensure_private_dir(config.sessions_dir, label="sessions_dir")
+    work = Path(tempfile.mkdtemp(prefix="indy-", dir=sessions))
+    if data is None:
+        yield work, None
+        return
+    receipt = {"level": OPENING, "sha256": digest, "bytes": len(data), "readObserved": False}
+    directory = work / "ndy"
+    directory.mkdir(mode=0o700)
+    parent = os.open(directory, os.O_DIRECTORY | os.O_NOFOLLOW)
+    try:
+        fd = os.open(OPENING, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o400, dir_fd=parent)
+        inode = os.fstat(fd).st_ino
+        try:
+            with os.fdopen(fd, "wb") as target:
+                target.write(data)
+            del data
+            with _observe_read(directory / OPENING):
+                yield work, receipt
+            receipt["readObserved"] = True
+        finally:
+            # Do not follow replaced paths or retain game content in receipts.
+            try:
+                if os.stat(OPENING, dir_fd=parent, follow_symlinks=False).st_ino == inode:
+                    os.unlink(OPENING, dir_fd=parent)
+            except FileNotFoundError:
+                pass
+    finally:
+        os.close(parent)
+
+
 def indy_doctor(config: ServerConfig) -> dict[str, Any]:
     """Inspect the operator's paths. A positive result does not imply a tested runtime."""
     try:
         binary, data, sizes = _paths(config)
-        return {"valid": True, "runtime": "Jones3D EX", "binary": str(binary),
-                "resourceDir": str(data), "archiveBytes": sizes, "probe": "paths-and-headers"}
+        report = {"valid": True, "runtime": "Jones3D EX", "binary": str(binary),
+                  "resourceDir": str(data), "archiveBytes": sizes, "probe": "paths-and-headers"}
+        if config.indy_test_level is not None:
+            try:
+                content = _opening_bytes(config)
+                report["testLevel"] = {"valid": True, "level": OPENING, "bytes": len(content),
+                                       "sha256": hashlib.sha256(content).hexdigest()}
+            except (ValueError, ToolExecutionError, OSError) as exc:
+                report["testLevel"] = {"valid": False, "error": str(exc)}
+        return report
     except (ValueError, ToolExecutionError, OSError) as exc:
         return {"valid": False, "error": str(exc)}
 
@@ -170,35 +270,34 @@ def _read_process(child: subprocess.Popen, timeout: int) -> str:
 
 
 def indy_run(args: dict[str, Any], config: ServerConfig, registry: ProcessRegistry) -> dict[str, Any]:
-    if set(args) - {*LIMITS, "keys"}:
-        raise ToolExecutionError("Only frames, step_ms, timeout_seconds and keys are accepted")
+    if set(args) - {*LIMITS, "keys", "level_sha256"}:
+        raise ToolExecutionError("Only frames, step_ms, timeout_seconds, keys and level_sha256 are accepted")
     options = {k: check_whole_int(k, args.get(k, default), low, high)
                for k, (low, high, default) in LIMITS.items()}
     frames = options["frames"]
     script = _script(args.get("keys", []), frames)
     binary, data, sizes = _paths(config)
     digest = sha256_file(binary)
-    sessions = ensure_private_dir(config.sessions_dir, label="sessions_dir")
-    work = Path(tempfile.mkdtemp(prefix="indy-", dir=sessions))
-    user = ensure_private_dir(work / "user")
-    atomic_write_json(user / "Jones.cfg", {"version": "1.0.0", "startMode": 0})
-    command = [str(binary), "--user-dir", str(user), "--data", str(data), "--frames", str(frames),
-               "--step", str(options["step_ms"]), "--state", "state.txt"]
-    if script:
-        (work / "input.txt").write_text("\n".join(script) + "\n", encoding="ascii")
-        command.extend(["--input", "input.txt"])
-    env = {k: str(work) for k in ("HOME", "TMPDIR", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME")}
-    env.update({"PATH": os.defpath, "LC_ALL": "C.UTF-8"})
-    child = subprocess.Popen(command, cwd=work, env=env, stdin=subprocess.DEVNULL,
-                             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True)
-    try:
-        registry.register(child)
-        log = _read_process(child, options["timeout_seconds"])
-    finally:
-        stop_process_group(child, grace=0.5)
-        registry.unregister(child)
-        if child.stdout is not None:
-            child.stdout.close()
+    with _indy_session(config, args) as (work, test_level):
+        user = ensure_private_dir(work / "user")
+        atomic_write_json(user / "Jones.cfg", {"version": "1.0.0", "startMode": 0})
+        command = [str(binary), "--user-dir", str(user), "--data", str(data), "--frames", str(frames),
+                   "--step", str(options["step_ms"]), "--state", "state.txt"]
+        if script:
+            (work / "input.txt").write_text("\n".join(script) + "\n", encoding="ascii")
+            command.extend(["--input", "input.txt"])
+        env = {k: str(work) for k in ("HOME", "TMPDIR", "XDG_CONFIG_HOME", "XDG_DATA_HOME", "XDG_CACHE_HOME")}
+        env.update({"PATH": os.defpath, "LC_ALL": "C.UTF-8"})
+        child = subprocess.Popen(command, cwd=work, env=env, stdin=subprocess.DEVNULL,
+                                 stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True)
+        try:
+            registry.register(child)
+            log = _read_process(child, options["timeout_seconds"])
+        finally:
+            stop_process_group(child, grace=0.5)
+            registry.unregister(child)
+            if child.stdout is not None:
+                child.stdout.close()
 
     (work / "runtime.log").write_text(log, encoding="utf-8")
     if f"Game data: using '{data}' (found by the --data option)." not in log:
@@ -223,6 +322,10 @@ def indy_run(args: dict[str, Any], config: ServerConfig, registry: ProcessRegist
         "dataWarnings": [name for name in ARCHIVES if f"'{name}' does not match a known release" in log],
         "cogWarnings": sum("Cog " in line and ".cog:" in line.lower() for line in log.splitlines()),
     }
+    if test_level is not None:
+        if levels[-1].lower() != OPENING:
+            raise ToolExecutionError("The runner did not finish in the requested level")
+        result["testLevel"] = test_level
     atomic_write_json(work / "result.json", result)
     return result
 
@@ -230,6 +333,11 @@ def indy_run(args: dict[str, Any], config: ServerConfig, registry: ProcessRegist
 def indy_spec(config: ServerConfig, registry: ProcessRegistry) -> ToolSpec:
     fields = {k: {"type": "integer", "minimum": lo, "maximum": hi, "default": default}
               for k, (lo, hi, default) in LIMITS.items()}
+    fields["level_sha256"] = {
+        "type": "string", "pattern": "^[0-9a-f]{64}$", "minLength": 64, "maxLength": 64,
+        "description": "Opt into the operator's compiled 00_cyn.cnd with its exact SHA-256. "
+                       "Omit to use the installed level. Check engine_doctor.gameRoots.indy.testLevel.",
+    }
     fields["keys"] = {
         "type": "array", "maxItems": MAX_PRESSES,
         "description": "Ordered presses. Duration is in frames. Release before the last frame.",

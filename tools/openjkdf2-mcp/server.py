@@ -37,7 +37,7 @@ from session_manager import SessionManager
 from network_sessions import network_specs
 from indy import indy_doctor, indy_spec
 
-VERSION = "1.5.0"
+VERSION = "1.6.0"
 SERVER_NAME = "openjkdf2-mcp"
 SERVER_INSTRUCTIONS = (
     "OpenJedaii single-player and paired multiplayer MCP server. GNS is local. Live JK Zone campaign tests require explicit opt-in. "
@@ -49,7 +49,8 @@ SERVER_INSTRUCTIONS = (
     "Never mutates source JK/MotS/DroidWorks installations; all sessions run in private 0700 isolated staging directories."
 )
 
-CONFIG_ALLOWED_KEYS = {"binary", "jk_root", "mots_root", "droidworks_root", "sessions_dir", "allow_native", "indy_binary", "indy_root"}
+CONFIG_ALLOWED_KEYS = {"binary", "jk_root", "mots_root", "droidworks_root", "sessions_dir", "allow_native", "indy_binary", "indy_root",
+                       "indy_test_level"}
 
 
 def _default_sessions_dir() -> Path:
@@ -66,6 +67,7 @@ def _parse_options(argv: list[str] | None) -> tuple[ServerConfig, argparse.Names
     parser.add_argument("--args", help="JSON object for --call (default {})")
     parser.add_argument("--indy-binary", help="Pinned path to Jones3D-headless (OPENJKDF2_MCP_INDY_BINARY)")
     parser.add_argument("--droidworks-root", help="Flat DroidWorks GOB set (OPENJKDF2_MCP_DROIDWORKS_ROOT)")
+    parser.add_argument("--indy-test-level", help="Optional operator-selected Canyonlands CND for verified test runs")
     parser.add_argument("--indy-root", help="Indy install or Resource directory (OPENJKDF2_MCP_INDY_ROOT)")
     parser.add_argument("--config", help="Optional JSON config file for engine, game paths, sessions and display policy")
     parser.add_argument("--binary", help="Pinned path to openjkdf2 binary (env: OPENJKDF2_MCP_BINARY)")
@@ -129,6 +131,7 @@ def _parse_options(argv: list[str] | None) -> tuple[ServerConfig, argparse.Names
 
     indy_binary = optional_path("indy_binary")
     indy_root = optional_path("indy_root")
+    indy_test_level = optional_path("indy_test_level")
     droid_root = optional_path("droidworks_root")
     sessions = validate_absolute_path(sessions_raw or str(_default_sessions_dir()), label="sessions_dir",
                                       must_exist=False, reject_ancestor_symlinks=True)
@@ -148,13 +151,14 @@ def _parse_options(argv: list[str] | None) -> tuple[ServerConfig, argparse.Names
         allow_native=args.allow_native or allow_native,
         indy_binary=indy_binary,
         indy_root=indy_root,
+        indy_test_level=indy_test_level,
         droidworks_root=droid_root,
     ), args
 
 
 def doctor(args, config, registry, manager):
     report = engine_doctor(args, config, registry, manager.list_sessions())
-    if config.indy_binary is not None or config.indy_root is not None:
+    if config.indy_binary is not None or config.indy_root is not None or config.indy_test_level is not None:
         check = indy_doctor(config)
         report["gameRoots"]["indy"] = check
         if not check["valid"]:

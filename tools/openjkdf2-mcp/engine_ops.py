@@ -122,6 +122,7 @@ class ServerConfig:
     indy_binary: Path | None = None
     indy_root: Path | None = None
     droidworks_root: Path | None = None
+    indy_test_level: Path | None = None
 
     @staticmethod
     def check_path(label: str, configured: Path | None, requested: Any) -> None:

@@ -6,6 +6,11 @@ the fork-specific delta and the evidence used to justify it.
 
 ## Unreleased · OpenJedaii
 
+- MCP 1.6.0 can [test a rebuilt Canyonlands level](docs/OPENJKDF2_MCP.md#test-a-rebuilt-canyonlands-level)
+  with a separate Jones3D EX runner. Select one file in the operator config
+  and request it by SHA-256. Three runs confirmed reads of a RED surface
+  edit and reproduced the installed opening's movement and script warnings.
+  Omitting the digest keeps the installed level selected.
 - Renamed OpenJKDF2-MotS-Fixes to OpenJedaii on GitHub and GitLab. The
   original release tags, executable names, profiles and save locations remain.
 - Updated download, build and developer guides. The release check recognizes

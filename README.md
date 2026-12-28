@@ -18,7 +18,7 @@ Bring your own game files. The engine and developer kit include no retail data.
 | **Star Wars Jedi Knight: Dark Forces II** | Play the campaign, load mods and join multiplayer. Campaign co-op is experimental. |
 | **Star Wars Jedi Knight: Mysteries of the Sith** | Use `-motsCompat` with the expansion's data. Includes fixes for campaign progression, weapons and saves. Co-op is experimental. |
 | **Star Wars: DroidWorks** | Experimental native `-droidworks` mode uses software rendering. [Mission tests](docs/OPENJKDF2_MCP.md#droidworks) entered all 15 missions and confirmed a RED gravity edit on Incline. Full campaign play remains unverified. |
-| **Indiana Jones and the Infernal Machine** | Run the [Canyonlands check](docs/OPENJKDF2_MCP.md#indiana-jones-and-the-infernal-machine) through CLI or MCP with a separate [Jones3D EX](https://github.com/seelenkuchen/Jones3DEX) executable. We also maintain an [OpenJones3D fork](https://github.com/CodaLilitari/OpenJones3D). The OpenJedaii player cannot run Indy yet. |
+| **Indiana Jones and the Infernal Machine** | Test the [installed Canyonlands opening](docs/OPENJKDF2_MCP.md#indiana-jones-and-the-infernal-machine) or a [compiled RED edit](docs/OPENJKDF2_MCP.md#test-a-rebuilt-canyonlands-level) through CLI or MCP with a separate [Jones3D EX](https://github.com/seelenkuchen/Jones3DEX) executable. We also maintain an [OpenJones3D fork](https://github.com/CodaLilitari/OpenJones3D). The OpenJedaii player cannot run Indy yet. |
 
 The [Linux and WSL developer kit](docs/OPENJKDF2_MCP.md) on this branch can
 drive Jedi Knight, MotS and DroidWorks, inspect game state and capture frames.
@@ -42,7 +42,7 @@ This is the same fork. Keep your profiles, saves, launch commands and
 On an older build, point [release checks](docs/RELEASE_CHECK.md#older-builds)
 at `CodaLilitari/OpenJedaii` to keep receiving notices.
 
-## Campaign fixes and [MCP 1.5.0](docs/OPENJKDF2_MCP.md)
+## Campaign fixes and [MCP 1.6.0](docs/OPENJKDF2_MCP.md)
 
 Use matching builds on both seats. Co-op now keeps the exact campaign
 step across movies, processes the party’s Ready messages, and fixes a

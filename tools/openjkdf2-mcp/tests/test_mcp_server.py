@@ -709,10 +709,23 @@ class TestIndy(unittest.TestCase):
                 sys.exit(8)
             if mode == "large":
                 print("!" * 3000000)
+            test_map = Path("ndy/00_cyn.cnd")
+            if mode in ("edited", "rewrite", "exit-edited", "next-level"):
+                assert test_map.is_file() and test_map.read_bytes()[-8:] == b"from RED"
+                assert not (test_map.stat().st_mode & 0o222)
+                if mode == "rewrite":
+                    test_map.chmod(0o600)
+                    test_map.write_bytes(b"changed")
+                if mode == "exit-edited":
+                    sys.exit(8)
+            if mode == "stock":
+                assert not test_map.exists()
             count = int(option("frames"))
             print("Game data: using '%s' (found by the --data option)." % ("/elsewhere" if mode == "wrong-root" else data))
             print("Game data: 'CD1.GOB' does not match a known release.")
             print("sithWorld.c(1): 0.300000 seconds to load 00_cyn.cnd.")
+            if mode == "next-level":
+                print("sithWorld.c(2): 0.100000 seconds to load 01_bab.cnd.")
             print("sithCogExec.c(1): Cog example.cog: Bad thing index 2 on stack.")
             if "--input" in sys.argv and mode != "dropped":
                 for line in Path(option("input")).read_text().splitlines():
@@ -780,6 +793,103 @@ class TestIndy(unittest.TestCase):
         obj = json.loads(proc.stdout)
         self.assertEqual(obj["state"]["frame"], 18)
         self.assertEqual(obj["eventsConfirmed"], 0)
+
+    def configure_test_level(self):
+        path = self.base / "RED export" / "00_cyn.cnd"
+        path.parent.mkdir()
+        content = bytearray(1620)
+        struct.pack_into("<I", content, 0, len(content))
+        content[1220:1230] = b"00_cyn.cnd"
+        struct.pack_into("<I", content, 1288, 3)
+        content[-8:] = b"from RED"
+        path.write_bytes(content)
+        self.settings["indy_test_level"] = str(path)
+        self.config_file.write_text(json.dumps(self.settings))
+        self.server, manager, registry = create_mcp_server(load_config(["--config", str(self.config_file)]))
+        self.addCleanup(registry.cleanup_all)
+        self.addCleanup(manager.shutdown_all)
+        return path, hashlib.sha256(content).hexdigest()
+
+    def test_indy_level_is_explicit_and_ephemeral(self):
+        path, digest = self.configure_test_level()
+        self.fake("stock")
+        info = self.invoke({}, name="engine_doctor")["gameRoots"]["indy"]["testLevel"]
+        self.assertTrue(info["valid"])
+        self.assertEqual((info["sha256"], info["bytes"]), (digest, path.stat().st_size))
+        self.assertNotIn("testLevel", self.invoke({}))
+        self.fake("edited")
+        receipt = self.invoke({"level_sha256": digest, "keys": [self.move]})
+        self.assertEqual(receipt["testLevel"], {"sha256": digest, "bytes": path.stat().st_size,
+                                               "readObserved": True, "level": "00_cyn.cnd"})
+        self.assertEqual(receipt["eventsConfirmed"], 2)
+        folder = Path(receipt["sessionDir"])
+        self.assertFalse((folder / "ndy" / "00_cyn.cnd").exists())
+        self.assertEqual(json.loads((folder / "result.json").read_text()), receipt)
+        self.assertEqual(hashlib.sha256(path.read_bytes()).hexdigest(), digest)
+
+    def test_indy_test_level_rejects_changed_wrong_or_unconfigured_input(self):
+        with mock.patch("subprocess.Popen") as launch:
+            self.invoke({"level_sha256": "1" * 64}, failure=True)
+            p, digest = self.configure_test_level()
+            for value in (None, False, 1, "a", digest + "\n", "0" * 64, digest.upper()):
+                self.invoke({"level_sha256": value}, failure=True)
+            self.invoke({"indy_test_level": str(p)}, failure=True)
+            raw = p.read_bytes()
+            p.write_bytes(raw[:-1] + b"!")
+            self.invoke({"level_sha256": digest}, failure=True)
+            for off in (0, 1220, 1288):
+                bad = bytearray(raw)
+                bad[off] ^= 1
+                p.write_bytes(bad)
+                self.invoke({"level_sha256": hashlib.sha256(bad).hexdigest()}, failure=True)
+            p.write_bytes(b"not a level")
+            self.invoke({"level_sha256": hashlib.sha256(p.read_bytes()).hexdigest()}, failure=True)
+            p.unlink()
+            p.symlink_to(self.data / "cd1.gob")
+            self.invoke({"level_sha256": digest}, failure=True)
+            launch.assert_not_called()
+        self.assertFalse(self.invoke({}, name="engine_doctor")["gameRoots"]["indy"]["testLevel"]["valid"])
+        self.assertFalse(list((self.base / "sessions").glob("indy-*")))
+
+    def test_indy_test_level_stays_outside_the_install_and_sessions(self):
+        source, digest = self.configure_test_level()
+        for parent in (self.data, self.base / "sessions"):
+            parent.mkdir(exist_ok=True, mode=0o700)
+            copy = parent / "00_cyn.cnd"
+            copy.write_bytes(source.read_bytes())
+            config = load_config(["--config", str(self.config_file), "--indy-test-level", str(copy)])
+            self.server, manager, registry = create_mcp_server(config)
+            self.addCleanup(registry.cleanup_all)
+            self.addCleanup(manager.shutdown_all)
+            with self.subTest(parent=parent):
+                info = self.invoke({}, name="engine_doctor")["gameRoots"]["indy"]["testLevel"]
+                self.assertFalse(info["valid"])
+                self.assertIn("outside the game and session", info["error"])
+                with mock.patch("subprocess.Popen") as launch:
+                    self.invoke({"level_sha256": digest}, failure=True)
+                    launch.assert_not_called()
+                self.assertEqual(hashlib.sha256(copy.read_bytes()).hexdigest(), digest)
+
+    def test_indy_test_level_does_not_confuse_a_stock_fallback_with_a_read(self):
+        path, digest = self.configure_test_level()
+        for mode in ("normal", "next-level", "exit-edited", "rewrite"):
+            with self.subTest(mode=mode):
+                self.fake(mode)
+                self.invoke({"level_sha256": digest}, failure=True)
+                sessions = self.base / "sessions"
+                self.assertFalse(list(sessions.glob("indy-*/ndy/00_cyn.cnd")))
+                self.assertFalse(list(sessions.glob("indy-*/result.json")))
+                self.assertEqual(hashlib.sha256(path.read_bytes()).hexdigest(), digest)
+
+    def test_indy_test_level_cli(self):
+        path, digest = self.configure_test_level()
+        self.fake("edited")
+        proc = subprocess.run([sys.executable, "-B", str(MCP_DIR / "server.py"),
+                               "--indy-test-level", str(path), "--config", str(self.config_file),
+                               "--call", "indy_run", "--args", json.dumps({"level_sha256": digest})],
+                              capture_output=True, timeout=8)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(json.loads(proc.stdout)["testLevel"]["sha256"], digest)
 
     def test_bad_requests_do_not_launch(self):
         move = self.move

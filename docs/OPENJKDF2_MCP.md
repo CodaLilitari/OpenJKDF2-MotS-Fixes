@@ -2,7 +2,7 @@
 
 `tools/openjkdf2-mcp/server.py` is a **Python 3.11+ standard-library-only** (zero external `pip` dependencies) local stdio [Model Context Protocol (MCP)](https://modelcontextprotocol.io/) server for `OpenJedaii`.
 
-Version 1.5.0 exposes 17 tools. For [DroidWorks](#droidworks), use the native mission runner. For [Indy](#indiana-jones-and-the-infernal-machine), configure the separate headless runner. For a local two-player test, start with [Local co-op and multiplayer pairs](#local-co-op-and-multiplayer-pairs).
+Version 1.6.0 exposes 17 tools. For [DroidWorks](#droidworks), use the native mission runner. For [Indy](#indiana-jones-and-the-infernal-machine), configure the separate headless runner. For a local two-player test, start with [Local co-op and multiplayer pairs](#local-co-op-and-multiplayer-pairs).
 
 - **`-capture` (`sed-engine-capture-v1` + `sdl-offscreen` EGL)**: posed multi-shot camera inspection in JK1 and MotS (single-player and `-mp` character model checks).
 - **`-renderprobe`**: post-composite backbuffer PNG captures with bloom/SSAO toggles, `.png.txt` metadata sidecars, and `RENDERPROBE_JKGM_UPLOAD` JSON receipts.
@@ -133,6 +133,7 @@ and the repeated move produces a byte-identical state file.
 | `frames` | 935 | 1–18,000 simulation frames |
 | `step_ms` | 33 | 1–100 ms of virtual time per processing step |
 | `timeout_seconds` | 90 | 1–300 wall-clock seconds per child process |
+| `level_sha256` | omitted | 64 lowercase hex digits for a [rebuilt opening](#test-a-rebuilt-canyonlands-level) |
 | `keys` | `[]` | Up to 64 ordered presses, each with `frame`, `key` and `duration` in frames |
 
 Keys are `Up`, `Down`, `Left`, `Right`, `Space`, `Ctrl`, `Alt`, `Shift`,
@@ -154,6 +155,51 @@ Jones3D EX did not recognize the two CD archive hashes and logged ten
 opening COG warnings. This establishes input and state reporting for this
 opening only. Other releases, scripting fidelity and campaign completion
 remain unverified.
+
+### Test a rebuilt Canyonlands level
+
+Start with a trusted copy of Canyonlands. Edit the NDY in
+[RED](https://github.com/CodaLilitari/RED/blob/red/main/docs/indy.md#visibility-and-layout).
+Keep the original visibility data for a surface edit. Review `missionPlacement`
+if you move a start. A `missionNoPortalRoute` warning can mean an opening
+cutscene can no longer reach the player. Compile the NDY with
+[Urgon cndtool](https://github.com/smlu/Urgon/releases/tag/v0.11.0)
+in a separate working directory. Keep the CND outside both the game and
+session trees. The test accepts a regular file up to 128 MiB with a matching
+version 3 size, name and header. These checks do not validate level contents.
+
+The operator chooses one file using `--indy-test-level`, `indy_test_level` in
+the private JSON config or `OPENJKDF2_MCP_INDY_TEST_LEVEL`, in that order of
+precedence. The caller chooses whether to use it. With no `level_sha256`,
+`indy_run` always uses the installed level. A tool call cannot supply a path.
+
+```sh
+server=tools/openjkdf2-mcp/server.py
+config=/absolute/path/to/config.json
+level=/absolute/path/to/rebuilt/00_cyn.cnd
+digest=$(sha256sum < "$level" | cut -c1-64)
+python3 -B "$server" --config "$config" --indy-test-level "$level" \
+  --call indy_run --args "{\"level_sha256\":\"$digest\"}"
+OPENJKDF2_MCP_INDY_TEST_LEVEL="$level" python3 -B \
+  tools/openjkdf2-mcp/tests/live_indy.py --config "$config" --level-sha256 "$digest"
+```
+
+For stdio, check `gameRoots.indy.testLevel` in `engine_doctor` for `valid`,
+`bytes` and `sha256`. Compare the hash with the intended build and pass it as
+`level_sha256` to `indy_run`. Each request stages a read-only snapshot as
+`ndy/00_cyn.cnd` for one session. No additional scripts are staged. The
+server removes the copy at the end of the run, including on handled failures.
+
+A successful receipt includes `testLevel.sha256` and `testLevel.readObserved`.
+Linux inotify records access to the private file while the runner is active.
+The check rejects a changed input, a missing read, modifications to the staged
+file or a different final level. A read alone cannot prove a visual change.
+
+We used a RED edit to a material, UV coordinates and vertex light. Urgon
+preserved the PVS. All three runs observed a read of the rebuilt CND. The
+control ended in sector 72 and both Up runs ended in 70 with the same trace
+hash as the installed level under matching input. The two CD warnings and
+ten opening script warnings remained.
 
 ## Prerequisites & Build
 
