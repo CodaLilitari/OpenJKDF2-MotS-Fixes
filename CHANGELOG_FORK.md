@@ -6,10 +6,13 @@ the fork-specific delta and the evidence used to justify it.
 
 ## Unreleased · OpenJedaii
 
-- DroidWorks missions can use OpenGL. Tick **OpenGL graphics** in the game's
-  setup screen. Software stays the default, and the droid workshop keeps it.
-  All 15 missions show the same scene in both. GPU lighting and Vulkan are
-  not available there yet. [Details](docs/MODERN_GRAPHICS.md#droidworks).
+- Test a lightsaber where its swing is on every game step. The body was posed
+  only once per drawn frame, so below the step rate the blade stood still in
+  between and a quick cut could jump past its target. Between two stock
+  players at 20 frames a second, 15 of 24 cuts landed before and 24 of 24 do
+  now, as they already did at 59 frames a second. A drawn saber still blocks
+  every cut from the front. Damage, block chance, the network format and saves
+  are unchanged.
 - Keep a picture over 256 the same size at every distance. A 512 or 1024
   MAT with ordinary smaller sizes doubled or quadrupled as the player
   stepped back. Levels that store repeated copies to make up for it, such
@@ -43,6 +46,10 @@ the fork-specific delta and the evidence used to justify it.
 - Updated download, build and developer guides. The release check recognizes
   the former repository address and keeps custom destinations intact.
 - Future Windows, Linux and developer kit archives use the OpenJedaii prefix.
+- DroidWorks missions can use OpenGL. Tick **OpenGL graphics** in the game's
+  setup screen. Software stays the default, and the droid workshop keeps it.
+  All 15 missions show the same scene in both. GPU lighting and Vulkan are
+  not available there yet. [Details](docs/MODERN_GRAPHICS.md#droidworks).
 - MCP 1.5.0 and the Linux workspace can start [DroidWorks missions](docs/OPENJKDF2_MCP.md#droidworks)
   by name, observe charge and gravity, drive the test droid and capture frames.
   All 15 missions started and exited cleanly on one retail data set. A RED
