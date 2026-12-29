@@ -958,9 +958,11 @@ void jkSaber_UpdateCollision(SithThing *player, int joint, int bSecondary)
     // Added: pose the body for every step while a swing is live. rdModel3_GetMeshMatrix
     // rebuilds it only once per drawn frame, so whenever several steps share a frame the
     // blade stood still for all but the first, and a quick cut jumped past whoever it
-    // should have crossed.
+    // should have crossed. UpdateLength checks the primary blade first, so the
+    // secondary can use the same pose to look up its own joint.
     if ( jkSmack_GetCurrentGuiState() == 6
-      || ((player->jkFlags & JKFLAG_SABERDAMAGE) && playerInfo->saberCollideInfo.field_1A4) ) {
+      || (!bSecondary
+          && (player->jkFlags & JKFLAG_SABERDAMAGE) && playerInfo->saberCollideInfo.field_1A4) ) {
         rdPuppet_BuildJointMatrices(&player->renderData, &matrix);
     }
 

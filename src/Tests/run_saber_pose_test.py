@@ -3,7 +3,7 @@
 
 Requires a native GCC or Clang compiler. The production body of
 jkSaber_UpdateCollision (src/Gameplay/jkSaber.c) is extracted into a temporary
-directory and compiled with saber_pose_test.c. Two negative controls change one
+directory and compiled with saber_pose_test.c. The negative controls each change one
 decision of the production text and must fail the check that covers it. This is
 not a rendering or multiplayer test.
 """
@@ -28,6 +28,9 @@ LIVE = '(player->jkFlags & JKFLAG_SABERDAMAGE) && playerInfo->saberCollideInfo.f
 CONTROLS = (
     ('once-per-drawn-frame', LIVE, LIVE[:-1] + ' && 0)', 'lag < 0.0005f'),
     ('pose-without-a-cut', LIVE, '(player->jkFlags & JKFLAG_SABERDAMAGE))', 'g_numPoses == 3'),
+    ('rebuild-for-second-blade', '!bSecondary', '1', 'g_numPoses == i + 1'),
+    ('skip-second-blade', 'if ( !(player->jkFlags & JKFLAG_SABERDAMAGE) )',
+     'if ( bSecondary || !(player->jkFlags & JKFLAG_SABERDAMAGE) )', 'g_testedJoint == 6'),
 )
 
 

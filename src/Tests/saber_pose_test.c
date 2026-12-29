@@ -44,7 +44,7 @@ static int g_flourish;
 /* The swing: the blade turns at a steady rate, so its angle tells the time it
  * was posed at. */
 static flex_t g_now, g_posedAt, g_testedAt;
-static int g_numPoses, g_numTests;
+static int g_numPoses, g_numTests, g_testedJoint;
 static const flex_t TURN_RATE = 25.0f; /* radians a second, as in a quick cut */
 
 static void rdMatrix_Copy34(rdMatrix34* d, const rdMatrix34* s) { *d = *s; }
@@ -66,10 +66,10 @@ static void rdPuppet_BuildJointMatrices(rdThing* thing, rdMatrix34* placement)
 }
 static int rdModel3_GetMeshMatrix(rdThing* thing, rdMatrix34* placement, uint32_t node, rdMatrix34* out)
 {
-    (void)node;
     if (thing->rdFrameNum != rdroid_frameTrue)
         rdPuppet_BuildJointMatrices(thing, placement);
     memset(out, 0, sizeof(*out));
+    out->scale.x = (flex_t)node; /* distinguish the hands at the collision test */
     out->lvec.x = cosf(g_posedAt * TURN_RATE);
     out->lvec.y = sinf(g_posedAt * TURN_RATE);
     return 1;
@@ -79,7 +79,13 @@ static rdMatrix34* jkPlayer_JointMatrix(SithThing* thing, int joint, rdMatrix34*
 static rdMatrix34* jkPlayer_GripMatrix(SithThing* thing, int joint, rdMatrix34* mat, rdMatrix34* out)
 { (void)thing; (void)joint; (void)out; return mat; }
 static void jkSaber_UpdateCollision2(SithThing* thing, rdVector3* pos, rdVector3* dir, jkSaberCollide* info)
-{ (void)thing; (void)pos; (void)info; g_testedAt = atan2f(dir->y, dir->x) / TURN_RATE; g_numTests++; }
+{
+    (void)thing;
+    (void)info;
+    g_testedJoint = (int)pos->x;
+    g_testedAt = atan2f(dir->y, dir->x) / TURN_RATE;
+    g_numTests++;
+}
 
 void jkSaber_UpdateCollision(SithThing *player, int joint, int bSecondary);
 #include "actual_saber.inc"
@@ -101,6 +107,7 @@ static void reset(int bLive)
     g_flourish = 0;
     g_now = g_posedAt = g_testedAt = 0.0f;
     g_numPoses = g_numTests = 0;
+    g_testedJoint = -1;
     rdroid_frameTrue++;
     g_player.renderData.rdFrameNum = rdroid_frameTrue - 1;
 }
@@ -148,6 +155,32 @@ int main(void)
     swing(7);
     CHECK(g_numTests == 0);
     CHECK(g_numPoses == 3);
+
+    /* Nor does the script alone start a cut before the animation marker. */
+    reset(0);
+    g_info.saberCollideInfo.field_1A4 = 1;
+    swing(7);
+    CHECK(g_numTests == 0);
+    CHECK(g_numPoses == 3);
+
+    /* UpdateLength tests the primary hand first. Both blades must use the
+     * current pose, even when several steps share a drawn frame. */
+    reset(1);
+    sithTime_g_frameTimeFlex = 1.0f / 150.0f;
+    sithTime_g_fps = 150.0f;
+    for (int i = 0; i < 15; i++)
+    {
+        if (i && i % 7 == 0) rdroid_frameTrue++;
+        g_now = i * sithTime_g_frameTimeFlex;
+        jkSaber_UpdateCollision(&g_player, 12, 0);
+        CHECK(g_testedJoint == 12);
+        CHECK(fabsf(g_now - g_testedAt) < 0.0005f);
+        jkSaber_UpdateCollision(&g_player, 6, 1);
+        CHECK(g_testedJoint == 6);
+        CHECK(fabsf(g_now - g_testedAt) < 0.0005f);
+        CHECK(g_numTests == 2 * (i + 1));
+        CHECK(g_numPoses == i + 1);
+    }
 
     /* a flourish shows the blade but never cuts */
     reset(1);
