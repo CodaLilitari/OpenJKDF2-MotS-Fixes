@@ -6,6 +6,13 @@ the fork-specific delta and the evidence used to justify it.
 
 ## Unreleased · OpenJedaii
 
+- Test a lightsaber where its swing is on every game step. The body was posed
+  only once per drawn frame, so below the step rate the blade stood still in
+  between and a quick cut could jump past its target. Between two stock
+  players at 20 frames a second, 15 of 24 cuts landed before and 24 of 24 do
+  now, as they already did at 59 frames a second. A drawn saber still blocks
+  every cut from the front. Damage, block chance, the network format and saves
+  are unchanged.
 - Keep a picture over 256 the same size at every distance. A 512 or 1024
   MAT with ordinary smaller sizes doubled or quadrupled as the player
   stepped back. Levels that store repeated copies to make up for it, such
