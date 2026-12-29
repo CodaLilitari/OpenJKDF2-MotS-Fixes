@@ -118,6 +118,10 @@ which are separate from this asset-free gate.
 
 The optional [exact floor-query cache](../../docs/FLOOR_MISS_CACHE.md) has a standalone synthetic regression. Run `python3 -B src/Tests/run_floor_miss_cache_test.py` from the source root.
 
+## DroidWorks over OpenGL
+
+`run_droidworks_view_test.py` checks how DroidWorks' 8-bit screen takes pixels from a mission drawn by OpenGL. Text boxes, pointers and copies of the screen need the view in the screen's own palette. Only open pixels of the game's area may change, each to the closest color, also after a palette change. The gate runs it as `droidworks-view`.
+
 ## Large pictures
 
 `run_mip_span_test.py` builds the size rule of the hardware renderer (`rdCache.c`, `std3D.c`) with the check that finds repeated copies and the coordinates of sprites and beams (`rdMaterial.c`), and feeds them synthetic pictures of 8, 16 and 32 bits. Every stored size of a picture has to cover the same part of a surface, sizes that repeat the picture keep their own measure, and nothing changes at 256 and below. The gate runs it as `mip-span`.

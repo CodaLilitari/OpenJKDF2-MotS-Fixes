@@ -46,6 +46,10 @@ the fork-specific delta and the evidence used to justify it.
 - Updated download, build and developer guides. The release check recognizes
   the former repository address and keeps custom destinations intact.
 - Future Windows, Linux and developer kit archives use the OpenJedaii prefix.
+- DroidWorks missions can use OpenGL. Tick **OpenGL graphics** in the game's
+  setup screen. Software stays the default, and the droid workshop keeps it.
+  All 15 missions show the same scene in both. GPU lighting and Vulkan are
+  not available there yet. [Details](docs/MODERN_GRAPHICS.md#droidworks).
 - MCP 1.5.0 and the Linux workspace can start [DroidWorks missions](docs/OPENJKDF2_MCP.md#droidworks)
   by name, observe charge and gravity, drive the test droid and capture frames.
   All 15 missions started and exited cleanly on one retail data set. A RED

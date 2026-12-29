@@ -87,7 +87,8 @@ extern "C" {
 #include "Platform/stdControl.h"    // stdControl_MessageHandler/ToggleMouse/ReadControls
 #include "Main/sithMain.h"          // sithClose/Mode1Init/sithUpdate/sithDrawScene/sithOpenPostProcess
 #include "Main/sithCommand.h"       // sithCommand_Fly
-#include "Platform/std3D.h"         // Added: std3D_PurgeEntireTextureCache
+#include "Platform/std3D.h"         // Added: std3D_PurgeEntireTextureCache / KeepView
+#include "Platform/std3D_modern.h"  // Added: std3D_modernHasProcessOverrides
 #include "Raster/rdZRaster.h"       // Added: rdZRaster_BeginFrame
 }
 
@@ -542,6 +543,7 @@ int dwGuiInGame::Activate()
     else if (dwGuiInGame_pActive == NULL)
     {
         dwPlayer_SavePlr();
+        std3D_PurgeEntireTextureCache(); // Added: the workshop repaints parts in place, OpenGL has copies of its own
         dwGuiInGame_pActive = this;
         stdPlatform_Printf("Starting mission: %s\n", this->pMissionInfo->name.pBuffer);
         jkPlayer_setDiff = (this->pMissionInfo->rank < 3) ? this->pMissionInfo->rank : 2;
@@ -786,6 +788,7 @@ void dwGuiInGame::Deactivate()
     }
     StopSounds();
     dwGuiScreen::Deactivate();
+    dwDisplay_FlattenView(); // Added: the screens from here on only know the screen image
     // On a normal (non-training) exit, fade the HUD viewport to transparent.
     if ((stdPalEffects_numEffectRequests != 0 || this->bDying != 0) && this->pMissionInfo->missionType != 5)
     {
@@ -1432,8 +1435,20 @@ int dwGuiInGame::OnMessage(dwWidgetMsg* pMsg)
 // draw / images
 // ----------------------------------------------------------------------------
 
+// Added: the player's choice for missions. A graphics option given at launch picks OpenGL for that run only.
+static bool dwGuiInGame_UsesOpenGL()
+{
+#ifdef STD3D_CAN_KEEP_VIEW
+    return !rdroid_bSoftwareRenderer || std3D_modernHasProcessOverrides();
+#else
+    rdroid_bSoftwareRenderer = 1; // nothing else can draw missions here
+    return false;
+#endif
+}
+
 void dwGuiInGame::Draw(dwImageBits* pDestBits, dwRect* pClipRect)
 {
+    const bool bOpenGL = dwGuiInGame_UsesOpenGL();
     EnsureImages();
     if (dw_viewSizePct != 100)
     {
@@ -1451,14 +1466,22 @@ void dwGuiInGame::Draw(dwImageBits* pDestBits, dwRect* pClipRect)
         dwImageDraw_FillRect(pDestBits, &r, dwColormap_transparentIdx, pClipRect);
     }
 
+#ifdef STD3D_CAN_KEEP_VIEW
+    // Added: OpenGL shows the view behind the frame, wherever the frame has color 0.
+    if (bOpenGL)
+    {
+        dwImageDraw_FillRect(pDestBits, &this->insetRect, 0, NULL);
+        rdSetColorEffects(&stdPalEffects_state.effect);
+    }
+#endif
     rdAdvanceFrame();
 #ifdef RDRASTER_SOFTWARE_RENDERER
-    // Added: render the world 3D through the software (CPU) rasterizer when the r_softwareRenderer
-    // cvar is on. Acceleration is set to 0 so rdCache_Flush takes its software branch; the world +
+    // Added: render the world 3D through the software (CPU) rasterizer unless the player chose OpenGL.
+    // Acceleration is set to 0 so rdCache_Flush takes its software branch; the world +
     // weapon draw is redirected into a dedicated full-resolution buffer (presented full-screen by
     // std3D_DrawMenu), keeping Video_menuBuffer as the 640x480-logical HUD overlay composited on top.
-    // When the cvar is OFF, none of this runs and the normal hardware (GL) path renders the frame.
-    int rdsw_bActive = rdroid_bSoftwareRenderer;
+    // With OpenGL none of this runs and the normal hardware (GL) path renders the frame.
+    int rdsw_bActive = !bOpenGL;
     int rdsw_savedAccel = rdroid_curAcceleration;
     tVBuffer* rdsw_pWorldBuf = NULL;
     tVBuffer* rdsw_pSavedVBuf = NULL;
@@ -1508,6 +1531,13 @@ void dwGuiInGame::Draw(dwImageBits* pDestBits, dwRect* pClipRect)
 #endif
     sithDrawScene(); // render the 3D world into the viewport
     rdFinishFrame();
+#ifdef STD3D_CAN_KEEP_VIEW
+    // Added: the flip starts a scene of its own, so take the view now that its last polygons are drawn.
+    if (bOpenGL)
+        std3D_KeepView();
+    else
+        std3D_DropView();
+#endif
 #ifdef RDRASTER_SOFTWARE_RENDERER
     // Added: close the software-render bracket (mirrors jkGame_Update's post-DrawPov close). Unlock
     // the world buffer, restore the canvas to the menu/HUD buffer, flag the world for present (so

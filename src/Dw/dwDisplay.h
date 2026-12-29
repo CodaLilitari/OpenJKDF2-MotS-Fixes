@@ -31,6 +31,7 @@ extern "C" {
 #endif
 
 typedef struct dwImageVBuf dwImageVBuf; // C++ class (Dw/dwImageVBuf.h); opaque in the C view
+typedef struct dwImageBits dwImageBits; // Dw/dwImage.h
 
 // Dirty-rect list node (binary /DW struct dwDirtyRect, size 0x10). The list
 // is circular with a rect-less sentinel (dwDisplay_pDirtyList); the four
@@ -50,7 +51,7 @@ struct dwDirtyRect
 // result + FindClosestDevice index + the hardware-3D caps scan results).
 extern void* dwDisplay_pEnv;          // binary (always NULL here — see dwDisplay_Open)
 extern int dwDisplay_deviceIdx;
-extern char dwDisplay_bHardware3D;    // binary (forced 0 — HW path stubbed)
+extern char dwDisplay_bHardware3D;    // binary (0 in the released game too)
 extern uint32_t dwDisplay_hw3DDevice;
 extern uint32_t dwDisplay_hw3DMode;
 
@@ -114,6 +115,16 @@ int dwDisplay_SetMode(int width, int height, int bpp);
 // rects count as overlapping — see dwRect_Overlaps), else appends a new node
 // at the tail.
 void dwDisplay_AddDirtyRect(dwRect* pRect);
+
+// Added: OpenGL shows the mission view behind the screen image, wherever that has color 0. Drawing that mixes with
+// what lies underneath asks here first. FillOpenPixels turns the view into ordinary pixels in one place, Under gives
+// one pixel. Both leave images other than the screen alone.
+void dwDisplay_FillOpenPixels(dwImageBits* pBits, const dwRect* pRect);
+uint8_t dwDisplay_Under(dwImageBits* pBits, uint8_t* pPixel);
+
+// Added: turns the whole view into ordinary pixels and ends it, for code that copies the screen and for the screens
+// after the mission.
+void dwDisplay_FlattenView(void);
 
 // Draws the software cursor, copies the back buffer to the front, restores
 // the cursor save-under, and empties the dirty list.

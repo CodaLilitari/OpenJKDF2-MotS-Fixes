@@ -263,7 +263,11 @@ void jkPlayer_StartupVars()
     sithCvar_RegisterBool("r_hidpi",                     0,                         &Window_isHiDpi_tmp,                CVARFLAG_LOCAL|CVARFLAG_READONLY);
     sithCvar_RegisterBool("r_fullscreen",                0,                         &Window_isFullscreen_tmp,           CVARFLAG_LOCAL|CVARFLAG_READONLY);
 #ifdef RDRASTER_SOFTWARE_RENDERER
-    sithCvar_RegisterBool("r_softwareRenderer",          0,                         &rdroid_bSoftwareRenderer,          CVARFLAG_LOCAL);
+    // DroidWorks was made for software. It has no JK player profile, so the choice is kept for the whole game.
+    if (Main_bDroidWorks)
+        sithCvar_RegisterBool("r_softwareRenderer",      1,                         &rdroid_bSoftwareRenderer,          CVARFLAG_GLOBAL);
+    else
+        sithCvar_RegisterBool("r_softwareRenderer",      0,                         &rdroid_bSoftwareRenderer,          CVARFLAG_LOCAL);
 #endif
 
     // TODO: port to SDL
