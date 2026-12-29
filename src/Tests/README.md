@@ -121,6 +121,10 @@ The optional [exact floor-query cache](../../docs/FLOOR_MISS_CACHE.md) has a sta
 
 `run_mip_span_test.py` builds the size rule of the hardware renderer (`rdCache.c`, `std3D.c`) with the check that finds repeated copies and the coordinates of sprites and beams (`rdMaterial.c`), and feeds them synthetic pictures of 8, 16 and 32 bits. Every stored size of a picture has to cover the same part of a surface, sizes that repeat the picture keep their own measure, and nothing changes at 256 and below. The gate runs it as `mip-span`.
 
+## DroidWorks missions
+
+`run_droidworks_missions_test.py` builds the engine's own functions for four steps of the game with small stand-ins around them. Each mission has to start with the follow camera in its own level, also after one that was given up. Goals count by rank and by what the droid carries. The paint tool has to pick its color from the part under the pointer. The script commands for lasers and ropes take their arguments in the original order. The gate runs it as `droidworks-missions`.
+
 ## Menu focus
 
 `run_gui_focus_test.py` builds `jkGUIRend.c`'s focus handling with `SDL2_RENDER` and checks that hiding the focused element lets the focus go, where it used to loop until the stack ran out. The gate runs it as `gui-focus`.
