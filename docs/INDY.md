@@ -74,7 +74,7 @@ shows the place itself, without anyone or anything in it.
   otherwise 2.
 - The settings are in SDL's `OpenJedaii/IndyEngine` folder, or in the one given
   with `--user-dir`. There `openjkdf2_cvars.json` holds the height of the view
-  in degrees (`r_fov`, 59 as in the game, which is 74 across at 4:3) and
+  in degrees (`r_fov`, 59 as in the game, which is about 74 across at 4:3) and
   the smooth textures (`r_enableTextureFilter`, on).
 - [Picture options](MODERN_GRAPHICS.md) such as `--gfx-preset=ultra` apply their
   image effects. The light stays the level's own, because the presets' lighting
@@ -523,11 +523,15 @@ measured on pictures that the game module saved, from known camera positions.
 
 After the Canyonlands opening, away from Indy and his display, 85 % of the
 pixels are within 8 of 255 in every channel and 96 % within 16. The average
-difference is 3. While Indy swims in Palawan Lagoon, sand and water have the
-same colors within 3, apart from the water's own movement. In the openings of
-Palawan Lagoon and Shambhala Sanctuary, buildings, cliffs, water and sky lie in
-the same places. The module's picture is up to 23 brighter there, near bright
-sky and snow. It adds a depth blur and a glow that this mode doesn't have.
+difference is 3. That was with exactly 74 degrees across (`r_fov` 74 and
+`r_fovIsVertical` off). The default comes out a third of a degree wider and
+moves the edges by up to two pixels.
+
+While Indy swims in Palawan Lagoon, sand and water have the same colors within
+3, apart from the water's own movement. In the openings of Palawan Lagoon and
+Shambhala Sanctuary, buildings, cliffs, water and sky lie in the same places.
+The module's picture is up to 23 brighter there, near bright sky and snow. It
+adds a depth blur and a glow that this mode doesn't have.
 
 The engine clips a face in arrays that had room for 32 corners. Five of the
 17 retail levels have faces with more than that, up to 42, so there is room
