@@ -5,7 +5,29 @@ on:
 permissions:
   contents: read
 jobs:
+  reference:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: CodaLilitari/OpenDPlay
+          ref: a6d9b40cdab8c45ba2beccf1e80729d4f849a537
+          persist-credentials: false
+      - name: Build the 32-bit Microsoft API peer from the public C example
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends gcc-mingw-w64-i686-win32
+          i686-w64-mingw32-gcc -std=c11 -O2 -static examples/directplay.c -lole32 -o "$RUNNER_TEMP/dplay_peer32.exe"
+          file "$RUNNER_TEMP/dplay_peer32.exe"
+          sha256sum "$RUNNER_TEMP/dplay_peer32.exe"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: dplay-reference
+          path: ${{ runner.temp }}/dplay_peer32.exe
+          retention-days: 1
   loopback:
+    needs: reference
     strategy:
       fail-fast: false
       matrix:
@@ -30,15 +52,15 @@ jobs:
               Enable-WindowsOptionalFeature -Online -FeatureName DirectPlay -All -LimitAccess -NoRestart
             }
           }
-          $files = 'dplayx.dll','dpwsockx.dll','dplaysvr.exe' | ForEach-Object { Join-Path "$env:WINDIR\System32" $_ }
+          $files = 'dplayx.dll','dpwsockx.dll','dplaysvr.exe' | ForEach-Object { Join-Path "$env:WINDIR\SysWOW64" $_ }
           $present = @($files | Where-Object { Test-Path -LiteralPath $_ })
           if ($present.Count -ne 3) {
-            '::notice::The server image lacks the legacy provider. Microsoft interop will be skipped.'
+            '::notice::The server image lacks the 32-bit legacy provider. Microsoft interop will be skipped.'
           } else {
             Get-Item -LiteralPath $present | ForEach-Object { "$($_.Name) $($_.VersionInfo.FileVersion)" }
             'available=yes' | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
           }
-      - name: Build the two independent 64-bit peers
+      - name: Build the native 64-bit WinSock peer
         shell: bash
         run: |
           set -eu
@@ -51,12 +73,17 @@ jobs:
       - name: Run the WinSock session and frame checks
         shell: pwsh
         run: ctest --test-dir "$env:RUNNER_TEMP/build" --output-on-failure
-      - name: Compare IDirectPlay3A and OpenDPlay on loopback in both directions
+      - uses: actions/download-artifact@v8
+        with:
+          name: dplay-reference
+          path: ${{ runner.temp }}/examples
+      - name: Compare 32-bit IDirectPlay3A and 64-bit OpenDPlay on loopback in both directions
         if: steps.legacy.outputs.available == 'yes'
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
           $dir = "$env:RUNNER_TEMP\examples"
+          Get-FileHash "$dir\dplay_peer32.exe" | Format-List
           function Test-PeerPair([string]$server, [string]$client) {
             $prefix = "$env:RUNNER_TEMP\$server"
             Write-Host "$server hosts, $client joins"
@@ -78,6 +105,6 @@ jobs:
               Get-Content -LiteralPath "$prefix.out","$prefix.err" | ForEach-Object { Write-Host $_ }
             }
           }
-          $guestOk = Test-PeerPair odp_peer dplay_peer
-          $hostOk = Test-PeerPair dplay_peer odp_peer
+          $guestOk = Test-PeerPair odp_peer dplay_peer32
+          $hostOk = Test-PeerPair dplay_peer32 odp_peer
           if (-not ($guestOk -and $hostOk)) {throw 'One or both Microsoft comparison sessions failed.'}
