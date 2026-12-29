@@ -17,6 +17,7 @@ extern int32_t Main_bJKZoneDemo;
 extern int32_t Main_bMotsCompat;
 extern int32_t Main_bDwCompat;
 extern int32_t Main_bDroidWorks;
+extern int32_t Main_bIndy;
 extern int32_t Main_bDwCogVerbs;
 extern int32_t Main_bEnhancedCogVerbs;
 #endif

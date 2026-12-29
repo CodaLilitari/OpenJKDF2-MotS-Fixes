@@ -1,8 +1,9 @@
 # Indiana Jones and the Infernal Machine
 
 The Windows x64 and Linux x86-64 players on main understand `-indy` as
-their first argument. **Inspection is built in.** For a playable window or
-headless simulation, [build the game module](#build-the-game-module) once.
+their first argument. **Inspection is built in, and so is
+[flying through a level](#fly-through-a-level-in-this-engine).** For a playable
+window or headless simulation, [build the game module](#build-the-game-module) once.
 The other games keep their existing startup paths, profiles and save formats.
 
 Use an installed, licensed copy of the game on a local disk. For play,
@@ -42,6 +43,51 @@ COGs, initialize the JK engine or write a player profile.
   gives `reachable: false` and `moveAdjoinHops: -1`. Paths longer than
   256 sectors include a truncation flag. This checks connectivity before
   physics or scripts act. A connected path can still be blocked in play.
+
+## Fly through a level in this engine
+
+`--fly` opens a level in the engine that runs Jedi Knight, without the game
+module. It is the first part of playing Infernal Machine here directly and
+shows the place itself, without anyone or anything in it.
+
+```sh
+"$player" -indy --fly --data "$game"
+"$player" -indy --fly --data "$game" --level 05_lag.cnd --view 7.2,-7.8,1.2,-5,44
+"$player" -indy --fly --data "$game" --file "$edit" --view -0.9,1.3,4.3,-12,-45 --shot cliff.png
+```
+
+| Key | What it does |
+| --- | --- |
+| W and S, or Up and Down | Fly forward and back, in the direction of the view |
+| A and D | Fly left and right |
+| Space, and Ctrl or C | Rise and sink |
+| Shift | Four times as fast |
+| Mouse, Left and Right, Q and E, Page Up and Page Down | Look around |
+| Esc | Quit |
+
+- The camera starts in the largest room without water. `--view X,Y,Z,PITCH,YAW`
+  puts it elsewhere, in level units and degrees. Yaw 0 looks along +Y and grows
+  to the left. The camera slides along walls.
+- `--shot NEW.png` saves one picture of the window and quits. An existing file
+  is refused.
+- The program returns 0 if the level opened and the picture was saved, and
+  otherwise 2.
+- The settings are in SDL's `OpenJedaii/IndyEngine` folder, or in the one given
+  with `--user-dir`. There `openjkdf2_cvars.json` holds the height of the view
+  in degrees (`r_fov`, 59 as in the game, which is 74 across at 4:3) and
+  the smooth textures (`r_enableTextureFilter`, on).
+- [Picture options](MODERN_GRAPHICS.md) such as `--gfx-preset=ultra` apply their
+  image effects. The light stays the level's own, because the presets' lighting
+  doesn't know these levels' fog and sky yet.
+
+Rooms, openings, textures, colored light, see-through water, both kinds of sky
+and fog come from the level file. Objects, characters, Indy, scripts, sound and
+music are still missing. Water and sky therefore stand still, and whatever a
+script moves or switches stays as it is stored. The view from under water is not
+compared yet. Of the one material with 17 pictures (`gen_a_water_rapids.mat` in
+the Palawan Temple) the last is left out.
+
+[How it compares with the game module](#what-the-levels-look-like).
 
 ## Play and test
 
@@ -458,6 +504,34 @@ and [Prism](https://github.com/CodaLilitari/Coda-Prism) versions of
 Canyonlands at a matching gameplay frame. The runtime reported unknown hashes for
 CD1.GOB and CD2.GOB. These tests do not establish campaign completion,
 full save compatibility or identical behavior on other editions.
+
+### What the levels look like
+
+`src/Indy/indyWorld.c` turns the reader's tables into a world of this engine.
+It is our own code. What the numbers in a level mean for the picture was
+measured on pictures that the game module saved, from known camera positions.
+
+| In the level | On the screen |
+| --- | --- |
+| Texture coordinates | Count whole pictures, not texels as in Jedi Knight. |
+| Light of a face | The light of the corner, the face's extra light and the room's extra light add up, for red, green and blue, and stop at 1. A face with light mode 2 leaves out its corners. One with mode 0 is as bright as its picture. |
+| Fog | Grows evenly with the depth of the view from the header's start to its end, both divided by 32. In Canyonlands it is complete at 10.9 units. The sky has none. |
+| Ceiling sky (face flag `0x400`) | Jedi Knight's formula, 16 texels to a unit at the header's height. |
+| Horizon sky (face flag `0x200`) | Jedi Knight's formula with 768 texels to a full turn. The header doesn't store that number. Its offsets count whole pictures. |
+| Player's camera | 74 degrees across at 4:3. |
+| Texels | `rgb565` is solid. In `rgba5551` the lowest bit says whether a texel is there. `rgba4444` has 16 steps from clear to solid, also for water. |
+
+After the Canyonlands opening, away from Indy and his display, 85 % of the
+pixels are within 8 of 255 in every channel and 96 % within 16. The average
+difference is 3. While Indy swims in Palawan Lagoon, sand and water have the
+same colors within 3, apart from the water's own movement. In the openings of
+Palawan Lagoon and Shambhala Sanctuary, buildings, cliffs, water and sky lie in
+the same places. The module's picture is up to 23 brighter there, near bright
+sky and snow. It adds a depth blur and a glow that this mode doesn't have.
+
+The engine clips a face in arrays that had room for 32 corners. Five of the
+17 retail levels have faces with more than that, up to 42, so there is room
+for 64 now. Jedi Knight's faces have up to 24.
 
 ### Placed COGs at world opening
 

@@ -1367,7 +1367,7 @@ void Window_SdlUpdate()
     }
     stdControl_bControllerEscapeKey_last = stdControl_bControllerEscapeKey;
     
-    if (Window_resized)
+    if (Window_resized && !Main_bIndy) // Altered: Infernal Machine levels have no menu to resize, see ojIndyGame_Advance
     {
         jkMain_FixRes();
         if (!jkGui_SetModeMenu(0))

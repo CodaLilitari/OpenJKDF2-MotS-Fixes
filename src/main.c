@@ -14,6 +14,7 @@
 #include "Main/stdAgent.h"
 #ifdef OPENJEDAII_INDY_DESKTOP
 #include "Indy/indyDesktop.h"
+#include "Indy/indyGame.h"
 #endif
 
 #ifndef NO_JK_MMAP
@@ -842,6 +843,10 @@ int main(int argc, char** argv)
     // An acknowledged agent quit has followed the ordinary window/engine and
     // PHYSFS cleanup above. Preserve the historical exit code for other modes.
     if (stdAgent_IsQuitRequested()) return 0;
+#endif
+#ifdef OPENJEDAII_INDY_DESKTOP
+    // Added: Infernal Machine levels say whether they opened.
+    if (ojIndyGame_ExitCode() >= 0) return ojIndyGame_ExitCode();
 #endif
     return Window_bRenderProbe ? windowResult : 1;
 }

@@ -529,6 +529,8 @@ static int sithRender_bLevelSurfaceRGB = 0;
 // levels store one value per corner. MotS draws its stored color through render flag 0x80.
 static int sithRender_LevelStoresSurfaceRGB(const SithWorld* pWorld)
 {
+    if (Main_bIndy) // Added: always, and the flag means something else there
+        return 1;
     if (Main_bMotsCompat || !pWorld || !pWorld->surfaces)
         return 0;
 
@@ -540,6 +542,12 @@ static int sithRender_LevelStoresSurfaceRGB(const SithWorld* pWorld)
     return 0;
 }
 #endif
+
+// Added: whether a face's rows of red, green and blue light follow the one of plain brightness.
+static int sithRender_FaceStoresRGB(const SithSurface* pSurface)
+{
+    return Main_bIndy || (pSurface->flags & SITH_SURFACE_1000000) != 0;
+}
 
 // Added: whether accelerated world surfaces are drawn from their stored red, green and blue
 // light: always for MotS (render flag 0x80), and for a JK-mode level that stores its own
@@ -1406,6 +1414,8 @@ static void sithRender_BeginModernSceneFrame(void)
     const std3D_modernConfig_t* mcfg = std3D_modernGetActiveConfig();
     if (!std3D_modernNeedsSceneCapture(mcfg))
         return;
+    if (Main_bIndy) // Added: this path has no place for the level's own fog and sky yet, so classic lighting stays
+        return;
     if (!rdCamera_g_pCurCamera || !rdCamera_g_pCurCamera->pClipFrustum)
         return;
 
@@ -1878,7 +1888,7 @@ void sithRender_Draw()
     sithPlayer_SetScreenTint(sithCamera_g_pCurCamera->sector->tint.x, sithCamera_g_pCurCamera->sector->tint.y, sithCamera_g_pCurCamera->sector->tint.z);
 #ifdef JK_HAS_LEVEL_FOG
     sithFog_UpdateFrame(sithCamera_g_pCurCamera->sector, &sithCamera_g_pCurCamera->lookPos, sithTime_g_frameTimeFlex);
-    sithRender_fogActive = sithFog_IsActive();
+    sithRender_fogActive = sithFog_IsActive() || Main_bIndy; // Altered: Infernal Machine levels bring fog along
 #endif
 
     // TODO: Verify this is expensive
@@ -3509,7 +3519,7 @@ void sithRender_RenderSectors()
                 }
                 else 
                 {
-                    if ((v65->flags & SITH_SURFACE_1000000) == 0) {
+                    if (!sithRender_FaceStoresRGB(v65)) {
                         sithRender_faceView.paRedIntensities = (v65->surfaceInfo).intensities;
                         sithRender_faceView.paGreenIntensities = sithRender_faceView.paRedIntensities;
                         sithRender_faceView.paBlueIntensities = sithRender_faceView.paRedIntensities;
@@ -3764,7 +3774,7 @@ void sithRender_RenderSectors()
                     else {
                         
 
-                        if ((v65->flags & SITH_SURFACE_1000000) == 0) 
+                        if (!sithRender_FaceStoresRGB(v65))
                         {
                             v80[0] = v65->surfaceInfo.intensities[v19];
                             v80[1] = v65->surfaceInfo.intensities[v71];
@@ -4755,9 +4765,9 @@ void sithRender_RenderAlphaAdjoins()
         if (rdGetVertexColorMode() == 1) {
             flex_t* mono = v0->surfaceInfo.intensities;
             uint32_t count = sithRender_faceView.numVertices;
-            sithRender_faceView.paRedIntensities = (v0->flags & SITH_SURFACE_1000000) ? mono + count : mono;
-            sithRender_faceView.paGreenIntensities = (v0->flags & SITH_SURFACE_1000000) ? mono + count * 2 : mono;
-            sithRender_faceView.paBlueIntensities = (v0->flags & SITH_SURFACE_1000000) ? mono + count * 3 : mono;
+            sithRender_faceView.paRedIntensities = sithRender_FaceStoresRGB(v0) ? mono + count : mono;
+            sithRender_faceView.paGreenIntensities = sithRender_FaceStoresRGB(v0) ? mono + count * 2 : mono;
+            sithRender_faceView.paBlueIntensities = sithRender_FaceStoresRGB(v0) ? mono + count * 3 : mono;
             meshinfo_out.paRedIntensities = v9->paRedIntensities;
             meshinfo_out.paGreenIntensities = v9->paGreenIntensities;
             meshinfo_out.paBlueIntensities = v9->paBlueIntensities;

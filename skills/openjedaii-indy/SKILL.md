@@ -33,6 +33,10 @@ python -B tools/openjkdf2-mcp/tests/live_indy_player.py --player "$PLAYER" --dat
   Add `--case 06_vol-22` to isolate the guarded block. Check the cut and
   intact routes, both faces and movement after fresh load and F8. Report
   developer positioning, equipment and the Volcano protection setting.
+- To look at a place without the game module, use the player's
+  [`-indy --fly`](../../docs/INDY.md#fly-through-a-level-in-this-engine) with
+  `--view` and `--shot`. It shows geometry, textures, light, water, sky and fog.
+  Objects, characters and scripts are missing, so it cannot test gameplay.
 - For a material edit, check the original and changed surface bindings in
   `indy_inspect`, then confirm `world.surface` in `indy_run`. Compare
   the same camera and frame before describing a visual change. Use

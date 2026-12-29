@@ -21,6 +21,23 @@ int sithRenderSky_Open(flex_t horizontalPixelsPerRev, flex_t horizontalDist, fle
     return 1;
 }
 
+// Added: both skies measure their picture in texels. Infernal Machine's coordinates count whole pictures.
+static rdVector2 sithRenderSky_PictureScale(const sithSurfaceInfo* pSurfaceInfo)
+{
+    rdVector2 scale = {1.0, 1.0};
+    if (Main_bIndy)
+    {
+        const rdMaterial* pMaterial = pSurfaceInfo->face.material;
+        const rdTexinfo* pTexinfo = pMaterial ? pMaterial->texinfos[0] : NULL;
+        if (pTexinfo && pTexinfo->texture_ptr)
+        {
+            scale.x = 1.0 / (flex_t)(pTexinfo->texture_ptr->width_minus_1 + 1);
+            scale.y = 1.0 / (flex_t)(pTexinfo->texture_ptr->height_minus_1 + 1);
+        }
+    }
+    return scale;
+}
+
 void sithRenderSky_Close()
 {
 }
@@ -47,6 +64,7 @@ void sithRenderSky_HorizonFaceToPlane(rdProcEntry *pProcEntry, sithSurfaceInfo *
     
     pVertUV = pProcEntry->aTexVerticies;
     pVertXYZ = pProcEntry->aVertices;
+    const rdVector2 pictureScale = sithRenderSky_PictureScale(pSurfaceInfo); // Added
 
     while ( num_vertices )
     {
@@ -71,6 +89,8 @@ void sithRenderSky_HorizonFaceToPlane(rdProcEntry *pProcEntry, sithSurfaceInfo *
 
         pVertUV->x = tmp1 * sithSector_flt_8553C8 - tmp2 * sithSector_flt_8553F4 + sithSector_flt_8553B8;
         pVertUV->y = tmp2 * sithSector_flt_8553C8 + tmp1 * sithSector_flt_8553F4 + sithSector_flt_8553C4;
+        pVertUV->x *= pictureScale.x;
+        pVertUV->y *= pictureScale.y;
         rdVector_Add2Acc(pVertUV, &sithWorld_g_pCurrentWorld->horizonSkyOffset);
         rdVector_Add2Acc(pVertUV, &pSurfaceInfo->face.texVertOffset);
 
@@ -95,11 +115,7 @@ void sithRenderSky_CeilingFaceToPlane(rdProcEntry *pProcEntry, sithSurfaceInfo *
     pProcEntry->textureMode = sithRender_texMode > RD_TEXTUREMODE_AFFINE ? RD_TEXTUREMODE_AFFINE : sithRender_texMode;
 #endif
 
-    // Jones3D does this, idk
-#ifdef QOL_IMPROVEMENTS
-    //float invMatWidth = 1.0f / (float)pSurfaceInfo->face.material->texinfos[0]->texture_ptr->texture_struct[0]->format.width;
-    //float invMatHeight = 1.0f / (float)pSurfaceInfo->face.material->texinfos[0]->texture_ptr->texture_struct[0]->format.height;
-#endif
+    const rdVector2 pictureScale = sithRenderSky_PictureScale(pSurfaceInfo); // Added
 
     // TODO: Clamp aVertices to horizon? Would be easier to just have a skybox tbh
 #ifdef QOL_IMPROVEMENTS
@@ -128,10 +144,8 @@ void sithRenderSky_CeilingFaceToPlane(rdProcEntry *pProcEntry, sithSurfaceInfo *
         rdVector_Add3Acc(&a1a, &sithCamera_g_pCurCamera->lookPos);
         rdVector_Scale2(pVertUV, (rdVector2*)&a1a, 16.0);
 
-#ifdef QOL_IMPROVEMENTS
-        //pVertUV->x *= invMatWidth;
-        //pVertUV->y *= invMatHeight;
-#endif
+        pVertUV->x *= pictureScale.x; // Altered: was commented out
+        pVertUV->y *= pictureScale.y;
 
         rdVector_Add2Acc(pVertUV, &sithWorld_g_pCurrentWorld->ceilingSkyOffset);
         rdVector_Add2Acc(pVertUV, &pSurfaceInfo->face.texVertOffset);

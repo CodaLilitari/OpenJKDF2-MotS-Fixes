@@ -18,7 +18,7 @@ Bring your own game files. The engine and developer kit include no retail data.
 | **Star Wars Jedi Knight: Dark Forces II** | Play the campaign, load mods and join multiplayer. Campaign co-op is experimental. |
 | **Star Wars Jedi Knight: Mysteries of the Sith** | Use `-motsCompat` with the expansion's data. Includes fixes for campaign progression, weapons and saves. Co-op is experimental. |
 | **Star Wars: DroidWorks** | Experimental native `-droidworks` mode. Missions draw in software or, with a tick in the game's setup screen, in [OpenGL](docs/MODERN_GRAPHICS.md#droidworks). [Mission tests](docs/OPENJKDF2_MCP.md#droidworks) entered all 15 missions and confirmed a RED gravity edit on Incline. Full campaign play remains unverified. |
-| **Indiana Jones and the Infernal Machine** | On this branch, [`-indy`](docs/INDY.md) lists levels and reads CND geometry, portals and materials on Windows x64 and Linux x86-64. Build the optional game module to play or simulate a chosen level. All 17 retail worlds entered simulation. Full campaign play remains unverified. |
+| **Indiana Jones and the Infernal Machine** | On this branch, [`-indy`](docs/INDY.md) lists levels and reads CND geometry, portals and materials on Windows x64 and Linux x86-64. [`-indy --fly`](docs/INDY.md#fly-through-a-level-in-this-engine) flies through a level in this engine, still without objects, characters and scripts. Build the optional game module to play or simulate a chosen level. All 17 retail worlds entered simulation. Full campaign play remains unverified. |
 
 The [Linux and WSL developer kit](docs/OPENJKDF2_MCP.md) can drive all four
 games, inspect state and capture frames. JK and MotS also support paired

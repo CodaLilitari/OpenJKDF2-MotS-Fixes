@@ -474,6 +474,7 @@ extern char openjkdf2_aRestartPath[256];
 extern int32_t Main_bMotsCompat;
 extern int32_t Main_bDwCompat;
 extern int32_t Main_bDroidWorks;
+extern int32_t Main_bIndy;
 extern int32_t Main_bDwCogVerbs;
 extern char* openjkdf2_pExecutablePath;
 

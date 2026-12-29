@@ -99,7 +99,8 @@ int sithCamera_Open(rdCanvas *pCanvas, flex_t aspect)
         rdCamera_SetCanvas(&sithCamera_g_aCameras[7].rdCamera, pCanvas);
     }
 #endif // DW_CAMERA
-    sithCamera_Update(sithCamera_g_pCurCamera);
+    if (sithCamera_g_pCurCamera) // Added: Infernal Machine levels have no player to follow yet
+        sithCamera_Update(sithCamera_g_pCurCamera);
     sithCamera_bOpen = 1;
     return 1;
 }

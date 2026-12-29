@@ -37,6 +37,7 @@
 #include "General/stdConffile.h"
 #include "World/jkPlayer.h"
 #include "Dw/dwMain.h" // Added: DroidWorks app layer
+#include "Indy/indyGame.h" // Added: Infernal Machine levels
 #include "Gameplay/jkSaber.h"
 #include "Win95/std.h"
 #if defined(OPENJKDF2_AGENT_HOOKS) && defined(PLATFORM_GNS)
@@ -123,6 +124,7 @@ int32_t Main_bJKZoneDemo = 0;
 int32_t Main_bMotsCompat = 0;
 int32_t Main_bDwCompat = 0;
 int32_t Main_bDroidWorks = 0; // full DroidWorks game mode (implies Main_bDwCompat)
+int32_t Main_bIndy = 0; // Infernal Machine levels in this engine, see Indy/indyGame.h
 int32_t Main_bDwCogVerbs = 0; // import DW COG verbs into JK/MOTS
 int32_t Main_bEnhancedCogVerbs = 0;
 char Main_strEpisode[129];
@@ -579,7 +581,7 @@ int Main_Startup(const char *cmdline)
         }
     }
     stdStartup(&hs); // Added
-    if (!stdCapture_IsActive()
+    if (!stdCapture_IsActive() && !Main_bIndy // Altered: Indy brings its data along and keeps a folder of its own
 #ifdef OPENJKDF2_AGENT_HOOKS
         && !stdAgent_IsActive()
 #endif
@@ -610,6 +612,23 @@ int Main_Startup(const char *cmdline)
         Window_SetDrawHandlers(stdDisplay_DrawAndFlipGdi, stdDisplay_SetCooperativeLevel);
         return 1;
     }
+#ifdef OPENJEDAII_INDY_DESKTOP
+    // Added: Infernal Machine levels start the same way. The console needs Jedi Knight's pictures.
+    if (Main_bIndy) {
+        Windows_Startup();
+        sithCvar_Startup();
+        if (!Windows_InitWindow())
+            return 0;
+        rdStartup(&hs);
+        Video_Startup();
+        std3D_Startup();
+        jkTouchControls_Startup();
+        if (!ojIndyGame_Startup())
+            return 0;
+        Window_SetDrawHandlers(stdDisplay_DrawAndFlipGdi, stdDisplay_SetCooperativeLevel);
+        return 1;
+    }
+#endif
 
     jkGob_Startup();
     jkRes_Startup(pHS);
@@ -782,14 +801,19 @@ void Main_Shutdown()
     stdPlatform_Printf("OpenJKDF2: %s\n", __func__);
 
     dwMain_Shutdown(); // Added: DroidWorks app layer (no-op if not started)
+#ifdef OPENJEDAII_INDY_DESKTOP
+    if (Main_bIndy)
+        ojIndyGame_Shutdown();
+#endif
     std3D_Shutdown(); // Added
     std3D_sceneShutdown(std3D_sceneGetCurrentFrame()); // Added
 #ifdef QUAKE_CONSOLE
-    jkQuakeConsole_Shutdown();
+    if (!Main_bIndy) // Altered: never started there
+        jkQuakeConsole_Shutdown();
 #endif
 
-    if (Main_bDroidWorks) {
-        // dwMain already closed Sith and its own file services. Match the
+    if (Main_bDroidWorks || Main_bIndy) {
+        // dwMain or ojIndyGame already closed Sith and its own file services. Match the
         // reduced Main_Startup branch, including Video's camera ownership.
         jkTouchControls_Shutdown();
         Video_Shutdown();
@@ -821,6 +845,7 @@ void Main_Shutdown()
     Main_bJKZoneDemo = 0;
     Main_bDwCompat = 0;
     Main_bDroidWorks = 0;
+    Main_bIndy = 0;
     Main_bDwCogVerbs = 0;
     Main_bEnhancedCogVerbs = 0;
     memset(Main_strEpisode, 0, sizeof(Main_strEpisode));
