@@ -138,6 +138,17 @@ static void ojIndyGame_PlaceCamera(void)
     ojIndyGame_pos = ojIndyGame_pSector->center;
 }
 
+// Teotihuacan starts outside in the dark, and its opening scene takes him into the pyramid before the player gets to
+// move him. There are no scripts yet, so he goes there at once, unless somebody has edited where the level starts.
+static void ojIndyGame_FollowOpening(void)
+{
+    const rdVector3 start = {0.0, -4.075, 1.442};
+    rdVector3 way, place = {0.0, -2.764276, 0.39};
+    rdVector_Sub3(&way, &ojIndyPlayer_GetThing()->position, &start);
+    if (!__strcmpi(sithWorld_g_pCurrentWorld->map_jkl_fname, "08_teo.cnd") && rdVector_Len3(&way) < 0.01)
+        ojIndyPlayer_Place(&place, ojIndyGame_FindSector(&place), 0.0);
+}
+
 // He stands at the level's start, or at the place that was asked for.
 static void ojIndyGame_PlaceIndy(void)
 {
@@ -148,6 +159,7 @@ static void ojIndyGame_PlaceIndy(void)
             stdPlatform_Printf("OpenJedaii Indy: this level has no place where Indy starts.\n");
         return;
     }
+    ojIndyGame_FollowOpening();
     if (!ojIndyGame_request.bWalk)
         return;
     if (ojIndyGame_request.bHasView && ojIndyGame_FindSector(&ojIndyGame_pos))

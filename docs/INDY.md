@@ -127,14 +127,17 @@ slides along walls.
   and fog, from the level file.
 - Its objects at their places: models with their light, people and animals in
   their resting poses, and sprites such as flames and the glow around them.
-- Indy, dressed as in this level, with whip and revolver on his belt.
+- Indy, dressed as in this level, with whip and revolver on his belt. He starts
+  where the player gets to move him in the game, or a few steps before that. In
+  Teotihuacan that is inside the pyramid, where the opening scene takes him.
 
 Scripts, sound, music, enemies' behavior, weapons, the inventory, climbing,
-crawling and the whip are still missing. Doors, lifts and whatever else a script
-moves stay as they are stored. Water, foam, flames and sky stand still. Nothing
-hurts Indy, and he can't run out of air. The boards that a cutscene fades the
-picture with are hidden. Of the one material with 17 pictures
-(`gen_a_water_rapids.mat` in the Palawan Temple) the last is left out.
+crawling, the whip, the mine cart and floating in the Aetherium are still
+missing. Doors, lifts and whatever else a script moves stay as they are stored.
+Water, foam, flames and sky stand still. Nothing hurts Indy, and he can't run out
+of air. The boards that a cutscene fades the picture with are hidden. Of the one
+material with 17 pictures (`gen_a_water_rapids.mat` in the Palawan Temple) the
+last is left out.
 
 [How it compares with the game module](#what-the-levels-look-like).
 
