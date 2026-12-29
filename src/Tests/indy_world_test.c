@@ -1,10 +1,13 @@
 /* Asset-free: made-up Infernal Machine levels become worlds of the engine, see run_indy_world_test.py.
  *
- * Checked are the light of every corner, the pictures, openings, rooms and surroundings, that a world leaves
- * nothing behind when any step runs out of memory, both skies, the smooth pictures and the command line.
+ * Checked are the light of every corner and of every room, the pictures, openings, rooms and surroundings, that a
+ * world leaves nothing behind when any step runs out of memory, both skies, the smooth pictures and the command line.
  */
+#include "Indy/indyGame.h"
 #include "Indy/indyLevel.h"
+#include "Indy/indyThings.h"
 #include "Indy/indyWorld.h"
+#include "Engine/rdMaterial.h"
 #include "Engine/sithRenderSky.h"
 #include "Platform/Common/std3DTexels.h"
 #include "World/sithWorld.h"
@@ -14,6 +17,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 
 #define CHECK(x) do { if (!(x)) { fprintf(stderr, "line %d: %s\n", __LINE__, #x); exit(1); } } while (0)
 #define NEAR(a, b) (fabs((double)(a) - (double)(b)) < 0.0001)
@@ -21,6 +25,7 @@
 // ---- the command line ----
 
 #define SDL_strtod strtod
+#define SDL_arraysize(array) (sizeof(array) / sizeof((array)[0]))
 #include "indy_options.inc"
 
 // ---- stand-ins for the rest of the engine ----
@@ -46,6 +51,7 @@ static HostServices services;
 
 void* _memset(void* p, int value, size_t size) { return memset(p, value, size); }
 int _strcmp(const char* a, const char* b) { return strcmp(a, b); }
+int __strcmpi(const char* a, const char* b) { return strcasecmp(a, b); }
 int stdPlatform_Printf(const char* pFormat, ...) { return 0; }
 void stdPlatform_Memcpy32(void* to, const void* from, size_t size) { memcpy(to, from, size); }
 char* _strncpy(char* to, const char* from, size_t size) { return strncpy(to, from, size); }
@@ -71,7 +77,26 @@ void std3D_PurgeSurfaceRefs(rdDDrawSurface* p) { abort(); }
 tHashTable* stdHashtbl_New(int size) { static tHashTable table; return &table; }
 int stdHashtbl_Remove(tHashTable* p, const char* pKey) { return 0; }
 
-/* A level brings none of these along yet. */
+/* What stands in a level has a test of its own, see indy_things_test.c. Here somebody only asks for his pictures. */
+static int handed;
+static const char* pThingsError;
+const char* ojIndyThings_Add(SithWorld* pWorld, const ojIndyObjects* pObjects)
+{
+    ++handed;
+    CHECK(!pObjects->things.count && !pObjects->models.count);
+    sithWorld_g_pLastLoadedWorld = pWorld;
+    const rdMaterialLoader_t pfFind = rdMaterial_RegisterLoader(NULL);
+    rdMaterial_RegisterLoader(pfFind);
+    if (pWorld->numSectors == 2)
+    {
+        CHECK(pfFind("Wall.MAT", 0, 0) == &pWorld->aMaterials[0]);
+        CHECK(pfFind("two.mat", 0, 0) == &sithWorld_g_pStaticWorld->aMaterials[1]);
+        CHECK(!pfFind("not_here.mat", 0, 0) && !pfFind("nowhere.mat", 0, 0)); // the first is a name without a picture
+    }
+    return pThingsError;
+}
+
+/* A level without objects brings none of these along. */
 #define UNUSED(name) void name(SithWorld* pWorld) { abort(); }
 UNUSED(sithAIClass_FreeWorldAIClasses)
 UNUSED(sithAnimClass_Free)
@@ -111,7 +136,7 @@ typedef struct
     float extra[3];
     uint32_t corners;
 } Face;
-typedef struct { uint32_t flags, faces; float extra[3], tint[3]; } Room;
+typedef struct { uint32_t flags, faces; float extra[3], tint[3], ambient[3], lamp[7]; } Room;
 typedef struct { uint32_t flags; float distance; } Opening;
 typedef struct
 {
@@ -123,7 +148,7 @@ typedef struct
 } Level;
 
 static uint8_t file[4 << 20];
-static size_t used;
+static size_t used, placeEnd;
 
 static void u32(uint32_t v) { CHECK(used + 4 <= sizeof(file)); for (int i = 0; i < 4; i++) file[used++] = (uint8_t)(v >> (8 * i)); }
 static void f32(float v) { uint32_t n; memcpy(&n, &v, 4); u32(n); }
@@ -222,8 +247,10 @@ static void write(const Level* p)
         const size_t start = used;
         zeros(244);
         at(start, q->flags);
+        for (int k = 0; k < 3; k++) atf(start + 4 + 4 * k, q->ambient[k]);
         for (int k = 0; k < 3; k++) atf(start + 20 + 4 * k, q->extra[k]);
         for (int k = 0; k < 3; k++) atf(start + 36 + 4 * k, q->tint[k]);
+        for (int k = 0; k < 7; k++) atf(start + (k < 6 ? 48 : 76 - 24) + 4 * k, q->lamp[k]);
         for (int k = 0; k < 12; k++) atf(start + 84 + 4 * k, 100.0f * i + k);
         for (int k = 0; k < 4; k++) atf(start + 200 + 4 * k, 50.0f + 10.0f * i + k);
         at(start + 216, first); at(start + 220, q->faces); at(start + 224, 3);
@@ -231,6 +258,8 @@ static void write(const Level* p)
     }
     u32(3 * p->rooms);
     for (uint32_t i = 0; i < p->rooms; i++) { u32(i); u32(i + 1); u32(i + 2); }
+    placeEnd = used;
+    zeros(12 + 8 + 44 + 44 + 4); // no animations, scripts, templates or objects, and nothing about who sees whom
     at(0, (uint32_t)used);
 }
 
@@ -269,7 +298,10 @@ static const Face aFaces[] = {
     {3, -1, 4, 0, 4, 3, {0, 0, 0}, 3},               // a picture that isn't there
     {0x8001, -1, 4, 0, 4, 3, {0, 0, 0}, 3},          // a picture of the shared world
 };
-static const Room aRooms[] = {{0x1000, 7, {0.05f, 0, 0.1f}, {0, 0, 0}}, {2, 5, {0, 0, 0}, {0.4f, 0.8f, 1.0f}}};
+static const Room aRooms[] = {
+    {0x1000, 7, {0.05f, 0, 0.1f}, {0, 0, 0}, {0.3f, 0.5f, 2.0f}, {1, 2, 3, 0.5f, 0.25f, 0.125f, 6}},
+    {2, 5, {0, 0, 0}, {0.4f, 0.8f, 1.0f}},
+};
 static const Level level = {aPictures, aFaces, aRooms, aOpenings, 4, 12, 2, 6};
 
 static const Picture aShared[] = {{"one.mat", RGB565, 2, 2, 1, 1}, {"two.mat", RGB565, 2, 2, 1, 1}};
@@ -377,6 +409,11 @@ static void rooms(const SithWorld* pWorld)
         CHECK(p->center.x == 50.0f + 10 * i && p->center.z == 52.0f + 10 * i && p->radius == 53.0f + 10 * i);
         CHECK(p->numVertices == 3 && p->aVertIdxs[0] == i && p->aVertIdxs[2] == i + 2);
     }
+    // What the rooms give to objects.
+    const rdRoomLight* pLight = &pWorld->aSectors[0].roomLight;
+    CHECK(NEAR(pLight->everywhere.x, 0.35) && NEAR(pLight->everywhere.y, 0.5) && NEAR(pLight->everywhere.z, 2.1));
+    CHECK(pLight->lampPos.x == 1.0 && pLight->lampPos.z == 3.0 && pLight->lamp.x == 0.5 && pLight->lamp.z == 0.125 && pLight->lampReach == 6.0);
+    CHECK(NEAR(pWorld->aSectors[0].ambientLight, (0.35 + 0.5 + 1.0) / 3) && !pWorld->aSectors[1].ambientLight);
     CHECK(!strcmp(pWorld->map_jkl_fname, "00_cyn.cnd") && pWorld->gravity == 4.0);
     CHECK(pWorld->ceilingSkyHeight == 10.0 && pWorld->horizonDistance == 11.0 && pWorld->horizontalPixelsPerRev == 768.0);
     CHECK(pWorld->horizonSkyOffset.x == 12.0 && pWorld->horizonSkyOffset.y == 13.0);
@@ -393,7 +430,8 @@ static void worlds(void)
 {
     const char* pError;
     SithWorld* pShared = build(&shared, NULL, &pError);
-    CHECK(pShared && pShared->numMaterials == 2 && !pShared->numSectors && !pShared->surfaces);
+    CHECK(pShared && pShared->numMaterials == 2 && !pShared->numSectors && !pShared->surfaces && (pShared->level_type_maybe & 1));
+    sithWorld_g_pStaticWorld = pShared;
     allocations = 0;
     SithWorld* pWorld = build(&level, pShared, &pError);
     CHECK(pWorld);
@@ -416,6 +454,17 @@ static void worlds(void)
 
     CHECK(!build(&level, NULL, &pError) && strstr(pError, "shared world"));
 
+    // Without objects that can be read there is still the place. When there is no room for them, there isn't.
+    const int handedBefore = handed;
+    write(&level);
+    at(0, (uint32_t)placeEnd);
+    pWorld = ojIndyWorld_New(file, placeEnd, pShared, &pError);
+    CHECK(pWorld && !pError && pWorld->numSectors == 2 && handed == handedBefore);
+    sithWorld_FreeEntry(pWorld);
+    pThingsError = "no room for them";
+    CHECK(!build(&level, pShared, &pError) && pError == pThingsError && live == before);
+    pThingsError = NULL;
+
     // As many corners as there is room for, and one more.
     Face big = {0, -1, 4, 0, 4, 3, {0, 0, 0}, MOST_CORNERS};
     const Room room = {0, 1};
@@ -436,6 +485,7 @@ static void worlds(void)
     sithWorld_FreeEntry(pWorld);
 
     sithWorld_FreeEntry(pShared);
+    sithWorld_g_pStaticWorld = NULL;
     CHECK(!live);
 }
 
@@ -533,6 +583,21 @@ static void options(void)
     CHECK(r.hasView && r.view[0] == 1.5f && r.view[1] == -2.0f && r.view[2] == 30.0f && r.view[3] == -10.0f && r.view[4] == 180.0f);
     CHECK(r.count == 2 && !strcmp(r.args[1], "-windowed"));
     CHECK(ACCEPTS("--fly", "--data", "game", "--file", "copy.cnd"));
+
+    CHECK(ACCEPTS("--walk", "--data", "game") && r.walk && !r.fly && !r.presses);
+    CHECK(ACCEPTS("--walk", "--data", "game", "--level", "05_lag.cnd", "--view", "1,2,3,0,90", "--shot", "a.png", "--press",
+                  "forward+shift:20,wait:3,up:1"));
+    CHECK(r.presses == 3 && r.press[0].keys == (OJ_INDY_KEY_FORWARD | OJ_INDY_KEY_SHIFT) && r.press[0].frames == 20);
+    CHECK(!r.press[1].keys && r.press[1].frames == 3 && r.press[2].keys == OJ_INDY_KEY_UP && r.press[2].frames == 1);
+    CHECK(ACCEPTS("--fly", "--data", "game", "--shot", "a.png", "--press", "fly:1") && r.press[0].keys == OJ_INDY_KEY_FLY);
+    char* const noKeys[] = {"", "forward", "forward:", "forward:0", "forward:1,", ":5", "jump:5", "forward+:5", "+up:5", "up:1:2",
+                            "up:-1", "up:99999999", "up: 5"};
+    for (size_t i = 0; i < sizeof(noKeys) / sizeof(*noKeys); i++)
+        CHECK(!ACCEPTS("--walk", "--data", "game", "--shot", "a.png", "--press", noKeys[i]));
+    CHECK(!ACCEPTS("--walk", "--data", "game", "--press", "up:1")); // with a picture only
+    CHECK(!ACCEPTS("--walk", "--fly", "--data", "game"));
+    CHECK(!ACCEPTS("--walk"));
+    CHECK(!ACCEPTS("--walk", "--data", "game", "--headless"));
 
     CHECK(!ACCEPTS("--fly")); // the shared pictures come from the game
     CHECK(!ACCEPTS("--fly", "--file", "copy.cnd"));

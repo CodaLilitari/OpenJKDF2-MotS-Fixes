@@ -1,8 +1,9 @@
 """Build the engine's world from made-up Infernal Machine levels, with the engine's own code and types.
 
-The reader, the builder and the functions that make and free a world are the real files. The globals come from
+The readers, the builders and the functions that make and free a world are the real files. The globals come from
 symbols.syms, as in the real build. What is left, such as the surfaces that hold a picture, has a stand-in in
-indy_world_test.c. With --gob every level in an archive of your own is built as well.
+indy_world_test.c for the place, in indy_things_test.c for the objects in it and in indy_sprite_test.c for how a sprite
+is drawn. With --gob the place of every level in an archive of your own is built as well.
 """
 import argparse
 import os
@@ -15,11 +16,21 @@ import tempfile
 sys.dont_write_bytecode = True
 
 ROOT = Path(__file__).resolve().parents[2]
-SOURCES = (
-    'Indy/indyLevel', 'Indy/indyWorld', 'World/sithWorld', 'World/sithSector', 'World/sithSurface',
-    'World/sithMaterial', 'Engine/rdMaterial', 'Engine/rdColormap', 'Engine/sithRenderSky', 'Raster/rdFace',
-    'Primitives/rdVector', 'Primitives/rdMatrix', 'Primitives/rdMath', 'General/stdMath', 'General/stdString',
-)
+SOURCES = {
+    'indy_world_test': (
+        'Indy/indyLevel', 'Indy/indyObjects', 'Indy/indyWorld', 'World/sithWorld', 'World/sithSector',
+        'World/sithSurface', 'World/sithMaterial', 'Engine/rdMaterial', 'Engine/rdColormap', 'Engine/sithRenderSky',
+        'Raster/rdFace', 'Primitives/rdVector', 'Primitives/rdMatrix', 'Primitives/rdMath', 'General/stdMath',
+        'General/stdString',
+    ),
+    'indy_things_test': (
+        'Indy/indyLevel', 'Indy/indyObjects', 'Indy/indyThings', 'Primitives/rdVector', 'Primitives/rdMatrix',
+        'General/stdMath', 'General/stdString',
+    ),
+    'indy_sprite_test': (
+        'Primitives/rdSprite', 'Primitives/rdVector', 'Primitives/rdMatrix', 'General/stdMath', 'General/stdString',
+    ),
+}
 HEADERS = ('engine_config.h', 'types.h', 'Engine/rdLight.h', 'Engine/rdCamera.h', 'Engine/sithCamera.h',
            'General/stdPalEffects.h', 'General/stdStrTable.h', 'Raster/rdCache.h')
 
@@ -67,15 +78,21 @@ def main():
         work = Path(directory)
         write_globals(work)
         write_options(work)
-        shutil.copyfile(ROOT / 'src/Tests/indy_world_test.c', work / 'test.c')
-        objects = []
-        for source in ['globals.c', 'test.c', *(str(ROOT / 'src' / f'{name}.c') for name in SOURCES)]:
-            objects.append(Path(source).stem + '.o')
-            subprocess.run([args.cc, *flags, '-c', source, '-o', objects[-1]], cwd=work, check=True, timeout=120)
-        subprocess.run([args.cc, *flags, *objects, '-Wl,--gc-sections', '-lm', '-o', 'test'],
-                       cwd=work, check=True, timeout=120)
-        subprocess.run([str(work / 'test'), *(str(path.resolve()) for path in args.gob)], cwd=work, check=True,
-                       timeout=900)
+        shutil.copyfile(ROOT / 'src/Tests/indy_objects_file.h', work / 'indy_objects_file.h')
+        built = set()
+        for test, names in SOURCES.items():
+            shutil.copyfile(ROOT / f'src/Tests/{test}.c', work / f'{test}.c')
+            objects = []
+            for source in ['globals.c', f'{test}.c', *(str(ROOT / 'src' / f'{name}.c') for name in names)]:
+                objects.append(Path(source).stem + '.o')
+                if objects[-1] not in built:
+                    subprocess.run([args.cc, *flags, '-c', source, '-o', objects[-1]], cwd=work, check=True, timeout=120)
+                    built.add(objects[-1])
+            subprocess.run([args.cc, *flags, *objects, '-Wl,--gc-sections', '-lm', '-o', test],
+                           cwd=work, check=True, timeout=120)
+            archives = args.gob if test == 'indy_world_test' else []
+            subprocess.run([str(work / test), *(str(path.resolve()) for path in archives)], cwd=work, check=True,
+                           timeout=900)
 
 
 if __name__ == '__main__':

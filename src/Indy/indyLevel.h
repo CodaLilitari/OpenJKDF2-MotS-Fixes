@@ -120,6 +120,7 @@ typedef struct ojIndyCorner {
 typedef struct ojIndySector {
     uint32_t flags, firstFace, faces, vertices;
     float ambientLight[4], extraLight[4], tint[3];
+    float lampPosition[3], lampLight[3], lampReach; /* for the objects in it, on top of the light from everywhere */
     float collideBox[6], boundBox[6], center[3], radius;
 } ojIndySector;
 

@@ -6,11 +6,17 @@ the fork-specific delta and the evidence used to justify it.
 
 ## Unreleased · OpenJedaii
 
+- Walk through an Infernal Machine level as Indy with `-indy --walk`, in this
+  engine and without an extra module, on Windows x64 and Linux x86-64. He runs,
+  jumps, swims, dives and pulls himself out of the water at the game's own pace,
+  with its camera behind him. The level's objects, people and animals are at
+  their places. Scripts, sound, enemies' behavior and climbing are still missing,
+  so playing the game still takes the module.
+  [Keys and options](docs/INDY.md#walk-through-a-level-in-this-engine).
 - Fly through an Infernal Machine level in this engine with `-indy --fly`, on
   Windows x64 and Linux x86-64. Rooms, textures, colored light, water, sky and
-  fog match the game module's pictures from the same places. It needs no
-  extra module. Objects, characters, Indy and scripts are still missing, so
-  playing still takes the module. [Keys and options](docs/INDY.md#fly-through-a-level-in-this-engine).
+  fog match the game module's pictures from the same places.
+  [Keys and options](docs/INDY.md#fly-through-a-level-in-this-engine).
   Clipping a face has room for 64 corners instead of 32. Jedi Knight,
   Mysteries of the Sith and DroidWorks draw as before.
 - Test a lightsaber where its swing is on every game step. The body was posed

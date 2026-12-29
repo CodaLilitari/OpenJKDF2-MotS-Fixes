@@ -133,6 +133,19 @@
 #define RDCLIP_WORK_VERTICES (32)
 #endif
 
+// Added: Infernal Machine's rooms light the objects in them in a color
+#if defined(NO_JK_MMAP) && !defined(TARGET_RETRO_HOMEBREW)
+#define SITH_COLORED_ROOMS
+#endif
+
+// Added: the most corners, texture corners and faces of one part of an Infernal Machine model. The original has
+// up to 524, 705 and 843. Jedi Knight's loader keeps its own limits.
+#if defined(NO_JK_MMAP) && !defined(TARGET_RETRO_HOMEBREW)
+#define RDMODEL3_MAX_VERTICES (1024)
+#else
+#define RDMODEL3_MAX_VERTICES (512)
+#endif
+
 #if defined(TARGET_RETRO_HOMEBREW)
 #define RDCACHE_MAX_TRIS (0x80) // theoretical max 0x800?
 #define RDCACHE_MAX_VERTICES (0x180) // theoretical max 0x1800?

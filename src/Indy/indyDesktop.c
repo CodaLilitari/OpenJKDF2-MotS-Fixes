@@ -2,7 +2,7 @@
  * Desktop entry point for OpenJedaii's Indy profile.
  * Inspect CND data before initializing video. Gameplay runs in a separate
  * application layer with its own Sith ABI, save directory and renderer.
- * --fly shows a level in this engine instead, see indyGame.h.
+ * --fly and --walk show a level in this engine instead, see indyGame.h.
  */
 #include "indyDesktop.h"
 #include "indyGame.h"
@@ -25,9 +25,10 @@ static const char *const banks[] = {"Jones3D.gob", "CD1.gob", "CD2.gob"};
 
 typedef struct {
     const char *data, *file, *level;
-    int inspect, list, headless, shared, version, fly, hasView;
+    int inspect, list, headless, shared, version, fly, walk, hasView, presses;
     const char *userDir, *shot;
     float view[5];
+    ojIndyPress press[OJ_INDY_MAX_PRESSES];
     ojIndyRequest selection;
     const char *args[ARG_CAP];
     int count;
@@ -71,6 +72,32 @@ static int place(const char *s, float out[5])
     return 1;
 }
 
+/* KEY+KEY:FRAMES,KEY:FRAMES... returns how many, 0 if that isn't what it says. */
+static int pressList(const char *s, ojIndyPress out[OJ_INDY_MAX_PRESSES])
+{
+    static const char *const names[] = {"forward","back","left","right","turnleft","turnright",
+                                        "lookup","lookdown","up","down","shift","fly","wait"};
+    int count = 0;
+    while (s && count < OJ_INDY_MAX_PRESSES) {
+        ojIndyPress press = {0,0};
+        do {
+            size_t length = strcspn(s,"+:,"), k = 0;
+            while (k < SDL_arraysize(names) && (strlen(names[k]) != length || memcmp(names[k],s,length))) ++k;
+            if (k == SDL_arraysize(names)) return 0;
+            if (k+1 < SDL_arraysize(names)) press.keys |= (uint16_t)(1u << k);
+            s += length;
+        } while (*s++ == '+');
+        if (s[-1] != ':') return 0;
+        unsigned frames = 0;
+        for (; *s >= '0' && *s <= '9' && frames <= 10000; ++s) frames = frames*10 + (unsigned)(*s-'0');
+        if (!frames || frames > 10000 || (*s && *s != ',')) return 0;
+        press.frames = (uint16_t)frames;
+        out[count++] = press;
+        if (!*s++) return count;
+    }
+    return 0;
+}
+
 static int parse(Request *r, int argc, char **argv)
 {
     r->selection.material = r->selection.surface = -1;
@@ -93,6 +120,7 @@ static int parse(Request *r, int argc, char **argv)
         else if (!strcmp(arg,"--list")) r->list = 1;
         else if (!strcmp(arg,"--headless")) r->headless = 1;
         else if (!strcmp(arg,"--fly")) r->fly = 1;
+        else if (!strcmp(arg,"--walk")) r->walk = 1;
         else if (!strcmp(arg,"--view")) {
             if (r->hasView || !place(value,r->view)) return 0;
             r->hasView = 1;
@@ -100,6 +128,9 @@ static int parse(Request *r, int argc, char **argv)
         } else if (!strcmp(arg,"--shot")) {
             if (!value || !*value || r->shot) return 0;
             r->shot = argv[++i];
+        } else if (!strcmp(arg,"--press")) {
+            if (r->presses || !(r->presses = pressList(value,r->press))) return 0;
+            ++i;
         } else if (!strcmp(arg,"--user-dir")) {
             if (!value || !*value || r->userDir) return 0;
             r->userDir = argv[++i];
@@ -127,8 +158,10 @@ static int parse(Request *r, int argc, char **argv)
     if (r->file && (r->level || (!r->inspect && !r->data))) return 0;
     if (r->shared && (r->level || r->file || !r->inspect)) return 0;
     if ((r->list || r->inspect) && ((!r->data && !r->file) || r->count != 1 || r->headless ||
-                                    r->fly || r->userDir)) return 0;
-    if (r->fly ? !r->data || r->headless || r->version : r->hasView || r->shot) return 0;
+                                    r->fly || r->walk || r->userDir)) return 0;
+    if (r->fly && r->walk) return 0;
+    if (r->fly || r->walk ? !r->data || r->headless || r->version : r->hasView || r->shot) return 0;
+    if (r->presses && !r->shot) return 0;
     if (!r->inspect && (r->selection.material >= 0 || r->selection.surface >= 0 ||
                         r->selection.fromSector >= 0)) return 0;
     return 1;
@@ -360,6 +393,18 @@ static int inspect(const Request *request)
     return 0;
 }
 
+int ojIndy_EnterFolder(const char *path)
+{
+#ifdef _WIN32
+    wchar_t *wide = (wchar_t *)SDL_iconv_string("UTF-16LE","UTF-8",path,SDL_strlen(path)+1);
+    const int entered = wide && !_wchdir(wide);
+    SDL_free(wide);
+    return entered;
+#else
+    return !chdir(path);
+#endif
+}
+
 static int isAbsolute(const char *path)
 {
 #ifdef _WIN32
@@ -369,9 +414,18 @@ static int isAbsolute(const char *path)
 #endif
 }
 
-/* Everything is read before the settings folder becomes the working folder, so
+/* The whole path of a name on the command line. */
+static int whole(char *out, size_t size, const char *path)
+{
+    char *here = SDL_GetCurrentDirectory();
+    const int length = SDL_snprintf(out,size,"%s%s",isAbsolute(path) || !here ? "" : here,path);
+    SDL_free(here);
+    return length < (int)size;
+}
+
+/* The levels are read before the settings folder becomes the working folder, so
  * that relative names on the command line keep their meaning. */
-static int fly(const Request *r, int argc, char **argv)
+static int inEngine(const Request *r, int argc, char **argv)
 {
     Bank set[3] = {0};
     ojIndyGameRequest game;
@@ -384,18 +438,18 @@ static int fly(const Request *r, int argc, char **argv)
     game.levelSize = size;
     if (!error) error = loadWorld(set,NULL,0,&game.pShared,&size,&source);
     game.sharedSize = size;
+    for (int i = 0; i < 3 && !error; ++i)
+        if (set[i].present && !whole(game.aArchives[i],sizeof(game.aArchives[i]),set[i].file))
+            error = "the game folder's name is too long";
     if (!error && r->shot) {
-        char *here = SDL_GetCurrentDirectory();
-        int length = SDL_snprintf(game.shotPath,sizeof(game.shotPath),"%s%s",
-                                  isAbsolute(r->shot) || !here ? "" : here,r->shot);
-        SDL_free(here);
-        if (length >= (int)sizeof(game.shotPath)) error = "the picture's name is too long";
+        if (!whole(game.shotPath,sizeof(game.shotPath),r->shot)) error = "the picture's name is too long";
         else if (SDL_GetPathInfo(game.shotPath,NULL)) error = "the picture exists already";
     }
     if (!error) {
         char *profile = r->userDir ? NULL : SDL_GetPrefPath("OpenJedaii","IndyEngine");
         const char *folder = r->userDir ? r->userDir : profile;
-        if (!folder || chdir(folder)) error = "cannot open the settings folder";
+        if (!folder || !whole(game.folder,sizeof(game.folder),folder) || !ojIndy_EnterFolder(game.folder))
+            error = "cannot open the settings folder";
         SDL_free(profile);
     }
     if (error) {
@@ -403,8 +457,11 @@ static int fly(const Request *r, int argc, char **argv)
         free(game.pShared);
         return fail(error);
     }
+    game.bWalk = r->walk;
     game.bHasView = r->hasView;
     memcpy(game.view,r->view,sizeof(game.view));
+    game.numPresses = r->presses;
+    memcpy(game.aPresses,r->press,sizeof(game.aPresses));
     ojIndyGame_Request(&game);
 
     /* The engine reads the same command line. Leave it the options that are not ours. */
@@ -489,18 +546,18 @@ int ojIndy_TryMain(int argc, char **argv)
     if (argc == 3 && !strcmp(argv[2],"--help")) {
         puts("OpenJedaii -indy [--data GAME_DIR] [--level NAME.cnd | --file COPY.cnd] [--user-dir DIR] [--headless] [game options]\n"
              "  -indy --data GAME_DIR --file COPY.cnd [--headless] [game options]\n"
-             "  -indy --fly --data GAME_DIR [--level NAME.cnd | --file COPY.cnd] [--view X,Y,Z,PITCH,YAW] [--shot NEW.png]\n"
-             "        [--user-dir DIR] [graphics options]\n"
+             "  -indy (--walk | --fly) --data GAME_DIR [--level NAME.cnd | --file COPY.cnd] [--view X,Y,Z,PITCH,YAW]\n"
+             "        [--shot NEW.png [--press KEY[+KEY]:FRAMES[,...]]] [--user-dir DIR] [graphics options]\n"
              "  -indy --data GAME_DIR --list\n"
              "  -indy --inspect (--file COPY.cnd [--data GAME_DIR] | --data GAME_DIR [--level NAME.cnd | --shared])\n"
              "        [--surface INDEX] [--material SLOT] [--route FROM TO]\n"
              "  -indy --headless --data GAME_DIR --level NAME.cnd --frames N --state FILE\n"
              "        [--oj-probe SURFACE] [--oj-cog INDEX] [--oj-cog-links] [--oj-view FRAME] [--render gpu --oj-shot FRAME]\n"
-             "Inspection and --fly are built in. Play and headless simulation require the optional indy/ runtime.");
+             "Inspection, --walk and --fly are built in. Play and headless simulation require the optional indy/ runtime.");
         return 0;
     }
     Request r = {0};
     if (!parse(&r,argc,argv)) return fail("invalid arguments, see -indy --help");
-    if (r.fly) return fly(&r,argc,argv);
+    if (r.fly || r.walk) return inEngine(&r,argc,argv);
     return r.inspect || r.list ? inspect(&r) : play(&r);
 }
