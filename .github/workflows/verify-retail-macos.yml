@@ -10,7 +10,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-26]
+        os: [macos-15-intel]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 50
     env:
@@ -37,22 +37,34 @@ jobs:
       - name: Build, test and install the library
         run: |
           uname -m
-          test "$(uname -m)" = arm64
+          test "$(uname -m)" = x86_64
           cmake -S odp -B "$RUNNER_TEMP/lib-build" -DCMAKE_BUILD_TYPE=Release
           cmake --build "$RUNNER_TEMP/lib-build" --parallel 3
           ctest --test-dir "$RUNNER_TEMP/lib-build" --output-on-failure
           cmake --install "$RUNNER_TEMP/lib-build" --prefix "$RUNNER_TEMP/prefix"
       - name: Prepare the engine dependencies
         run: |
-          brew install cmake make openal-soft glew libmodplug libpng openssl@3
+          cmake --version
+          make --version
+          test -f "$(brew --prefix openssl@3)/lib/libcrypto.3.dylib"
+          command -v sips
+          command -v iconutil
       - name: Prepare app icon tools
         run: |
-          brew install imagemagick
           python3 -m venv "$RUNNER_TEMP/python"
           "$RUNNER_TEMP/python/bin/pip" install cogapp generate-iconset
+          # Use the icon tool's native macOS option to avoid rebuilding ImageMagick on Intel.
+          mkdir -p "$RUNNER_TEMP/tools"
+          cat > "$RUNNER_TEMP/tools/generate-iconset" <<'SCRIPT'
+          #!/bin/sh
+          exec "$RUNNER_TEMP/python/bin/generate-iconset" --use-sips "$@"
+          SCRIPT
+          chmod +x "$RUNNER_TEMP/tools/generate-iconset"
           echo "$RUNNER_TEMP/python/bin" >> "$GITHUB_PATH"
+          echo "$RUNNER_TEMP/tools" >> "$GITHUB_PATH"
       - name: Build the game with both providers
         run: |
+          export PATH="$RUNNER_TEMP/tools:$PATH"
           export HOMEBREW_PREFIX="$(brew --prefix)"
           export OPENJKDF2_RELEASE_COMMIT="$(git -C game rev-parse HEAD)"
           export OPENJKDF2_RELEASE_COMMIT_SHORT="${OPENJKDF2_RELEASE_COMMIT:0:8}"
@@ -75,4 +87,4 @@ jobs:
           test -x "$bundle"
           file "$bundle"
           otool -L "$bundle"
-          test "$(lipo -archs "$bundle")" = arm64
+          test "$(lipo -archs "$bundle")" = x86_64
