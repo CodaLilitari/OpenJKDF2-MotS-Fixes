@@ -226,6 +226,40 @@ void rdCache_Flush()
     rdCache_Reset();
 }
 
+// How many units of the texture coordinates the drawn mip covers, across and down.
+static void rdCache_GetTextureSpan(const rdTexture* pTexture, const rdDDrawSurface* pSurface, int mipLevel, flex_t* pWidth, flex_t* pHeight)
+{
+    unsigned int width = 8, height = 8; // Added: nullptr check and fallback
+    const tVBuffer* pMip = pTexture->texture_struct[mipLevel];
+
+    if (pMip)
+        std3D_GetValidDimension(pMip->format.width, pMip->format.height, &width, &height);
+    width <<= mipLevel;
+    height <<= mipLevel;
+
+#if defined(QOL_IMPROVEMENTS) && !defined(TARGET_RETRO_HOMEBREW)
+    // Added: a mip can't cover more than the whole picture does. Measured by itself, mip 1 of a 512 picture
+    // covered 512 units instead of 256, so the picture doubled as soon as the player stepped back.
+    // Mips that hold the picture several times are made for that and keep it, unless a JKGM image, which
+    // shows the picture once, is drawn in their place.
+    if (pMip)
+    {
+        unsigned int wholeWidth, wholeHeight;
+        std3D_GetValidDimension(pTexture->width_minus_1 + 1, pTexture->height_minus_1 + 1, &wholeWidth, &wholeHeight);
+        uint32_t tiledU = pTexture->tiledMipsU, tiledV = pTexture->tiledMipsV;
+#ifdef SDL2_RENDER
+        if (pSurface->albedo_data || pSurface->emissive_data)
+            tiledU = tiledV = 0;
+#endif
+        if (width > wholeWidth && !(tiledU >> mipLevel & 1)) width = wholeWidth;
+        if (height > wholeHeight && !(tiledV >> mipLevel & 1)) height = wholeHeight;
+    }
+#endif
+
+    *pWidth = (flex_t)width; // FLEXTODO
+    *pHeight = (flex_t)height; // FLEXTODO
+}
+
 int rdCache_SendFaceListToHardware()
 {
     int v0; // ecx
@@ -320,8 +354,6 @@ int rdCache_SendFaceListToHardware()
     int iterating_6c_vtx_idx; // [esp+64h] [ebp-3Ch]
     int mipmap_related; // [esp+68h] [ebp-38h]
     rdVector3 *iterating_6c_vtxs; // [esp+68h] [ebp-38h]
-    unsigned int out_width; // [esp+6Ch] [ebp-34h] BYREF
-    unsigned int out_height; // [esp+74h] [ebp-2Ch] BYREF
     int flags_idk_; // [esp+78h] [ebp-28h]
     int a3; // [esp+7Ch] [ebp-24h]
     int lighting_capability; // [esp+80h] [ebp-20h]
@@ -671,22 +703,8 @@ int rdCache_SendFaceListToHardware()
             if ( alpha_is_opaque )
                 tex2_arr_sel = &sith_tex_sel->opaqueMats[mipmap_level];
 
-            // Added: nullptr check and fallback
-            if (sith_tex_sel && sith_tex_sel->texture_struct[mipmap_level]) {
-                std3D_GetValidDimension(
-                    sith_tex_sel->texture_struct[mipmap_level]->format.width,
-                    sith_tex_sel->texture_struct[mipmap_level]->format.height,
-                    &out_width,
-                    &out_height);
-            }
-            else {
-                out_width = 8;
-                out_height = 8;
-            }
-            
             v11.mipmap_related = mipmap_related;
-            actual_width = (flex_t)(out_width << mipmap_level); // FLEXTODO
-            actual_height = (flex_t)(out_height << mipmap_level); // FLEXTODO
+            rdCache_GetTextureSpan(sith_tex_sel, tex2_arr_sel, mipmap_level, &actual_width, &actual_height);
         }
 
 #ifdef TARGET_RETRO_HOMEBREW

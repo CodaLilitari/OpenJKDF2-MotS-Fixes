@@ -31,6 +31,7 @@ The gate preserves the existing tests and their sanitizer settings:
 | Model texture preloads | ASan + UBSan on solid, shared and full-cache cases |
 | Replacement signatures | ASan + UBSan on registration and selection |
 | Packed material rows | ASan + UBSan |
+| Large pictures | ASan + UBSan on the area that each stored size covers |
 | Version overrides | Actual CMake version logic and temporary Git fixtures |
 | Model-workaround tools | Four synthetic Python tool suites |
 | Pixel unpack | Production texture upload and surfaceless EGL byte readback with software GL |
@@ -115,6 +116,10 @@ which are separate from this asset-free gate.
 ## Exact floor-query cache
 
 The optional [exact floor-query cache](../../docs/FLOOR_MISS_CACHE.md) has a standalone synthetic regression. Run `python3 -B src/Tests/run_floor_miss_cache_test.py` from the source root.
+
+## Large pictures
+
+`run_mip_span_test.py` builds the size rule of the hardware renderer (`rdCache.c`, `std3D.c`) with the check that finds repeated copies and the coordinates of sprites and beams (`rdMaterial.c`), and feeds them synthetic pictures of 8, 16 and 32 bits. Every stored size of a picture has to cover the same part of a surface, sizes that repeat the picture keep their own measure, and nothing changes at 256 and below. The gate runs it as `mip-span`.
 
 ## Menu focus
 
