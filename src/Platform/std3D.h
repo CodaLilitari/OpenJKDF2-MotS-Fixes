@@ -129,6 +129,13 @@ void std3D_PurgeSurfaceRefs(rdDDrawSurface *texture);
 void std3D_UpdateSettings();
 void std3D_Screenshot(const char* pFpath);
 #if defined(SDL2_RENDER) && !defined(RENDER_GL11)
+// Added: DroidWorks finishes its 3D view long before the frame is shown, and other scenes start in between.
+// KeepView takes the finished view out of the current scene. Every std3D_DrawMenu then shows it behind the
+// frame, until DropView. GetKeptView gives it as 640x480 RGB pixels from the top, NULL when none is kept.
+#define STD3D_CAN_KEEP_VIEW 1
+void std3D_KeepView(void);
+void std3D_DropView(void);
+const uint8_t* std3D_GetKeptView(void);
 int std3D_CaptureInspectionFrame(void);
 #ifdef OPENJKDF2_AGENT_HOOKS
 int std3D_ReadWindowRgb(unsigned char** pixels, int* width, int* height);
