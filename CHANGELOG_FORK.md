@@ -66,6 +66,13 @@ the fork-specific delta and the evidence used to justify it.
 - DroidWorks shows its ropes and laser beams. Added the script commands
   `addbeam`, `addlaser`, `getlaserid` and `removelaser`. Missions started
   by name give the test droid its real size.
+- The catapults of DroidWorks throw. The script command
+  `computecatapultvelocity` was missing. In mission 8 the crate dropped
+  from the ramp and its goals were out of reach. The factory and the mine
+  have catapults too.
+- Calling a crate in mission 8 no longer crashes. The script's camera kept
+  a sector of the drop-off level. As in the original, it now starts where
+  the last camera stood.
 - Native `-droidworks` accepts a flat four-archive installation. Fixed
   shutdown ordering, skipped JK autosaves in this mode and kept the header
   readable in older short-notice RED exports.

@@ -128,7 +128,7 @@ The optional [exact floor-query cache](../../docs/FLOOR_MISS_CACHE.md) has a sta
 
 ## DroidWorks missions
 
-`run_droidworks_missions_test.py` builds the engine's own functions for four steps of the game with small stand-ins around them. Each mission has to start with the follow camera in its own level, also after one that was given up. Goals count by rank and by what the droid carries. The paint tool has to pick its color from the part under the pointer. The script commands for lasers and ropes take their arguments in the original order. The gate runs it as `droidworks-missions`.
+`run_droidworks_missions_test.py` builds the engine's own functions for five steps of the game with small stand-ins around them. Each mission has to start with the follow camera in its own level, also after one that was given up. A camera that a script points at something starts where the last one stood. Goals count by rank and by what the droid carries. The paint tool has to pick its color from the part under the pointer. The script commands for lasers, ropes and catapults take their arguments in the original order, and a catapult throws along its arm by power and weight. The gate runs it as `droidworks-missions`.
 
 ## Menu focus
 

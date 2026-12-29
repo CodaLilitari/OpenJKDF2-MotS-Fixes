@@ -1,10 +1,11 @@
-/* Asset-free regressions for DroidWorks: starting, winning, painting, and the script commands for beams.
+/* Asset-free regressions for DroidWorks: cameras, winning, painting, and the script commands for beams and catapults.
  *
  * The functions come from the engine's own sources, see run_droidworks_missions_test.py. Everything
  * around them is a small stand-in.
  */
 #undef NDEBUG
 #include <assert.h>
+#include <math.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
@@ -14,6 +15,7 @@
 #define SITH_ASSERTREL(x) assert(x)
 
 typedef float flex_t;
+typedef flex_t cog_flex_t;
 struct rdVector3 { flex_t x, y, z; };
 struct rdMatrix34 { rdVector3 rvec, lvec, uvec, scale; };
 struct tVBuffer { uint8_t aPixels[16]; };
@@ -36,7 +38,7 @@ struct SithCamera
 
 static SithWorld* sithWorld_g_pCurrentWorld;
 
-/* ---- the follow camera ---- */
+/* ---- the cameras ---- */
 
 static int Main_bDroidWorks = 1, Main_bDwCompat = 1;
 static SithCamera sithCamera_g_aCameras[8];
@@ -54,6 +56,7 @@ static void rdMatrix_Copy34(rdMatrix34* pOut, const rdMatrix34* pIn) { *pOut = *
 static void rdMatrix_PostRotate34(rdMatrix34*, rdVector3*) {}
 static void rdMatrix_ExtractAngles34(rdMatrix34*, rdVector3*) {}
 static void rdVector_Zero3(rdVector3* pOut) { *pOut = rdVector3(); }
+static void rdVector_Copy3(rdVector3* pOut, const rdVector3* pIn) { *pOut = *pIn; }
 
 /* Looks for a free place from the camera's sector on, so that has to belong to the level being played. */
 static void dwCamera_Update(SithCamera* pCamera)
@@ -157,8 +160,16 @@ static void dwGui3DView_EndSwRender(rdCanvas* pSwCanvas, int savedAccel)
 /* ---- script commands ---- */
 
 struct Value { flex_t number; SithThing* pThing; };
-struct sithCog { std::vector<Value> stack; };
-struct tDwLaser { uint32_t id; SithThing* pOwner; SithThing* pTarget; int color; flex_t width; };
+struct sithCog { std::vector<Value> stack; std::vector<rdVector3> vectors = {}; };
+struct tDwLaser
+{
+    uint32_t id;
+    SithThing* pOwner;
+    SithThing* pTarget;
+    flex_t width;
+    struct { struct { int32_t solidColor; } header; } texinfo;
+};
+static const rdVector3 rdroid_zeroVector3 = {0, 0, 0};
 
 static std::vector<tDwLaser> lasers;
 
@@ -173,11 +184,28 @@ static flex_t sithCogExec_PopFlex(sithCog* pCog) { return pop(pCog).number; }
 static int sithCogExec_PopInt(sithCog* pCog) { return (int)pop(pCog).number; }
 static SithThing* sithCogExec_PopThing(sithCog* pCog) { return pop(pCog).pThing; }
 static void sithCogExec_PushInt(sithCog* pCog, int value) { pCog->stack.push_back({(flex_t)value, NULL}); }
+static void sithCogExec_PushVector(sithCog* pCog, const rdVector3* pValue) { pCog->vectors.push_back(*pValue); }
+
+static void rdVector_Sub3(rdVector3* pOut, const rdVector3* pA, const rdVector3* pB)
+{
+    *pOut = {pA->x - pB->x, pA->y - pB->y, pA->z - pB->z};
+}
+static void rdVector_Scale3Acc(rdVector3* pOut, flex_t scale)
+{
+    *pOut = {pOut->x * scale, pOut->y * scale, pOut->z * scale};
+}
+static flex_t rdVector_Normalize3Acc(rdVector3* pOut)
+{
+    flex_t length = sqrtf(pOut->x * pOut->x + pOut->y * pOut->y + pOut->z * pOut->z);
+    if (length != 0) rdVector_Scale3Acc(pOut, 1 / length);
+    return length;
+}
+static flex_t stdMath_Sqrt(flex_t value) { return value < 0 ? 0 : sqrtf(value); }
 
 static tDwLaser* dwLaser_Add(SithWorld* pWorld, SithThing* pOwner, SithThing* pTarget, int color, flex_t width)
 {
     assert(pWorld == sithWorld_g_pCurrentWorld && pOwner);
-    lasers.push_back({(uint32_t)lasers.size() + 1, pOwner, pTarget, color, width});
+    lasers.push_back({(uint32_t)lasers.size() + 1, pOwner, pTarget, width, {{color}}});
     return &lasers.back();
 }
 static tDwLaser* dwLaser_FindByThing(SithWorld*, SithThing* pThing)
@@ -226,6 +254,46 @@ static void every_mission_starts_with_its_own_camera()
         assert(sithCamera_SetCurrentCamera(&sithCamera_g_aCameras[7]));
         assert(sithCamera_g_aCameras[7].lookPYR.x == 12.0f);
     }
+    sithWorld_g_pCurrentWorld = NULL;
+}
+
+/* A script points camera 2 at a thing. Without a second thing to stand at, it looks from where the camera
+ * before it was. Its own place can be from the level before. */
+static void the_scripted_camera_takes_over_from_the_last_one()
+{
+    SithWorld worlds[2] = {};
+    SithSector sectors[2] = {};
+    SithThing droid = {}, crate = {};
+    SithCamera* const pFollow = &sithCamera_g_aCameras[7];
+    SithCamera* const pScripted = &sithCamera_g_aCameras[2];
+
+    sectors[0].pWorld = &worlds[0];
+    sectors[1].pWorld = &worlds[1];
+    droid.sector = &sectors[1];
+    worlds[1].pCameraFocusThing = &droid;
+    sithWorld_g_pCurrentWorld = &worlds[1];
+    pScripted->dword4 = pFollow->dword4 = 0;
+    sithCamera_ResetAllCameras();
+    pScripted->sector = &sectors[0]; /* the drop-off level, which is gone */
+    pScripted->lookPos = {9, 9, 9};
+    pFollow->orient.rvec = {1, 2, 3};
+    pFollow->lookPos = {4, 5, 6};
+    pFollow->lookPYR = {7, 8, 9};
+
+    sithCamera_SetCameraFocus(pScripted, &crate, NULL);
+    assert(sithCamera_SetCurrentCamera(pScripted) && sithCamera_g_pCurCamera == pScripted);
+    assert(pScripted->sector == &sectors[1] && pScripted->pPrimaryFocusThing == &crate);
+    assert(!memcmp(&pScripted->orient.rvec, &pFollow->orient.rvec, sizeof(rdVector3)));
+    assert(!memcmp(&pScripted->lookPos, &pFollow->lookPos, sizeof(rdVector3)));
+    assert(!memcmp(&pScripted->lookPYR, &pFollow->lookPYR, sizeof(rdVector3)));
+
+    /* Selecting it once more keeps its place. Jedi Knight's own camera 2 is not touched. */
+    assert(sithCamera_SetCurrentCamera(pScripted) && pScripted->lookPos.y == 5);
+    sithCamera_g_pCurCamera = pFollow;
+    pScripted->sector = &sectors[0];
+    Main_bDwCompat = 0;
+    assert(sithCamera_SetCurrentCamera(pScripted) && pScripted->sector == &sectors[0]);
+    Main_bDwCompat = 1;
     sithWorld_g_pCurrentWorld = NULL;
 }
 
@@ -311,16 +379,20 @@ static void scripts_can_draw_beams()
     sithCog cog = {{{0, &crane}, {0, &hook}, {113, NULL}, {0.005f, NULL}}};
     run("addbeam", &cog);
     assert(cog.stack.size() == 1 && sithCogExec_PopInt(&cog) == 1);
-    assert(lasers[0].pOwner == &crane && lasers[0].pTarget == &hook && lasers[0].color == 113 && lasers[0].width == 0.005f);
+    assert(lasers[0].pOwner == &crane && lasers[0].pTarget == &hook && lasers[0].texinfo.header.solidColor == 113 && lasers[0].width == 0.005f);
 
     cog.stack = {{0, &lamp}, {17, NULL}, {0.01f, NULL}};
     run("addlaser", &cog);
     assert(cog.stack.size() == 1 && sithCogExec_PopInt(&cog) == 2);
-    assert(lasers[1].pOwner == &lamp && !lasers[1].pTarget && lasers[1].color == 17 && lasers[1].width == 0.01f);
+    assert(lasers[1].pOwner == &lamp && !lasers[1].pTarget && lasers[1].texinfo.header.solidColor == 17 && lasers[1].width == 0.01f);
 
     cog.stack = {{0, &lamp}};
     run("getlaserid", &cog);
     assert(sithCogExec_PopInt(&cog) == 2);
+
+    cog.stack = {{1, NULL}};
+    run("getlasercolor", &cog);
+    assert(cog.stack.size() == 1 && sithCogExec_PopInt(&cog) == 113);
 
     cog.stack = {{2, NULL}};
     run("removelaser", &cog);
@@ -339,14 +411,46 @@ static void scripts_can_draw_beams()
     cog.stack = {{-1, NULL}};
     run("removelaser", &cog);
     assert(cog.stack.empty() && lasers.size() == 1);
+    cog.stack = {{2, NULL}};
+    run("getlasercolor", &cog);
+    assert(sithCogExec_PopInt(&cog) == -1);
+}
+
+static rdVector3 launch(flex_t weight, SithThing* pStart, SithThing* pEnd, flex_t power)
+{
+    /* velocity = computecatapultvelocity(weight, start, end, power) */
+    sithCog cog = {{{weight, NULL}, {0, pStart}, {0, pEnd}, {power, NULL}}};
+    run("computecatapultvelocity", &cog);
+    assert(cog.stack.empty() && cog.vectors.size() == 1);
+    return cog.vectors[0];
+}
+
+/* The arm works like a spring: its length times the root of power by weight, along the arm. */
+static void catapults_throw_along_their_arm()
+{
+    SithThing start = {}, end = {};
+    start.position = {1, 5, 2};
+    end.position = {1, 2, 6}; /* 5 long */
+
+    rdVector3 velocity = launch(50, &start, &end, 200);
+    assert(velocity.x == 0 && fabsf(velocity.y + 6) < 1e-4f && fabsf(velocity.z - 8) < 1e-4f);
+    velocity = launch(200, &start, &end, 200); /* four times the weight, half the speed */
+    assert(fabsf(velocity.y + 3) < 1e-4f && fabsf(velocity.z - 4) < 1e-4f);
+
+    /* An arm without length, things that are gone, and no weight throw nothing. */
+    for (const rdVector3& none : {launch(50, &start, &start, 200), launch(50, NULL, &end, 200),
+                                  launch(50, &start, NULL, 200), launch(0, &start, &end, 200)})
+        assert(none.x == 0 && none.y == 0 && none.z == 0);
 }
 
 int main()
 {
     every_mission_starts_with_its_own_camera();
+    the_scripted_camera_takes_over_from_the_last_one();
     goals_count_by_rank_and_inventory();
     painting_picks_the_color_of_the_part();
     scripts_can_draw_beams();
-    puts("DroidWorks missions: camera, goals, paint and beam commands passed");
+    catapults_throw_along_their_arm();
+    puts("DroidWorks missions: cameras, goals, paint, beam and catapult commands passed");
     return 0;
 }
