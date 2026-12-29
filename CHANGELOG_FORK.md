@@ -6,6 +6,12 @@ the fork-specific delta and the evidence used to justify it.
 
 ## Unreleased · OpenJedaii
 
+- Keep a picture over 256 the same size at every distance. A 512 or 1024
+  MAT with ordinary smaller sizes doubled or quadrupled as the player
+  stepped back. Levels that store repeated copies to make up for it, such
+  as the KOTOR Flight School and Naboo Hills ports, look as before.
+  Sprites and lightsaber blades show such a picture once instead of 2x2
+  times. [What to store in a large MAT](docs/mat-authoring.md#large-mats-with-several-stored-sizes).
 - Added [Indy](docs/INDY.md) to the Windows x64 and Linux x86-64 player.
   Inspect v20 GOBs, v3 CNDs, directional sector connections and shared
   materials in the player. The optional `openjedaii-indy` build target

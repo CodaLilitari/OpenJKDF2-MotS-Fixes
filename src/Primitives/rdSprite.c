@@ -161,6 +161,10 @@ int rdSprite_Draw(rdThing *prdThing, rdMatrix34 *orient)
     mesh_in.aVertices = rdSprite_inVerts;
     mesh_in.paDynamicLight = 0;
     mesh_in.aTexVerticies = sprite->aTexVerticies;
+#if defined(QOL_IMPROVEMENTS) && !defined(TARGET_RETRO_HOMEBREW)
+    rdVector2 aFittedVerts[4]; // Added: show a picture over 256 once, not 2x2 times
+    mesh_in.aTexVerticies = rdMaterial_FitWholePicture(sprite->face.material, sprite->aTexVerticies, aFittedVerts, 4);
+#endif
     mesh_in.intensities = 0;
     mesh_out.aVertices = rdSprite_tmpVerts;
     mesh_out.verticesOrig = procEntry->aVertices;

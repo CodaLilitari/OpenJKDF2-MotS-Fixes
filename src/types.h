@@ -1256,6 +1256,11 @@ typedef struct rdTexture
 #ifdef SDL2_RENDER
     int32_t has_jkgm_override;
 #endif
+#if defined(QOL_IMPROVEMENTS) && !defined(TARGET_RETRO_HOMEBREW)
+    // Added: bit n is set when mip n of a large picture holds it several times, see rdMaterial_FindTiledMips
+    uint32_t tiledMipsU;
+    uint32_t tiledMipsV;
+#endif
 } rdTexture;
 
 typedef struct rdTextureHeader
