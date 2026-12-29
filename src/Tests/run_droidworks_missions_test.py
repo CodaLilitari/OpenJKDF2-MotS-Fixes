@@ -1,4 +1,4 @@
-"""Check DroidWorks' mission start, goals, paint tool and beam commands with the engine's own code."""
+"""Check DroidWorks' cameras, goals, paint tool, beam and catapult commands with the engine's own code."""
 import argparse
 import os
 from pathlib import Path
@@ -19,9 +19,8 @@ BLOCKS = (
     ('Dw/dwMission.h', r'^struct dwMissionObjective$'),
     ('Dw/dwMission.cpp', r'^extern "C" int dwMission_CheckObjectives\('),
     ('Dw/dwWorkshopDroidEditor.cpp', r'^int dwWorkshopDroidEditor::PaintPickedPart\('),
-    ('Dw/dwCog.c', r'^static void dwCog_PushLaserId\('),
 )
-VERBS = ('addlaser', 'addbeam', 'getlaserid', 'removelaser')
+VERBS = ('addlaser', 'addbeam', 'removelaser', 'getlasercolor', 'getlaserid', 'computecatapultvelocity')
 
 
 def production():
@@ -29,10 +28,10 @@ def production():
     for path, marker in BLOCKS:
         block = extract_block((SRC / path).read_text(encoding='utf-8'), marker, marker)
         parts.append(block + (';' if block.startswith('struct') else ''))
-    cog = (SRC / 'Dw/dwCog.c').read_text(encoding='utf-8')
+    cog = (SRC / 'Cog/sithCogFunctionThing.c').read_text(encoding='utf-8')
     table = []
     for verb in VERBS:
-        name = unique_match(r'sithCog_RegisterFunction\(sithCog_g_pSymbolTable, (\w+),\s*"' + verb + r'"\)',
+        name = unique_match(r'^\s*sithCog_RegisterFunction\(pCog, (\w+),\s*"' + verb + r'"\)',
                             cog, f'registration of {verb}')[1]
         parts.append(extract_block(cog, r'^void ' + name + r'\(', name))
         table.append(f'    {{"{verb}", {name}}},')
