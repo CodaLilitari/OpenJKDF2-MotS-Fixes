@@ -214,6 +214,8 @@ OpenJKDF2 does *not* include any original game assets; a valid copy of JKDF2 is 
 
 Support for playing the original soundtrack from Ogg Vorbis files is primarily supported for the GOG and Steam versions of the game assets. Original disk soundtracks can also be loaded from `MUSIC/1/Track<2..8>.ogg` and `MUSIC/2/Track<2..12>.ogg` for each disk's soundtrack. If files are missing, it will instead attempt to use a GOG track number from `MUSIC/Track<12..32>.ogg`. Dumping the soundtrack from disks at install time is planned for a future release of OpenJKDF2, but is not currently implemented.
 
+In OpenJedaii the DroidWorks missions play the music of their disc. Put your own Ogg Vorbis files of its CD tracks next to the four GOBs, as `MUSIC/Track2.ogg` to `MUSIC/Track13.ogg` or below `MUSIC/1`. Each mission plays from four of them, and missing ones are skipped.
+
 ## Platforms
 OpenJKDF2 supports the following configurations:
 

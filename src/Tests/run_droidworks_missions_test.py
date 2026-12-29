@@ -2,6 +2,7 @@
 import argparse
 import os
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
@@ -37,6 +38,12 @@ def production():
         table.append(f'    {{"{verb}", {name}}},')
     parts.append('struct Verb { const char* pName; void (*pfRun)(sithCog*); };')
     parts.append('static const Verb aVerbs[] = {\n' + '\n'.join(table) + '\n};')
+    # What Jedi Knight registers on top with -dwCompat, in builds with and without the real laser commands.
+    jk = extract_block((SRC / 'Cog/jkCog.c').read_text(encoding='utf-8'), r'^void jkCog_RegisterVerbs\(\)', 'JK verbs')
+    names = sorted(set(re.findall(r'sithCog_RegisterFunction\(\w+,\s*(\w+),', jk)))
+    parts += [f'static void {name}(sithCog*) {{}}' for name in names]
+    parts += ['#define QOL_IMPROVEMENTS', '#define PLATFORM_DROIDWORKS', jk, '#undef PLATFORM_DROIDWORKS',
+              jk.replace('jkCog_RegisterVerbs()', 'jkCog_RegisterVerbsWithoutLasers()')]
     # The follow camera is selected before its own definition in the engine's headers.
     return 'int sithCamera_SetCurrentCamera(SithCamera *pCamera);\n' + '\n'.join(parts) + '\n'
 

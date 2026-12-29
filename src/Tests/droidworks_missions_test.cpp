@@ -9,6 +9,7 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
+#include <string>
 #include <vector>
 
 #define DW_CAMERA 1
@@ -221,6 +222,15 @@ static tDwLaser* dwLaser_FindById(SithWorld*, uint32_t id)
     return NULL;
 }
 static void dwLaser_Remove(SithWorld*, tDwLaser* pLaser) { lasers.erase(lasers.begin() + (pLaser - lasers.data())); }
+
+/* ---- what Jedi Knight adds to the commands with -dwCompat ---- */
+
+static int Main_bMotsCompat;
+static void* sithCog_g_pSymbolTable;
+static std::vector<std::string> registered;
+static void sithCog_RegisterFunction(void*, void (*)(sithCog*), const char* pName) { registered.push_back(pName); }
+static void sithCog_AddIntSymbol(void*, int, const char*) {}
+static void jkRoleplay_RegisterCogVerbs() {}
 
 #include "droidworks_missions_production.inc"
 
@@ -443,6 +453,33 @@ static void catapults_throw_along_their_arm()
         assert(none.x == 0 && none.y == 0 && none.z == 0);
 }
 
+/* A name that comes a second time replaces the first. Empty stand-ins for the lasers may only fill a gap. */
+static void jedi_knight_keeps_the_real_laser_commands()
+{
+    auto times = [](const char* pName)
+    {
+        int count = 0;
+        for (const std::string& name : registered) count += name == pName;
+        return count;
+    };
+    registered.clear();
+    jkCog_RegisterVerbs();
+    assert(times("dwGetActivateBin") == 1);
+    for (const Verb& verb : aVerbs)
+        assert(!times(verb.pName));
+
+    registered.clear();
+    jkCog_RegisterVerbsWithoutLasers(); /* a build that has none */
+    for (const char* pName : {"addlaser", "addbeam", "removelaser", "getlaserid"})
+        assert(times(pName) == 1);
+
+    registered.clear();
+    Main_bDwCompat = 0;
+    jkCog_RegisterVerbsWithoutLasers();
+    assert(!times("addlaser") && !times("dwGetActivateBin"));
+    Main_bDwCompat = 1;
+}
+
 int main()
 {
     every_mission_starts_with_its_own_camera();
@@ -451,6 +488,7 @@ int main()
     painting_picks_the_color_of_the_part();
     scripts_can_draw_beams();
     catapults_throw_along_their_arm();
+    jedi_knight_keeps_the_real_laser_commands();
     puts("DroidWorks missions: cameras, goals, paint, beam and catapult commands passed");
     return 0;
 }
