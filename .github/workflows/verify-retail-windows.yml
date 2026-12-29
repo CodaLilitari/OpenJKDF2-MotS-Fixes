@@ -1,0 +1,83 @@
+name: Check the optional Microsoft DirectPlay comparison peer
+on:
+  push:
+    branches: [verify/retail-directplay-windows]
+permissions:
+  contents: read
+jobs:
+  loopback:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2022, windows-2025]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    steps:
+      - name: Check out the pinned library and examples
+        uses: actions/checkout@v4
+        with:
+          repository: CodaLilitari/OpenDPlay
+          ref: a6d9b40cdab8c45ba2beccf1e80729d4f849a537
+          persist-credentials: false
+      - name: Check for the legacy Windows component on the disposable runner
+        id: legacy
+        shell: powershell
+        run: |
+          $legacy = Get-WindowsOptionalFeature -Online | Where-Object FeatureName -eq DirectPlay
+          if ($legacy) {
+            $legacy | Select-Object FeatureName,State | Format-Table
+            if ($legacy.State -eq 'Disabled') {
+              Enable-WindowsOptionalFeature -Online -FeatureName DirectPlay -All -LimitAccess -NoRestart
+            }
+          }
+          $files = 'dplayx.dll','dpwsockx.dll','dplaysvr.exe' | ForEach-Object { Join-Path "$env:WINDIR\System32" $_ }
+          $present = @($files | Where-Object { Test-Path -LiteralPath $_ })
+          if ($present.Count -ne 3) {
+            '::notice::The server image lacks the legacy provider. Microsoft interop will be skipped.'
+          } else {
+            Get-Item -LiteralPath $present | ForEach-Object { "$($_.Name) $($_.VersionInfo.FileVersion)" }
+            'available=yes' | Out-File -FilePath $env:GITHUB_OUTPUT -Encoding utf8 -Append
+          }
+      - name: Build the two independent 64-bit peers
+        shell: bash
+        run: |
+          set -eu
+          cmake -G 'MinGW Makefiles' -S . -B "$RUNNER_TEMP/build" -DCMAKE_BUILD_TYPE=Release
+          cmake --build "$RUNNER_TEMP/build" --parallel 2
+          cmake --install "$RUNNER_TEMP/build" --prefix "$RUNNER_TEMP/prefix"
+          cmake -G 'MinGW Makefiles' -S examples -B "$RUNNER_TEMP/examples" -DCMAKE_BUILD_TYPE=Release -DCMAKE_PREFIX_PATH="$RUNNER_TEMP/prefix"
+          cmake --build "$RUNNER_TEMP/examples" --parallel 2
+          file "$RUNNER_TEMP"/examples/*peer.exe
+      - name: Run the WinSock session and frame checks
+        shell: pwsh
+        run: ctest --test-dir "$env:RUNNER_TEMP/build" --output-on-failure
+      - name: Compare IDirectPlay3A and OpenDPlay on loopback in both directions
+        if: steps.legacy.outputs.available == 'yes'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $dir = "$env:RUNNER_TEMP\examples"
+          function Test-PeerPair([string]$server, [string]$client) {
+            $prefix = "$env:RUNNER_TEMP\$server"
+            Write-Host "$server hosts, $client joins"
+            $hostProcess = Start-Process -FilePath "$dir\$server.exe" -ArgumentList 'host' -WindowStyle Hidden -RedirectStandardOutput "$prefix.out" -RedirectStandardError "$prefix.err" -PassThru
+            try {
+              Start-Sleep -Seconds 2
+              if ($hostProcess.HasExited) { return $false }
+              $guest = Start-Process -FilePath "$dir\$client.exe" -ArgumentList '127.0.0.1' -WindowStyle Hidden -RedirectStandardOutput "$prefix.guest.out" -RedirectStandardError "$prefix.guest.err" -PassThru
+              try {
+                if (-not $guest.WaitForExit(30000)) { return $false }
+                if (-not $hostProcess.WaitForExit(45000)) { return $false }
+                return ($hostProcess.ExitCode -eq 0 -and $guest.ExitCode -eq 0)
+              } finally {
+                if (-not $guest.HasExited) { Stop-Process -InputObject $guest }
+                Get-Content -LiteralPath "$prefix.guest.out","$prefix.guest.err" | ForEach-Object { Write-Host $_ }
+              }
+            } finally {
+              if (-not $hostProcess.HasExited) { Stop-Process -InputObject $hostProcess }
+              Get-Content -LiteralPath "$prefix.out","$prefix.err" | ForEach-Object { Write-Host $_ }
+            }
+          }
+          $guestOk = Test-PeerPair odp_peer dplay_peer
+          $hostOk = Test-PeerPair dplay_peer odp_peer
+          if (-not ($guestOk -and $hostOk)) {throw 'One or both Microsoft comparison sessions failed.'}
