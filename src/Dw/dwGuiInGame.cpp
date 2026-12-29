@@ -152,7 +152,7 @@ dwHelp* dwHelp_Ctor(dwHelp* pThis, dwRect* pRect, char* pAnimName, int speakerCo
 // Debriefing / end-game screens pushed by EndMission (sibling P6w2 / P7).
 // TODO(dw-decomp): dwGuiStatus (P6 wave 2), dwGuiOptions/Credits/dwEnding
 // (landed), dwCompleteMovie (P7 dwMain).
-dwSegment* dwGuiStatus_New(dwMission* pMission, float itemPct, float healthPct, int32_t chargeMax);
+dwSegment* dwGuiStatus_New(dwMission* pMission, float itemPct, float healthPct, int32_t missionSecs);
 dwSegment* dwGuiOptions_New(int index);         // dwGuiOptions.cpp
 dwSegment* dwGuiCredits_New(void);              // dwGuiCredits.cpp
 dwSegment* dwEnding_New(void);                  // dwEnding.cpp
@@ -1038,7 +1038,7 @@ void dwGuiInGame::EndMission()
     float invCur = sithInventory_GetInventory(pThing, 0x14);
     float maxHp = pThing->actorParams.maxHealth;
     float hp = pThing->actorParams.health;
-    int32_t chargeMax = (int32_t)invMax;
+    int32_t missionSecs = (int32_t)(sithTime_g_secGameTime + 0.5); // binary 0x420633: the report's clock
 
     int missionType = this->pMissionInfo->missionType;
     if (missionType != 5 && missionType != 4)
@@ -1047,24 +1047,8 @@ void dwGuiInGame::EndMission()
         sithCog_BroadcastMessage((SITH_MESSAGE)0x16, 0, 0, 0, 0);
         uint8_t rank = this->pMissionInfo->rank;
         if (rank > 2) rank = 2;
-        // Walk the mission objectives; an objective of this rank is satisfied
-        // when its inventory bin is owned. (dwMissionObjective: type@0xc,
-        // invBin@0x10, satisfied-flag@0x15 — DW record.)
-        dwListNode* pSentinel = this->pMissionInfo->pObjectives;
-        bAllObjectivesDone = true;
-        for (dwListNode* pNode = pSentinel->pNext; pNode != pSentinel; pNode = pNode->pNext)
-        {
-            uint8_t* pObj = (uint8_t*)pNode->pData;
-            pObj[0x15] = 0;
-            if (pObj[0xc] == rank)
-            {
-                flex_t owned = sithInventory_GetInventory(pThing, *(int*)(pObj + 0x10));
-                if (owned == 0.0f)
-                    bAllObjectivesDone = false;
-                else
-                    pObj[0x15] = 1;
-            }
-        }
+        // Note: a function of its own here, on typed records. The binary's byte offsets only fit in 32-bit.
+        bAllObjectivesDone = dwMission_CheckObjectives(this->pMissionInfo, rank, pThing) != 0;
     }
 
     CloseWorld();
@@ -1090,7 +1074,7 @@ void dwGuiInGame::EndMission()
             {
                 float itemPct = (invMax != 0.0f) ? (invCur / invMax) : 0.0f;
                 float hpPct = (maxHp != 0.0f) ? (hp / maxHp) : 0.0f;
-                dwSegment_Push(dwGuiStatus_New(this->pMissionInfo, itemPct, hpPct, chargeMax));
+                dwSegment_Push(dwGuiStatus_New(this->pMissionInfo, itemPct, hpPct, missionSecs));
                 dwSegment_Push(dwCompleteMovie_New(_rand() % 3));
             }
         }
@@ -1098,7 +1082,7 @@ void dwGuiInGame::EndMission()
         {
             float itemPct = (invMax != 0.0f) ? (invCur / invMax) : 0.0f;
             float hpPct = (maxHp != 0.0f) ? (hp / maxHp) : 0.0f;
-            dwSegment_Push(dwGuiStatus_New(this->pMissionInfo, itemPct, hpPct, chargeMax));
+            dwSegment_Push(dwGuiStatus_New(this->pMissionInfo, itemPct, hpPct, missionSecs));
         }
     }
     if (dwSegment_pActive != NULL)
