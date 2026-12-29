@@ -73,6 +73,14 @@ the fork-specific delta and the evidence used to justify it.
 - Calling a crate in mission 8 no longer crashes. The script's camera kept
   a sector of the drop-off level. As in the original, it now starts where
   the last camera stood.
+- DroidWorks missions have their music. Each one plays from four of the
+  disc's CD tracks and picks the next when one ends. Talks interrupt it, as
+  in the original. Put your own Ogg files into `MUSIC`, from `Track2.ogg` to
+  `Track13.ogg`. Missing tracks are skipped.
+- Jedi Knight with `-dwCompat` keeps DroidWorks' real laser commands. Empty
+  stand-ins had replaced them.
+- Leaving a DroidWorks mission frees its help and speech boxes the way they
+  were made.
 - Native `-droidworks` accepts a flat four-archive installation. Fixed
   shutdown ordering, skipped JK autosaves in this mode and kept the header
   readable in older short-notice RED exports.

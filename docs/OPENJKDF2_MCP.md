@@ -59,8 +59,9 @@ The [CLI guide](AGENT_WORKSPACE.md#droidworks) covers running it directly.
 DroidWorks missions draw in software or [OpenGL](MODERN_GRAPHICS.md#droidworks). In one retail
 data set all 15 missions reached an active player, returned distinct frames
 and exited cleanly. This tests startup. Goals, rank and reward were checked by
-hand on Incline. Music scripts, the other missions' goals and complete
-playthroughs remain unverified. The shared `static.jkl`
+hand on Incline. The other missions' goals and complete playthroughs remain
+unverified. A session holds the four archives only, so the missions'
+[music](../README.md) is silent there. The shared `static.jkl`
 is a resource bank. JK episodes, text and RP commands, network pairs, posed
 shots and render probes are outside this mode.
 
