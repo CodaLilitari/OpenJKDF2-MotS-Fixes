@@ -10,11 +10,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, macos-15-intel]
+        os: [macos-15]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 50
     env:
-      HOMEBREW_NO_AUTO_UPDATE: "1"
       HOMEBREW_NO_INSTALL_CLEANUP: "1"
       CMAKE_POLICY_VERSION_MINIMUM: "3.5"
       CC: clang
@@ -37,13 +36,17 @@ jobs:
       - name: Build, test and install the library
         run: |
           uname -m
+          test "$(uname -m)" = arm64
           cmake -S odp -B "$RUNNER_TEMP/lib-build" -DCMAKE_BUILD_TYPE=Release
           cmake --build "$RUNNER_TEMP/lib-build" --parallel 3
           ctest --test-dir "$RUNNER_TEMP/lib-build" --output-on-failure
           cmake --install "$RUNNER_TEMP/lib-build" --prefix "$RUNNER_TEMP/prefix"
       - name: Prepare the engine dependencies
         run: |
-          brew install imagemagick make openal-soft glew libmodplug libpng openssl@3
+          brew install make openal-soft glew libmodplug libpng openssl@3
+      - name: Prepare app icon tools
+        run: |
+          brew install imagemagick
           python3 -m venv "$RUNNER_TEMP/python"
           "$RUNNER_TEMP/python/bin/pip" install cogapp generate-iconset
           echo "$RUNNER_TEMP/python/bin" >> "$GITHUB_PATH"
@@ -67,4 +70,8 @@ jobs:
           grep -E ' _odp_(host|join)$| _stdComm_DP_Open$|stdComm_GNS_Startup' "$RUNNER_TEMP/symbols.txt"
           grep -q ' _odp_join$' "$RUNNER_TEMP/symbols.txt"
           grep -q 'stdComm_GNS_Startup' "$RUNNER_TEMP/symbols.txt"
-          test -x game/OpenJKDF2.app/Contents/MacOS/openjkdf2-64
+          bundle="game/OpenJKDF2.app/Contents/MacOS/openjkdf2-64"
+          test -x "$bundle"
+          file "$bundle"
+          otool -L "$bundle"
+          test "$(lipo -archs "$bundle")" = arm64
