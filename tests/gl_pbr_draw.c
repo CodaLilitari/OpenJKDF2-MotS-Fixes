@@ -159,6 +159,46 @@ int main(void)
     checkPixel("shadow follows its light", 0, p[0], p[1], p[2]);
     REQUIRE(p[0] > 1.0f && p[1] < 0.001f);
 
+    /* A sky's coordinates are homogeneous with their divisor in red. The edge
+     * of its white half lies in column 12, and without the division in column
+     * 3. The lamps next to it change nothing, and the level's fog has a share
+     * of its own there. */
+    static const unsigned char halves[] = {0,0,0,255, 255,255,255,255};
+    std3D_sceneMaterial_t sky = {.albedoFactor={1,1,1,1}, .roughnessFactor=1};
+    glGenTextures(1, &sky.albedoTexId);
+    glBindTexture(GL_TEXTURE_2D, sky.albedoTexId);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, 2, 1, 0, GL_RGBA, GL_UNSIGNED_BYTE, halves);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    scene.materials = &sky;
+    scene.materialCount = scene.triCount = 1;
+    tri[0].surfaceFlags = STD3D_SURF_FLAG_SKY;
+    for (int k=0; k<3; k++) {
+        std3D_sceneVertex_t *v = &tri[0].v[k];
+        const float q = 2 + v->pos[0];
+        v->uv[0] = 0.5f * q + 0.2f * (v->pos[0] - 0.5f);
+        v->uv[1] = 0;
+        v->colorRGBA[0] = q;
+        v->colorRGBA[1] = v->colorRGBA[2] = 1;
+    }
+    REQUIRE(glModernPbr_RenderScene(&scene, &cfg, &draw));
+    checkPixel("sky before the edge", 0, 0, 0, 0);
+    for (int k=0; k<3; k++) tri[0].v[k].uv[0] += 0.3f * tri[0].v[k].colorRGBA[0];
+    REQUIRE(glModernPbr_RenderScene(&scene, &cfg, &draw));
+    checkPixel("sky after it", 0, 1, 1, 1);
+    glReadBuffer(GL_COLOR_ATTACHMENT2);
+    glReadPixels(8, 8, 1, 1, GL_RGBA, GL_FLOAT, p);
+    REQUIRE(p[2] > 25000 && p[2] < 65000); /* no distance for GTAO, SSR and SSGI */
+    scene.fogEnabled = scene.fogMode = 1;
+    scene.fogEnd = 0.001f;
+    scene.fogMaxOpacity = 1;
+    REQUIRE(glModernPbr_RenderScene(&scene, &cfg, &draw));
+    checkPixel("sky without fog", 0, 1, 1, 1);
+    scene.fogSky = 0.25f;
+    REQUIRE(glModernPbr_RenderScene(&scene, &cfg, &draw));
+    checkPixel("sky with a quarter of fog", 0, 0.75f, 0.75f, 0.75f);
+    glDeleteTextures(1, &sky.albedoTexId);
+
     /* Draw a single changed pixel. Consecutive TAA frames should blend it,
      * while a frame skipped during a backend switch must start clean. */
     GLuint vao, tex[2];

@@ -52,6 +52,16 @@ The Windows build can use AMD FSR 3.1 before the HUD and final output. Build wit
 
 The offscreen Vulkan path has no Vulkan swapchain for presentation hooks. DLSS, DLAA, vendor ray reconstruction, frame generation, Reflex, Anti-Lag and HDR10 output remain inactive. Ray queries in compute shaders do not use SER. Stored legacy requests are retained for compatibility. Selecting a fresh preset clears them.
 
+### Skies
+
+A horizon or ceiling sky hangs on the view and not on its face. Classic projects it corner by corner after clipping. The other renderers draw whole faces, so `sithRenderSky_WorldToPicture` gives each corner coordinates with a divisor, and the shaders divide at every pixel. A sky isn't lit, so the divisor travels in the corner's red.
+
+- The picture lies in the same place in Classic, Modern, Ultra and all three Vulkan modes, also with a tilted camera. Tone mapping still changes its colors.
+- A ceiling sky goes on for 1000 units, as in Classic. Below its horizon there is nothing useful to see.
+- Lamps don't light a sky, and it has no ambient occlusion. SSR finds it behind everything else.
+- TAA and the Vulkan smoothing follow the picture and not the face.
+- In a level with fog, Modern and Ultra blend the sky by the profile's `skyFogFactor`. Vulkan leaves it clear.
+
 ### DroidWorks
 
 The original game draws in software only, and so do its missions here by default. Tick **OpenGL graphics** in the game's setup screen to draw them with OpenGL. The choice is saved for the whole game, not per player, and `r_softwareRenderer` in the console is the same setting. It works during a mission too. All 15 missions were compared in both and show the same scene.

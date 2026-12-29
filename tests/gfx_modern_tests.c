@@ -1661,6 +1661,54 @@ static void test_phase3_vulkan_headless_and_upscalers(void)
         CHECK(marks >= 16 && maxLoss <= 3 && maxBleed <= 3,
               "SVGF preserves bright console marks and dark surroundings");
 
+        /* A sky's coordinates are homogeneous with their divisor in red. The
+         * bands of its picture have to lie where the division puts them. */
+        static uint8_t bands[64 * 64 * 4];
+        for (unsigned i = 0; i < 64 * 64; ++i) {
+            memset(bands + i * 4u, (i % 64u) < 32u ? 18 : 245, 3);
+            bands[i * 4u + 3] = 255;
+        }
+        matte.cpuAlbedoRgba = bands;
+        matte.flags |= STD3D_MAT_FLAG_SKY;
+        const std3D_sceneTri_t walls[2] = { faces[0], faces[1] };
+        std3D_modernConfig_t outdoors = detail;
+        for (int f = 0; f < 2; ++f) {
+            faces[f].surfaceFlags = STD3D_SURF_FLAG_SKY;
+            for (int v = 0; v < 3; ++v) {
+                std3D_sceneVertex_t* vert = &faces[f].v[v];
+                const float q = 2.0f + 0.5f * vert->pos[0];
+                vert->uv[0] = 0.5f * q + 0.3f * (vert->pos[0] - 1.0f);
+                vert->uv[1] = 0.5f * q;
+                vert->colorRGBA[0] = q;
+            }
+        }
+        for (int m = 0; m < 3; ++m) {
+            outdoors.rtMode = modes[m];
+            vk_pathtrace_reset_history(&pt);
+            CHECK(vk_rt_update_scene(&rt, &vk, &panel, &outdoors) &&
+                  vk_pathtrace_render_frame(&pt, &vk, &rt, NULL, &panel, &outdoors) &&
+                  pt.stats.lastEffectiveRtMode == modes[m] &&
+                  vk_backend_readback_rgba8(&vk, rgba, frameBytes, NULL, NULL),
+                  "Render a sky in raster, hybrid and path-traced modes");
+            int checked = 0, wrong = 0;
+            for (int px = 42; px < 118; ++px) {
+                float band[3]; /* two pixels to the left, here, two to the right */
+                for (int k = 0; k < 3; ++k) {
+                    const float x = ((float)(px + 2 * k - 2) + 0.5f - 80.0f) / 80.0f * tanf(1.04719755f * 0.5f) * (16.0f / 9.0f) * 5.5f;
+                    const float u = 0.5f + 0.3f * (x - 1.0f) / (2.0f + 0.5f * x);
+                    band[k] = (u - floorf(u)) >= 0.5f;
+                }
+                if (band[0] != band[1] || band[1] != band[2]) continue;
+                ++checked;
+                wrong += (rgba[(45 * 160 + px) * 4] > 120) != (band[1] > 0.0f);
+            }
+            printf("[INFO] Sky in mode %d: %d pixels compared, %d wrong\n", modes[m], checked, wrong);
+            CHECK(checked > 40 && !wrong, "A sky's picture is divided at every pixel");
+        }
+        faces[0] = walls[0];
+        faces[1] = walls[1];
+        matte.flags &= ~STD3D_MAT_FLAG_SKY;
+
         /* An off-axis opaque baffle shadows a red lamp. Its shadow must
          * reduce red on the wall, without erasing the baked green channel. */
         static uint8_t neutral[64 * 64 * 4];

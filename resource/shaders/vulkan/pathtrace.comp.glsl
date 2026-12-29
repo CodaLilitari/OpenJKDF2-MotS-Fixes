@@ -200,6 +200,10 @@ bool candidateVisible(uint ti, vec2 b)
     if ((sf & SURF_SABER_BLADE) != 0u && evalSaberProfileDist(uv) > 0.54) return false;
     if ((sf & SURF_ALPHA_TEST) == 0u) return true;
 
+    if ((sf & SURF_SKY) != 0u)
+        uv = skyPictureUv(uv, tri.c0.r * b0 + tri.c1.r * b.x + tri.c2.r * b.y,
+                          tri.v0.xyz * b0 + tri.v1.xyz * b.x + tri.v2.xyz * b.y);
+
     float a = tri.c0.a * b0 + tri.c1.a * b.x + tri.c2.a * b.y;
     uint mid = floatBitsToUint(tri.n0.w);
     if (mid < ubo.counts.w) {
@@ -302,9 +306,11 @@ HitInfo traceScene(vec3 ro, vec3 rd, uint cullMask, bool isPrimaryRay)
     vec2 uv1  = vec2(tri.v1.w, tri.pv1.w);
     vec2 uv2  = vec2(tri.v2.w, tri.pv2.w);
     vec2 uv   = uv0 * b0 + uv1 * bary.x + uv2 * bary.y;
-    info.uv   = uv;
     uint matId  = floatBitsToUint(tri.n0.w);
     uint sFlags = floatBitsToUint(tri.n1.w);
+    bool isSky  = (sFlags & SURF_SKY) != 0u;
+    if (isSky) uv = skyPictureUv(uv, vcol.r, info.pos);
+    info.uv   = uv;
     info.surfaceFlags = sFlags;
 
     vec3 matAlb = vec3(1.0);
@@ -336,7 +342,7 @@ HitInfo traceScene(vec3 ro, vec3 rd, uint cullMask, bool isPrimaryRay)
     info.bakedLight = vcol.rgb;
     if (hasTex) {
         float fw = 1.0;
-        if (isPrimaryRay) {
+        if (isPrimaryRay && !isSky) {
             vec3 e1 = tri.v1.xyz - tri.v0.xyz;
             vec3 e2 = tri.v2.xyz - tri.v0.xyz;
             float worldArea2 = length(cross(e1, e2));

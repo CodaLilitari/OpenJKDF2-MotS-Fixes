@@ -1475,6 +1475,8 @@ static void sithRender_BeginModernSceneFrame(void)
             scene->fogStart       = fp.start;
             scene->fogEnd         = fp.end;
             scene->fogDensity     = fp.density;
+            scene->fogMaxOpacity  = fp.maxOpacity;
+            scene->fogSky         = fp.skyFogFactor;
         }
     }
 #endif
@@ -1665,6 +1667,23 @@ static void sithRender_CaptureModernSceneGeometryAndLights(void)
                     polyVerts[vi].colorRGBA[1] = g;
                     polyVerts[vi].colorRGBA[2] = b;
                     polyVerts[vi].colorRGBA[3] = (sFlags & STD3D_SURF_FLAG_TRANSLUCENT) ? 0.55f : 1.0f;
+
+                    if (sFlags & STD3D_SURF_FLAG_SKY) {
+                        /* The picture hangs on the view and not on the face. A sky isn't lit,
+                         * so red carries the divisor of its coordinates. */
+                        rdVector3 place;
+                        sithRenderSky_WorldToPicture(&place, s, &world->aVertices[vIdx]);
+                        polyVerts[vi].uv[0] = (float)place.x * invW;
+                        polyVerts[vi].uv[1] = (float)place.y * invH;
+                        polyVerts[vi].colorRGBA[0] = (float)place.z;
+
+                        if (scene->camera.hasPrevViewProj) {
+                            sithRenderSky_WorldToLastWorld(&place, s, &world->aVertices[vIdx]);
+                            polyVerts[vi].prevPos[0] = (float)place.x;
+                            polyVerts[vi].prevPos[1] = (float)place.y;
+                            polyVerts[vi].prevPos[2] = (float)place.z;
+                        }
+                    }
                 }
 
                 if (!validPoly) continue;
@@ -1812,6 +1831,7 @@ static void sithRender_CaptureModernSceneGeometryAndLights(void)
         scene->skyColorRGB[1] = scene->ambientRGB[1] * 0.20f;
         scene->skyColorRGB[2] = scene->ambientRGB[2] * 0.25f;
     }
+    sithRenderSky_KeepView();
 }
 
 void sithRender_Draw()

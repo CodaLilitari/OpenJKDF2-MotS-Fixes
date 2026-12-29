@@ -105,8 +105,8 @@ typedef struct std3D_sceneVertex_t
     float prevPos[3];     /* Previous-frame world-space position (for exact motion vectors) */
     float normal[3];      /* Unit world-space normal */
     float tangent[4];     /* Unit world-space tangent (xyz) + handedness sign (w = +/-1) */
-    float uv[2];          /* Normalized texture coordinates */
-    float colorRGBA[4];   /* Linear/sRGB vertex light & alpha tint */
+    float uv[2];          /* Normalized texture coordinates. On SKY they are homogeneous, uv / colorRGBA[0] */
+    float colorRGBA[4];   /* Linear/sRGB vertex light & alpha tint. A SKY isn't lit, see uv */
     float emissiveRGB[3]; /* Per-vertex emissive radiance (sabers, fullbrights) */
 } std3D_sceneVertex_t;
 
@@ -193,6 +193,8 @@ typedef struct std3D_sceneFrame_t
     float                  fogStart;
     float                  fogEnd;
     float                  fogDensity;
+    float                  fogMaxOpacity; /* Limit for everything but the sky */
+    float                  fogSky;        /* The sky's own fixed share of fog */
 
     uint32_t               levelRevision; /* Bumped on level open/close for static BLAS rebuild */
     uint32_t               sceneId;       /* Monotonic captured frame sequence number */
