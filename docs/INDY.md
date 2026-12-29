@@ -624,6 +624,25 @@ for 64 now. Jedi Knight's faces have up to 24. A model may have up to 1,024
 corners, texture corners and faces in one part, for Infernal Machine only. The
 largest have 524, 705 and 843, and Jedi Knight's loader stops at 512, 768 and 512.
 
+### What this engine still has to learn
+
+- **Scripts.** `ojIndy_OpenObjects` hands out every placed COG and its values,
+  and nothing runs them yet. All levels together use about 390 verbs. The engine
+  has 225 of those names from Jedi Knight and Mysteries of the Sith, but nobody
+  has checked that they mean the same here. Canyonlands needs 54 new ones for its
+  33 scripts, Babylon 30 more, and all 17 levels 148. Many are for the cameras of
+  cutscenes, for what Indy holds and for the paths of enemies.
+- **Until then** `ojIndyThings_IsBoard`, `ojIndyPlayer_LetGo` and
+  `ojIndyGame_FollowOpening` do what a script would have done. They hide the
+  boards of the cutscenes, free Indy at the start of Nub's Tomb and take him into
+  the pyramid of Teotihuacan. They can go when the scripts run.
+- **Sound.** The marks in the animations, for steps and the like, are read and
+  left out in `ojIndyThings_AddKey`.
+- **Indy.** Climbing, crawling, hanging on ledges, the whip, his weapons, the
+  mine cart and floating in the Aetherium. The lists of animations have a mode for
+  each thing that he holds, and `sithAnimClass_GetModeSlot` takes only the first
+  one on land and in the water.
+
 ### Placed COGs at world opening
 
 We compared RED's NDY bindings to the native module's opening logs on Windows and
