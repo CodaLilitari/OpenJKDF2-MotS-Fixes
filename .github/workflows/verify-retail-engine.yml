@@ -1,0 +1,84 @@
+name: Exercise the OpenJKDF2 retail provider over loopback
+on:
+  push:
+    branches: [verify/retail-directplay-engine]
+permissions:
+  contents: read
+jobs:
+  provider:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-26]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    env:
+      CC: clang
+      CXX: clang++
+      CMAKE_POLICY_VERSION_MINIMUM: "3.5"
+      HOMEBREW_NO_AUTO_UPDATE: "1"
+      HOMEBREW_NO_INSTALL_CLEANUP: "1"
+    steps:
+      - name: Check out the engine test
+        uses: actions/checkout@v4
+        with:
+          path: test
+          sparse-checkout: tests/retail-directplay
+          persist-credentials: false
+      - name: Check out the exact game under test
+        uses: actions/checkout@v4
+        with:
+          ref: 4e4e0566342992f8644677a304f7097848ada2bd
+          path: game
+          submodules: recursive
+          persist-credentials: false
+      - name: Check out OpenDPlay
+        uses: actions/checkout@v4
+        with:
+          repository: CodaLilitari/OpenDPlay
+          ref: a6d9b40cdab8c45ba2beccf1e80729d4f849a537
+          path: lib
+          persist-credentials: false
+      - name: Install Ubuntu dependencies
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y build-essential cmake make clang python3-venv bison zsh \
+              libgtk-3-dev libopenal-dev libglew-dev libssl-dev libprotobuf-dev libpng-dev libcurl4-openssl-dev \
+              protobuf-compiler libx11-dev libxext-dev libxcursor-dev libxinerama-dev libxi-dev libxrandr-dev \
+              libxss-dev libxxf86vm-dev libxtst-dev libxfixes-dev libxkbcommon-dev libwayland-dev \
+              wayland-protocols libasound2-dev libpulse-dev libdbus-1-dev libudev-dev
+      - name: Install macOS dependencies
+        if: runner.os == 'macOS'
+        run: |
+          brew install cmake make openal-soft glew libmodplug libpng openssl@3
+          echo "HOMEBREW_PREFIX=$(brew --prefix)" >> "$GITHUB_ENV"
+          echo "OPENSSL_ROOT_DIR=$(brew --prefix openssl@3)" >> "$GITHUB_ENV"
+      - name: Prepare native builds
+        run: |
+          python3 -m venv "$RUNNER_TEMP/python"
+          "$RUNNER_TEMP/python/bin/pip" install cogapp
+          echo "$RUNNER_TEMP/python/bin" >> "$GITHUB_PATH"
+          cmake -S lib -B "$RUNNER_TEMP/odb" -DCMAKE_BUILD_TYPE=Release
+          cmake --build "$RUNNER_TEMP/odb" --parallel 3
+          ctest --test-dir "$RUNNER_TEMP/odb" --output-on-failure
+          cmake --install "$RUNNER_TEMP/odb" --prefix "$RUNNER_TEMP/prefix"
+      - name: Link the test against the game
+        run: |
+          export OPENJKDF2_RELEASE_COMMIT="$(git -C game rev-parse HEAD)"
+          export OPENJKDF2_RELEASE_COMMIT_SHORT="${OPENJKDF2_RELEASE_COMMIT:0:8}"
+          cmake -S game -B "$RUNNER_TEMP/engine" \
+              -DOPENJKDF2_ENABLE_DIRECTPLAY=ON -DCMAKE_PREFIX_PATH="$RUNNER_TEMP/prefix" \
+              -DCMAKE_PROJECT_OpenJKDF2_INCLUDE="$GITHUB_WORKSPACE/test/tests/retail-directplay/check.cmake"
+          cmake --build "$RUNNER_TEMP/engine" --target directplay_test --parallel 4 > "$RUNNER_TEMP/compile.log" 2>&1 || {
+            grep -nE 'error:|CMake Error|undefined symbols|Undefined symbols|No such file|[Ee]rror [0-9]' "$RUNNER_TEMP/compile.log" | head -60 || true
+            tail -80 "$RUNNER_TEMP/compile.log"
+            exit 1
+          }
+          file "$RUNNER_TEMP/engine/directplay_test"
+      - name: Run both directions without game assets
+        run: |
+          cd "$RUNNER_TEMP/engine"
+          export LD_LIBRARY_PATH="$PWD/GameNetworkingSockets/lib:$PWD/GameNetworkingSockets/bin:$PWD"
+          export DYLD_LIBRARY_PATH="$PWD/GameNetworkingSockets/bin:$PWD/GameNetworkingSockets/lib:$PWD/openal/Darwin:$PWD/openal:$PWD"
+          ctest --no-tests=error -R '^directplay_test$' --repeat until-fail:5 -V

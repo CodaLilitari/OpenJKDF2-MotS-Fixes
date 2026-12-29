@@ -1,0 +1,27 @@
+# Test both directions of the optional OpenJKDF2 provider
+
+The [game integration in PR #586](https://github.com/shinyquagsire23/OpenJKDF2/pull/586) can be tested without a game installation. This C program links the complete `sith_engine` and uses its public connection functions. The second peer uses the OpenDPlay API directly. This exercises the two sides of the packet conversion separately. The reference byte strings are synthetic.
+
+- Check that GNS remains first, select retail TCP/IP, host on loopback, update the map and accept a password-protected join. Verify the app GUID, session fields, real player IDs and the departure event.
+- Exchange a team roster with a negative score, both forms of the saber status packet with signed powerups and a message acknowledgment. Compare the expected bytes on each side.
+- Reverse the roles. Check the game’s session listing, negotiated seed, player count and reply. Return to GNS and check that MotS still lists just GNS.
+
+## Run on Linux or macOS
+
+Use an OpenJKDF2 source checkout with its normal dependencies and submodules. Install OpenDPlay as in [BUILDING.md](https://github.com/CodaLilitari/OpenJedaii/blob/4e4e0566342992f8644677a304f7097848ada2bd/BUILDING.md). From the OpenJKDF2 source directory, set `test_dir` to the absolute path containing this file. The test can live outside the checkout.
+
+```sh
+test_dir="$PWD/tests/retail-directplay"
+build="$PWD/../jk-interop-build"
+CC=clang CXX=clang++ cmake -S . -B "$build" \
+    -DOPENJKDF2_ENABLE_DIRECTPLAY=ON -DCMAKE_PREFIX_PATH="$PWD/../odp-prefix" \
+    -DCMAKE_PROJECT_OpenJKDF2_INCLUDE="$test_dir/check.cmake"
+cmake --build "$build" --target directplay_test --parallel 4
+export LD_LIBRARY_PATH="$build/GameNetworkingSockets/lib:$build/GameNetworkingSockets/bin:$build"
+export DYLD_LIBRARY_PATH="$build/GameNetworkingSockets/bin:$build/GameNetworkingSockets/lib:$build/openal/Darwin:$build/openal:$build"
+ctest --test-dir "$build" --no-tests=error -R '^directplay_test$' -V --repeat until-fail:5
+```
+
+The test requires the standard DirectPlay ports to be available. It addresses only `127.0.0.1` but the library also listens on local network interfaces while hosting. Run on a trusted or isolated machine. No retail files, recorded network traffic, Wine, game display or privileged listener is required. Each side in this automated test uses OpenDPlay. The [separate native game procedure](https://github.com/CodaLilitari/OpenDPlay/blob/3512c1d9ddc173cdd79aaac1148027fd2845d52a/docs/JEDI_KNIGHT.md) checks the independent Microsoft implementation and real scores.
+
+The verification workflow checks out the test and game separately and pins both production revisions. The game branch does not acquire a CI workflow or a test dependency.

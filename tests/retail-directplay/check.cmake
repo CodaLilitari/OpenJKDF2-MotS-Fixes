@@ -1,0 +1,20 @@
+# Opt in from an unchanged OpenJKDF2 checkout with CMAKE_PROJECT_OpenJKDF2_INCLUDE.
+include_guard(GLOBAL)
+set(OPENJKDF2_TEST_DIR "${CMAKE_CURRENT_LIST_DIR}")
+
+macro(add_retail_check)
+    if(NOT OPENJKDF2_ENABLE_DIRECTPLAY OR NOT (TARGET_MACOS OR TARGET_LINUX))
+        message(FATAL_ERROR "The retail check needs a Linux or macOS build with OPENJKDF2_ENABLE_DIRECTPLAY=ON")
+    endif()
+    find_package(Threads REQUIRED)
+    add_executable(directplay_test EXCLUDE_FROM_ALL "${OPENJKDF2_TEST_DIR}/directplay_test.c")
+    target_link_libraries(directplay_test PRIVATE ${SDL2_COMMON_LIBS} sith_engine OpenDPlay::opendplay Threads::Threads)
+    if(TARGET_MACOS)
+        macos_target_add_standard_deps(directplay_test)
+    endif()
+    enable_testing()
+    add_test(NAME directplay_test COMMAND directplay_test)
+    set_tests_properties(directplay_test PROPERTIES TIMEOUT 25 RUN_SERIAL TRUE)
+endmacro()
+
+cmake_language(DEFER CALL add_retail_check)
