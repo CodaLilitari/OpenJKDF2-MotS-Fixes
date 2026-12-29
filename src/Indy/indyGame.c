@@ -85,6 +85,22 @@ static SithSector* ojIndyGame_FindSector(const rdVector3* pPos)
     return NULL;
 }
 
+// A place with something to see: dry, and with more walls than sky.
+static int ojIndyGame_IsScenery(const SithSector* pSector)
+{
+    int walls = 0;
+    for (int i = 0; i < pSector->numSurfaces; i++)
+    {
+        const SithSurface* pSurface = &pSector->surfaces[i];
+        if (pSurface->flags & (SITH_SURFACE_HORIZONSKY | SITH_SURFACE_CEILINGSKY))
+            walls--;
+        else if (!pSurface->pAdjoin && pSurface->surfaceInfo.face.material)
+            walls++;
+    }
+    return walls > 0 && !(pSector->flags & SITH_SECTOR_UNDERWATER)
+        && sithIntersect_IsSphereInSector(&pSector->center, 0.0, pSector);
+}
+
 static void ojIndyGame_PlaceCamera(void)
 {
     SithWorld* pWorld = sithWorld_g_pCurrentWorld;
@@ -101,14 +117,14 @@ static void ojIndyGame_PlaceCamera(void)
         stdPlatform_Printf("OpenJedaii Indy: no room at %f %f %f.\n", v[0], v[1], v[2]);
     }
 
-    ojIndyGame_pSector = pWorld->aSectors;
-    for (int i = 1; i < pWorld->numSectors; i++)
+    for (int i = 0; i < pWorld->numSectors; i++)
     {
         SithSector* pSector = &pWorld->aSectors[i];
-        if (!(pSector->flags & SITH_SECTOR_UNDERWATER) && pSector->radius > ojIndyGame_pSector->radius
-            && sithIntersect_IsSphereInSector(&pSector->center, 0.0, pSector))
+        if (ojIndyGame_IsScenery(pSector) && (!ojIndyGame_pSector || pSector->radius > ojIndyGame_pSector->radius))
             ojIndyGame_pSector = pSector;
     }
+    if (!ojIndyGame_pSector)
+        ojIndyGame_pSector = pWorld->aSectors;
     ojIndyGame_pos = ojIndyGame_pSector->center;
 }
 

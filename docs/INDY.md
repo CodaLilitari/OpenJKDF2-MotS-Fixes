@@ -65,9 +65,9 @@ shows the place itself, without anyone or anything in it.
 | Mouse, Left and Right, Q and E, Page Up and Page Down | Look around |
 | Esc | Quit |
 
-- The camera starts in the largest room without water. `--view X,Y,Z,PITCH,YAW`
-  puts it elsewhere, in level units and degrees. Yaw 0 looks along +Y and grows
-  to the left. The camera slides along walls.
+- The camera starts in the largest dry room that has more walls than sky.
+  `--view X,Y,Z,PITCH,YAW` puts it elsewhere, in level units and degrees. Yaw 0
+  looks along +Y and grows to the left. The camera slides along walls.
 - `--shot NEW.png` saves one picture of the window and quits. An existing file
   is refused.
 - The program returns 0 if the level opened and the picture was saved, and

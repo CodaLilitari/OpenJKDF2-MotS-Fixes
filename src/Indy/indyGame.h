@@ -19,7 +19,7 @@ typedef struct ojIndyGameRequest
     size_t levelSize;
     uint8_t* pShared;       // jones3dstatic.cnd, or NULL
     size_t sharedSize;
-    int bHasView;           // otherwise the camera starts in the largest dry room
+    int bHasView;           // otherwise the camera starts in the largest dry room that isn't mostly sky
     float view[5];          // position, then pitch and yaw in degrees
     char shotPath[1024];    // save one picture and quit, unless empty
 } ojIndyGameRequest;
