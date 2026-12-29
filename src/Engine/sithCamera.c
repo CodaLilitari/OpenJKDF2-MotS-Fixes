@@ -167,9 +167,8 @@ void sithCamera_ResetAllCameras()
     sithCamera_SetCameraFocus(&sithCamera_g_aCameras[7], v0, v0);
 #endif
 
-    // DroidWorks (0x44B190) always ends here with its follow camera. It forgets the current camera first:
-    // after an earlier mission that one still is the follow camera, and selecting it again would skip its
-    // reset and leave it in a sector of the level that is gone.
+    // Altered: clear the current camera before selecting the DroidWorks follow camera (0x44B267).
+    // After giving up a mission it can still be selected, which would skip dwCamera_Reset.
     if (Main_bDroidWorks) {
         sithCamera_g_bCurCameraSet = 0;
         sithCamera_g_pCurCamera = NULL;
