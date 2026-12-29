@@ -113,8 +113,9 @@ struct dwGui3DView : dwWidget
 };
 
 // ---- Added: shared software-render bracket for the DW 3D views ---------------
-// (factored out of dwWorkshopDroidEditor::Draw). DW has no HW path — the 3D
-// views render through the CPU rasterizer into the 8bpp back buffer. Call AFTER
+// (factored out of dwWorkshopDroidEditor::Draw). These views have no HW path —
+// they always render through the CPU rasterizer into the 8bpp back buffer,
+// also when the player chose OpenGL for the missions. Call AFTER
 // the Draw's dwGui3DView::Draw camera bring-up (which makes the view's camera
 // current); Begin locks the current camera canvas VBuffer, advances the frame
 // and arms the software rasterizer (rdroid_curAcceleration=0 AFTER

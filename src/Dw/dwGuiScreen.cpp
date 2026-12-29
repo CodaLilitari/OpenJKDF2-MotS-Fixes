@@ -117,6 +117,8 @@ dwImage* dwGuiScreen_CaptureShadedScreen()
     if (!stdDisplay_pCurVideoMode || !dwDisplay_pScreenImage) // Note: guard added
         return NULL;
 
+    dwDisplay_FlattenView(); // Added: the copy needs the mission view too
+
     rect.left = 0;
     rect.top = 0;
     rect.right = (int16_t)stdDisplay_pCurVideoMode->format.width;

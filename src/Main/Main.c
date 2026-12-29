@@ -605,10 +605,6 @@ int Main_Startup(const char *cmdline)
         jkQuakeConsole_Startup(); // Added
 #endif
         jkTouchControls_Startup(); // Added
-#ifdef RDRASTER_SOFTWARE_RENDERER
-        // Force sw renderer for Droidworks, for now
-        rdroid_bSoftwareRenderer = 1;
-#endif
         if (!dwMain_Startup())
             return 0;
         Window_SetDrawHandlers(stdDisplay_DrawAndFlipGdi, stdDisplay_SetCooperativeLevel);

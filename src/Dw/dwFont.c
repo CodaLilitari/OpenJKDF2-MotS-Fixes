@@ -10,6 +10,7 @@
 
 #include "Dw/dwFont.h"
 
+#include "Dw/dwDisplay.h" // Added: dwDisplay_Under
 #include "Dw/dwImage.h"
 #include "Dw/dwRect.h"
 #include "Engine/rdColormap.h"
@@ -237,13 +238,13 @@ void dwFont_DrawGlyph8(dwFont* pFont, dwImageBits* pBits, dwPoint* pPos, char ch
                         {
                             if (s == 1)
                             {
-                                out = ((uint8_t*)rdColormap_pCurMap->transparency)[(unsigned int)color * 0x100 + *pDst];
+                                out = ((uint8_t*)rdColormap_pCurMap->transparency)[(unsigned int)color * 0x100 + dwDisplay_Under(pBits, pDst)];
                             }
                             else
                             {
                                 out = s; // any other byte is written raw
                                 if (s == 2)
-                                    out = ((uint8_t*)rdColormap_pCurMap->transparency)[(unsigned int)*pDst * 0x100 + color];
+                                    out = ((uint8_t*)rdColormap_pCurMap->transparency)[(unsigned int)dwDisplay_Under(pBits, pDst) * 0x100 + color];
                             }
                         }
                         *pDst = out;
@@ -331,13 +332,13 @@ void dwFont_DrawGlyphClipped8(dwFont* pFont, dwImageBits* pBits, dwPoint* pPos, 
                         {
                             if (s == 1)
                             {
-                                out = ((uint8_t*)rdColormap_pCurMap->transparency)[(unsigned int)color * 0x100 + *pDst];
+                                out = ((uint8_t*)rdColormap_pCurMap->transparency)[(unsigned int)color * 0x100 + dwDisplay_Under(pBits, pDst)];
                             }
                             else
                             {
                                 out = s;
                                 if (s == 2)
-                                    out = ((uint8_t*)rdColormap_pCurMap->transparency)[(unsigned int)*pDst * 0x100 + color];
+                                    out = ((uint8_t*)rdColormap_pCurMap->transparency)[(unsigned int)dwDisplay_Under(pBits, pDst) * 0x100 + color];
                             }
                         }
                         *pDst = out;
