@@ -10,11 +10,12 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-15]
+        os: [macos-26]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 50
     env:
       HOMEBREW_NO_INSTALL_CLEANUP: "1"
+      HOMEBREW_NO_AUTO_UPDATE: "1"
       CMAKE_POLICY_VERSION_MINIMUM: "3.5"
       CC: clang
       CXX: clang++
@@ -43,7 +44,7 @@ jobs:
           cmake --install "$RUNNER_TEMP/lib-build" --prefix "$RUNNER_TEMP/prefix"
       - name: Prepare the engine dependencies
         run: |
-          brew install make openal-soft glew libmodplug libpng openssl@3
+          brew install cmake make openal-soft glew libmodplug libpng openssl@3
       - name: Prepare app icon tools
         run: |
           brew install imagemagick
