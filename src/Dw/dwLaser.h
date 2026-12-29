@@ -21,8 +21,9 @@
 // TraceBeam sends COG message 41 ("laserhit", DW-extended enum) to hit
 // things/surfaces and reflects off materials whose name starts with "MIR".
 //
-// Integration points (owners: dwCog / shared-engine hookup, NOT this unit):
-//   - the jkCog_addLaser/removeLaser/getLaserId stubs in src/Cog/jkCog.c;
+// Integration points outside this unit:
+//   - the COG verbs addlaser/addbeam/getlaserid/removelaser in dwCog.c (jkCog.c
+//     has stubs of the same names for -dwCompat);
 //   - the render hook: DW's sithRender_DrawLasers iterates the pool
 //     each frame, drawing entries whose owner (and target, if set) is alive
 //     (type != SITH_THING_FREE and !(thingflags & SITH_TF_DISABLED)) and

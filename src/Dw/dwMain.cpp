@@ -885,6 +885,9 @@ static bool dw_Startup(void)
     {
         const char* pProfile = (*pAutoMission != '\0') ? pAutoMission : "ME";
         dwPlayer_LoadPlr(pProfile); // restores dwCore_pWorkspaceNodes (the built droid)
+        // The mission measures the droid by its joints. The workshop would have drawn it by now, but here it has not
+        // been drawn yet, and joints of the current frame count as up to date. So begin a new frame.
+        rdroid_frameTrue++;
 #ifdef OPENJKDF2_AGENT_HOOKS
         if (stdAgent_DroidMission() && (!dwCore_pWorkspaceNodes ||
             dwCore_pWorkspaceNodes->pNext == dwCore_pWorkspaceNodes)) {

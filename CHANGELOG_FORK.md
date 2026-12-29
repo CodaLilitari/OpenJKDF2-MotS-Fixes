@@ -51,6 +51,17 @@ the fork-specific delta and the evidence used to justify it.
   All 15 missions started and exited cleanly on one retail data set. A RED
   edit changed live Incline gravity from 4 to 5.25. Campaign completion and
   workshop progress are untested.
+- DroidWorks missions can be won. Goals were read at the byte positions of
+  the 32-bit program, so a 64-bit build never counted one, and no rank or
+  reward came. Checked on Incline from the map to the saved profile. The
+  status report shows the time the mission took.
+- Starting a DroidWorks mission after giving one up no longer crashes. The
+  follow camera kept a sector of the level that was gone.
+- The paint tool in the droid workshop works. It read the color under the
+  pointer from a picture that was never drawn.
+- DroidWorks shows its ropes and laser beams. Added the script commands
+  `addbeam`, `addlaser`, `getlaserid` and `removelaser`. Missions started
+  by name give the test droid its real size.
 - Native `-droidworks` accepts a flat four-archive installation. Fixed
   shutdown ordering, skipped JK autosaves in this mode and kept the header
   readable in older short-notice RED exports.
