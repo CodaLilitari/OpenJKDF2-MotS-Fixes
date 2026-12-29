@@ -1,0 +1,70 @@
+name: Verify the optional OpenJKDF2 retail TCP/IP build
+on:
+  push:
+    branches: [verify/retail-directplay-macos]
+permissions:
+  contents: read
+
+jobs:
+  retail:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [macos-latest, macos-15-intel]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 50
+    env:
+      HOMEBREW_NO_AUTO_UPDATE: "1"
+      HOMEBREW_NO_INSTALL_CLEANUP: "1"
+      CMAKE_POLICY_VERSION_MINIMUM: "3.5"
+      CC: clang
+      CXX: clang++
+    steps:
+      - name: Check out OpenJKDF2 at the exact feature revision
+        uses: actions/checkout@v4
+        with:
+          path: game
+          ref: 4e4e0566342992f8644677a304f7097848ada2bd
+          submodules: recursive
+          persist-credentials: false
+      - name: Check out OpenDPlay at the documented revision
+        uses: actions/checkout@v4
+        with:
+          repository: CodaLilitari/OpenDPlay
+          path: odp
+          ref: a6d9b40cdab8c45ba2beccf1e80729d4f849a537
+          persist-credentials: false
+      - name: Build, test and install the library
+        run: |
+          uname -m
+          cmake -S odp -B "$RUNNER_TEMP/lib-build" -DCMAKE_BUILD_TYPE=Release
+          cmake --build "$RUNNER_TEMP/lib-build" --parallel 3
+          ctest --test-dir "$RUNNER_TEMP/lib-build" --output-on-failure
+          cmake --install "$RUNNER_TEMP/lib-build" --prefix "$RUNNER_TEMP/prefix"
+      - name: Prepare the engine dependencies
+        run: |
+          brew install imagemagick make openal-soft glew libmodplug libpng openssl@3
+          python3 -m venv "$RUNNER_TEMP/python"
+          "$RUNNER_TEMP/python/bin/pip" install cogapp generate-iconset
+          echo "$RUNNER_TEMP/python/bin" >> "$GITHUB_PATH"
+      - name: Build the game with both providers
+        run: |
+          export HOMEBREW_PREFIX="$(brew --prefix)"
+          export OPENJKDF2_RELEASE_COMMIT="$(git -C game rev-parse HEAD)"
+          export OPENJKDF2_RELEASE_COMMIT_SHORT="${OPENJKDF2_RELEASE_COMMIT:0:8}"
+          export OPENSSL_ROOT_DIR="$(brew --prefix openssl@3)"
+          work="$RUNNER_TEMP/game-build"
+          cmake -S game -B "$work" -DOPENJKDF2_ENABLE_DIRECTPLAY=ON -DCMAKE_PREFIX_PATH="$RUNNER_TEMP/prefix"
+          cmake --build "$work" --target openjkdf2-64 --parallel 4 > "$RUNNER_TEMP/build.txt" 2>&1 || {
+            grep -nE 'error:|CMake Error|undefined symbols|Undefined symbols|No such file|[Ee]rror [0-9]' "$RUNNER_TEMP/build.txt" | head -60 || true
+            tail -80 "$RUNNER_TEMP/build.txt"
+            exit 1
+          }
+          binary="$work/openjkdf2-64"
+          file "$binary"
+          shasum -a 256 "$binary"
+          nm "$binary" > "$RUNNER_TEMP/symbols.txt"
+          grep -E ' _odp_(host|join)$| _stdComm_DP_Open$|stdComm_GNS_Startup' "$RUNNER_TEMP/symbols.txt"
+          grep -q ' _odp_join$' "$RUNNER_TEMP/symbols.txt"
+          grep -q 'stdComm_GNS_Startup' "$RUNNER_TEMP/symbols.txt"
+          test -x game/OpenJKDF2.app/Contents/MacOS/openjkdf2-64
