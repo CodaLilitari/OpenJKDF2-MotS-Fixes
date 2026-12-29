@@ -6,6 +6,10 @@ the fork-specific delta and the evidence used to justify it.
 
 ## Unreleased · OpenJedaii
 
+- DroidWorks missions can use OpenGL. Tick **OpenGL graphics** in the game's
+  setup screen. Software stays the default, and the droid workshop keeps it.
+  All 15 missions show the same scene in both. GPU lighting and Vulkan are
+  not available there yet. [Details](docs/MODERN_GRAPHICS.md#droidworks).
 - Keep a picture over 256 the same size at every distance. A 512 or 1024
   MAT with ordinary smaller sizes doubled or quadrupled as the player
   stepped back. Levels that store repeated copies to make up for it, such

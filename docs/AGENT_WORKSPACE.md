@@ -63,6 +63,9 @@ python3 -B scripts/agent_scenario.py \
   --software --width 640 --height 480 --seconds 30
 ```
 
+Missions draw in software. Set `OPENJKDF2_RENDERER=opengl` in the environment
+of the command to test one in [OpenGL](MODERN_GRAPHICS.md#droidworks).
+
 For manual control, use `prepare --game droidworks`, then `run` with
 `--map Incline.jkl`. Omit `--episode` and `--episode-file`. The resulting
 engine arguments are `-agent -droidworks -map Incline.jkl -windowGUI`.

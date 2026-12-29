@@ -56,7 +56,7 @@ python3 -B tools/openjkdf2-mcp/tests/live_droidworks.py --config /absolute/confi
 
 `run_scenario` accepts the [Incline example](../examples/agent/droidworks-smoke.json).
 The [CLI guide](AGENT_WORKSPACE.md#droidworks) covers running it directly.
-DroidWorks uses the experimental native software renderer. In one retail
+DroidWorks missions draw in software or [OpenGL](MODERN_GRAPHICS.md#droidworks). In one retail
 data set all 15 missions reached an active player, returned distinct frames
 and exited cleanly. This tests startup. Music scripts, objectives, workshop
 progress and complete playthroughs remain unverified. The shared `static.jkl`

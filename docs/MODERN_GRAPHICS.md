@@ -52,6 +52,14 @@ The Windows build can use AMD FSR 3.1 before the HUD and final output. Build wit
 
 The offscreen Vulkan path has no Vulkan swapchain for presentation hooks. DLSS, DLAA, vendor ray reconstruction, frame generation, Reflex, Anti-Lag and HDR10 output remain inactive. Ray queries in compute shaders do not use SER. Stored legacy requests are retained for compatibility. Selecting a fresh preset clears them.
 
+### DroidWorks
+
+The original game draws in software only, and so do its missions here by default. Tick **OpenGL graphics** in the game's setup screen to draw them with OpenGL. The choice is saved for the whole game, not per player, and `r_softwareRenderer` in the console is the same setting. It works during a mission too. All 15 missions were compared in both and show the same scene.
+
+A graphics option at launch, such as `--gfx-preset=modern`, uses OpenGL for that run and leaves the saved choice alone. Filtering, anti-aliasing and image effects apply. The presets' GPU lighting and Vulkan are not connected there yet, so the view keeps Classic lighting. The droid workshop always draws in software.
+
+OpenGL shows at most 256 texture units of a MAT along each side, see [large MATs](mat-authoring.md#large-mats-with-several-stored-sizes). None of the game's own MATs is larger.
+
 ## 2. Graphics Presets
 
 Use **Setup → Display** for saved preferences. Choose a page in the second row. Changes stay in a draft while you move between pages. **OK** saves all five pages for the current player. **Cancel** or Escape discards the whole draft. The footer identifies your chosen profile. It shows **Custom** after individual changes. Hardware fallback can affect which renderer draws the frame.
