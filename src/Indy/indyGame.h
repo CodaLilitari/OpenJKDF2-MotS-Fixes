@@ -64,6 +64,9 @@ void ojIndyGame_Shutdown(void);
 // -1 if this mode was never asked for.
 int ojIndyGame_ExitCode(void);
 
+// Whether it only takes a picture. It then prints where everybody is, for whoever started it.
+int ojIndyGame_IsPicture(void);
+
 #ifdef __cplusplus
 }
 #endif

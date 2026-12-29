@@ -72,6 +72,11 @@ int ojIndyGame_ExitCode(void)
     return ojIndyGame_exitCode;
 }
 
+int ojIndyGame_IsPicture(void)
+{
+    return ojIndyGame_request.shotPath[0] != 0;
+}
+
 static void ojIndyGame_FreeRequest(void)
 {
     free(ojIndyGame_request.pLevel);
@@ -298,7 +303,7 @@ static uint32_t ojIndyGame_NextPress(void)
 
 static void ojIndyGame_Steer(flex_t seconds)
 {
-    const int bPicture = ojIndyGame_request.shotPath[0] != 0;
+    const int bPicture = ojIndyGame_IsPicture();
     uint32_t keys = ojIndyGame_ReadKeys();
     flex_t turn = -Window_lastXRel * OJ_INDY_MOUSE;
     flex_t look = -Window_lastYRel * OJ_INDY_MOUSE;
@@ -410,7 +415,7 @@ static void ojIndyGame_Draw(void)
     std3D_DrawMenu();
     rdFinishFrame();
 
-    if (ojIndyGame_request.shotPath[0] && ojIndyGame_frames >= 2 && !ojIndyGame_IsPressing())
+    if (ojIndyGame_IsPicture() && ojIndyGame_frames >= 2 && !ojIndyGame_IsPressing())
     {
         ojIndyGame_Report();
         std3D_ScreenshotWindow(ojIndyGame_request.shotPath);
@@ -519,7 +524,7 @@ int ojIndyGame_Startup(void)
     ojIndyGame_keys = 0;
     ojIndyGame_frames = 0;
     ojIndyGame_bOpen = 1;
-    if (!ojIndyGame_request.shotPath[0])
+    if (!ojIndyGame_IsPicture())
         ojIndyGame_exitCode = 0;
     jkGame_isDDraw = 1; // the engine draws the whole window, no menu
     return 1;
@@ -539,7 +544,7 @@ void ojIndyGame_Advance(void)
         Window_resized = 0;
     }
     sithTime_Advance();
-    if (ojIndyGame_request.shotPath[0]) // the same picture every time
+    if (ojIndyGame_IsPicture()) // the same picture every time
     {
         sithTime_g_msecGameTime += OJ_INDY_FRAME_MSEC - sithTime_g_frameTime;
         sithTime_g_secGameTime = sithTime_g_msecGameTime * 0.001;

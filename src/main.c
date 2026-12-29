@@ -659,6 +659,9 @@ int main(int argc, char** argv)
 #endif // TARGET_DREAMCAST
 #ifdef WIN64_STANDALONE
     int skipConsoleWindow = stdCapture_PreserveConsoleStreams(argc, argv);
+#ifdef OPENJEDAII_INDY_DESKTOP
+    skipConsoleWindow |= ojIndyGame_IsPicture(); // Added: what it prints is for whoever started it
+#endif
     if ((SDL_GetHintBoolean("SteamClientLaunch", 0) || SDL_GetHintBoolean("SteamOS", 0) || SDL_GetHintBoolean("SteamDeck", 0)) && SDL_GetHintBoolean("SteamGamepadUI", 0)) {
         skipConsoleWindow = 1;
     }
