@@ -254,6 +254,8 @@ if(PLAT_LINUX_64 OR PLAT_MINGW_X86_64)
 else()
     list(REMOVE_ITEM ENGINE_SOURCE_FILES
         ${PROJECT_SOURCE_DIR}/src/Indy/indyLevel.c
+        ${PROJECT_SOURCE_DIR}/src/Indy/indyWorld.c
+        ${PROJECT_SOURCE_DIR}/src/Indy/indyGame.c
         ${PROJECT_SOURCE_DIR}/src/Indy/indyDesktop.c)
 endif()
 if(NOT OPENJKDF2_AGENT_HOOKS)

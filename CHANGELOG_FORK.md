@@ -6,6 +6,13 @@ the fork-specific delta and the evidence used to justify it.
 
 ## Unreleased · OpenJedaii
 
+- Fly through an Infernal Machine level in this engine with `-indy --fly`, on
+  Windows x64 and Linux x86-64. Rooms, textures, colored light, water, sky and
+  fog match the game module's pictures from the same places. It needs no
+  extra module. Objects, characters, Indy and scripts are still missing, so
+  playing still takes the module. [Keys and options](docs/INDY.md#fly-through-a-level-in-this-engine).
+  Clipping a face has room for 64 corners instead of 32. Jedi Knight,
+  Mysteries of the Sith and DroidWorks draw as before.
 - Test a lightsaber where its swing is on every game step. The body was posed
   only once per drawn frame, so below the step rate the blade stood still in
   between and a quick cut could jump past its target. Between two stock

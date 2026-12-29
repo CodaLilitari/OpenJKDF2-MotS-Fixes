@@ -2,8 +2,10 @@
  * Desktop entry point for OpenJedaii's Indy profile.
  * Inspect CND data before initializing video. Gameplay runs in a separate
  * application layer with its own Sith ABI, save directory and renderer.
+ * --fly shows a level in this engine instead, see indyGame.h.
  */
 #include "indyDesktop.h"
+#include "indyGame.h"
 #include "indyLevel.h"
 
 #include <SDL.h>
@@ -11,7 +13,9 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#ifndef _WIN32
+#ifdef _WIN32
+#include <direct.h>
+#else
 #include <unistd.h>
 #include <errno.h>
 #endif
@@ -21,7 +25,9 @@ static const char *const banks[] = {"Jones3D.gob", "CD1.gob", "CD2.gob"};
 
 typedef struct {
     const char *data, *file, *level;
-    int inspect, list, headless, shared, userDir, version;
+    int inspect, list, headless, shared, version, fly, hasView;
+    const char *userDir, *shot;
+    float view[5];
     ojIndyRequest selection;
     const char *args[ARG_CAP];
     int count;
@@ -51,6 +57,20 @@ static int number(const char *s, int *out)
     return 1;
 }
 
+/* Where the camera stands and looks: X,Y,Z,PITCH,YAW */
+static int place(const char *s, float out[5])
+{
+    for (int i = 0; i < 5; ++i) {
+        char *end;
+        double value = SDL_strtod(s ? s : "",&end);
+        if (!s || end == s || !(value > -100000.0 && value < 100000.0) || *end != (i < 4 ? ',' : 0))
+            return 0;
+        out[i] = (float)value;
+        s = end+1;
+    }
+    return 1;
+}
+
 static int parse(Request *r, int argc, char **argv)
 {
     r->selection.material = r->selection.surface = -1;
@@ -72,6 +92,18 @@ static int parse(Request *r, int argc, char **argv)
         else if (!strcmp(arg,"--shared")) r->shared = 1;
         else if (!strcmp(arg,"--list")) r->list = 1;
         else if (!strcmp(arg,"--headless")) r->headless = 1;
+        else if (!strcmp(arg,"--fly")) r->fly = 1;
+        else if (!strcmp(arg,"--view")) {
+            if (r->hasView || !place(value,r->view)) return 0;
+            r->hasView = 1;
+            ++i;
+        } else if (!strcmp(arg,"--shot")) {
+            if (!value || !*value || r->shot) return 0;
+            r->shot = argv[++i];
+        } else if (!strcmp(arg,"--user-dir")) {
+            if (!value || !*value || r->userDir) return 0;
+            r->userDir = argv[++i];
+        }
         else if (!strcmp(arg,"--material")) {
             if (!number(value,&r->selection.material)) return 0;
             ++i;
@@ -87,13 +119,6 @@ static int parse(Request *r, int argc, char **argv)
              * command or choose a program from the game data directory. */
             if (r->count >= ARG_CAP-10 || !strcmp(arg,"--oj-level") || !strcmp(arg,"--oj-file"))
                 return 0;
-            if (!strcmp(arg,"--user-dir")) {
-                if (!value || !*value || r->userDir) return 0;
-                r->userDir = 1;
-                r->args[r->count++] = arg;
-                r->args[r->count++] = argv[++i];
-                continue;
-            }
             if (!strcmp(arg,"--version")) r->version = 1;
             r->args[r->count++] = arg;
         }
@@ -101,7 +126,9 @@ static int parse(Request *r, int argc, char **argv)
     if (r->list && (r->inspect || r->level || r->file)) return 0;
     if (r->file && (r->level || (!r->inspect && !r->data))) return 0;
     if (r->shared && (r->level || r->file || !r->inspect)) return 0;
-    if ((r->list || r->inspect) && ((!r->data && !r->file) || r->count != 1 || r->headless)) return 0;
+    if ((r->list || r->inspect) && ((!r->data && !r->file) || r->count != 1 || r->headless ||
+                                    r->fly || r->userDir)) return 0;
+    if (r->fly ? !r->data || r->headless || r->version : r->hasView || r->shot) return 0;
     if (!r->inspect && (r->selection.material >= 0 || r->selection.surface >= 0 ||
                         r->selection.fromSector >= 0)) return 0;
     return 1;
@@ -253,10 +280,10 @@ static void listLevels(const Bank set[3])
     puts("]}");
 }
 
-static const char *readWorld(const Bank set[3], const char *file, unsigned mission,
-                             const ojIndyRequest *selection, ojIndyLevel *world, const char **source)
+/* The whole file, for the caller to free. */
+static const char *loadWorld(const Bank set[3], const char *file, unsigned mission,
+                             uint8_t **bytes, uint32_t *size, const char **source)
 {
-    const char *name = mission ? ojIndy_LevelName(mission) : "jones3dstatic.cnd";
     const char *path = file;
     *source = "file";
     uint32_t offset = 0, length = 0;
@@ -275,15 +302,30 @@ static const char *readWorld(const Bank set[3], const char *file, unsigned missi
     }
     SDL_IOStream *stream = SDL_IOFromFile(path,"rb");
     if (!stream) return "cannot open level source";
-    Sint64 size = SDL_GetIOSize(stream);
-    if (file && size >= OJ_INDY_HEADER_SIZE && size <= OJ_INDY_MAX_LEVEL)
-        length = (uint32_t)size;
+    Sint64 whole = SDL_GetIOSize(stream);
+    if (file && whole >= OJ_INDY_HEADER_SIZE && whole <= OJ_INDY_MAX_LEVEL)
+        length = (uint32_t)whole;
     uint8_t *data = length ? (uint8_t *)malloc(length) : NULL;
-    const char *error = "invalid or incomplete level file";
-    if (data && readAt(stream,offset,data,length))
-        error = ojIndy_ReadLevel(data,length,selection,world);
-    free(data);
+    int complete = data && readAt(stream,offset,data,length);
     SDL_CloseIO(stream);
+    if (!complete) {
+        free(data);
+        return "invalid or incomplete level file";
+    }
+    *bytes = data;
+    *size = length;
+    return NULL;
+}
+
+static const char *readWorld(const Bank set[3], const char *file, unsigned mission,
+                             const ojIndyRequest *selection, ojIndyLevel *world, const char **source)
+{
+    const char *name = mission ? ojIndy_LevelName(mission) : "jones3dstatic.cnd";
+    uint8_t *data = NULL;
+    uint32_t length = 0;
+    const char *error = loadWorld(set,file,mission,&data,&length,source);
+    if (!error) error = ojIndy_ReadLevel(data,length,selection,world);
+    free(data);
     if (!error && !file && strcmp(name,world->name)) return "CND header and directory disagree";
     return error;
 }
@@ -316,6 +358,63 @@ static int inspect(const Request *request)
     }
     report(&world,&request->selection,source,sharedSource);
     return 0;
+}
+
+static int isAbsolute(const char *path)
+{
+#ifdef _WIN32
+    return path[0] == '/' || path[0] == '\\' || (path[0] && path[1] == ':');
+#else
+    return path[0] == '/';
+#endif
+}
+
+/* Everything is read before the settings folder becomes the working folder, so
+ * that relative names on the command line keep their meaning. */
+static int fly(const Request *r, int argc, char **argv)
+{
+    Bank set[3] = {0};
+    ojIndyGameRequest game;
+    SDL_zero(game);
+    if (!locate(r->data,set)) return fail("no readable Infernal Machine archive set");
+
+    const char *source;
+    uint32_t size = 0;
+    const char *error = loadWorld(set,r->file,r->level ? ojIndy_LevelNumber(r->level) : 1,&game.pLevel,&size,&source);
+    game.levelSize = size;
+    if (!error) error = loadWorld(set,NULL,0,&game.pShared,&size,&source);
+    game.sharedSize = size;
+    if (!error && r->shot) {
+        char *here = SDL_GetCurrentDirectory();
+        int length = SDL_snprintf(game.shotPath,sizeof(game.shotPath),"%s%s",
+                                  isAbsolute(r->shot) || !here ? "" : here,r->shot);
+        SDL_free(here);
+        if (length >= (int)sizeof(game.shotPath)) error = "the picture's name is too long";
+        else if (SDL_GetPathInfo(game.shotPath,NULL)) error = "the picture exists already";
+    }
+    if (!error) {
+        char *profile = r->userDir ? NULL : SDL_GetPrefPath("OpenJedaii","IndyEngine");
+        const char *folder = r->userDir ? r->userDir : profile;
+        if (!folder || chdir(folder)) error = "cannot open the settings folder";
+        SDL_free(profile);
+    }
+    if (error) {
+        free(game.pLevel);
+        free(game.pShared);
+        return fail(error);
+    }
+    game.bHasView = r->hasView;
+    memcpy(game.view,r->view,sizeof(game.view));
+    ojIndyGame_Request(&game);
+
+    /* The engine reads the same command line. Leave it the options that are not ours. */
+    for (int i = 1; i < argc; ++i) {
+        int ours = 1;
+        for (int j = 1; j < r->count; ++j)
+            if (r->args[j] == argv[i]) ours = 0;
+        if (ours) argv[i] = "";
+    }
+    return -1;
 }
 
 static int play(Request *r)
@@ -361,8 +460,10 @@ static int play(Request *r)
     if (!r->userDir && !r->version) {
         profile = SDL_GetPrefPath("OpenJedaii",r->file ? "IndyTest" : "Indy");
         if (!profile) return fail(SDL_GetError());
+    }
+    if (r->userDir || profile) {
         r->args[r->count++] = "--user-dir";
-        r->args[r->count++] = profile;
+        r->args[r->count++] = r->userDir ? r->userDir : profile;
     }
     r->args[r->count] = NULL;
 #ifdef _WIN32
@@ -388,15 +489,18 @@ int ojIndy_TryMain(int argc, char **argv)
     if (argc == 3 && !strcmp(argv[2],"--help")) {
         puts("OpenJedaii -indy [--data GAME_DIR] [--level NAME.cnd | --file COPY.cnd] [--user-dir DIR] [--headless] [game options]\n"
              "  -indy --data GAME_DIR --file COPY.cnd [--headless] [game options]\n"
+             "  -indy --fly --data GAME_DIR [--level NAME.cnd | --file COPY.cnd] [--view X,Y,Z,PITCH,YAW] [--shot NEW.png]\n"
+             "        [--user-dir DIR] [graphics options]\n"
              "  -indy --data GAME_DIR --list\n"
              "  -indy --inspect (--file COPY.cnd [--data GAME_DIR] | --data GAME_DIR [--level NAME.cnd | --shared])\n"
              "        [--surface INDEX] [--material SLOT] [--route FROM TO]\n"
              "  -indy --headless --data GAME_DIR --level NAME.cnd --frames N --state FILE\n"
              "        [--oj-probe SURFACE] [--oj-cog INDEX] [--oj-cog-links] [--oj-view FRAME] [--render gpu --oj-shot FRAME]\n"
-             "Inspection is built in. Play and headless simulation require the optional indy/ runtime.");
+             "Inspection and --fly are built in. Play and headless simulation require the optional indy/ runtime.");
         return 0;
     }
     Request r = {0};
     if (!parse(&r,argc,argv)) return fail("invalid arguments, see -indy --help");
+    if (r.fly) return fly(&r,argc,argv);
     return r.inspect || r.list ? inspect(&r) : play(&r);
 }

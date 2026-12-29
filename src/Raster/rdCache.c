@@ -101,9 +101,10 @@ rdProcEntry *rdCache_GetProcEntry()
         idx = rdCache_numProcFaces;
     }
 
-    if ( (unsigned int)(RDCACHE_MAX_VERTICES - rdCache_numUsedVertices) < 0x20 
-        || (unsigned int)(RDCACHE_MAX_VERTICES - rdCache_numUsedTexVertices) < 0x20
-        || (unsigned int)(RDCACHE_MAX_VERTICES - rdCache_numUsedIntensities) < 0x20) {
+    // Altered: was 0x20, see RDCLIP_WORK_VERTICES
+    if ( (unsigned int)(RDCACHE_MAX_VERTICES - rdCache_numUsedVertices) < RDCLIP_WORK_VERTICES
+        || (unsigned int)(RDCACHE_MAX_VERTICES - rdCache_numUsedTexVertices) < RDCLIP_WORK_VERTICES
+        || (unsigned int)(RDCACHE_MAX_VERTICES - rdCache_numUsedIntensities) < RDCLIP_WORK_VERTICES) {
 #ifdef QOL_IMPROVEMENTS
         rdCache_Flush();
         idx = rdCache_numProcFaces;
@@ -229,6 +230,13 @@ void rdCache_Flush()
 // How many units of the texture coordinates the drawn mip covers, across and down.
 static void rdCache_GetTextureSpan(const rdTexture* pTexture, const rdDDrawSurface* pSurface, int mipLevel, flex_t* pWidth, flex_t* pHeight)
 {
+    // Added: Infernal Machine counts whole pictures, not texels
+    if (Main_bIndy)
+    {
+        *pWidth = *pHeight = 1.0;
+        return;
+    }
+
     unsigned int width = 8, height = 8; // Added: nullptr check and fallback
     const tVBuffer* pMip = pTexture->texture_struct[mipLevel];
 
@@ -484,9 +492,9 @@ int rdCache_SendFaceListToHardware()
 
         if ( (active_6c->type & RD_FF_TEX_TRANSLUCENT) != 0 )
         {
-            expected_alpha = 90;
+            expected_alpha = Main_bIndy ? 255 : 90; // Altered: Infernal Machine's pictures say how solid they are
             flags_idk_ |= 0x200;
-            red_and_alpha = 90;
+            red_and_alpha = expected_alpha;
         }
         else
         {

@@ -29,6 +29,7 @@ typedef struct { rdTexture* texture_ptr; } rdTexinfo;
 typedef struct { uint32_t num_texinfo; rdTexinfo* texinfos[2]; } rdMaterial;
 
 static int rdroid_curAcceleration = 1;
+static int32_t Main_bIndy;
 static int locked, locks;
 static int stdDisplay_VBufferLock(tVBuffer* pBuffer)
 {
@@ -280,6 +281,13 @@ int main(void)
     expect(pTexture, &pTexture->opaqueMats[0], 0, 256, 256, "missing mip");
     expect(pTexture, &pTexture->opaqueMats[1], 1, 16, 16, "missing mip");
     destroy(pTexture);
+
+    /* Infernal Machine's coordinates count whole pictures, whatever their size. */
+    Main_bIndy = 1;
+    pTexture = build(512, 128, 4, 16, ORDINARY, 1, 0);
+    for (int i = 0; i < 4; ++i) expect(pTexture, &pTexture->opaqueMats[i], i, 1, 1, "whole pictures");
+    destroy(pTexture);
+    Main_bIndy = 0;
 
     assert(!locked);
     if (failures) { printf("%d measures are wrong\n", failures); return 1; }

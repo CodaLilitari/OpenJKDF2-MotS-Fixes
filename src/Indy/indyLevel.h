@@ -82,6 +82,65 @@ typedef struct ojIndyLevel {
 const char *ojIndy_ReadLevel(const uint8_t *data, size_t size, const ojIndyRequest *query,
                              ojIndyLevel *out);
 
+/* The tables of an accepted level, for building a world from it. They point
+ * into the caller's bytes and need them to stay. The getters below take indices
+ * that are in range for the same level. */
+typedef struct ojIndyTables {
+    const uint8_t *header, *descriptors, *pixels;
+    const uint8_t *vertices, *texVertices, *adjoins, *faces, *corners, *sectors, *sectorVertices;
+} ojIndyTables;
+
+/* Sky, detail distances and fog, as the level's header has them. */
+typedef struct ojIndySurroundings {
+    float ceilingHeight, horizonDistance;
+    float horizonOffset[2], ceilingOffset[2], detailDistances[4];
+    int fog;
+    float fogColor[4], fogStart, fogEnd;
+} ojIndySurroundings;
+
+typedef struct ojIndyAdjoin {
+    uint32_t flags, mirror;
+    float distance;
+} ojIndyAdjoin;
+
+/* material is a slot of this level, one of the shared world with
+ * OJ_INDY_SHARED_BIT set, or -1. adjoin is -1 on a solid face. */
+typedef struct ojIndyFace {
+    int32_t material, adjoin;
+    uint32_t flags, faceFlags, geometry, light, corners;
+    float extraLight[4], normal[3];
+} ojIndyFace;
+
+typedef struct ojIndyCorner {
+    uint32_t vertex;
+    int32_t texVertex; /* -1 for none */
+    float light[4];
+} ojIndyCorner;
+
+typedef struct ojIndySector {
+    uint32_t flags, firstFace, faces, vertices;
+    float ambientLight[4], extraLight[4], tint[3];
+    float collideBox[6], boundBox[6], center[3], radius;
+} ojIndySector;
+
+/* Like ojIndy_ReadLevel, and also hands out the tables. Numbers that only a
+ * world needs, such as the sky and the sectors' light, are checked here too. */
+const char *ojIndy_OpenLevel(const uint8_t *data, size_t size, ojIndyLevel *out, ojIndyTables *tables);
+
+void ojIndy_GetSurroundings(const ojIndyTables *t, ojIndySurroundings *out);
+void ojIndy_GetVertex(const ojIndyTables *t, uint32_t index, float out[3]);
+void ojIndy_GetTexVertex(const ojIndyTables *t, uint32_t index, float out[2]);
+void ojIndy_GetAdjoin(const ojIndyTables *t, uint32_t index, ojIndyAdjoin *out);
+void ojIndy_GetFace(const ojIndyTables *t, uint32_t index, ojIndyFace *out);
+void ojIndy_GetCorner(const ojIndyTables *t, uint32_t index, ojIndyCorner *out);
+void ojIndy_GetSector(const ojIndyTables *t, uint32_t index, ojIndySector *out);
+uint32_t ojIndy_GetSectorVertex(const ojIndyTables *t, uint32_t index);
+
+/* All pictures share one block, in slot order. Pass the end of the previous
+ * material (0 for the first) and get this one's end. out->firstByte counts
+ * from the start of the block. */
+uint32_t ojIndy_GetMaterial(const ojIndyTables *t, uint32_t index, uint32_t previousEnd, ojIndyMaterial *out);
+
 #ifdef __cplusplus
 }
 #endif

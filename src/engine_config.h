@@ -125,6 +125,14 @@
 // Weapon-related limits
 #define MAX_DEFLECTION_BOUNCES (6)
 
+// Added: room for one face's corners while it is clipped. A face of Jedi Knight has up to 24 corners,
+// one of Infernal Machine up to 42, and every plane that cuts it can add one.
+#if defined(NO_JK_MMAP) && !defined(TARGET_RETRO_HOMEBREW)
+#define RDCLIP_WORK_VERTICES (64)
+#else
+#define RDCLIP_WORK_VERTICES (32)
+#endif
+
 #if defined(TARGET_RETRO_HOMEBREW)
 #define RDCACHE_MAX_TRIS (0x80) // theoretical max 0x800?
 #define RDCACHE_MAX_VERTICES (0x180) // theoretical max 0x1800?

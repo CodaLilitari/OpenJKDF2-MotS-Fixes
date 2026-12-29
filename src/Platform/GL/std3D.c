@@ -1,4 +1,5 @@
 #include "Platform/std3D.h"
+#include "Platform/Common/std3DTexels.h"
 
 #include "Raster/rdCache.h"
 #include "Raster/rdZRaster.h"
@@ -4486,6 +4487,14 @@ int std3D_AddToTextureCache(tVBuffer *vbuf, rdDDrawSurface *texture, int is_alph
 #if 1
         if (!is_alpha_tex)
             glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB8, width, height, 0,  GL_RGB, GL_UNSIGNED_SHORT_5_6_5_REV, image_8bpp);
+        else if (Main_bIndy && vbuf->format.format.unk_40 == 4) {
+            // Added: Infernal Machine's pictures with soft edges
+            uint8_t* image_8888 = (uint8_t*)malloc((size_t)width * height * 4);
+            if (image_8888)
+                std3D_Expand4444(image_8bpp, vbuf->sdlSurface->pitch, width, height, image_8888);
+            glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, image_8888);
+            free(image_8888);
+        }
         else {
             // Added: a see-through texel carries no color, whatever the MAT stored there, so that
             // a filtered edge holds only the solid texels' color (see default_f.glsl).

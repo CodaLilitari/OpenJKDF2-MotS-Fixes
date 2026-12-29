@@ -40,6 +40,7 @@
 #include "Gui/jkGUIDisplay.h"
 #include "World/jkPlayer.h"
 #include "Dw/dwMain.h"
+#include "Indy/indyGame.h"
 #if defined(QOL_IMPROVEMENTS) && defined(PLATFORM_JKZONE)
 #include "Platform/Networking/JKZone/stdComm_JKZone.h" // Added: JK Zone games
 #include "Platform/Networking/JKZone/jkzone_level.h"
@@ -241,6 +242,12 @@ void jkMain_GuiAdvance()
         dwMain_GuiAdvance();
         return;
     }
+#ifdef OPENJEDAII_INDY_DESKTOP
+    if (Main_bIndy) {
+        ojIndyGame_Advance();
+        return;
+    }
+#endif
 
     if ( !g_app_suspended )
     {

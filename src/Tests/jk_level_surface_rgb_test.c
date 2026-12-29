@@ -33,7 +33,7 @@ static void check(int ok, const char* expr, int line) {
 }
 #define CHECK(x) check(!!(x), #x, __LINE__)
 
-static int32_t Main_bMotsCompat;
+static int32_t Main_bMotsCompat, Main_bIndy;
 static int rdroid_curAcceleration, sithRender_renderflags;
 static int sithRender_geoMode, sithRender_lightMode, sithRender_texMode;
 static int sithRender_lightingIRMode = 1, sithRender_bResetCameraAspect = 1;
@@ -111,6 +111,9 @@ int main(void) {
     CHECK(sithRender_LevelStoresSurfaceRGB(&negative) == 0);
     Main_bMotsCompat = 1; // MotS draws its stored color through render flag 0x80 instead.
     CHECK(sithRender_LevelStoresSurfaceRGB(&colored) == 0);
+    Main_bMotsCompat = 0; Main_bIndy = 1; // Infernal Machine's always do, whatever the flags say.
+    CHECK(sithRender_LevelStoresSurfaceRGB(&stock) == 1);
+    Main_bIndy = 0;
 
     // A JK-mode level with four-channel rows, accelerated: drawn from stored color
     // after the real sithRender_Open, which still does all of its other work.

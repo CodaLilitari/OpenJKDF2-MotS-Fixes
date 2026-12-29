@@ -35,9 +35,9 @@ flex_t* pDestRedIVert;
 flex_t* pDestGreenIVert;
 flex_t* pDestBlueIVert;
 
-flex_t workRedIVerts[32];
-flex_t workGreenIVerts[32];
-flex_t workBlueIVerts[32];
+flex_t workRedIVerts[RDCLIP_WORK_VERTICES];
+flex_t workGreenIVerts[RDCLIP_WORK_VERTICES];
+flex_t workBlueIVerts[RDCLIP_WORK_VERTICES];
 #endif // JKM_LIGHTING
 
 #else // RDCLIP_WORK_BUFFERS_IN_STACK_MEM
@@ -50,20 +50,20 @@ flex_t workBlueIVerts[32];
     flex_t* NO_ALIAS pDestRedIVert; \
     flex_t* NO_ALIAS pDestGreenIVert; \
     flex_t* NO_ALIAS pDestBlueIVert; \
-    flex_t workRedIVerts[32]; \
-    flex_t workGreenIVerts[32]; \
-    flex_t workBlueIVerts[32];
+    flex_t workRedIVerts[RDCLIP_WORK_VERTICES]; \
+    flex_t workGreenIVerts[RDCLIP_WORK_VERTICES]; \
+    flex_t workBlueIVerts[RDCLIP_WORK_VERTICES];
 #else
 #define INST_WORKBUFS_MOTS
 #endif
 
 #define INST_WORKBUFS \
     rdVector3* NO_ALIAS pSourceVert; \
-    flex_t workIVerts[32]; \
-    rdVector3 workVerts[32]; \
+    flex_t workIVerts[RDCLIP_WORK_VERTICES]; \
+    rdVector3 workVerts[RDCLIP_WORK_VERTICES]; \
     rdVector3* NO_ALIAS pDestVert; \
     flex_t* NO_ALIAS pDestIVert; \
-    rdVector2 workTVerts[32]; \
+    rdVector2 workTVerts[RDCLIP_WORK_VERTICES]; \
     flex_t* NO_ALIAS pSourceIVert; \
     rdVector2* NO_ALIAS pSourceTVert; \
     rdVector2* NO_ALIAS pDestTVert;
@@ -80,9 +80,9 @@ flex_t workBlueIVerts[32];
 
 #define INST_ARG_COPIES \
     rdClipFrustum _clipFrustum = *pClipFrustum; \
-    rdVector3 _vertices[32];\
-    rdVector2 _tvertices[32];\
-    flex_t _ivertices[32];\
+    rdVector3 _vertices[RDCLIP_WORK_VERTICES];\
+    rdVector2 _tvertices[RDCLIP_WORK_VERTICES];\
+    flex_t _ivertices[RDCLIP_WORK_VERTICES];\
     _memcpy(_vertices, pSourceVert, numVertices*sizeof(rdVector3)); \
     _memcpy(_tvertices, pSourceTVert, numVertices*sizeof(rdVector2)); \
     _memcpy(_ivertices, pSourceIVert, numVertices*sizeof(flex_t)); \
@@ -93,8 +93,8 @@ flex_t workBlueIVerts[32];
 
 #define INST_ARG_COPIES_T \
     rdClipFrustum _clipFrustum = *pClipFrustum; \
-    rdVector3 _vertices[32];\
-    rdVector2 _tvertices[32];\
+    rdVector3 _vertices[RDCLIP_WORK_VERTICES];\
+    rdVector2 _tvertices[RDCLIP_WORK_VERTICES];\
     _memcpy(_vertices, pSourceVert, numVertices*sizeof(rdVector3)); \
     _memcpy(_tvertices, pSourceTVert, numVertices*sizeof(rdVector2)); \
     pClipFrustum = &_clipFrustum; \
@@ -103,7 +103,7 @@ flex_t workBlueIVerts[32];
 
 #define INST_ARG_COPIES_W \
     rdClipFrustum _clipFrustum = *pClipFrustum; \
-    rdVector3 _vertices[32];\
+    rdVector3 _vertices[RDCLIP_WORK_VERTICES];\
     _memcpy(_vertices, pSourceVert, numVertices*sizeof(rdVector3)); \
     pClipFrustum = &_clipFrustum; \
     pSourceVert = _vertices;
