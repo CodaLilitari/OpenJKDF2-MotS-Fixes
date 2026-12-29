@@ -19,6 +19,7 @@
 // dwCog_RegisterVerbs are dwCog part 1 (P8), not here.
 
 #include "Dw/dwCog.h"
+#include "Dw/dwLaser.h"
 #include "Dw/dwWidget.h" // dwWidgetMsg + dwWidget_DispatchMsg (HUD refresh)
 
 #include "Cog/sithCog.h"
@@ -907,6 +908,44 @@ void dwCog_SetupCrystalInventory(sithCog* pCtx)
     dwCog_HudRefreshInventory();
 }
 
+// "addlaser", "addbeam", "getlaserid", "removelaser" — the world's laser pool
+// (dwLaser.c). A laser starts at one thing, flies straight on and bounces off
+// mirrors. A beam joins two things, the missions draw ropes with it. The id
+// names the entry for removelaser; -1 when there is none.
+static void dwCog_PushLaserId(sithCog* pCtx, tDwLaser* pLaser)
+{
+    sithCogExec_PushInt(pCtx, pLaser ? (int32_t)pLaser->id : -1);
+}
+void dwCog_AddLaser(sithCog* pCtx)
+{
+    flex_t width = sithCogExec_PopFlex(pCtx);
+    int color = sithCogExec_PopInt(pCtx);
+    SithThing* pThing = sithCogExec_PopThing(pCtx);
+
+    dwCog_PushLaserId(pCtx, pThing ? dwLaser_Add(sithWorld_g_pCurrentWorld, pThing, NULL, color, width) : NULL);
+}
+void dwCog_AddBeam(sithCog* pCtx)
+{
+    flex_t width = sithCogExec_PopFlex(pCtx);
+    int color = sithCogExec_PopInt(pCtx);
+    SithThing* pTo = sithCogExec_PopThing(pCtx);
+    SithThing* pFrom = sithCogExec_PopThing(pCtx);
+
+    dwCog_PushLaserId(pCtx, pFrom && pTo ? dwLaser_Add(sithWorld_g_pCurrentWorld, pFrom, pTo, color, width) : NULL);
+}
+void dwCog_GetLaserId(sithCog* pCtx)
+{
+    SithThing* pThing = sithCogExec_PopThing(pCtx);
+
+    dwCog_PushLaserId(pCtx, pThing ? dwLaser_FindByThing(sithWorld_g_pCurrentWorld, pThing) : NULL);
+}
+void dwCog_RemoveLaser(sithCog* pCtx)
+{
+    tDwLaser* pLaser = dwLaser_FindById(sithWorld_g_pCurrentWorld, (uint32_t)sithCogExec_PopInt(pCtx));
+    if (pLaser)
+        dwLaser_Remove(sithWorld_g_pCurrentWorld, pLaser);
+}
+
 void dwCog_RegisterVerbs(void)
 {
     // --- READY (wired) ---------------------------------------------------
@@ -958,6 +997,12 @@ void dwCog_RegisterVerbs(void)
     sithCog_RegisterFunction(sithCog_g_pSymbolTable, dwCog_ChangeInv,       "changeinv");
     sithCog_RegisterFunction(sithCog_g_pSymbolTable, dwCog_SetInvAvailable, "setinvavailable");
     sithCog_RegisterFunction(sithCog_g_pSymbolTable, dwCog_SetupCrystalInventory, "dwsetupcrystalinventory");
+
+    // lasers and ropes
+    sithCog_RegisterFunction(sithCog_g_pSymbolTable, dwCog_AddLaser,         "addlaser");
+    sithCog_RegisterFunction(sithCog_g_pSymbolTable, dwCog_AddBeam,          "addbeam");
+    sithCog_RegisterFunction(sithCog_g_pSymbolTable, dwCog_GetLaserId,       "getlaserid");
+    sithCog_RegisterFunction(sithCog_g_pSymbolTable, dwCog_RemoveLaser,      "removelaser");
 
     // --- ALL 34 of 34 verbs registered (2026-07-18) -----------------------
     // The dwGuiInGame 0x110-0x130 struct region was re-derived from the binary
