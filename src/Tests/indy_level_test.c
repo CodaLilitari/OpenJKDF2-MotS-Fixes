@@ -59,6 +59,109 @@ static void fixture(uint8_t *b)
     }
 }
 
+static uint32_t bits(float value)
+{
+    uint32_t n;
+    memcpy(&n, &value, sizeof(n));
+    return n;
+}
+
+/* Every field that a world is built from gets a value of its own. */
+static int tables(void)
+{
+    uint8_t b[END];
+    ojIndyLevel r;
+    ojIndyTables t;
+    fixture(b);
+    for (unsigned i = 0; i < 10; ++i) put(b + 1296 + 4*i, bits(10.0f + (float)i));
+    put(b + 1336, 1);
+    for (unsigned i = 0; i < 6; ++i) put(b + 1340 + 4*i, bits(30.0f + (float)i));
+    put(b + UV + 8, bits(0.25f)); put(b + UV + 12, bits(-1.5f));
+    put(b + ADJOIN + 8, bits(0.5f));
+    put(b + FACE, UINT32_MAX);
+    for (unsigned i = 0; i < 4; ++i) put(b + FACE + 4 + 4*i, 0x10 + i);
+    for (unsigned i = 0; i < 4; ++i) put(b + FACE + 24 + 4*i, bits(0.1f * (float)i));
+    put(b + CORNERS + 24 + 4, UINT32_MAX);
+    for (unsigned i = 0; i < 4; ++i) put(b + CORNERS + 24 + 8 + 4*i, bits(0.2f * (float)i));
+    put(b + SECTOR + 244, 0x1002);
+    for (unsigned i = 0; i < 11; ++i) put(b + SECTOR + 244 + 4 + 4*i, bits(1.0f + (float)i));
+    for (unsigned i = 0; i < 12; ++i) put(b + SECTOR + 244 + 84 + 4*i, bits(20.0f + (float)i));
+    for (unsigned i = 0; i < 4; ++i) put(b + SECTOR + 244 + 200 + 4*i, bits(40.0f + (float)i));
+    CHECK(!ojIndy_OpenLevel(b, END, &r, &t));
+    CHECK(r.surfaces == 2 && r.corners == 6 && t.header == b);
+
+    ojIndySurroundings env;
+    ojIndy_GetSurroundings(&t, &env);
+    CHECK(env.ceilingHeight == 10.0f && env.horizonDistance == 11.0f);
+    CHECK(env.horizonOffset[0] == 12.0f && env.horizonOffset[1] == 13.0f);
+    CHECK(env.ceilingOffset[0] == 14.0f && env.ceilingOffset[1] == 15.0f);
+    CHECK(env.detailDistances[0] == 16.0f && env.detailDistances[3] == 19.0f);
+    CHECK(env.fog && env.fogColor[0] == 30.0f && env.fogColor[3] == 33.0f);
+    CHECK(env.fogStart == 34.0f && env.fogEnd == 35.0f);
+
+    float xyz[3], uv[2];
+    ojIndy_GetVertex(&t, 1, xyz);
+    CHECK(xyz[0] == 1.0f && xyz[1] == 0.0f && xyz[2] == 0.0f);
+    ojIndy_GetVertex(&t, 2, xyz);
+    CHECK(xyz[0] == 0.0f && xyz[1] == 1.0f && xyz[2] == 0.0f);
+    ojIndy_GetTexVertex(&t, 1, uv);
+    CHECK(uv[0] == 0.25f && uv[1] == -1.5f);
+
+    ojIndyAdjoin a;
+    ojIndy_GetAdjoin(&t, 0, &a);
+    CHECK(a.flags == 3 && a.mirror == 1 && a.distance == 0.5f);
+    ojIndy_GetAdjoin(&t, 1, &a);
+    CHECK(a.flags == 1 && a.mirror == 0);
+
+    ojIndyFace f;
+    ojIndy_GetFace(&t, 0, &f);
+    CHECK(f.material == -1 && f.flags == 0x10 && f.faceFlags == 0x11);
+    CHECK(f.geometry == 0x12 && f.light == 0x13 && f.adjoin == 0 && f.corners == 3);
+    CHECK(f.extraLight[0] == 0.0f && f.extraLight[3] == 0.1f * 3.0f && f.normal[2] == 1.0f);
+    ojIndy_GetFace(&t, 1, &f);
+    CHECK(f.material == 0 && f.adjoin == 1 && f.normal[2] == -1.0f);
+
+    ojIndyCorner c;
+    ojIndy_GetCorner(&t, 1, &c);
+    CHECK(c.vertex == 1 && c.texVertex == -1 && c.light[0] == 0.0f && c.light[3] == 0.2f * 3.0f);
+    ojIndy_GetCorner(&t, 5, &c);
+    CHECK(c.vertex == 2 && c.texVertex == 2);
+
+    ojIndySector s;
+    ojIndy_GetSector(&t, 1, &s);
+    CHECK(s.flags == 0x1002 && s.firstFace == 1 && s.faces == 1 && s.vertices == 3);
+    CHECK(s.ambientLight[0] == 1.0f && s.ambientLight[3] == 4.0f);
+    CHECK(s.extraLight[0] == 5.0f && s.extraLight[3] == 8.0f);
+    CHECK(s.tint[0] == 9.0f && s.tint[2] == 11.0f);
+    CHECK(s.collideBox[0] == 20.0f && s.collideBox[5] == 25.0f);
+    CHECK(s.boundBox[0] == 26.0f && s.boundBox[5] == 31.0f);
+    CHECK(s.center[0] == 40.0f && s.center[2] == 42.0f && s.radius == 43.0f);
+    CHECK(ojIndy_GetSectorVertex(&t, 4) == 1);
+
+    ojIndyMaterial m;
+    CHECK(ojIndy_GetMaterial(&t, 0, 0, &m) == 10);
+    CHECK(!strcmp(m.name, "demo.mat") && !strcmp(m.format, "rgba5551"));
+    CHECK(m.width == 2 && m.height == 2 && m.cels == 1 && m.mips == 2 && m.bits == 16);
+    CHECK(m.firstByte == 0 && m.pixelBytes == 10 && t.pixels == b + PIXELS);
+    CHECK(ojIndy_GetMaterial(&t, 0, 4, &m) == 14 && m.firstByte == 4);
+
+    /* Inspecting such a level still works, but no world can be built from it. */
+    static const unsigned endless[] = {1296, 1332, 1340, 1360, SECTOR+4, SECTOR+44, SECTOR+84,
+        SECTOR+128, SECTOR+244+20};
+    for (size_t i = 0; i < sizeof(endless)/sizeof(*endless); ++i) {
+        fixture(b);
+        put(b + endless[i], 0x7fc00000);
+        CHECK(!ojIndy_ReadLevel(b, END, NULL, &r));
+        CHECK(ojIndy_OpenLevel(b, END, &r, &t));
+    }
+    fixture(b);
+    put(b + ADJOIN + 8, 0x7f800000);
+    CHECK(ojIndy_OpenLevel(b, END, &r, &t));
+    CHECK(ojIndy_OpenLevel(b, END - 1, &r, &t));
+    CHECK(ojIndy_OpenLevel(b, END, &r, NULL));
+    return 0;
+}
+
 int main(void)
 {
     uint8_t b[END], header[] = { 'G','O','B',' ',20,0,0,0,12,0,0,0 };
@@ -132,6 +235,7 @@ int main(void)
     CHECK(ojIndy_ReadLevel(b,END,&q,&r));
     fixture(b); put(b + FACE+56+20,0);
     CHECK(ojIndy_ReadLevel(b,END,&q,&r));
+    if (tables()) return 1;
     puts("Indy GOB, CND, materials and directional portal checks passed");
     return 0;
 }

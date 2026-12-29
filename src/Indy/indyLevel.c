@@ -151,6 +151,28 @@ static const char *table(Cursor *c, uint32_t count, MaterialTable *out)
     return NULL;
 }
 
+static void describe(const uint8_t *row, uint32_t firstByte, uint32_t bytes, ojIndyMaterial *m)
+{
+    memset(m,0,sizeof(*m));
+    memcpy(m->name,row,64);
+    m->width = u32(row+64); m->height = u32(row+68);
+    m->cels = u32(row+72); m->mips = u32(row+76); m->bits = u32(row+84);
+    m->alphaBits = u32(row+124); m->alphaShift = u32(row+128);
+    m->firstByte = firstByte;
+    m->pixelBytes = bytes;
+    m->format = bytes ? classify(row+80) : "reference";
+}
+
+/* Only for rows that materials() has checked. */
+static uint32_t pictureBytes(const uint8_t *row)
+{
+    uint32_t w = u32(row+64), h = u32(row+68), cels = u32(row+72), levels = u32(row+76), size = 0;
+    if (cels)
+        for (unsigned mip = 0; mip < levels; ++mip)
+            size += (w >> mip) * (h >> mip) * cels * (u32(row+84)/8);
+    return size;
+}
+
 static const char *materials(const uint8_t *data, const MaterialTable *t, ojIndyLevel *r)
 {
     uint32_t used = 0;
@@ -170,13 +192,7 @@ static const char *materials(const uint8_t *data, const MaterialTable *t, ojIndy
             if (size > t->bytes - used) return "material extends beyond pixel table";
         }
         if ((int)i == r->materialIndex) {
-            ojIndyMaterial *m = &r->material;
-            memcpy(m->name,d,64);
-            m->width = w; m->height = h; m->cels = cels; m->mips = levels; m->bits = bits;
-            m->firstByte = (uint32_t)(t->pixels-data) + used;
-            m->pixelBytes = (uint32_t)size;
-            m->format = size ? classify(d+80) : "reference";
-            m->alphaBits = u32(d+124); m->alphaShift = u32(d+128);
+            describe(d,(uint32_t)(t->pixels-data)+used,(uint32_t)size,&r->material);
         }
         used += (uint32_t)size;
     }
@@ -295,8 +311,8 @@ static const char *topology(const ojIndyRequest *q, Mesh *mesh, ojIndyLevel *r)
     return NULL;
 }
 
-const char *ojIndy_ReadLevel(const uint8_t *data, size_t size, const ojIndyRequest *query,
-                             ojIndyLevel *r)
+static const char *walk(const uint8_t *data, size_t size, const ojIndyRequest *query,
+                        ojIndyLevel *r, ojIndyTables *t)
 {
     static const ojIndyRequest nothing = {-1,-1,-1,-1};
     const ojIndyRequest *q = query ? query : &nothing;
@@ -376,5 +392,134 @@ const char *ojIndy_ReadLevel(const uint8_t *data, size_t size, const ojIndyReque
     if (!mesh.owner) return "out of memory mapping portals";
     error = topology(q,&mesh,r);
     free(mesh.owner);
+    t->header = data;
+    t->descriptors = mat.descriptors;
+    t->pixels = mat.pixels;
+    t->vertices = xyz;
+    t->texVertices = uv;
+    t->adjoins = mesh.portal;
+    t->faces = mesh.face;
+    t->corners = corners;
+    t->sectors = mesh.sector;
+    t->sectorVertices = indices;
     return error;
+}
+
+const char *ojIndy_ReadLevel(const uint8_t *data, size_t size, const ojIndyRequest *query,
+                             ojIndyLevel *r)
+{
+    ojIndyTables unused;
+    return walk(data,size,query,r,&unused);
+}
+
+const char *ojIndy_OpenLevel(const uint8_t *data, size_t size, ojIndyLevel *r, ojIndyTables *t)
+{
+    if (!t) return "no room for the level's tables";
+    const char *error = walk(data,size,NULL,r,t);
+    if (error) return error;
+    if (!finiteFloats(data+1296,10) || !finiteFloats(data+1340,6))
+        return "invalid sky, detail distances or fog";
+    for (uint32_t i = 0; i < r->adjoins; ++i)
+        if (!finiteFloats(t->adjoins + 12*i + 8,1)) return "invalid portal distance";
+    for (uint32_t i = 0; i < r->sectors; ++i) {
+        const uint8_t *sector = t->sectors + 244*i;
+        if (!finiteFloats(sector+4,11) || !finiteFloats(sector+84,12))
+            return "invalid sector light or box";
+    }
+    return NULL;
+}
+
+static void floats(const uint8_t *p, float *out, unsigned count)
+{
+    for (unsigned i = 0; i < count; ++i) out[i] = f32(p + 4*i);
+}
+
+void ojIndy_GetSurroundings(const ojIndyTables *t, ojIndySurroundings *out)
+{
+    const uint8_t *h = t->header;
+    out->ceilingHeight = f32(h+1296);
+    out->horizonDistance = f32(h+1300);
+    floats(h+1304,out->horizonOffset,2);
+    floats(h+1312,out->ceilingOffset,2);
+    floats(h+1320,out->detailDistances,4);
+    out->fog = u32(h+1336) != 0;
+    floats(h+1340,out->fogColor,4);
+    out->fogStart = f32(h+1356);
+    out->fogEnd = f32(h+1360);
+}
+
+void ojIndy_GetVertex(const ojIndyTables *t, uint32_t index, float out[3])
+{
+    floats(t->vertices + 12*(size_t)index,out,3);
+}
+
+void ojIndy_GetTexVertex(const ojIndyTables *t, uint32_t index, float out[2])
+{
+    floats(t->texVertices + 8*(size_t)index,out,2);
+}
+
+void ojIndy_GetAdjoin(const ojIndyTables *t, uint32_t index, ojIndyAdjoin *out)
+{
+    const uint8_t *row = t->adjoins + 12*(size_t)index;
+    out->flags = u32(row);
+    out->mirror = u32(row+4);
+    out->distance = f32(row+8);
+}
+
+/* An unused reference has all bits set on disk. */
+static int32_t reference(const uint8_t *p)
+{
+    uint32_t value = u32(p);
+    return value == UINT32_MAX ? -1 : (int32_t)value;
+}
+
+void ojIndy_GetFace(const ojIndyTables *t, uint32_t index, ojIndyFace *out)
+{
+    const uint8_t *row = t->faces + 56*(size_t)index;
+    out->material = reference(row);
+    out->flags = u32(row+4);
+    out->faceFlags = u32(row+8);
+    out->geometry = u32(row+12);
+    out->light = u32(row+16);
+    out->adjoin = reference(row+20);
+    floats(row+24,out->extraLight,4);
+    floats(row+40,out->normal,3);
+    out->corners = u32(row+52);
+}
+
+void ojIndy_GetCorner(const ojIndyTables *t, uint32_t index, ojIndyCorner *out)
+{
+    const uint8_t *row = t->corners + 24*(size_t)index;
+    out->vertex = u32(row);
+    out->texVertex = reference(row+4);
+    floats(row+8,out->light,4);
+}
+
+void ojIndy_GetSector(const ojIndyTables *t, uint32_t index, ojIndySector *out)
+{
+    const uint8_t *row = t->sectors + 244*(size_t)index;
+    out->flags = u32(row);
+    floats(row+4,out->ambientLight,4);
+    floats(row+20,out->extraLight,4);
+    floats(row+36,out->tint,3);
+    floats(row+84,out->collideBox,6);
+    floats(row+108,out->boundBox,6);
+    floats(row+200,out->center,3);
+    out->radius = f32(row+212);
+    out->firstFace = u32(row+216);
+    out->faces = u32(row+220);
+    out->vertices = u32(row+224);
+}
+
+uint32_t ojIndy_GetSectorVertex(const ojIndyTables *t, uint32_t index)
+{
+    return u32(t->sectorVertices + 4*(size_t)index);
+}
+
+uint32_t ojIndy_GetMaterial(const ojIndyTables *t, uint32_t index, uint32_t previousEnd, ojIndyMaterial *out)
+{
+    const uint8_t *row = t->descriptors + 136*(size_t)index;
+    uint32_t bytes = pictureBytes(row);
+    describe(row,previousEnd,bytes,out);
+    return previousEnd + bytes;
 }
