@@ -73,6 +73,7 @@ set(TARGET_CAN_JKGM FALSE)
 set(TARGET_NO_MULTIPLAYER_MENUS FALSE)
 set(TARGET_CAN_DROIDWORKS TRUE)
 set(OPENJKDF2_USE_BLOBS FALSE CACHE BOOL "Use blobs")
+option(OPENJKDF2_ENABLE_DIRECTPLAY "Offer retail Jedi Knight TCP/IP via OpenDPlay alongside Valve GNS" OFF)
 option(OPENJKDF2_DROIDWORKS "Build the DroidWorks app layer (src/Dw, -droidworks) on platforms that support it" ON)
 option(OPENJKDF2_AGENT_HOOKS "Build opt-in private local agent controls for Linux SDL play sessions" OFF)
 
@@ -343,6 +344,15 @@ if (EXPERIMENTAL_FIXED_POINT)
 endif()
 
 add_library(sith_engine OBJECT ${ENGINE_SOURCE_FILES})
+if(OPENJKDF2_ENABLE_DIRECTPLAY)
+    if(NOT TARGET_USE_GAMENETWORKINGSOCKETS OR NOT (TARGET_LINUX OR TARGET_MACOS OR PLAT_MINGW_X86_64))
+        message(FATAL_ERROR "OPENJKDF2_ENABLE_DIRECTPLAY requires a Linux, macOS or MinGW Win64 GNS build")
+    endif()
+    find_package(OpenDPlay 0.1 CONFIG REQUIRED)
+    target_sources(sith_engine PRIVATE src/Platform/Networking/DirectPlay/stdComm_DirectPlay.c)
+    target_compile_definitions(sith_engine PUBLIC PLATFORM_DIRECTPLAY)
+    target_link_libraries(sith_engine PRIVATE OpenDPlay::opendplay)
+endif()
 # Generate cog headers (generated/globals.h) fully before compiling any engine
 # source -- many include it transitively, and a parallel build otherwise races the
 # generation and reads a half-written header. See precompile_globals.cmake.
