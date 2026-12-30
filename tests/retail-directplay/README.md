@@ -9,7 +9,7 @@ The [game integration in PR #586](https://github.com/shinyquagsire23/OpenJKDF2/p
 
 ## Run on Linux or macOS
 
-Use an OpenJKDF2 source checkout with its normal dependencies and submodules. Install OpenDPlay as in [BUILDING.md](https://github.com/CodaLilitari/OpenJedaii/blob/37bf50bc66a3524d7e06ecf07c97dbd16dc6e898/BUILDING.md). From the OpenJKDF2 source directory, set `test_dir` to the absolute path containing this file. The test can live outside the checkout.
+Use an OpenJKDF2 source checkout with its normal dependencies and submodules. Install OpenDPlay as in [BUILDING.md](https://github.com/CodaLilitari/OpenJedaii/blob/8b6314943bc32561c4d6e8585af193c9d5bddc59/BUILDING.md). From the OpenJKDF2 source directory, set `test_dir` to the absolute path containing this file. The test can live outside the checkout.
 
 ```sh
 test_dir="$PWD/tests/retail-directplay"
@@ -23,6 +23,6 @@ export DYLD_LIBRARY_PATH="$build/GameNetworkingSockets/bin:$build/GameNetworking
 ctest --test-dir "$build" --no-tests=error -R '^directplay_test$' -V --repeat until-fail:5
 ```
 
-The test requires the standard DirectPlay ports to be available. It addresses only `127.0.0.1` but the library also listens on local network interfaces while hosting. Run on a trusted or isolated machine. No retail files, recorded network traffic, Wine, game display or privileged listener is required. Each side in this automated test uses OpenDPlay. The [separate native game procedure](https://github.com/CodaLilitari/OpenDPlay/blob/7b0e862b2970f1ab798039ba0e1a12b24f8eba54/docs/JEDI_KNIGHT.md) checks the independent Microsoft implementation and real scores.
+The test requires the standard DirectPlay ports to be available. It addresses only `127.0.0.1` but the library also listens on local network interfaces while hosting. Run on a trusted or isolated machine. No retail files, recorded network traffic, Wine, game display or privileged listener is required. Each side in this automated test uses OpenDPlay. The [separate native game procedure](https://github.com/CodaLilitari/OpenDPlay/blob/24ae9fd39ca0c2466001c3d56d13adb69030f71f/docs/JEDI_KNIGHT.md) checks the independent Microsoft implementation and real scores.
 
 The verification workflow checks out the test and game separately and pins both production revisions. The game branch does not acquire a CI workflow or a test dependency.

@@ -28,7 +28,7 @@ jobs:
       - name: Check out the exact game under test
         uses: actions/checkout@v4
         with:
-          ref: 37bf50bc66a3524d7e06ecf07c97dbd16dc6e898
+          ref: 8b6314943bc32561c4d6e8585af193c9d5bddc59
           path: game
           submodules: recursive
           persist-credentials: false
@@ -36,7 +36,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: CodaLilitari/OpenDPlay
-          ref: 7b0e862b2970f1ab798039ba0e1a12b24f8eba54
+          ref: 24ae9fd39ca0c2466001c3d56d13adb69030f71f
           path: lib
           persist-credentials: false
       - name: Install Ubuntu dependencies
