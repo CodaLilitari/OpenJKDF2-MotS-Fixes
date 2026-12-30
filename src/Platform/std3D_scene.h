@@ -23,6 +23,9 @@
 extern "C" {
 #endif
 
+// Added: pack tiles and the Vulkan atlas share one fixed extent.
+#define STD3D_SCENE_ATLAS_TILE 128u
+
 /* Surface bitmask flags carried per world-space triangle */
 enum std3D_surfaceFlags_t
 {
@@ -57,7 +60,9 @@ enum std3D_materialFlags_t
     STD3D_MAT_FLAG_WATER            = (1u << 8),
     STD3D_MAT_FLAG_FULLBRIGHT       = (1u << 9),
     STD3D_MAT_FLAG_PBR_INFERRED     = (1u << 10), /* Populated via std3D_sceneInferPbrDefaults() */
-    STD3D_MAT_FLAG_PALETTIZED_8BIT  = (1u << 11)
+    STD3D_MAT_FLAG_PALETTIZED_8BIT  = (1u << 11),
+    // Added: JKGM emission scales a map. Stock palette emission uses its own curve.
+    STD3D_MAT_FLAG_JKGM_ATLAS       = (1u << 12)
 };
 
 /* Dynamic GPU light types */
@@ -156,7 +161,7 @@ typedef struct std3D_sceneMaterial_t
     uint32_t    texHeight;
     const void* surfacePtr;         /* Optional opaque rdDDrawSurface* for backend lookups */
     const uint8_t* cpuAlbedoRgba;   /* Optional non-owning RGBA8 pixels (top-to-bottom) for Vulkan atlas */
-    const uint8_t* cpuEmissiveRgba; /* Optional row-zero glow, same extent as albedo */
+    const uint8_t* cpuEmissiveRgba; /* Optional palette or JKGM glow, same extent as albedo */
     uint32_t    cpuAlbedoW;         /* Width of cpuAlbedoRgba (0 if absent) */
     uint32_t    cpuAlbedoH;         /* Height of cpuAlbedoRgba (0 if absent) */
     char        matName[64];
@@ -236,6 +241,11 @@ void std3D_sceneInferPbrDefaults(const char* matName,
                                  float* outRoughness,
                                  float* outMetallic,
                                  float* outDisplacement);
+
+/* Apply the stock defaults to a captured material, retaining any positive displacement. */
+void std3D_sceneApplyPbrDefaults(std3D_sceneFrame_t* frame,
+                                 std3D_sceneMaterial_t* mat,
+                                 uint32_t surfaceFlags);
 
 uint32_t std3D_sceneRegisterMaterial(std3D_sceneFrame_t* frame,
                                      const std3D_sceneMaterial_t* mat);

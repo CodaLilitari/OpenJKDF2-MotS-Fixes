@@ -114,7 +114,8 @@ void main()
     float roughness = 0.65;
     float metallic = 0.05;
     uint atlasTile = ATLAS_INVALID;
-    uint emitTile = ATLAS_INVALID;
+    // Altered: keep the JKGM flag together with the optional emission tile.
+    uint matFlags = 0u;
 
     if (matId < ubo.counts.w) {
         GpuMaterial m = materials[matId];
@@ -123,7 +124,7 @@ void main()
         roughness = clamp(m.emissiveRough.w, 0.04, 1.0);
         metallic = clamp(m.metalFlags.x, 0.0, 1.0);
         atlasTile = floatBitsToUint(m.metalFlags.w);
-        emitTile = emissionTile(m.metalFlags);
+        matFlags = floatBitsToUint(m.metalFlags.z);
     }
 
     if ((sFlags & SURF_METAL) != 0u) {
@@ -138,8 +139,9 @@ void main()
     bool hasTex = (atlasTile != ATLAS_INVALID);
     vec2 faceUv = (sFlags & SURF_SKY) != 0u ? skyPictureUv(inUv, inColor.r, inWorldPos) : inUv;
     vec4 texSample = hasTex ? sampleAtlas(atlasTile, faceUv) : vec4(1.0);
-    if (emitTile != ATLAS_INVALID)
-        matEmissive += paletteEmission(sampleAtlas(emitTile, faceUv).rgb);
+    uint emitTile = emissionTile(matFlags);
+    vec3 glow = emitTile == ATLAS_INVALID ? vec3(0.0) : sampleAtlas(emitTile, faceUv).rgb;
+    matEmissive = materialEmission(matFlags, matEmissive, glow);
     float alpha = texSample.a * inColor.a * matAlbedo.a;
     if ((sFlags & SURF_ALPHA_TEST) != 0u && alpha < 0.5) {
         discard;

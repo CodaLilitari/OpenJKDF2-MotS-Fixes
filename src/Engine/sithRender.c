@@ -42,6 +42,10 @@
 #include "Platform/std3D.h"
 #include "Platform/std3D_modern.h"
 #include "Platform/std3D_scene.h"
+#if defined(SDL2_RENDER) && defined(TARGET_CAN_JKGM) && defined(OPENJKDF2_VULKAN_BACKEND) && OPENJKDF2_VULKAN_BACKEND
+#include "Platform/GL/jkgm.h"
+#define SITHRENDER_JKGM_ATLAS 1
+#endif
 #include "Primitives/rdMath.h"
 #include "stdPlatform.h"
 
@@ -777,6 +781,7 @@ void sithRender_SetPalette(const void *palette)
 
 typedef struct sithRender_cpuAlbedoEntry_t
 {
+    const void* packKey; // Added: stable JKGM metadata entry for this level
     const void* vbufKey;
     const void* palKey;
     int         alphaEn;
@@ -798,6 +803,7 @@ static void sithRender_FreeCpuAlbedoCache(void)
         }
         free(sithRender_cpuAlbedoCache[i].emission);
         sithRender_cpuAlbedoCache[i].emission = NULL;
+        sithRender_cpuAlbedoCache[i].packKey = NULL;
         sithRender_cpuAlbedoCache[i].vbufKey = NULL;
         sithRender_cpuAlbedoCache[i].palKey = NULL;
         sithRender_cpuAlbedoCache[i].width = 0;
@@ -838,7 +844,7 @@ static const uint8_t* sithRender_GetCpuAlbedoRgba(tVBuffer* vbuf,
 
     for (uint32_t probe = 0; probe < SITHRENDER_CPU_ALBEDO_CACHE_CAP; ++probe) {
         sithRender_cpuAlbedoEntry_t* e = &sithRender_cpuAlbedoCache[(slot + probe) & mask];
-        if (!e->vbufKey) {
+        if (!e->vbufKey && !e->packKey) {
             if (!stdDisplay_VBufferLock(vbuf))
                 return NULL;
             const uint8_t* srcBase = (const uint8_t*)vbuf->surface_lock_alloc;
@@ -964,6 +970,34 @@ static const uint8_t* sithRender_GetCpuAlbedoRgba(tVBuffer* vbuf,
     return NULL;
 }
 
+#ifdef SITHRENDER_JKGM_ATLAS
+// Added: the atlas keys its tiles by pixel address. Keep those addresses
+// stable until the level changes even if GL evicts or reuses a surface.
+static int sithRender_UsePackTiles(const rdDDrawSurface* dds, std3D_sceneMaterial_t* sm)
+{
+    const void* key = dds->cache_entry;
+    if (!key || !dds->texture_loaded || !dds->texture_id) return 0;
+    uintptr_t h = (uintptr_t)key;
+    uint32_t mask = SITHRENDER_CPU_ALBEDO_CACHE_CAP - 1u;
+    uint32_t slot = (uint32_t)((h ^ (h >> 11) ^ (h >> 23)) & mask);
+    for (uint32_t probe = 0; probe < SITHRENDER_CPU_ALBEDO_CACHE_CAP; ++probe) {
+        sithRender_cpuAlbedoEntry_t* e = &sithRender_cpuAlbedoCache[(slot + probe) & mask];
+        if (!e->vbufKey && !e->packKey) {
+            if (!jkgm_make_atlas_tiles(dds, &e->rgba, &e->emission)) return 0;
+            e->packKey = key;
+        }
+        if (e->packKey == key && !!e->emission == !!dds->emissive_texture_id) {
+            sm->cpuAlbedoRgba = e->rgba;
+            sm->cpuEmissiveRgba = e->emission;
+            sm->cpuAlbedoW = sm->cpuAlbedoH = STD3D_SCENE_ATLAS_TILE;
+            sm->flags |= STD3D_MAT_FLAG_JKGM_ATLAS;
+            return 1;
+        }
+    }
+    return 0;
+}
+#endif
+
 static uint32_t sithRender_CaptureMaterialToScene(std3D_sceneFrame_t* scene,
                                                   rdMaterial* mat,
                                                   int wallCel,
@@ -1042,16 +1076,6 @@ static uint32_t sithRender_CaptureMaterialToScene(std3D_sceneFrame_t* scene,
                         texW = (float)w0;
                         texH = (float)h0;
                     }
-                    /* Decode CPU RGBA8 texels on demand for Phase 3 Vulkan texture atlas */
-                    if (mcfg && mcfg->rendererBackend == STD3D_BACKEND_VULKAN) {
-                        sm.cpuAlbedoRgba = sithRender_GetCpuAlbedoRgba(
-                            tex->texture_struct[0], pal,
-                            pSectorColormap ? (const uint8_t*)pSectorColormap->lightlevel :
-                                (sithWorld_g_pCurrentWorld && sithWorld_g_pCurrentWorld->colormaps ?
-                                 (const uint8_t*)sithWorld_g_pCurrentWorld->colormaps->lightlevel : NULL),
-                            &sm.cpuEmissiveRgba, alphaEn, tex->color_transparent,
-                            &sm.cpuAlbedoW, &sm.cpuAlbedoH);
-                    }
                 }
 
                 /* Pick the highest-resolution uploaded surface (preferring mip 0, matching alpha_en) */
@@ -1124,6 +1148,28 @@ static uint32_t sithRender_CaptureMaterialToScene(std3D_sceneFrame_t* scene,
                     sm.displacementFactor = (float)dds->displacement_factor;
 #endif
                 }
+
+                // Altered: resolve the uploaded replacement before choosing
+                // CPU texels. Keep MAT dimensions above for JKL/3DO UVs.
+                if (mcfg && mcfg->rendererBackend == STD3D_BACKEND_VULKAN) {
+#ifdef SITHRENDER_JKGM_ATLAS
+                    if (dds && tex->has_jkgm_override && !sithRender_UsePackTiles(dds, &sm)) {
+                        // Preserve stock palette glow on fallback. A discarded
+                        // map's multiplier must never become uniform light.
+                        memset(sm.emissiveFactor, 0, sizeof(sm.emissiveFactor));
+                        for (int c = 0; c < 4; ++c) sm.albedoFactor[c] = 1.0f;
+                    }
+#endif
+                    if (!sm.cpuAlbedoRgba && tex->texture_struct[0]) {
+                        sm.cpuAlbedoRgba = sithRender_GetCpuAlbedoRgba(
+                            tex->texture_struct[0], pal,
+                            pSectorColormap ? (const uint8_t*)pSectorColormap->lightlevel :
+                                (sithWorld_g_pCurrentWorld && sithWorld_g_pCurrentWorld->colormaps ?
+                                 (const uint8_t*)sithWorld_g_pCurrentWorld->colormaps->lightlevel : NULL),
+                            &sm.cpuEmissiveRgba, alphaEn, tex->color_transparent,
+                            &sm.cpuAlbedoW, &sm.cpuAlbedoH);
+                    }
+                }
             }
         }
     }
@@ -1134,12 +1180,8 @@ static uint32_t sithRender_CaptureMaterialToScene(std3D_sceneFrame_t* scene,
     if (surfFlags & STD3D_SURF_FLAG_WATER)       sm.flags |= STD3D_MAT_FLAG_WATER;
     if (surfFlags & STD3D_SURF_FLAG_FULLBRIGHT)  sm.flags |= STD3D_MAT_FLAG_FULLBRIGHT;
 
-    float inferredDisp = 0.0f;
-    std3D_sceneInferPbrDefaults(sm.matName, surfFlags, &sm.roughnessFactor, &sm.metallicFactor, &inferredDisp);
-    if (sm.displacementFactor <= 0.0f) {
-        sm.displacementFactor = inferredDisp;
-    }
-    sm.flags |= STD3D_MAT_FLAG_PBR_INFERRED;
+    // Altered: share the stock PBR classification between faces and frames.
+    std3D_sceneApplyPbrDefaults(scene, &sm, surfFlags);
 
     /* rdCache measures a picture through std3D_GetValidDimension, which caps it at 256, so a larger
      * MAT still covers one 256-unit tile. The captured scene has to use the same measure, or its

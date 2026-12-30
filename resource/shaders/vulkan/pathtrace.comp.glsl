@@ -318,7 +318,8 @@ HitInfo traceScene(vec3 ro, vec3 rd, uint cullMask, bool isPrimaryRay)
     float rough = 0.65;
     float metal = 0.05;
     uint atlasTile = ATLAS_INVALID;
-    uint emitTile = ATLAS_INVALID;
+    // Altered: keep the JKGM flag together with the optional emission tile.
+    uint matFlags = 0u;
     if (matId < ubo.counts.w) {
         GpuMaterial m = materials[matId];
         matAlb = m.albedoFactor.rgb;
@@ -326,7 +327,7 @@ HitInfo traceScene(vec3 ro, vec3 rd, uint cullMask, bool isPrimaryRay)
         rough  = clamp(m.emissiveRough.w, 0.04, 1.0);
         metal  = clamp(m.metalFlags.x, 0.0, 1.0);
         atlasTile = floatBitsToUint(m.metalFlags.w);
-        emitTile = emissionTile(m.metalFlags);
+        matFlags = floatBitsToUint(m.metalFlags.z);
     }
     if ((sFlags & SURF_METAL) != 0u) {
         metal = max(metal, 0.40);
@@ -338,6 +339,7 @@ HitInfo traceScene(vec3 ro, vec3 rd, uint cullMask, bool isPrimaryRay)
     }
 
     bool hasTex = (atlasTile != ATLAS_INVALID);
+    vec3 glow = vec3(0.0);
     info.hasTex = hasTex;
     info.bakedLight = vcol.rgb;
     if (hasTex) {
@@ -355,12 +357,14 @@ HitInfo traceScene(vec3 ro, vec3 rd, uint cullMask, bool isPrimaryRay)
         }
         vec4 texSample = sampleAtlas(atlasTile, uv, fw);
         info.albedo = srgbToLinear(texSample.rgb * matAlb);
+        uint emitTile = emissionTile(matFlags);
         if (emitTile != ATLAS_INVALID)
-            matEmi += paletteEmission(sampleAtlas(emitTile, uv, fw).rgb);
+            glow = sampleAtlas(emitTile, uv, fw).rgb;
     } else {
         info.albedo = srgbToLinear(matAlb);
     }
 
+    matEmi = materialEmission(matFlags, matEmi, glow);
     info.emissive  = tri.emissive.rgb * (hasTex ? info.albedo : vec3(1.0)) + matEmi;
     info.roughness = rough;
     info.metallic  = metal;

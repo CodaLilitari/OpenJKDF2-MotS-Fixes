@@ -269,9 +269,11 @@ vec3 traceReflection(vec3 origin, vec3 dir)
     if (matId < ubo.counts.w) {
         matAlb = materials[matId].albedoFactor.rgb;
         matEmi = materials[matId].emissiveRough.rgb;
-        uint emitTile = emissionTile(materials[matId].metalFlags);
-        if (emitTile != ATLAS_INVALID)
-            matEmi += paletteEmission(sampleAtlas(emitTile, hitUv).rgb);
+        // Altered: apply JKGM glow only through its map, including secondary hits.
+        uint matFlags = floatBitsToUint(materials[matId].metalFlags.z);
+        uint emitTile = emissionTile(matFlags);
+        vec3 glow = emitTile == ATLAS_INVALID ? vec3(0.0) : sampleAtlas(emitTile, hitUv).rgb;
+        matEmi = materialEmission(matFlags, matEmi, glow);
         atlasTile = floatBitsToUint(materials[matId].metalFlags.w);
     }
 

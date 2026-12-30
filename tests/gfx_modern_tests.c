@@ -33,6 +33,7 @@
 #include "Platform/std3D_modern.h"
 #include "Platform/SDL2/jkGraphicsOptions.h"
 #include "Platform/std3D_scene.h"
+#include "Platform/GL/jkgm_atlas.h"
 
 #ifdef GFX_TEST_ENABLE_EGL
 #define GL_GLEXT_PROTOTYPES
@@ -795,6 +796,75 @@ static int parse_json_float_field(const char* json, const char* key, float* outV
     return 1;
 }
 
+// Added: compare reused, displaced and colliding entries against the original rules.
+static void test_captured_pbr_defaults(void)
+{
+    static const uint32_t flags[] = {
+        0, STD3D_SURF_FLAG_WATER, STD3D_SURF_FLAG_SKY, STD3D_SURF_FLAG_FULLBRIGHT,
+        STD3D_SURF_FLAG_METAL, STD3D_SURF_FLAG_SABER_BLADE, STD3D_SURF_FLAG_DYNAMIC_3DO
+    };
+    std3D_sceneFrame_t frame;
+    std3D_sceneInit(&frame);
+    int match = 1;
+    for (unsigned pass = 0; pass < 3; ++pass) {
+        if (pass == 2) std3D_sceneNotifyLevelChange(&frame);
+        std3D_sceneBeginFrame(&frame, pass);
+        for (unsigned i = 0; i < 1100; ++i) {
+            std3D_sceneMaterial_t mat = {0};
+            if (i) snprintf(mat.matName, sizeof(mat.matName), "%04u_%s.mat", i,
+                            i & 1 ? "BrIcK" : "chrome");
+            uint32_t mask = flags[(i < 14 ? i + pass : i) % (sizeof(flags) / sizeof(flags[0]))];
+            float r, m, d;
+            std3D_sceneInferPbrDefaults(mat.matName, mask, &r, &m, &d);
+            for (int repeat = 0; repeat < 2; ++repeat) {
+                mat.roughnessFactor = mat.metallicFactor = -1.0f;
+                mat.displacementFactor = repeat ? 0.125f : 0.0f;
+                mat.flags = STD3D_MAT_FLAG_HAS_EMISSIVE;
+                mat.albedoTexId = i + repeat;
+                std3D_sceneApplyPbrDefaults(&frame, &mat, mask);
+                if (mat.roughnessFactor != r || mat.metallicFactor != m ||
+                    mat.displacementFactor != (repeat ? 0.125f : d) || mat.albedoTexId != i + repeat ||
+                    mat.flags != (STD3D_MAT_FLAG_HAS_EMISSIVE | STD3D_MAT_FLAG_PBR_INFERRED))
+                    match = 0;
+            }
+        }
+        std3D_sceneEndFrame(&frame);
+    }
+    CHECK(match, "Captured material defaults match cold evaluation through reuse and level changes");
+    std3D_sceneShutdown(&frame);
+    std3D_sceneMaterial_t uncached = {0};
+    std3D_sceneApplyPbrDefaults(NULL, &uncached, STD3D_SURF_FLAG_SKY);
+    CHECK(uncached.roughnessFactor == 1.0f && uncached.metallicFactor == 0.0f,
+          "Material inference also works without scene storage");
+}
+
+// Added: exercise the real JKGM-to-atlas conversion independently of GL.
+static void test_jkgm_atlas(void)
+{
+    const unsigned n = STD3D_SCENE_ATLAS_TILE;
+    const uint8_t rgb[] = { 231, 12, 8, 16, 89, 202 };
+    uint8_t* t = jkgm_atlas_tile(rgb, 1, 2, 0);
+    CHECK(t && t[0] == 231 && t[1] == 12 && t[2] == 8 && t[3] == 255 &&
+          !memcmp(t + 4u * (n * n - 1u), rgb + 3, 3),
+          "JKGM RGB retains channel order, orientation and opaque alpha");
+    free(t);
+    uint8_t wide[STD3D_SCENE_ATLAS_TILE * 2 * 4];
+    for (unsigned i = 0; i < n * 2; ++i) {
+        wide[i * 4] = (i & 1u) ? 200 : 0;
+        wide[i * 4 + 1] = 13;
+        wide[i * 4 + 2] = 42;
+        wide[i * 4 + 3] = (i & 1u) ? 0 : 255;
+    }
+    t = jkgm_atlas_tile(wide, n * 2, 1, 1);
+    memset(wide, 0, sizeof(wide));
+    CHECK(t && t[0] == 100 && t[1] == 13 && t[2] == 42 && t[3] == 128 &&
+          !memcmp(t, t + 4u * (n * n - 1u), 4),
+          "JKGM RGBA tile owns its downsampled color and alpha");
+    free(t);
+    CHECK(!jkgm_atlas_tile(NULL, 1, 1, 0) && !jkgm_atlas_tile(rgb, 0, 1, 0) &&
+          !jkgm_atlas_tile(rgb, 1, -1, 1), "Unpopulated JKGM maps are skipped");
+}
+
 static void test_phase2_pbr_heuristics_and_jkgm_materials_json(void)
 {
     float r = 0.0f, m = 0.0f, d = 0.0f;
@@ -1339,6 +1409,16 @@ static void test_phase3_vulkan_headless_and_upscalers(void)
     CHECK(vk.caps.apiVersion >= VK_MAKE_API_VERSION(0, 1, 3, 0), "Vulkan device API >= 1.3");
     CHECK(vk.caps.hasAccelStruct && vk.caps.hasRayQuery, "Lavapipe/GPU supports AS + ray query");
 
+    // Added: constrain the reported types to test the no-cache fallback on Lavapipe too.
+    VkPhysicalDeviceMemoryProperties saved = vk.memProps;
+    for (uint32_t i = 0; i < vk.memProps.memoryTypeCount; ++i)
+        vk.memProps.memoryTypes[i].propertyFlags &= ~VK_MEMORY_PROPERTY_HOST_CACHED_BIT;
+    CHECK(vk_backend_create_offscreen_targets(&vk, params.width, params.height) &&
+          vk.readbackStaging.mapped, "Readback works without a host-cached memory type");
+    vk.memProps = saved;
+    CHECK(vk_backend_create_offscreen_targets(&vk, params.width, params.height) &&
+          vk.readbackStaging.mapped, "Readback staging survives target recreation");
+
     PFN_vkMapMemory realMap = vk.fn.MapMemory;
     vk.fn.MapMemory = fail_test_map;
     vk_buffer_t failedBuffer = {0};
@@ -1480,6 +1560,13 @@ static void test_phase3_vulkan_headless_and_upscalers(void)
         int rbOk = vk_backend_readback_rgba8(&vk, rgba, (size_t)(params.width * params.height * 4u), &outW, &outH);
         CHECK(rbOk != 0 && outW == params.width && outH == params.height,
               "Vulkan offscreen RGBA8 readback succeeded with exact dimensions");
+        // Added: presentation borrows the same pixels that public readback copies.
+        uint32_t bw = 0, bh = 0;
+        const uint8_t* view = vk_backend_borrow_rgba8(&vk, &bw, &bh);
+        CHECK(rbOk && view && view == vk.readbackStaging.mapped &&
+              bw == params.width && bh == params.height &&
+              memcmp(view, rgba, (size_t)bw * bh * 4u) == 0,
+              "Borrowed display pixels match owned readback in every rendering mode");
 
         uint32_t nonBlack = 0;
         uint32_t distinctRuns = 0;
@@ -1661,6 +1748,45 @@ static void test_phase3_vulkan_headless_and_upscalers(void)
         CHECK(marks >= 16 && maxLoss <= 3 && maxBleed <= 3,
               "SVGF preserves bright console marks and dark surroundings");
 
+        // Added: a pack's emissive_factor only lights marked texels. Exercise
+        // the same 1.8 multiplier with and without the optional atlas tile.
+        static uint8_t unlit[64 * 64 * 4], glow[64 * 64 * 4];
+        for (unsigned i = 0; i < 64 * 64; ++i) {
+            memset(unlit + i * 4u, 18, 3);
+            unlit[i * 4u + 3] = glow[i * 4u + 3] = 255;
+            glow[i * 4u] = (i % 64u < 32u) ? 195 : 0;
+        }
+        std3D_sceneMaterial_t savedMatte = matte;
+        matte.cpuAlbedoRgba = unlit;
+        matte.flags |= STD3D_MAT_FLAG_JKGM_ATLAS;
+        for (int m = 0; m < 3; ++m) {
+            detail.rtMode = modes[m];
+            for (int test = 0; test < 4; ++test) {
+                float factor = (test == 1 || test == 2) ? 1.8f : 0.0f;
+                matte.emissiveFactor[0] = matte.emissiveFactor[1] = matte.emissiveFactor[2] = factor;
+                matte.cpuEmissiveRgba = test >= 2 ? glow : NULL;
+                CHECK(vk_rt_update_scene(&rt, &vk, &panel, &detail) &&
+                      vk_pathtrace_render_frame(&pt, &vk, &rt, NULL, &panel, &detail) &&
+                      pt.stats.lastEffectiveRtMode == modes[m] &&
+                      vk_backend_readback_rgba8(&vk, test ? rgba : reference, frameBytes, NULL, NULL),
+                      "Render panel with a masked JKGM light");
+                if (test == 1)
+                    CHECK(!memcmp(reference, rgba, frameBytes), "A missing JKGM map cannot light the whole panel");
+                if (test >= 2) {
+                    int red = 0, dark = 0, white = 0;
+                    for (size_t j = 0; j < frameBytes; j += 4) {
+                        red += rgba[j] > 120 && rgba[j + 1] < 50 && rgba[j + 2] < 50;
+                        dark += rgba[j] < 45 && reference[j] > 2 && reference[j] < 45;
+                        white += rgba[j] > 150 && rgba[j + 1] > 150 && rgba[j + 2] > 150;
+                    }
+                    CHECK(red > 100 && dark > 100 && white == 0,
+                          "JKGM glow keeps black texels dark and the red mask bright");
+                }
+            }
+        }
+        matte = savedMatte;
+        detail.rtMode = modes[1];
+
         /* A sky's coordinates are homogeneous with their divisor in red. The
          * bands of its picture have to lie where the division puts them. */
         static uint8_t bands[64 * 64 * 4];
@@ -1786,6 +1912,33 @@ static void test_phase3_vulkan_headless_and_upscalers(void)
         CHECK(vk_rt_update_scene(&rt, &vk, &scene, &ptCfg) &&
               rt.stats.staticBlasBuilds == prevBuilds + 1, "Odd-index geometry invalidates BLAS");
         scene.triCount = 6;
+
+        // Added: interleave all three partitions. A POV saber is still a
+        // world-space light source, unlike a regular first-person weapon.
+        static const uint32_t groups[] = {
+            STD3D_SURF_FLAG_POV_MODEL | STD3D_SURF_FLAG_DYNAMIC_3DO,
+            STD3D_SURF_FLAG_DYNAMIC_3DO, STD3D_SURF_FLAG_ALPHA_TEST,
+            STD3D_SURF_FLAG_DYNAMIC_3DO | STD3D_SURF_FLAG_POV_MODEL | STD3D_SURF_FLAG_SABER_BLADE,
+            0u, STD3D_SURF_FLAG_POV_MODEL
+        };
+        static const unsigned order[] = { 2, 4, 1, 3, 0, 5 };
+        for (unsigned i = 0; i < 6; ++i) {
+            scene.tris[i].surfaceFlags = groups[i];
+            scene.tris[i].v[0].pos[0] = (float)i + 0.25f;
+        }
+        int packed = vk_rt_update_scene(&rt, &vk, &scene, &ptCfg) && rt.stats.tlasReady &&
+                     rt.staticBlas.primitiveCount == 2 && rt.dynamicBlas.primitiveCount == 2 &&
+                     rt.povBlas.primitiveCount == 2;
+        for (unsigned i = 0; packed && i < 6; ++i) {
+            const float* pos = i < 2 ? rt.staticPosBuf.mapped :
+                               i < 4 ? rt.dynamicPosBuf.mapped : rt.povPosBuf.mapped;
+            const std3D_sceneTri_t* src = &scene.tris[order[i]];
+            for (int v = 0; v < 3; ++v) {
+                if (!pos || memcmp(pos + (i % 2) * 9 + v * 3, src->v[v].pos, 3 * sizeof(float)))
+                    packed = 0;
+            }
+        }
+        CHECK(packed, "Ray positions match shader order for static, dynamic, saber and POV geometry");
     }
     free(reference);
     free(rgba);
@@ -1810,8 +1963,12 @@ static void test_phase3_vulkan_headless_and_upscalers(void)
     CHECK(vk_dispatch_get_telemetry(&tel) == 1 && tel.initialized == 1 && tel.framesRendered >= 1u &&
           tel.renderWidth == 129 && tel.renderHeight == 73 && !tel.lastRtFallback,
           "vk_dispatch_get_telemetry reports active initialized backend");
+    uint32_t viewWidth = 0, viewHeight = 0;
+    CHECK(vk_dispatch_borrow_rgba8(&viewWidth, &viewHeight) && viewWidth == 129 && viewHeight == 73,
+          "Borrowed pixels follow the resized Vulkan target");
     vk_dispatch_shutdown();
     CHECK(vk_dispatch_is_active() == 0, "vk_dispatch_shutdown deactivates cleanly");
+    CHECK(!vk_dispatch_borrow_rgba8(NULL, NULL), "No stale view after Vulkan shutdown");
 
     std3D_sceneShutdown(&scene);
     if (g_checksFailed == failedBefore)
@@ -1834,6 +1991,8 @@ int main(int argc, char** argv)
     test_phase1_cli_env_and_strings();
     test_phase1_hdr_dither_and_8bit_expansion_math();
     test_phase2_scene_camera_and_motion_vectors();
+    test_captured_pbr_defaults();
+    test_jkgm_atlas();
     test_phase2_pbr_heuristics_and_jkgm_materials_json();
 
 #ifdef GFX_TEST_ENABLE_EGL
