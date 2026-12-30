@@ -1845,6 +1845,33 @@ static void test_phase3_vulkan_headless_and_upscalers(void)
         CHECK(vk_rt_update_scene(&rt, &vk, &scene, &ptCfg) &&
               rt.stats.staticBlasBuilds == prevBuilds + 1, "Odd-index geometry invalidates BLAS");
         scene.triCount = 6;
+
+        // Added: interleave all three partitions. A POV saber is still a
+        // world-space light source, unlike a regular first-person weapon.
+        static const uint32_t groups[] = {
+            STD3D_SURF_FLAG_POV_MODEL | STD3D_SURF_FLAG_DYNAMIC_3DO,
+            STD3D_SURF_FLAG_DYNAMIC_3DO, STD3D_SURF_FLAG_ALPHA_TEST,
+            STD3D_SURF_FLAG_DYNAMIC_3DO | STD3D_SURF_FLAG_POV_MODEL | STD3D_SURF_FLAG_SABER_BLADE,
+            0u, STD3D_SURF_FLAG_POV_MODEL
+        };
+        static const unsigned order[] = { 2, 4, 1, 3, 0, 5 };
+        for (unsigned i = 0; i < 6; ++i) {
+            scene.tris[i].surfaceFlags = groups[i];
+            scene.tris[i].v[0].pos[0] = (float)i + 0.25f;
+        }
+        int packed = vk_rt_update_scene(&rt, &vk, &scene, &ptCfg) && rt.stats.tlasReady &&
+                     rt.staticBlas.primitiveCount == 2 && rt.dynamicBlas.primitiveCount == 2 &&
+                     rt.povBlas.primitiveCount == 2;
+        for (unsigned i = 0; packed && i < 6; ++i) {
+            const float* pos = i < 2 ? rt.staticPosBuf.mapped :
+                               i < 4 ? rt.dynamicPosBuf.mapped : rt.povPosBuf.mapped;
+            const std3D_sceneTri_t* src = &scene.tris[order[i]];
+            for (int v = 0; v < 3; ++v) {
+                if (!pos || memcmp(pos + (i % 2) * 9 + v * 3, src->v[v].pos, 3 * sizeof(float)))
+                    packed = 0;
+            }
+        }
+        CHECK(packed, "Ray positions match shader order for static, dynamic, saber and POV geometry");
     }
     free(reference);
     free(rgba);
