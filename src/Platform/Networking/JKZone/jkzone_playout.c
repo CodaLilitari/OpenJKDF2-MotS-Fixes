@@ -239,6 +239,15 @@ int jkZonePlayout_At(const JKZonePlayout* p, double t, JKZonePlayoutPose* pOut)
     double f = (t - a->t) / (b->t - a->t);
     pOut->pos = playout_LerpVec(a->pos, b->pos, f);
     pOut->vel = playout_LerpVec(a->vel, b->vel, f);
+    // Added: after a stop the next sample can have the same XY as the
+    // last moving one. Let the feet stop there too. Keep exact samples,
+    // starts, height changes and any actual horizontal travel intact.
+    if (f > 0.0 && a->attachFlags && a->attachFlags == b->attachFlags
+        && a->pos.x == b->pos.x && a->pos.y == b->pos.y
+        && b->vel.x == 0.0f && b->vel.y == 0.0f)
+    {
+        pOut->vel.x = pOut->vel.y = 0.0f;
+    }
     pOut->angles.x = playout_LerpAngle(a->angles.x, b->angles.x, f);
     pOut->angles.y = playout_LerpAngle(a->angles.y, b->angles.y, f);
     pOut->angles.z = playout_LerpAngle(a->angles.z, b->angles.z, f);
