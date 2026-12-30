@@ -42,6 +42,27 @@ The experimental graphics branch supports JK and MotS. Classic OpenGL is the def
                 └─ vk_dispatch.c    : Offscreen frames read back to OpenGL for display
 ```
 
+### Lighting performance
+
+GPU lighting captures the visible faces of the world and its models. The
+engine reuses the default roughness, metallic and displacement values it
+infers for a material name and set of surface flags. It still selects the
+current animation frame, palette and texture replacements for each face.
+This saves CPU work on detailed models even when PBR maps are off.
+
+OpenGL prepares optional post-processing programs the first time you
+select the corresponding effects. The first frame can still pause for
+shader compilation or texture loading. For a useful comparison, stay on
+the same map at the same resolution, point the camera the same way and
+repeat the change. Compare the sustained frame rate separately from the
+first frame. Try the same view with stock models and with your mod.
+
+Vulkan prefers host-cached, coherent memory for readback where available.
+The SDR presenter uploads the completed frame directly to OpenGL. Both
+renderers still synchronize during that transfer, so the cost depends on
+the device, driver and pixel count. Turning ray tracing off leaves the
+transfer in place.
+
 ### Backend limits
 
 Classic remains the default. The newer world renderers follow the Classic alternating triangle split and the sector's stored RGB values. This preserves the gradient between authored corners. The Vulkan atlas can also carry palette emission. Traced lighting clamps stale history when illumination changes without camera motion.
@@ -168,6 +189,13 @@ The table includes legacy requests for profile compatibility. See Backend limits
 ---
 
 ## 4. JKGM PBR `materials.json` / `metadata.json` Specification
+
+For JK and MotS on Vulkan, the engine copies replacement colors and glow
+maps into 128 × 128 RGBA tiles. It keeps the original MAT dimensions for
+texture coordinates. A glow factor scales the light from the map, so
+dark parts of a sign can stay dark. A missing replacement falls back to
+the original material. The atlas limits texture detail and this path
+does not use every optional map listed below.
 
 Existing JKGM material replacement packs (`albedo_map`, `emissive_map`, `displacement_map`, `displacement_factor`, `albedo_factor`, `emissive_factor`) use the original material keys. Phase 2 extends `materials.json` and `metadata.json` with optional PBR maps and scalar factors:
 

@@ -4,7 +4,23 @@ This file records behavior, compatibility, build, and validation changes made
 for this fork.  Upstream history remains available in Git; this log describes
 the fork-specific delta and the evidence used to justify it.
 
-## Unreleased · OpenJedaii
+## 2026-12-30 · Lighting performance and replacement textures (`openjedaii-2026.12.30.1`)
+
+- GPU lighting reuses the material properties it infers from a name and
+  surface flags. Detailed models in packs such as JK Enhanced could cause
+  thousands of repeated searches per frame, even with PBR maps turned off.
+  The engine still resolves animation frames and pack overrides as it draws.
+- OpenGL loads optional effects when selected. Turning on GPU lighting
+  alone no longer compiles every post-processing shader. Clearing the HUD
+  and automap also takes less CPU time.
+- Vulkan prefers memory the CPU can read through its cache, skips two
+  copies when displaying SDR frames and builds ray geometry directly from
+  the scene. This also improves Vulkan raster performance with rays off.
+- Vulkan uses JKGM replacement colors and applies glow through the emissive
+  map. A bright sign could turn the whole wall white. These replacements
+  use 128 × 128 tiles. [Graphics details](docs/MODERN_GRAPHICS.md#lighting-performance).
+
+### Other changes since December 27
 
 - Show both of Jedi Knight's and Mysteries of the Sith's skies in the Modern,
   Ultra and Vulkan pictures as Classic does. They were painted on their faces
