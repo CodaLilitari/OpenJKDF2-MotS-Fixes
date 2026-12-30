@@ -12,9 +12,12 @@
 #include <opendplay.h>
 #include <poll.h>
 #include <pthread.h>
+#include <signal.h>
+#include <spawn.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/wait.h>
 
 #define CHECK(x) do { if (!(x)) { \
     fprintf(stderr, "Failed at line %d: %s\n", __LINE__, #x); exit(1); \
@@ -160,6 +163,91 @@ static void hostGame(void)
     puts("Passed discovery, join, roster and saber translation, ACK and departure.");
 }
 
+extern char** environ;
+
+// A second process, so that it can end the way a crash does.
+static int guestProcess(void)
+{
+    odp_context* peer = odp_create();
+    odp_session game;
+    uint32_t id;
+    int found = 0;
+    for (int i = 0; i < 2500 && !found; ++i)
+    {
+        found = odp_find(peer, "127.0.0.1", app, &game);
+        poll(NULL, 0, 2);
+    }
+    CHECK(found == 1);
+    CHECK(odp_join(peer, game.instance, password, peerName, &id) == ODP_OK);
+    for (;;)
+    {
+        odp_event event;
+        while (odp_poll(peer, &event) != ODP_IDLE) {}
+        poll(NULL, 0, 5);
+    }
+}
+
+static uint32_t awaitEvent(int expected)
+{
+    int packet[513], bytes;
+    uint32_t from;
+    for (int i = 0; i < 4000; ++i)
+    {
+        int event = receive(&from, packet, &bytes);
+        if (event != -1)
+        {
+            CHECK(event == expected);
+            return from;
+        }
+        poll(NULL, 0, 2);
+    }
+    CHECK(0);
+    return 0;
+}
+
+// The game keeps serving the session while it waits.
+static void quiet(int ms)
+{
+    int packet[513], bytes;
+    uint32_t from;
+    for (int i = 0; i < ms; i += 2)
+    {
+        CHECK(receive(&from, packet, &bytes) == -1);
+        poll(NULL, 0, 2);
+    }
+}
+
+static void returningGuest(const char* program)
+{
+    jkMultiEntry game = {
+        .serverName = u"Test", .episodeGobName = "JK1MP", .mapJklFname = "m2.jkl",
+        .wPassword = u"jk", .maxPlayers = 4, .maxRank = 4, .tickRateMs = 180
+    };
+    char* arguments[] = {(char*)program, "guest", NULL};
+    pid_t child;
+    int status;
+    CHECK(!stdComm_CreatePlayer(&game) && stdComm_bIsServer);
+    CHECK(!posix_spawn(&child, program, NULL, NULL, arguments, environ));
+    uint32_t first = awaitEvent(DPSYS_ADDPLAYER);
+    quiet(100);
+    CHECK(!kill(child, SIGKILL) && waitpid(child, &status, 0) == child && WIFSIGNALED(status));
+    // Restarting a game takes longer than this.
+    quiet(2200);
+    DirectPlay_EnumPlayers(0);
+    CHECK(DirectPlay_numPlayers == 2);
+    CHECK(!posix_spawn(&child, program, NULL, NULL, arguments, environ));
+    CHECK(awaitEvent(2) == first); // the same as an ordinary departure
+    uint32_t second = awaitEvent(DPSYS_ADDPLAYER);
+    CHECK(second && second != first);
+    DirectPlay_EnumPlayers(0);
+    CHECK(DirectPlay_numPlayers == 2);
+    CHECK(second == (uint32_t)DirectPlay_aPlayers[0].dpId || second == (uint32_t)DirectPlay_aPlayers[1].dpId);
+    kill(child, SIGKILL);
+    waitpid(child, &status, 0);
+    stdComm_Close();
+    puts("Passed crash and return on the same address.");
+}
+
 // stdComm_Open waits for admission. Run the reference host on its own thread
 // during this call and return the context to the main thread before sending.
 static void* serve(void* arg)
@@ -221,8 +309,9 @@ static void joinGame(void)
     puts("Passed reverse join, checksum seed and extended saber update.");
 }
 
-int main(void)
+int main(int argc, char** argv)
 {
+    if (argc > 1 && !strcmp(argv[1], "guest")) return guestProcess();
     stdInitServices(&hs);
     hs.debugPrint = hs.messagePrint = hs.errorPrint = stdConsolePrintf;
     pHS = std_g_pHS = rdroid_g_pHS = &hs;
@@ -239,6 +328,9 @@ int main(void)
     CHECK(!stdComm_OpenConnection(NULL) && !stdComm_bDirectPlay);
     stdComm_CloseConnection();
     joinGame();
+    stdComm_CloseConnection();
+    CHECK(!stdComm_OpenConnection((void*)(intptr_t)1) && stdComm_bDirectPlay);
+    returningGuest(argv[0]);
     stdComm_CloseConnection();
     CHECK(!stdComm_OpenConnection(NULL) && !stdComm_bDirectPlay);
     stdComm_CloseConnection();
