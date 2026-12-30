@@ -5,6 +5,9 @@
  * for DroidWorks. Everything else that the mode needs is here.
  */
 #include "Indy/indyGame.h"
+#include "Indy/indyDesktop.h"
+#include "Indy/indyPlayer.h"
+#include "Indy/indyThings.h"
 #include "Indy/indyWorld.h"
 
 #include "Cog/sithCog.h"
@@ -21,6 +24,8 @@
 #include "General/stdMath.h"
 #include "General/stdPalEffects.h"
 #include "Main/jkGame.h"
+#include "Main/jkGob.h"
+#include "Main/jkRes.h"
 #include "Main/sithMain.h"
 #include "Platform/std3D.h"
 #include "Platform/stdControl.h"
@@ -29,6 +34,7 @@
 #include "Win95/Video.h"
 #include "Win95/Window.h"
 #include "Win95/stdDisplay.h"
+#include "Win95/stdGob.h"
 #include "World/jkPlayer.h"
 #include "World/sithWorld.h"
 #include "stdPlatform.h"
@@ -41,12 +47,16 @@ extern int Window_resized;
 #define OJ_INDY_FLY_RADIUS  (0.05)
 #define OJ_INDY_MOUSE       (0.12)  // degrees per count
 #define OJ_INDY_KEY_TURN    (90.0)  // degrees per second
+#define OJ_INDY_WALK_TURN   (150.0) // the same on foot
+#define OJ_INDY_FRAME_MSEC  (34)    // while a picture is taken
 
 static ojIndyGameRequest ojIndyGame_request;
 static rdVector3 ojIndyGame_pos;
 static rdVector3 ojIndyGame_pyr;
 static SithSector* ojIndyGame_pSector;
 static int ojIndyGame_bOpen;
+static int ojIndyGame_bWalking;
+static uint32_t ojIndyGame_keys;    // held in the last frame, see OJ_INDY_KEY_FORWARD
 static int ojIndyGame_frames;
 static int ojIndyGame_exitCode = -1;
 
@@ -60,6 +70,11 @@ void ojIndyGame_Request(const ojIndyGameRequest* pRequest)
 int ojIndyGame_ExitCode(void)
 {
     return ojIndyGame_exitCode;
+}
+
+int ojIndyGame_IsPicture(void)
+{
+    return ojIndyGame_request.shotPath[0] != 0;
 }
 
 static void ojIndyGame_FreeRequest(void)
@@ -128,6 +143,46 @@ static void ojIndyGame_PlaceCamera(void)
     ojIndyGame_pos = ojIndyGame_pSector->center;
 }
 
+// Teotihuacan starts outside in the dark, and its opening scene takes him into the pyramid before the player gets to
+// move him. There are no scripts yet, so he goes there at once, unless somebody has edited where the level starts.
+static void ojIndyGame_FollowOpening(void)
+{
+    const rdVector3 start = {0.0, -4.075, 1.442};
+    rdVector3 way, place = {0.0, -2.764276, 0.39};
+    rdVector_Sub3(&way, &ojIndyPlayer_GetThing()->position, &start);
+    if (!__strcmpi(sithWorld_g_pCurrentWorld->map_jkl_fname, "08_teo.cnd") && rdVector_Len3(&way) < 0.01)
+        ojIndyPlayer_Place(&place, ojIndyGame_FindSector(&place), 0.0);
+}
+
+// He stands at the level's start, or at the place that was asked for.
+static void ojIndyGame_PlaceIndy(void)
+{
+    ojIndyGame_bWalking = 0;
+    if (!ojIndyPlayer_Open())
+    {
+        if (ojIndyGame_request.bWalk)
+            stdPlatform_Printf("OpenJedaii Indy: this level has no place where Indy starts.\n");
+        return;
+    }
+    ojIndyGame_FollowOpening();
+    if (!ojIndyGame_request.bWalk)
+        return;
+    if (ojIndyGame_request.bHasView && ojIndyGame_FindSector(&ojIndyGame_pos))
+        ojIndyPlayer_Place(&ojIndyGame_pos, ojIndyGame_pSector, ojIndyGame_pyr.y);
+    ojIndyGame_bWalking = 1;
+    ojIndyGame_pSector = ojIndyPlayer_GetCamera(&ojIndyGame_pos, &ojIndyGame_pyr);
+}
+
+// Everybody takes his pose before the first picture.
+static void ojIndyGame_Settle(void)
+{
+    const flex_t seconds = sithTime_g_frameTimeFlex;
+    sithTime_g_frameTimeFlex = 0.05;
+    for (int i = 0; i < 4; i++)
+        ojIndyThings_Advance(sithTime_g_frameTimeFlex, NULL);
+    sithTime_g_frameTimeFlex = seconds;
+}
+
 // Moves the camera until it meets a wall, then along that wall.
 static void ojIndyGame_Move(rdVector3 move)
 {
@@ -166,45 +221,121 @@ static void ojIndyGame_Move(rdVector3 move)
     }
 }
 
-static flex_t ojIndyGame_Keys(int more, int moreToo, int less, int lessToo)
+static flex_t ojIndyGame_Keys(uint32_t keys, uint32_t more, uint32_t less)
 {
-    flex_t value = 0.0;
-    if (stdControl_ReadKey(more, NULL) || stdControl_ReadKey(moreToo, NULL)) value += 1.0;
-    if (stdControl_ReadKey(less, NULL) || stdControl_ReadKey(lessToo, NULL)) value -= 1.0;
-    return value;
+    return ((keys & more) != 0) - ((keys & less) != 0);
 }
 
-static void ojIndyGame_Steer(flex_t seconds)
+static void ojIndyGame_Fly(uint32_t keys, flex_t turn, flex_t look, flex_t seconds)
 {
-    ojIndyGame_pyr.y -= Window_lastXRel * OJ_INDY_MOUSE;
-    ojIndyGame_pyr.x -= Window_lastYRel * OJ_INDY_MOUSE;
-    Window_lastXRel = Window_lastYRel = 0;
-
-    stdControl_ReadControls();
-    if (stdControl_ReadKey(DIK_ESCAPE, NULL))
-        g_should_exit = 1;
-    ojIndyGame_pyr.y += ojIndyGame_Keys(DIK_LEFT, DIK_Q, DIK_RIGHT, DIK_E) * OJ_INDY_KEY_TURN * seconds;
-    ojIndyGame_pyr.x += ojIndyGame_Keys(DIK_PRIOR, DIK_PRIOR, DIK_NEXT, DIK_NEXT) * OJ_INDY_KEY_TURN * seconds;
-    ojIndyGame_pyr.x = stdMath_Clamp(ojIndyGame_pyr.x, -85.0, 85.0);
+    ojIndyGame_pyr.x = stdMath_Clamp(ojIndyGame_pyr.x + look, -85.0, 85.0);
+    ojIndyGame_pyr.y += turn + ojIndyGame_Keys(keys, OJ_INDY_KEY_TURNLEFT, OJ_INDY_KEY_TURNRIGHT) * OJ_INDY_KEY_TURN * seconds;
     ojIndyGame_pyr.y = stdMath_NormalizeAngle(ojIndyGame_pyr.y);
 
     rdVector3 move;
-    move.x = ojIndyGame_Keys(DIK_D, DIK_D, DIK_A, DIK_A);
-    move.y = ojIndyGame_Keys(DIK_W, DIK_UP, DIK_S, DIK_DOWN);
+    move.x = ojIndyGame_Keys(keys, OJ_INDY_KEY_RIGHT, OJ_INDY_KEY_LEFT);
+    move.y = ojIndyGame_Keys(keys, OJ_INDY_KEY_FORWARD, OJ_INDY_KEY_BACK);
     move.z = 0.0;
     rdMatrix34 orient;
     rdMatrix_BuildRotate34(&orient, &ojIndyGame_pyr);
     rdMatrix_TransformVector34Acc(&move, &orient);
-    move.z += ojIndyGame_Keys(DIK_SPACE, DIK_SPACE, DIK_LCONTROL, DIK_C);
+    move.z += ojIndyGame_Keys(keys, OJ_INDY_KEY_UP, OJ_INDY_KEY_DOWN);
     if (rdVector_Normalize3Acc(&move) > 0.0)
     {
-        flex_t speed = OJ_INDY_FLY_SPEED;
-        if (stdControl_ReadKey(DIK_LSHIFT, NULL) || stdControl_ReadKey(DIK_RSHIFT, NULL))
-            speed *= OJ_INDY_FAST;
-        rdVector_Scale3Acc(&move, speed * seconds);
+        rdVector_Scale3Acc(&move, OJ_INDY_FLY_SPEED * (keys & OJ_INDY_KEY_SHIFT ? OJ_INDY_FAST : 1.0) * seconds);
         ojIndyGame_Move(move);
     }
+}
+
+static void ojIndyGame_Walk(uint32_t keys, uint32_t pressed, flex_t turn, flex_t look, flex_t seconds)
+{
+    ojIndyWish wish;
+    wish.way[0] = (float)ojIndyGame_Keys(keys, OJ_INDY_KEY_RIGHT, OJ_INDY_KEY_LEFT);
+    wish.way[1] = (float)ojIndyGame_Keys(keys, OJ_INDY_KEY_FORWARD, OJ_INDY_KEY_BACK);
+    wish.up = (float)ojIndyGame_Keys(keys, OJ_INDY_KEY_UP, OJ_INDY_KEY_DOWN);
+    wish.turn = turn;
+    wish.turnSpeed = ojIndyGame_Keys(keys, OJ_INDY_KEY_TURNLEFT, OJ_INDY_KEY_TURNRIGHT) * OJ_INDY_WALK_TURN;
+    wish.look = look;
+    wish.bSlowly = (keys & OJ_INDY_KEY_SHIFT) != 0;
+    wish.bJump = (pressed & OJ_INDY_KEY_UP) != 0; // once for every press
+    ojIndyPlayer_Advance(&wish, seconds);
+    ojIndyGame_pSector = ojIndyPlayer_GetCamera(&ojIndyGame_pos, &ojIndyGame_pyr);
+}
+
+static uint32_t ojIndyGame_ReadKeys(void)
+{
+    static const struct { int key, also; uint32_t bit; } aKeys[] = {
+        {DIK_W, DIK_UP, OJ_INDY_KEY_FORWARD}, {DIK_S, DIK_DOWN, OJ_INDY_KEY_BACK},
+        {DIK_A, DIK_A, OJ_INDY_KEY_LEFT}, {DIK_D, DIK_D, OJ_INDY_KEY_RIGHT},
+        {DIK_LEFT, DIK_Q, OJ_INDY_KEY_TURNLEFT}, {DIK_RIGHT, DIK_E, OJ_INDY_KEY_TURNRIGHT},
+        {DIK_PRIOR, DIK_PRIOR, OJ_INDY_KEY_LOOKUP}, {DIK_NEXT, DIK_NEXT, OJ_INDY_KEY_LOOKDOWN},
+        {DIK_SPACE, DIK_SPACE, OJ_INDY_KEY_UP}, {DIK_LCONTROL, DIK_C, OJ_INDY_KEY_DOWN},
+        {DIK_LSHIFT, DIK_RSHIFT, OJ_INDY_KEY_SHIFT}, {DIK_F, DIK_F, OJ_INDY_KEY_FLY}};
+    uint32_t keys = 0;
+    stdControl_ReadControls();
+    if (stdControl_ReadKey(DIK_ESCAPE, NULL))
+        g_should_exit = 1;
+    for (int i = 0; i < (int)(sizeof(aKeys) / sizeof(aKeys[0])); i++)
+    {
+        if (stdControl_ReadKey(aKeys[i].key, NULL) || stdControl_ReadKey(aKeys[i].also, NULL))
+            keys |= aKeys[i].bit;
+    }
     stdControl_FinishRead();
+    return keys;
+}
+
+// The keys that are held for a picture, frame by frame. The first pictures of all are for the graphics driver only.
+static uint32_t ojIndyGame_NextPress(void)
+{
+    ojIndyPress* pPress = ojIndyGame_request.aPresses;
+    if (ojIndyGame_frames < 2)
+        return 0;
+    while (ojIndyGame_request.numPresses && !pPress->frames)
+    {
+        ojIndyGame_request.numPresses--;
+        memmove(pPress, pPress + 1, sizeof(ojIndyPress) * ojIndyGame_request.numPresses);
+    }
+    if (!ojIndyGame_request.numPresses)
+        return 0;
+    pPress->frames--;
+    return pPress->keys;
+}
+
+static void ojIndyGame_Steer(flex_t seconds)
+{
+    const int bPicture = ojIndyGame_IsPicture();
+    uint32_t keys = ojIndyGame_ReadKeys();
+    flex_t turn = -Window_lastXRel * OJ_INDY_MOUSE;
+    flex_t look = -Window_lastYRel * OJ_INDY_MOUSE;
+    Window_lastXRel = Window_lastYRel = 0;
+    if (bPicture)
+    {
+        keys = ojIndyGame_NextPress();
+        turn = look = 0.0;
+        if (ojIndyGame_frames < 2)
+            seconds = 0.0;
+    }
+    const uint32_t pressed = keys & ~ojIndyGame_keys;
+    ojIndyGame_keys = keys;
+    look += ojIndyGame_Keys(keys, OJ_INDY_KEY_LOOKUP, OJ_INDY_KEY_LOOKDOWN) * OJ_INDY_KEY_TURN * seconds;
+
+    if (pressed & OJ_INDY_KEY_FLY)
+    {
+        if (ojIndyGame_bWalking)
+        {
+            ojIndyGame_bWalking = 0; // the camera stays where it is
+            ojIndyPlayer_GetThing()->fading = 0.0;
+        }
+        else
+        {
+            ojIndyGame_bWalking = ojIndyPlayer_Place(&ojIndyGame_pos, ojIndyGame_pSector, ojIndyGame_pyr.y);
+        }
+    }
+    if (ojIndyGame_bWalking)
+        ojIndyGame_Walk(keys, pressed, turn, look, seconds);
+    else
+        ojIndyGame_Fly(keys, turn, look, seconds);
+    ojIndyThings_Advance(seconds, ojIndyGame_bWalking ? ojIndyPlayer_GetThing() : NULL);
 }
 
 // ---- the picture ----
@@ -225,6 +356,35 @@ static void ojIndyGame_CloseView(void)
     sithCamera_Close();
     rdCanvas_Free(Video_pCanvas);
     Video_pCanvas = NULL;
+}
+
+static int ojIndyGame_IsPressing(void)
+{
+    for (int i = 0; i < ojIndyGame_request.numPresses; i++)
+    {
+        if (ojIndyGame_request.aPresses[i].frames)
+            return 1;
+    }
+    return 0;
+}
+
+// Says where everybody is, for whoever took the picture.
+static void ojIndyGame_Report(void)
+{
+    const SithThing* pIndy = ojIndyPlayer_GetThing();
+    printf("{\"game\":\"indy\",\"camera\":{\"position\":[%.6f,%.6f,%.6f],\"pitch\":%.4f,\"yaw\":%.4f,\"sector\":%d}",
+           (double)ojIndyGame_pos.x, (double)ojIndyGame_pos.y, (double)ojIndyGame_pos.z, (double)ojIndyGame_pyr.x,
+           (double)ojIndyGame_pyr.y, (int)(ojIndyGame_pSector - sithWorld_g_pCurrentWorld->aSectors));
+    if (pIndy)
+    {
+        rdVector3 pyr;
+        rdMatrix_ExtractAngles34(&pIndy->orient, &pyr);
+        printf(",\"indy\":{\"position\":[%.6f,%.6f,%.6f],\"yaw\":%.4f,\"sector\":%d,\"onFloor\":%s}",
+               (double)pIndy->position.x, (double)pIndy->position.y, (double)pIndy->position.z, (double)pyr.y,
+               (int)(pIndy->sector - sithWorld_g_pCurrentWorld->aSectors), pIndy->attach_flags ? "true" : "false");
+    }
+    printf("}\n");
+    fflush(stdout);
 }
 
 static void ojIndyGame_Draw(void)
@@ -255,8 +415,9 @@ static void ojIndyGame_Draw(void)
     std3D_DrawMenu();
     rdFinishFrame();
 
-    if (ojIndyGame_request.shotPath[0] && ojIndyGame_frames == 2)
+    if (ojIndyGame_IsPicture() && ojIndyGame_frames >= 2 && !ojIndyGame_IsPressing())
     {
+        ojIndyGame_Report();
         std3D_ScreenshotWindow(ojIndyGame_request.shotPath);
         FILE* pShot = fopen(ojIndyGame_request.shotPath, "rb");
         if (pShot)
@@ -276,14 +437,44 @@ static void ojIndyGame_Draw(void)
 
 // ---- start and end ----
 
+// The archives take the place of Jedi Knight's resource folder. A loose file or an archive in the settings folder's
+// own `resource` or `mods` goes first, as for the other games.
+static void ojIndyGame_OpenArchives(void)
+{
+    jkGob_Startup();
+    jkRes_Startup(pHS);
+    jkResGobDirectory* pResources = &jkRes_gCtx.aGobDirectories[3];
+    for (int i = 0; i < 3 && pResources->numGobs < STDGOB_MAX_GOBS; i++)
+    {
+        // The engine keeps short names only, and the game can be anywhere. So go there.
+        char* pPath = ojIndyGame_request.aArchives[i];
+        char* pName = pPath;
+        for (char* p = pPath; *p; p++)
+        {
+            if (*p == '/' || *p == '\\')
+                pName = p + 1;
+        }
+        if (pName == pPath)
+            continue;
+        const char first = *pName;
+        *pName = 0;
+        const int bThere = ojIndy_EnterFolder(pPath);
+        *pName = first;
+        Gob* pGob = bThere ? stdGob_Load(pName, 16, 0) : NULL;
+        if (pGob && pGob->pDirHash)
+            pResources->gobs[pResources->numGobs++] = pGob;
+        else
+            stdGob_Free(pGob);
+    }
+    ojIndy_EnterFolder(ojIndyGame_request.folder);
+}
+
 static int ojIndyGame_OpenLevel(void)
 {
     const char* pError = NULL;
     if (ojIndyGame_request.pShared)
     {
         sithWorld_g_pStaticWorld = ojIndyWorld_New(ojIndyGame_request.pShared, ojIndyGame_request.sharedSize, NULL, &pError);
-        if (sithWorld_g_pStaticWorld)
-            sithWorld_g_pStaticWorld->level_type_maybe |= 1;
     }
     if (!pError)
     {
@@ -306,6 +497,7 @@ static int ojIndyGame_OpenLevel(void)
 
 int ojIndyGame_Startup(void)
 {
+    ojIndyGame_OpenArchives();
     if (!sithMain_Startup(pHS) || !sithControl_Startup())
         return 0;
     sithConsole_Startup(0x40);
@@ -327,9 +519,12 @@ int ojIndyGame_Startup(void)
     sithControl_Open();
     sithTime_Startup();
     ojIndyGame_PlaceCamera();
+    ojIndyGame_PlaceIndy();
+    ojIndyGame_Settle();
+    ojIndyGame_keys = 0;
     ojIndyGame_frames = 0;
     ojIndyGame_bOpen = 1;
-    if (!ojIndyGame_request.shotPath[0])
+    if (!ojIndyGame_IsPicture())
         ojIndyGame_exitCode = 0;
     jkGame_isDDraw = 1; // the engine draws the whole window, no menu
     return 1;
@@ -349,6 +544,14 @@ void ojIndyGame_Advance(void)
         Window_resized = 0;
     }
     sithTime_Advance();
+    if (ojIndyGame_IsPicture()) // the same picture every time
+    {
+        sithTime_g_msecGameTime += OJ_INDY_FRAME_MSEC - sithTime_g_frameTime;
+        sithTime_g_secGameTime = sithTime_g_msecGameTime * 0.001;
+        sithTime_g_frameTime = OJ_INDY_FRAME_MSEC;
+        sithTime_g_frameTimeFlex = OJ_INDY_FRAME_MSEC * 0.001;
+    }
+    ++jkPlayer_currentTickIdx;
     ojIndyGame_Steer(sithTime_g_frameTimeFlex);
     ojIndyGame_Draw();
 }
@@ -356,6 +559,7 @@ void ojIndyGame_Advance(void)
 void ojIndyGame_Shutdown(void)
 {
     ojIndyGame_FreeRequest();
+    ojIndyPlayer_Close();
     if (ojIndyGame_bOpen)
         ojIndyGame_CloseView();
     ojIndyGame_bOpen = 0;
@@ -366,4 +570,6 @@ void ojIndyGame_Shutdown(void)
     sithConsole_Shutdown();
     sithControl_Shutdown();
     sithShutdown();
+    jkRes_Shutdown();
+    jkGob_Shutdown();
 }

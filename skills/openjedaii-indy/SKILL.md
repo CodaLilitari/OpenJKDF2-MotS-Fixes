@@ -35,8 +35,11 @@ python -B tools/openjkdf2-mcp/tests/live_indy_player.py --player "$PLAYER" --dat
   developer positioning, equipment and the Volcano protection setting.
 - To look at a place without the game module, use the player's
   [`-indy --fly`](../../docs/INDY.md#fly-through-a-level-in-this-engine) with
-  `--view` and `--shot`. It shows geometry, textures, light, water, sky and fog.
-  Objects, characters and scripts are missing, so it cannot test gameplay.
+  `--view` and `--shot`. It shows geometry, objects, light, water, sky and fog.
+  To see whether Indy fits through a gap, reaches a floor or gets out of the
+  water, use [`-indy --walk`](../../docs/INDY.md#walk-through-a-level-in-this-engine)
+  with `--press` and `--shot` and read the position that it prints. Scripts,
+  enemies and climbing are missing, so neither can test gameplay.
 - For a material edit, check the original and changed surface bindings in
   `indy_inspect`, then confirm `world.surface` in `indy_run`. Compare
   the same camera and frame before describing a visual change. Use

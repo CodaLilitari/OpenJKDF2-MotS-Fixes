@@ -6,6 +6,7 @@
  * format notes and independent readback references are in docs/INDY.md.
  */
 #include "indyLevel.h"
+#include "indyBytes.h"
 
 #include <stdlib.h>
 #include <string.h>
@@ -41,28 +42,6 @@ unsigned ojIndy_LevelNumber(const char *name)
     return 0;
 }
 
-static uint32_t u32(const uint8_t *p)
-{
-    return (uint32_t)p[0] | ((uint32_t)p[1] << 8) |
-           ((uint32_t)p[2] << 16) | ((uint32_t)p[3] << 24);
-}
-
-static float f32(const uint8_t *p)
-{
-    uint32_t n = u32(p);
-    float v;
-    memcpy(&v, &n, sizeof(v));
-    return v;
-}
-
-/* Check IEEE exponent bits even in engine builds with fast math enabled. */
-static int finiteFloats(const uint8_t *p, size_t n)
-{
-    for (size_t i = 0; i < n; ++i)
-        if ((u32(p + i*4) & 0x7f800000u) == 0x7f800000u) return 0;
-    return 1;
-}
-
 int ojIndy_IndexGob(const uint8_t header[12], uint64_t size,
                     const uint8_t *dir, size_t bytes, ojIndyDirectory *out)
 {
@@ -92,20 +71,6 @@ int ojIndy_IndexGob(const uint8_t header[12], uint64_t size,
         entry->length = length;
     }
     return 1;
-}
-
-typedef struct {
-    const uint8_t *p;
-    size_t left;
-} Cursor;
-
-static const uint8_t *take(Cursor *c, uint32_t count, size_t unit)
-{
-    if (count > c->left / unit) return NULL;
-    const uint8_t *result = c->p;
-    c->p += count * unit;
-    c->left -= count * unit;
-    return result;
 }
 
 static const char *classify(const uint8_t *info)
@@ -423,15 +388,11 @@ const char *ojIndy_OpenLevel(const uint8_t *data, size_t size, ojIndyLevel *r, o
         if (!finiteFloats(t->adjoins + 12*i + 8,1)) return "invalid portal distance";
     for (uint32_t i = 0; i < r->sectors; ++i) {
         const uint8_t *sector = t->sectors + 244*i;
-        if (!finiteFloats(sector+4,11) || !finiteFloats(sector+84,12))
+        if (!finiteFloats(sector+4,11) || !finiteFloats(sector+48,6) || !finiteFloats(sector+76,1) ||
+            !finiteFloats(sector+84,12))
             return "invalid sector light or box";
     }
     return NULL;
-}
-
-static void floats(const uint8_t *p, float *out, unsigned count)
-{
-    for (unsigned i = 0; i < count; ++i) out[i] = f32(p + 4*i);
 }
 
 void ojIndy_GetSurroundings(const ojIndyTables *t, ojIndySurroundings *out)
@@ -502,6 +463,9 @@ void ojIndy_GetSector(const ojIndyTables *t, uint32_t index, ojIndySector *out)
     floats(row+4,out->ambientLight,4);
     floats(row+20,out->extraLight,4);
     floats(row+36,out->tint,3);
+    floats(row+48,out->lampPosition,3);
+    floats(row+60,out->lampLight,3);
+    out->lampReach = f32(row+76);
     floats(row+84,out->collideBox,6);
     floats(row+108,out->boundBox,6);
     floats(row+200,out->center,3);

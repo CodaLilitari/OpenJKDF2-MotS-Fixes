@@ -9,6 +9,8 @@
  */
 #include "Indy/indyWorld.h"
 #include "Indy/indyLevel.h"
+#include "Indy/indyObjects.h"
+#include "Indy/indyThings.h"
 
 #include "Engine/rdMaterial.h"
 #include "General/stdMath.h"
@@ -161,6 +163,24 @@ static const char* ojIndyWorld_AddMaterials(SithWorld* pWorld, const ojIndyLevel
         if (pError)
             return pError;
     }
+    return NULL;
+}
+
+// Models and sprites name their pictures. All of them are in the level's file or in the shared one's, and some names
+// are longer than the engine's own list of materials takes.
+static rdMaterial* ojIndyWorld_FindMaterial(const char* pName, int unused, int unused2)
+{
+    SithWorld* const apWorlds[] = {sithWorld_g_pLastLoadedWorld, sithWorld_g_pStaticWorld};
+    for (int i = 0; i < 2; i++)
+    {
+        for (int32_t k = 0; apWorlds[i] && k < (int32_t)apWorlds[i]->numMaterials; k++)
+        {
+            rdMaterial* pMaterial = &apWorlds[i]->aMaterials[k];
+            if (pMaterial->num_texinfo && !__strcmpi(pMaterial->mat_full_fpath, pName))
+                return pMaterial;
+        }
+    }
+    stdPlatform_Printf("OpenJedaii Indy: there is no picture `%s`.\n", pName);
     return NULL;
 }
 
@@ -340,6 +360,15 @@ static const char* ojIndyWorld_AddRooms(SithWorld* pWorld, const ojIndyLevel* pL
         pSector->flags = source.flags;
         pSector->colormap = pWorld->colormaps;
         rdVector_Set3(&pSector->tint, source.tint[0], source.tint[1], source.tint[2]);
+        // What the room gives to objects. Its walls have light of their own, see ojIndyWorld_LightFace.
+        rdRoomLight* pLight = &pSector->roomLight;
+        rdVector_Set3(&pLight->everywhere, source.ambientLight[0] + source.extraLight[0],
+                      source.ambientLight[1] + source.extraLight[1], source.ambientLight[2] + source.extraLight[2]);
+        rdVector_Set3(&pLight->lamp, source.lampLight[0], source.lampLight[1], source.lampLight[2]);
+        rdVector_Set3(&pLight->lampPos, source.lampPosition[0], source.lampPosition[1], source.lampPosition[2]);
+        pLight->lampReach = source.lampReach;
+        for (int channel = 0; channel < 3; channel++)
+            pSector->ambientLight += stdMath_Clamp(source.ambientLight[channel] + source.extraLight[channel], 0.0, 1.0) / 3.0;
         rdVector_Set3(&pSector->center, source.center[0], source.center[1], source.center[2]);
         pSector->radius = source.radius;
         rdVector_Set3(&pSector->collidebox_onecorner, source.collideBox[0], source.collideBox[1], source.collideBox[2]);
@@ -380,6 +409,7 @@ static void ojIndyWorld_AddSurroundings(SithWorld* pWorld, const ojIndyLevel* pL
     rdVector_Set2(&pWorld->horizonSkyOffset, source.horizonOffset[0], source.horizonOffset[1]);
     rdVector_Set2(&pWorld->ceilingSkyOffset, source.ceilingOffset[0], source.ceilingOffset[1]);
     rdVector_Set4(&pWorld->mipmapDistance, 1000.0, 1000.0, 1000.0, 1000.0); // the graphics card picks the size, not the distance
+    pWorld->perspectiveDistance = pWorld->gouradDistance = 1000.0; // it can also do everything at any distance
     pWorld->distancesLOD.x = source.detailDistances[0];
     pWorld->distancesLOD.y = source.detailDistances[1];
     pWorld->distancesLOD.z = source.detailDistances[2];
@@ -411,13 +441,14 @@ SithWorld* ojIndyWorld_New(const uint8_t* pData, size_t size, const SithWorld* p
         *ppError = "out of memory";
         return NULL;
     }
+    if (!level.sectors)
+        pWorld->level_type_maybe |= 1; // a shared world: it has no place of its own
     stdString_SafeStrCopy(pWorld->map_jkl_fname, level.name, sizeof(pWorld->map_jkl_fname));
     pWorld->numThings = -1; // the last one in use, so none
 
     *ppError = ojIndyWorld_AddPalette(pWorld) ? NULL : "out of memory for the palette";
     if (!*ppError)
         *ppError = ojIndyWorld_AddMaterials(pWorld, &level, &tables);
-    // The shared world has pictures, but no place of its own.
     if (!*ppError && level.sectors)
     {
         *ppError = ojIndyWorld_AddCorners(pWorld, &level, &tables);
@@ -426,6 +457,16 @@ SithWorld* ojIndyWorld_New(const uint8_t* pData, size_t size, const SithWorld* p
         if (!*ppError)
             *ppError = ojIndyWorld_AddRooms(pWorld, &level, &tables);
         ojIndyWorld_AddSurroundings(pWorld, &level, &tables);
+    }
+    if (!*ppError)
+    {
+        ojIndyObjects objects;
+        const char* pProblem = ojIndy_OpenObjects(pData, size, &level, &objects);
+        rdMaterial_RegisterLoader(ojIndyWorld_FindMaterial);
+        if (pProblem) // the place itself is fine
+            stdPlatform_Printf("OpenJedaii Indy: `%s` shows no objects: %s.\n", level.name, pProblem);
+        else
+            *ppError = ojIndyThings_Add(pWorld, &objects);
     }
     if (*ppError)
     {

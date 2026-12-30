@@ -108,6 +108,7 @@ static void rdMaterial_FindTiledMips(rdTexture* pTexture)
 rdVector2* rdMaterial_FitWholePicture(const rdMaterial* pMaterial, rdVector2* paTexVertices, rdVector2* paScaled, int numVertices)
 {
     if (rdroid_curAcceleration <= 0 || !paTexVertices) return paTexVertices; // The software renderer has no cap
+    if (Main_bIndy) return paTexVertices; // They count whole pictures already
     if (!pMaterial || !pMaterial->num_texinfo || !pMaterial->texinfos[0] || !pMaterial->texinfos[0]->texture_ptr)
         return paTexVertices;
 

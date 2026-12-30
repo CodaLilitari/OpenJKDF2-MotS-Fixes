@@ -80,6 +80,40 @@ static int sithRender_bColoredWorld = 0;
 static flex_t* sithRender_aVertDynamicRGB = NULL; // red, green and blue blocks of numVertices each
 static int sithRender_numVertDynamicRGB = 0;
 
+#ifdef SITH_COLORED_ROOMS
+// Added: Infernal Machine sorts its sprites together with the see-through surfaces. Foam below a waterfall covers the
+// water behind it that way, and shines through the water in front of it.
+#define SITHRENDER_MAX_SORTED_SPRITES (256)
+static struct { SithThing* pThing; flex_t ambientLight; } sithRender_aSortedSprites[SITHRENDER_MAX_SORTED_SPRITES];
+static int sithRender_numSortedSprites = 0;
+
+// Keep a sprite for the see-through surfaces. More of them than the list holds are drawn like in the other games.
+static int sithRender_SortSprite(SithThing* pThing)
+{
+    if (pThing->renderData.type != RD_THING_SPRITE3 || sithRender_numSortedSprites >= SITHRENDER_MAX_SORTED_SPRITES)
+        return 0;
+    sithRender_aSortedSprites[sithRender_numSortedSprites].pThing = pThing;
+    sithRender_aSortedSprites[sithRender_numSortedSprites++].ambientLight = rdCamera_g_pCurCamera->ambientLight;
+    return 1;
+}
+
+static void sithRender_AddSortedSprites(void)
+{
+    if (!sithRender_numSortedSprites)
+        return;
+    rdSetVertexColorMode(0);
+    for (int i = 0; i < sithRender_numSortedSprites; i++)
+    {
+        SithThing* pThing = sithRender_aSortedSprites[i].pThing;
+        rdColormap_SetCurrent(pThing->sector->colormap);
+        rdCamera_SetAmbientLight(rdCamera_g_pCurCamera, sithRender_aSortedSprites[i].ambientLight);
+        if (sithRender_RenderThing(pThing))
+            ++sithRender_nongeoThingsDrawn;
+    }
+    sithRender_numSortedSprites = 0;
+}
+#endif
+
 // Preserve the scalar light's perceived brightness while tinting it towards the emitter.
 #define SITHRENDER_EMISSION_TINT (0.6)
 
@@ -2162,7 +2196,11 @@ void sithRender_Draw()
 #endif
 
     // TWL: 0ms
-    if ( sithRender_numAlphaAdjoins )
+    if ( sithRender_numAlphaAdjoins
+#ifdef SITH_COLORED_ROOMS
+      || sithRender_numSortedSprites // Added
+#endif
+    )
         sithRender_RenderAlphaAdjoins();
 
     sithRender_CaptureModernSceneGeometryAndLights();
@@ -4526,6 +4564,20 @@ void sithRender_RenderThings()
                         continue;
                     }
 
+#ifdef SITH_COLORED_ROOMS
+                    // Added: an object of Infernal Machine has its own light on top of the room's, and Indy fades away
+                    // when the camera gets too close to him
+                    rdRoomLight roomLight;
+                    if (Main_bIndy)
+                    {
+                        if (thingIter->fading >= 1.0 || sithRender_SortSprite(thingIter))
+                            continue;
+                        roomLight = v1->roomLight;
+                        rdVector_Add3Acc(&roomLight.everywhere, &thingIter->ownLight);
+                        rdModel3_pRoomLight = &roomLight;
+                        rdModel3_opacity = 1.0 - thingIter->fading;
+                    }
+#endif
 #ifdef JKM_LIGHTING
                     // Added: in a JK level, a static world model drawn in this pass that the level gave
                     // its own ARCHLIGHTING record (a JO/JA import drawn as an ordinary Thing) uses that light.
@@ -4537,6 +4589,10 @@ void sithRender_RenderThings()
 #endif
                     if (sithRender_RenderThing(thingIter) ) // MOTS added: flag check
                         ++sithRender_nongeoThingsDrawn;
+#ifdef SITH_COLORED_ROOMS
+                    rdModel3_pRoomLight = NULL;
+                    rdModel3_opacity = 1.0;
+#endif
                 }
             }
         }
@@ -4920,6 +4976,10 @@ void sithRender_RenderAlphaAdjoins()
         rdSetProcFaceUserData(surfaceSector->id);
         rdCache_AddProcFace(0, meshinfo_out.numVertices, v23);
     }
+
+#ifdef SITH_COLORED_ROOMS
+    sithRender_AddSortedSprites(); // Added
+#endif
 
     // DSi doesn't really have Z buffer options, so just batch everything
 //#ifndef TARGET_TWL

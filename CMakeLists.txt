@@ -252,11 +252,8 @@ if(PLAT_LINUX_64 OR PLAT_MINGW_X86_64)
     # has its own build and licensing boundary (tools/indy).
     add_compile_definitions(OPENJEDAII_INDY_DESKTOP=1)
 else()
-    list(REMOVE_ITEM ENGINE_SOURCE_FILES
-        ${PROJECT_SOURCE_DIR}/src/Indy/indyLevel.c
-        ${PROJECT_SOURCE_DIR}/src/Indy/indyWorld.c
-        ${PROJECT_SOURCE_DIR}/src/Indy/indyGame.c
-        ${PROJECT_SOURCE_DIR}/src/Indy/indyDesktop.c)
+    file(GLOB INDY_SRCS ${PROJECT_SOURCE_DIR}/src/Indy/*.c)
+    list(REMOVE_ITEM ENGINE_SOURCE_FILES ${INDY_SRCS})
 endif()
 if(NOT OPENJKDF2_AGENT_HOOKS)
     list(REMOVE_ITEM ENGINE_SOURCE_FILES

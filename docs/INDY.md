@@ -2,8 +2,8 @@
 
 The Windows x64 and Linux x86-64 players on main understand `-indy` as
 their first argument. **Inspection is built in, and so is
-[flying through a level](#fly-through-a-level-in-this-engine).** For a playable
-window or headless simulation, [build the game module](#build-the-game-module) once.
+[walking through a level](#walk-through-a-level-in-this-engine).** For the whole
+game or headless simulation, [build the game module](#build-the-game-module) once.
 The other games keep their existing startup paths, profiles and save formats.
 
 Use an installed, licensed copy of the game on a local disk. For play,
@@ -44,11 +44,33 @@ COGs, initialize the JK engine or write a player profile.
   256 sectors include a truncation flag. This checks connectivity before
   physics or scripts act. A connected path can still be blocked in play.
 
-## Fly through a level in this engine
+## Walk through a level in this engine
 
-`--fly` opens a level in the engine that runs Jedi Knight, without the game
-module. It is the first part of playing Infernal Machine here directly and
-shows the place itself, without anyone or anything in it.
+`--walk` opens a level in the engine that runs Jedi Knight, without the game
+module. Indy stands where the level starts, among its objects, and runs, jumps
+and swims. It is the first part of playing Infernal Machine here directly.
+Scripts don't run yet, so doors stay shut and nobody attacks.
+[What is there and what is missing](#what-this-mode-shows).
+
+```sh
+"$player" -indy --walk --data "$game"
+"$player" -indy --walk --data "$game" --level 05_lag.cnd
+"$player" -indy --walk --data "$game" --file "$edit" --view -0.9,1.3,4.3,0,-45
+```
+
+| Key | What it does |
+| --- | --- |
+| W, A, S and D, or Up and Down | Run. Indy turns to where he goes, and the camera stays behind the view |
+| Shift | Walk |
+| Space | Jump. At the surface of the water he dives, or pulls himself out if there is an edge in front of him. Under water he comes up |
+| Ctrl or C | Dive and go down in the water |
+| Mouse, Left and Right, Q and E, Page Up and Page Down | Look around. Under water he swims where he looks |
+| F | Fly. Press it again to put him down where the camera is |
+| Esc | Quit |
+
+### Fly through a level in this engine
+
+`--fly` opens a level in the same way, but without steering Indy.
 
 ```sh
 "$player" -indy --fly --data "$game"
@@ -63,13 +85,26 @@ shows the place itself, without anyone or anything in it.
 | Space, and Ctrl or C | Rise and sink |
 | Shift | Four times as fast |
 | Mouse, Left and Right, Q and E, Page Up and Page Down | Look around |
+| F | Walk as Indy from here |
 | Esc | Quit |
 
-- The camera starts in the largest dry room that has more walls than sky.
-  `--view X,Y,Z,PITCH,YAW` puts it elsewhere, in level units and degrees. Yaw 0
-  looks along +Y and grows to the left. The camera slides along walls.
+The camera starts in the largest dry room that has more walls than sky. It
+slides along walls.
+
+### Options and pictures
+
+- `--view X,Y,Z,PITCH,YAW` says where the camera starts, and with `--walk` where
+  Indy stands. It counts in level units and degrees. Yaw 0 looks along +Y and
+  grows to the left. A place in the air is fine, he falls down from there.
 - `--shot NEW.png` saves one picture of the window and quits. An existing file
   is refused.
+- `--press KEY[+KEY]:FRAMES[,...]` holds keys before that picture, for so many
+  steps of 34 ms. The keys are `forward`, `back`, `left`, `right`, `turnleft`,
+  `turnright`, `lookup`, `lookdown`, `up`, `down`, `shift` and `fly`. `wait`
+  holds none. The same keys give the same picture every time. `up` and `down`
+  are Space and Ctrl.
+- With a picture the program prints one line of JSON: where the camera and Indy
+  are, which rooms they are in, and whether he stands on a floor.
 - The program returns 0 if the level opened and the picture was saved, and
   otherwise 2.
 - The settings are in SDL's `OpenJedaii/IndyEngine` folder, or in the one given
@@ -80,12 +115,29 @@ shows the place itself, without anyone or anything in it.
   image effects. The light stays the level's own, because the presets' lighting
   doesn't know these levels' fog and sky yet.
 
-Rooms, openings, textures, colored light, see-through water, both kinds of sky
-and fog come from the level file. Objects, characters, Indy, scripts, sound and
-music are still missing. Water and sky therefore stand still, and whatever a
-script moves or switches stays as it is stored. The view from under water is not
-compared yet. Of the one material with 17 pictures (`gen_a_water_rapids.mat` in
-the Palawan Temple) the last is left out.
+```sh
+# Run for two seconds, jump and land. Then look at the picture and the numbers.
+"$player" -indy --walk --data "$game" --level 01_bab.cnd --shot jump.png \
+  --press forward:58,forward+up:1,forward:25
+```
+
+### What this mode shows
+
+- Rooms, openings, textures, colored light, see-through water, both kinds of sky
+  and fog, from the level file.
+- Its objects at their places: models with their light, people and animals in
+  their resting poses, and sprites such as flames and the glow around them.
+- Indy, dressed as in this level, with whip and revolver on his belt. He starts
+  where the player gets to move him in the game, or a few steps before that. In
+  Teotihuacan that is inside the pyramid, where the opening scene takes him.
+
+Scripts, sound, music, enemies' behavior, weapons, the inventory, climbing,
+crawling, the whip, the mine cart and floating in the Aetherium are still
+missing. Doors, lifts and whatever else a script moves stay as they are stored.
+Water, foam, flames and sky stand still. Nothing hurts Indy, and he can't run out
+of air. The boards that a cutscene fades the picture with are hidden. Of the one
+material with 17 pictures (`gen_a_water_rapids.mat` in the Palawan Temple) the
+last is left out.
 
 [How it compares with the game module](#what-the-levels-look-like).
 
@@ -533,9 +585,63 @@ Shambhala Sanctuary, buildings, cliffs, water and sky lie in the same places.
 The module's picture is up to 23 brighter there, near bright sky and snow. It
 adds a depth blur and a glow that this mode doesn't have.
 
+**Objects.** `src/Indy/indyObjects.c` reads the part of the file after the
+geometry and `src/Indy/indyThings.c` hands it to the engine. Models, sprites and
+lists of animations are text files as in Jedi Knight, and the engine's own
+loaders read them.
+
+| In the file | On the screen |
+| --- | --- |
+| Light of an object | The room's light and extra light, the object's own light, and the room's lamp. The lamp counts by how much a corner faces it, times one less the square of its distance divided by the lamp's reach. |
+| Column 11 of a sprite | How solid its picture is. A few sprites say 0 and are solid. |
+| Type 2 of a sprite | It lies as its object does instead of turning to the camera. The object looks straight out of the picture, whose top points to the object's right. Foam lies on the water that way. |
+| Sprites and see-through surfaces | Drawn together from back to front, by their nearest point. Foam covers the water behind it and shines through the water in front of it. |
+| Animations of a walk | 167 pictures to a unit of the way, 96 when he runs and 180 when he swims. |
+
+The Shambhala start and the Volcano start look the same as in the module, except
+for its shadows and depth blur, and so does the foam below the first waterfall of
+the Olmec Valley. In Babylon the module draws Indy about 30 % darker, with a sun
+that is not in the level's data. This mode leaves that out.
+
+**Indy.** `src/Indy/indyWalk.c` holds the rules that the engine doesn't have.
+They were measured on the module, step by step from saved games, and
+`src/Tests/indy_walk_test.c` checks them against those numbers.
+
+| What he does | How |
+| --- | --- |
+| Run and walk | 0.39 and 0.13 units per second, the same in every direction |
+| Jump | 0.72 up, and 0.75 forward if he runs. In the module he bends his knees first and takes off half a second after the key. Here he does so at once |
+| Swim | 0.14 at the surface, 0.051 below it. 0.28 under water |
+| Camera | 0.2 behind and 0.065 above him, 0.165 when he swims at the surface. It closes in by three times the distance per second |
+| Camera too close to him | He fades from 0.113 on and is gone at 0.0975 |
+
+After 90 steps under water he is 0.008 units short of where the module has him.
+Running, he is in the same place and in the same step of his walk.
+
 The engine clips a face in arrays that had room for 32 corners. Five of the
 17 retail levels have faces with more than that, up to 42, so there is room
-for 64 now. Jedi Knight's faces have up to 24.
+for 64 now. Jedi Knight's faces have up to 24. A model may have up to 1,024
+corners, texture corners and faces in one part, for Infernal Machine only. The
+largest have 524, 705 and 843, and Jedi Knight's loader stops at 512, 768 and 512.
+
+### What this engine still has to learn
+
+- **Scripts.** `ojIndy_OpenObjects` hands out every placed COG and its values,
+  and nothing runs them yet. All levels together use about 390 verbs. The engine
+  has 225 of those names from Jedi Knight and Mysteries of the Sith, but nobody
+  has checked that they mean the same here. Canyonlands needs 54 new ones for its
+  33 scripts, Babylon 30 more, and all 17 levels 148. Many are for the cameras of
+  cutscenes, for what Indy holds and for the paths of enemies.
+- **Until then** `ojIndyThings_IsBoard`, `ojIndyPlayer_LetGo` and
+  `ojIndyGame_FollowOpening` do what a script would have done. They hide the
+  boards of the cutscenes, free Indy at the start of Nub's Tomb and take him into
+  the pyramid of Teotihuacan. They can go when the scripts run.
+- **Sound.** The marks in the animations, for steps and the like, are read and
+  left out in `ojIndyThings_AddKey`.
+- **Indy.** Climbing, crawling, hanging on ledges, the whip, his weapons, the
+  mine cart and floating in the Aetherium. The lists of animations have a mode for
+  each thing that he holds, and `sithAnimClass_GetModeSlot` takes only the first
+  one on land and in the water.
 
 ### Placed COGs at world opening
 

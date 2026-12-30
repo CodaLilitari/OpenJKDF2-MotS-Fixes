@@ -114,6 +114,7 @@ rdProcEntry *rdCache_GetProcEntry()
     }
 
     out_procEntry = &rdCache_aProcFaces[idx];
+    out_procEntry->opacity = 1.0; // Added
     out_procEntry->aVertices = &rdCache_aVertices[rdCache_numUsedVertices];
     out_procEntry->aTexVerticies = &rdCache_aTexVertices[rdCache_numUsedTexVertices];
     out_procEntry->vertexIntensities = &rdCache_aIntensities[rdCache_numUsedIntensities];
@@ -225,6 +226,15 @@ void rdCache_Flush()
     }
     rdCache_drawnFaces += rdCache_numProcFaces;
     rdCache_Reset();
+}
+
+// Added: whether a picture is see-through by degrees. Only Infernal Machine has such ones, and its shadows and
+// lights are drawn with them without any other sign.
+static int rdCache_IsSmooth(const rdMaterial* pMaterial)
+{
+    const rdTexinfo* pTexinfo = pMaterial ? pMaterial->texinfos[0] : NULL;
+    const tVBuffer* pMip = pTexinfo && pTexinfo->texture_ptr ? pTexinfo->texture_ptr->texture_struct[0] : NULL;
+    return pMip && pMip->format.format.unk_40 == 4;
 }
 
 // How many units of the texture coordinates the drawn mip covers, across and down.
@@ -490,10 +500,16 @@ int rdCache_SendFaceListToHardware()
         if ( lighting_capability >= rdroid_g_curLightingMode )
             lighting_capability = rdroid_g_curLightingMode;
 
-        if ( (active_6c->type & RD_FF_TEX_TRANSLUCENT) != 0 )
+        if ( (active_6c->type & RD_FF_TEX_TRANSLUCENT) != 0
+          || (Main_bIndy && (active_6c->opacity < 1.0 || rdCache_IsSmooth(active_6c->material))) )
         {
-            expected_alpha = Main_bIndy ? 255 : 90; // Altered: Infernal Machine's pictures say how solid they are
+            expected_alpha = 90;
             flags_idk_ |= 0x200;
+            if (Main_bIndy) // Added: its pictures say how solid they are, and what is behind them can come later
+            {
+                expected_alpha = (int)(active_6c->opacity * 255.0);
+                flags_idk_ &= ~0x1000;
+            }
             red_and_alpha = expected_alpha;
         }
         else

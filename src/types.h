@@ -711,6 +711,7 @@ typedef struct rdProcEntry
     int32_t y_max_related;
     uint32_t vertexColorMode;
     uint32_t bVertexRGB; // Added: this face's lighting is in paRed/Green/BlueIntensities (vertex color mode 1 when it was made)
+    flex_t opacity; // Added: how solid the face is, in Infernal Machine only. 1 unless a sprite or a fading object says less
 } rdProcEntry;
 
 typedef struct v11_struct
@@ -2758,6 +2759,17 @@ typedef struct sithCollisionSearchResult
 } sithCollisionSearchResult;
 
 
+#ifdef SITH_COLORED_ROOMS
+// Added: what a room of Infernal Machine gives to the objects in it, in red, green and blue
+typedef struct rdRoomLight
+{
+    rdVector3 everywhere;
+    rdVector3 lamp;     // one more from a place. All 0 if there is none
+    rdVector3 lampPos;
+    flex_t lampReach;   // nothing arrives from here on
+} rdRoomLight;
+#endif
+
 typedef struct SithSector
 {
     uint32_t id;
@@ -2786,6 +2798,9 @@ typedef struct SithSector
     rdClipFrustum* pClipFrustum;
 #ifdef TARGET_TWL
     uint32_t geoRenderTick;
+#endif
+#ifdef SITH_COLORED_ROOMS
+    rdRoomLight roomLight; // Added
 #endif
 } SithSector;
 
@@ -3224,6 +3239,10 @@ typedef struct SithThing
 #endif
 #ifndef TARGET_RETRO_HOMEBREW
     int bExplicitThingLight; // The template or a script explicitly supplied a scalar light.
+#endif
+#ifdef SITH_COLORED_ROOMS
+    rdVector3 ownLight; // Added: red, green and blue that an object of Infernal Machine has on top of its room's light
+    flex_t fading;      // Added: 0 to 1, how see-through Indy is when the camera is too close to him
 #endif
 } SithThing;
 
