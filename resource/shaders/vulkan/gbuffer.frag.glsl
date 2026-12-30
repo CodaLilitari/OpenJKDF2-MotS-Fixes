@@ -136,9 +136,10 @@ void main()
     }
 
     bool hasTex = (atlasTile != ATLAS_INVALID);
-    vec4 texSample = hasTex ? sampleAtlas(atlasTile, inUv) : vec4(1.0);
+    vec2 faceUv = (sFlags & SURF_SKY) != 0u ? skyPictureUv(inUv, inColor.r, inWorldPos) : inUv;
+    vec4 texSample = hasTex ? sampleAtlas(atlasTile, faceUv) : vec4(1.0);
     if (emitTile != ATLAS_INVALID)
-        matEmissive += paletteEmission(sampleAtlas(emitTile, inUv).rgb);
+        matEmissive += paletteEmission(sampleAtlas(emitTile, faceUv).rgb);
     float alpha = texSample.a * inColor.a * matAlbedo.a;
     if ((sFlags & SURF_ALPHA_TEST) != 0u && alpha < 0.5) {
         discard;

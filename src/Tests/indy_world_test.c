@@ -6,6 +6,7 @@
 #include "Indy/indyLevel.h"
 #include "Indy/indyWorld.h"
 #include "Engine/sithRenderSky.h"
+#include "General/stdMath.h"
 #include "Platform/Common/std3DTexels.h"
 #include "World/sithWorld.h"
 
@@ -501,6 +502,143 @@ static void skies(void)
     CHECK(NEAR(place.x, -128 + 0.5));
 }
 
+/* A renderer that draws whole faces in the world has to see the same skies as the one that clips them on the screen.
+ * Its three numbers are interpolated along a face, so they must be linear in space as well. */
+static void worldSkies(void)
+{
+    static rdCanvas canvas;
+    static rdClipFrustum frustum;
+    static SithCamera camera;
+    static SithWorld world;
+    SithSurface sky = {0};
+    canvas.half_screen_width = 320.0;
+    canvas.half_screen_height = 240.0;
+    frustum.farPlane = 100.0;
+    camera.rdCamera.pCanvas = &canvas;
+    camera.rdCamera.pClipFrustum = &frustum;
+    camera.rdCamera.focalLength = 400.0;
+    sithCamera_g_pCurCamera = &camera;
+    rdCamera_g_pCurCamera = &camera.rdCamera;
+    sithWorld_g_pCurrentWorld = &world;
+    rdVector_Set2(&sky.surfaceInfo.face.texVertOffset, 5.0, 9.0);
+    sithRender_geoMode = RD_GEOMETRY_FULL;
+    Main_bIndy = 0;
+
+    int compared[2] = {0};
+    for (int i = 0; i < 4000; i++)
+    {
+        rdVector3 point[3], place[3], middle, between, seen, corner;
+        rdVector2 classic;
+        const double part[3] = {0.2, 0.5, 0.3};
+        const double ceiling = 15.0 + i % 7;
+        const int horizon = i & 1;
+#define RANDOM(from, to) ((from) + ((to) - (from)) * (rand() / (double)RAND_MAX))
+        SithCamera last;
+        rdMatrix34 lastView;
+        rdVector2 lastOffset[2];
+        rdVector3 lastPlace[3], lastMiddle = {0.0, 0.0, 0.0};
+        sithRenderSky_Open(768.0, 200.0, ceiling);
+        for (int now = 0; now < 2; now++) // two pictures in a row, with a small move between them
+        {
+            if (now)
+            {
+                camera.lookPYR.x += RANDOM(-3, 3);
+                camera.lookPYR.y = stdMath_NormalizeAngleAcute(camera.lookPYR.y + RANDOM(-3, 3));
+                camera.lookPYR.z += RANDOM(-3, 3);
+                rdVector_Set3(&middle, RANDOM(-0.3, 0.3), RANDOM(-0.3, 0.3), RANDOM(-0.3, 0.3));
+                rdVector_Add3Acc(&camera.lookPos, &middle);
+            }
+            else
+            {
+                rdVector_Set3(&camera.lookPYR, RANDOM(-80, 80), i % 5 ? RANDOM(-180, 180) : 179.0, i % 3 ? 0.0 : RANDOM(-30, 30));
+                rdVector_Set3(&camera.lookPos, RANDOM(-20, 20), RANDOM(-20, 20), RANDOM(-10, 13));
+            }
+            rdVector_Set2(&world.horizonSkyOffset, 3.5 + 0.5 * now, -7.25 + 0.25 * now);
+            rdVector_Set2(&world.ceilingSkyOffset, -2.0 + 0.25 * now, 11.0 - 0.5 * now);
+            rdMatrix_Build34(&rdCamera_g_camMatrix, &camera.lookPYR, &camera.lookPos);
+            rdMatrix_InvertOrtho34(&camera.rdCamera.orient, &rdCamera_g_camMatrix);
+            sithRenderSky_Update();
+            if (!now)
+            {
+                sithRenderSky_KeepView();
+                last = camera;
+                lastView = rdCamera_g_camMatrix;
+                lastOffset[0] = world.ceilingSkyOffset;
+                lastOffset[1] = world.horizonSkyOffset;
+            }
+        }
+        sky.flags = horizon ? SITH_SURFACE_HORIZON_SKY : SITH_SURFACE_CEILING_SKY;
+
+        rdVector_Set3(&middle, 0.0, 0.0, 0.0);
+        rdVector_Set3(&between, 0.0, 0.0, 0.0);
+        for (int k = 0; k < 3; k++)
+        {
+            // Corners may also lie behind the camera. Only what is drawn has to be before it.
+            rdVector_Set3(&point[k], RANDOM(-60, 60), RANDOM(-60, 60), RANDOM(-20, 40));
+            sithRenderSky_WorldToPicture(&place[k], &sky, &point[k]);
+            rdVector_ScaleAdd3Acc(&middle, &point[k], part[k]);
+            rdVector_ScaleAdd3Acc(&between, &place[k], part[k]);
+            sithRenderSky_WorldToLastWorld(&lastPlace[k], &sky, &point[k]);
+            rdVector_ScaleAdd3Acc(&lastMiddle, &lastPlace[k], part[k]);
+        }
+        rdMatrix_TransformPoint34(&seen, &middle, &camera.rdCamera.orient);
+        const double away = rdVector_Dist3(&middle, &camera.lookPos), up = middle.z - camera.lookPos.z;
+        const double texels = horizon ? 200.0 * away / seen.y : 16.0 * away * (ceiling - camera.lookPos.z) / up;
+        if (seen.y < 0.2 * away || (!horizon && (up <= 0 || texels > 16.0 * 900))) continue;
+
+        rdProcEntry entry = {0};
+        entry.aVertices = &corner;
+        entry.aTexVerticies = &classic;
+        corner.x = canvas.half_screen_width + seen.x * camera.rdCamera.focalLength / seen.y;
+        corner.y = canvas.half_screen_height - seen.z * camera.rdCamera.focalLength / seen.y;
+        if (horizon)
+            sithRenderSky_HorizonFaceToPlane(&entry, &sky.surfaceInfo, 1);
+        else
+            sithRenderSky_CeilingFaceToPlane(&entry, &sky.surfaceInfo, &seen, 1);
+        CHECK(between.z > 0.0);
+        // For the ceiling the other way goes to the camera and back, with sines from a table.
+        const double slack = 0.02 + texels * (horizon ? 1e-4 : 1e-3 * away / up);
+        CHECK(fabs(between.x / between.z - classic.x) < slack);
+        CHECK(fabs(between.y / between.z - classic.y) < slack);
+        compared[horizon]++;
+
+        // Where the last camera saw the same spot. The horizon's picture repeats after a turn.
+        rdVector2 before;
+        const SithCamera camera_ = camera;
+        const rdVector2 offset[2] = {world.ceilingSkyOffset, world.horizonSkyOffset};
+        const rdMatrix34 view = rdCamera_g_camMatrix;
+        camera = last;
+        rdCamera_g_camMatrix = lastView;
+        world.ceilingSkyOffset = lastOffset[0];
+        world.horizonSkyOffset = lastOffset[1];
+        sithRenderSky_Update();
+        rdMatrix_TransformPoint34(&seen, &lastMiddle, &camera.rdCamera.orient);
+        entry.aTexVerticies = &before;
+        corner.x = canvas.half_screen_width + seen.x * camera.rdCamera.focalLength / seen.y;
+        corner.y = canvas.half_screen_height - seen.z * camera.rdCamera.focalLength / seen.y;
+        if (horizon)
+            sithRenderSky_HorizonFaceToPlane(&entry, &sky.surfaceInfo, 1);
+        else
+            sithRenderSky_CeilingFaceToPlane(&entry, &sky.surfaceInfo, &seen, 1);
+        const double loose = 3 * slack + texels * 0.002;
+        CHECK(fabs(remainder(before.x - classic.x, horizon ? 768.0 : 1e9)) < loose);
+        CHECK(fabs(before.y - classic.y) < loose);
+        camera = camera_;
+        rdCamera_g_camMatrix = view;
+        world.ceilingSkyOffset = offset[0];
+        world.horizonSkyOffset = offset[1];
+    }
+    CHECK(compared[0] > 300 && compared[1] > 300);
+
+    // The plane of a ceiling sky is never reached from above it.
+    rdVector3 place, point = {1.0, 2.0, 30.0};
+    rdVector_Set3(&camera.lookPos, 0.0, 0.0, 25.0);
+    sky.flags = SITH_SURFACE_CEILING_SKY;
+    sithRenderSky_WorldToPicture(&place, &sky, &point);
+    CHECK(place.z == 0.0);
+#undef RANDOM
+}
+
 static void smooth(void)
 {
     // red, green, blue, solid: 4 bits each from the top. Two texels in a row, then two bytes that aren't picture.
@@ -599,6 +737,7 @@ int main(int argc, char** argv)
     pSithHS = rdroid_g_pHS = std_g_pHS = &services;
     worlds();
     skies();
+    worldSkies();
     smooth();
     options();
     for (int i = 1; i < argc; i++) archive(argv[i]);

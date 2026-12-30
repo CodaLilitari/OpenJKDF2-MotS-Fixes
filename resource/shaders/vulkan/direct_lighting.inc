@@ -12,6 +12,14 @@ vec3 paletteEmission(vec3 color)
     return srgbToLinear(color) * 0.85;
 }
 
+// A sky's picture hangs on the view and not on the face. Its coordinates have
+// their divisor in the vertex color's red, see std3D_scene.h. As in Classic a
+// ceiling sky goes on for 1000 units.
+vec2 skyPictureUv(vec2 uv, float divisor, vec3 worldPos)
+{
+    return uv / max(divisor, max(0.001 * distance(worldPos, ubo.camPos.xyz), 1e-6));
+}
+
 // Classic applies the light to the palette color before gamma decoding.
 // Sector and 3DO vertex RGB already include the appropriate ambient floor.
 vec3 authoredBase(vec3 albedo, vec3 vertexRGB, vec3 emission)

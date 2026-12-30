@@ -6,6 +6,12 @@ the fork-specific delta and the evidence used to justify it.
 
 ## Unreleased · OpenJedaii
 
+- Show both of Jedi Knight's and Mysteries of the Sith's skies in the Modern,
+  Ultra and Vulkan pictures as Classic does. They were painted on their faces
+  like wallpaper, in stripes and small tiles. Lamps, ambient occlusion and
+  smoothing over time treat a sky as far away now, water in Ultra mirrors it,
+  and a [level fog](docs/level-fog.md) profile's `skyFogFactor` and
+  `maxOpacity` count in Modern and Ultra. Classic is unchanged.
 - Fly through an Infernal Machine level in this engine with `-indy --fly`, on
   Windows x64 and Linux x86-64. Rooms, textures, colored light, water, sky and
   fog match the game module's pictures from the same places. It needs no

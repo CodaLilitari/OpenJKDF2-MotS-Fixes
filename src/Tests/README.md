@@ -129,7 +129,7 @@ The optional [exact floor-query cache](../../docs/FLOOR_MISS_CACHE.md) has a sta
 
 ## Infernal Machine levels
 
-`run_indy_world_test.py` compiles the code that turns an Infernal Machine level into a world of this engine, together with the engine's own types, globals and the functions that make and free a world. Made-up levels check the light of every corner, all three kinds of pictures with every stored size, openings, rooms, sky and fog. Then every allocation fails once, and nothing may stay behind. It also checks both skies in Jedi Knight's and Indy's measure and the options of `-indy --fly`. The gate runs it as `indy-world`. With `--gob CD1.GOB` it builds every level in an archive of your own as well.
+`run_indy_world_test.py` compiles the code that turns an Infernal Machine level into a world of this engine, together with the engine's own types, globals and the functions that make and free a world. Made-up levels check the light of every corner, all three kinds of pictures with every stored size, openings, rooms, sky and fog. Then every allocation fails once, and nothing may stay behind. It also checks both skies in Jedi Knight's and Indy's measure, their coordinates for the renderers that draw whole faces, and the options of `-indy --fly`. The gate runs it as `indy-world`. With `--gob CD1.GOB` it builds every level in an archive of your own as well.
 
 ## DroidWorks missions
 
