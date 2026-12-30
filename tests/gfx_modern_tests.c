@@ -795,6 +795,48 @@ static int parse_json_float_field(const char* json, const char* key, float* outV
     return 1;
 }
 
+// Added: compare reused, displaced and colliding entries against the original rules.
+static void test_captured_pbr_defaults(void)
+{
+    static const uint32_t flags[] = {
+        0, STD3D_SURF_FLAG_WATER, STD3D_SURF_FLAG_SKY, STD3D_SURF_FLAG_FULLBRIGHT,
+        STD3D_SURF_FLAG_METAL, STD3D_SURF_FLAG_SABER_BLADE, STD3D_SURF_FLAG_DYNAMIC_3DO
+    };
+    std3D_sceneFrame_t frame;
+    std3D_sceneInit(&frame);
+    int match = 1;
+    for (unsigned pass = 0; pass < 3; ++pass) {
+        if (pass == 2) std3D_sceneNotifyLevelChange(&frame);
+        std3D_sceneBeginFrame(&frame, pass);
+        for (unsigned i = 0; i < 1100; ++i) {
+            std3D_sceneMaterial_t mat = {0};
+            if (i) snprintf(mat.matName, sizeof(mat.matName), "%04u_%s.mat", i,
+                            i & 1 ? "BrIcK" : "chrome");
+            uint32_t mask = flags[(i < 14 ? i + pass : i) % (sizeof(flags) / sizeof(flags[0]))];
+            float r, m, d;
+            std3D_sceneInferPbrDefaults(mat.matName, mask, &r, &m, &d);
+            for (int repeat = 0; repeat < 2; ++repeat) {
+                mat.roughnessFactor = mat.metallicFactor = -1.0f;
+                mat.displacementFactor = repeat ? 0.125f : 0.0f;
+                mat.flags = STD3D_MAT_FLAG_HAS_EMISSIVE;
+                mat.albedoTexId = i + repeat;
+                std3D_sceneApplyPbrDefaults(&frame, &mat, mask);
+                if (mat.roughnessFactor != r || mat.metallicFactor != m ||
+                    mat.displacementFactor != (repeat ? 0.125f : d) || mat.albedoTexId != i + repeat ||
+                    mat.flags != (STD3D_MAT_FLAG_HAS_EMISSIVE | STD3D_MAT_FLAG_PBR_INFERRED))
+                    match = 0;
+            }
+        }
+        std3D_sceneEndFrame(&frame);
+    }
+    CHECK(match, "Captured material defaults match cold evaluation through reuse and level changes");
+    std3D_sceneShutdown(&frame);
+    std3D_sceneMaterial_t uncached = {0};
+    std3D_sceneApplyPbrDefaults(NULL, &uncached, STD3D_SURF_FLAG_SKY);
+    CHECK(uncached.roughnessFactor == 1.0f && uncached.metallicFactor == 0.0f,
+          "Material inference also works without scene storage");
+}
+
 static void test_phase2_pbr_heuristics_and_jkgm_materials_json(void)
 {
     float r = 0.0f, m = 0.0f, d = 0.0f;
@@ -1834,6 +1876,7 @@ int main(int argc, char** argv)
     test_phase1_cli_env_and_strings();
     test_phase1_hdr_dither_and_8bit_expansion_math();
     test_phase2_scene_camera_and_motion_vectors();
+    test_captured_pbr_defaults();
     test_phase2_pbr_heuristics_and_jkgm_materials_json();
 
 #ifdef GFX_TEST_ENABLE_EGL

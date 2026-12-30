@@ -237,6 +237,11 @@ void std3D_sceneInferPbrDefaults(const char* matName,
                                  float* outMetallic,
                                  float* outDisplacement);
 
+/* Apply the stock defaults to a captured material, retaining any positive displacement. */
+void std3D_sceneApplyPbrDefaults(std3D_sceneFrame_t* frame,
+                                 std3D_sceneMaterial_t* mat,
+                                 uint32_t surfaceFlags);
+
 uint32_t std3D_sceneRegisterMaterial(std3D_sceneFrame_t* frame,
                                      const std3D_sceneMaterial_t* mat);
 

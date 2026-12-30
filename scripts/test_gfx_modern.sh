@@ -87,7 +87,8 @@ section() {
 # 1. Phase 1 & 2 Unit Tests with ASan + UBSan
 if [ "$RUN_UNIT" -eq 1 ]; then
     section "1. Phase 1 & 2 Unit Tests (C11 + ASan + UBSan)"
-    "$CC_BIN" -std=c11 -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined \
+    # Exercise the same scene material cache as the desktop game under both sanitizers.
+    "$CC_BIN" -std=c11 -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -DQOL_IMPROVEMENTS \
         -I"$REPO_ROOT/src" \
         "$REPO_ROOT/tests/gfx_modern_tests.c" \
         "$REPO_ROOT/src/Platform/std3D_modern.c" \

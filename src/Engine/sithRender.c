@@ -1128,12 +1128,8 @@ static uint32_t sithRender_CaptureMaterialToScene(std3D_sceneFrame_t* scene,
     if (surfFlags & STD3D_SURF_FLAG_WATER)       sm.flags |= STD3D_MAT_FLAG_WATER;
     if (surfFlags & STD3D_SURF_FLAG_FULLBRIGHT)  sm.flags |= STD3D_MAT_FLAG_FULLBRIGHT;
 
-    float inferredDisp = 0.0f;
-    std3D_sceneInferPbrDefaults(sm.matName, surfFlags, &sm.roughnessFactor, &sm.metallicFactor, &inferredDisp);
-    if (sm.displacementFactor <= 0.0f) {
-        sm.displacementFactor = inferredDisp;
-    }
-    sm.flags |= STD3D_MAT_FLAG_PBR_INFERRED;
+    // Altered: share the stock PBR classification between faces and frames.
+    std3D_sceneApplyPbrDefaults(scene, &sm, surfFlags);
 
     /* rdCache measures a picture through std3D_GetValidDimension, which caps it at 256, so a larger
      * MAT still covers one 256-unit tile. The captured scene has to use the same measure, or its
