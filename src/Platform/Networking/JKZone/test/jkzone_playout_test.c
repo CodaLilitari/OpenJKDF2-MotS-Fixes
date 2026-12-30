@@ -298,6 +298,33 @@ static void test_at(void)
     CHECK(near(pose.pos.x, 100.0, 1e-5) && pose.warp == 1, "at it: where it went");
 }
 
+static void test_stop(void)
+{
+    JKZonePlayoutPose pose;
+    JKZonePlayoutSample a = sample(1000.0, 0.0), b = sample(1180.0, 0.0);
+    a.attachFlags = b.attachFlags = 1;
+    a.vel = vec(-0.125f, 0.25f, -0.5f);
+    b.pos = a.pos;
+    b.pos.z += 0.125f;
+    b.vel = vec(0.0f, 0.0f, 0.0f);
+    jkZonePlayout_Clear(&po);
+    jkZonePlayout_Add(&po, &a);
+    jkZonePlayout_Add(&po, &b);
+
+    jkZonePlayout_At(&po, 1000.0, &pose);
+    CHECK(pose.vel.x == a.vel.x && pose.vel.y == a.vel.y, "keep the moving sample at its own time");
+    jkZonePlayout_At(&po, 1090.0, &pose);
+    CHECK(pose.vel.x == 0.0f && pose.vel.y == 0.0f, "feet at rest between updates at the same XY");
+    CHECK(pose.pos.z == 0.0625f && pose.vel.z == -0.25f, "height and vertical speed still interpolate");
+
+    b.pos.y += 0.001f;
+    jkZonePlayout_Clear(&po);
+    jkZonePlayout_Add(&po, &a);
+    jkZonePlayout_Add(&po, &b);
+    jkZonePlayout_At(&po, 1090.0, &pose);
+    CHECK(pose.vel.y == 0.125f, "even a small horizontal step still interpolates");
+}
+
 static void test_steady(void)
 {
     // 50 updates a second, 40 ms every time.
@@ -460,6 +487,7 @@ int main(void)
     test_since();
     test_add();
     test_at();
+    test_stop();
     test_steady();
     test_jitter();
     test_late_one();
