@@ -28,7 +28,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           path: game
-          ref: c470776360284141d1b15eec714d8f45a92a4ed0
+          ref: 8c12d55cf6c9a5d906cdba72463097735d4a662a
           submodules: recursive
           persist-credentials: false
       - name: Check out OpenDPlay at the documented revision
@@ -36,7 +36,7 @@ jobs:
         with:
           repository: CodaLilitari/OpenDPlay
           path: odp
-          ref: 3f5c8bd8d01af35384d9fb6d76056d10e7b1a2ad
+          ref: 49c74fe7d2f16958e0a235d40e6a31cef29db21f
           persist-credentials: false
       - name: Build, test and install the library
         run: |
