@@ -21,6 +21,8 @@
 #include <string.h>
 
 static int failures;
+// Added: count actual fragment shader requests, including verification.
+static int loadedFragments;
 #define REQUIRE(expr) do { if (!(expr)) { fprintf(stderr, "Failed: %s\n", #expr); exit(1); } } while (0)
 
 int stdPlatform_Printf(const char *fmt, ...) { return 0; }
@@ -36,6 +38,7 @@ void print_log(GLuint obj)
 /* Load the repository shaders directly without the game resource filesystem. */
 GLuint load_shader_file(const char* filepath, GLenum type)
 {
+    if (type == GL_FRAGMENT_SHADER) ++loadedFragments;
     char path[256], buf[65536];
     snprintf(path, sizeof path, "resource/%s", filepath);
     FILE *f = fopen(path, "rb");
@@ -218,9 +221,14 @@ int main(void)
         .windowW=16, .windowH=16, .texColor=tex[0], .texVelocity=tex[1], .texPosDepth=tex[1],
         .texBlank=tex[1], .gamma=1, .frameIndex=1};
     post.progTexFbo = glModern_LoadProgramVertFrag("shaders/texfbo_v.glsl", "shaders/texfbo_f.glsl");
-    REQUIRE(post.progTexFbo && glModern_VerifyPostShaders());
+    REQUIRE(post.progTexFbo);
+    const int prior = loadedFragments;
     glGenBuffers(1, &post.vboQuad);
     glGenBuffers(1, &post.iboQuad);
+    // Added: GPU lighting alone needs the existing composite program.
+    // Enabling TAA later should request exactly one new post stage.
+    REQUIRE(glModern_ExecutePostPipeline(&post, &cfg));
+    REQUIRE(loadedFragments == prior);
     cfg.aaMode = STD3D_AA_TAA;
     REQUIRE(glModern_ExecutePostPipeline(&post, &cfg));
     checkPixel("TAA first frame", 0, 1, 1, 1);
@@ -234,12 +242,19 @@ int main(void)
     REQUIRE(glModern_ExecutePostPipeline(&post, &cfg));
     checkPixel("TAA interrupted frame", 0, 0, 0, 0);
 
+    REQUIRE(loadedFragments == prior + 1);
+    REQUIRE(glModern_VerifyPostShaders() && loadedFragments == prior + 9);
+    REQUIRE(glModern_VerifyPostShaders() && loadedFragments == prior + 9);
+
     glDeleteTextures(2, tex);
     glDeleteProgram(post.progTexFbo);
     glDeleteBuffers(1, &post.vboQuad);
     glDeleteBuffers(1, &post.iboQuad);
     glDeleteVertexArrays(1, &vao);
     glModernPbr_Shutdown();
+    glModern_Shutdown();
+    glModern_Init();
+    REQUIRE(glModern_VerifyPostShaders() && loadedFragments == prior + 18);
     glModern_Shutdown();
     glDeleteRenderbuffers(6, rb);
     glDeleteFramebuffers(1, &draw.targetFbo);
