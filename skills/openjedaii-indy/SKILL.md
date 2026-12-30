@@ -38,8 +38,11 @@ python -B tools/openjkdf2-mcp/tests/live_indy_player.py --player "$PLAYER" --dat
   `--view` and `--shot`. It shows geometry, objects, light, water, sky and fog.
   To see whether Indy fits through a gap, reaches a floor or gets out of the
   water, use [`-indy --walk`](../../docs/INDY.md#walk-through-a-level-in-this-engine)
-  with `--press` and `--shot` and read the position that it prints. Scripts,
-  enemies and climbing are missing, so neither can test gameplay.
+  with `--press` and `--shot` and read the position that it prints. Climbing, the
+  whip and weapons are missing. A level's scripts run if the engine knows all their
+  commands: Canyonlands' do, and the log names the ones that others lack. There
+  `use` in `--press` picks something up, `treasure` in the output counts it, and
+  `--scene` shows the opening. For everything else test in the module.
 - For a material edit, check the original and changed surface bindings in
   `indy_inspect`, then confirm `world.surface` in `indy_run`. Compare
   the same camera and frame before describing a visual change. Use

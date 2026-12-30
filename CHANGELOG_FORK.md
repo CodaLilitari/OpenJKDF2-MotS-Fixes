@@ -22,9 +22,17 @@ the fork-specific delta and the evidence used to justify it.
   engine and without an extra module, on Windows x64 and Linux x86-64. He runs,
   jumps, swims, dives and pulls himself out of the water at the game's own pace,
   with its camera behind him. The level's objects, people and animals are at
-  their places. Scripts, sound, enemies' behavior and climbing are still missing,
-  so playing the game still takes the module.
+  their places. Climbing, the whip and weapons are still missing, so playing the
+  game still takes the module.
   [Keys and options](docs/INDY.md#walk-through-a-level-in-this-engine).
+- Run the scripts of Infernal Machine's first level, Canyonlands, in
+  `-indy --walk` and `--fly`: its opening and other scenes with their cameras,
+  voices and music, moving water, snakes, vultures, and treasure that Indy picks up
+  with E. Space skips a scene. The sounds come out of the level files. The other 16
+  levels need commands that this engine doesn't have yet, and say in the log which.
+  [What is there](docs/INDY.md#what-this-mode-shows). Indy keeps his speed when he
+  changes direction, slides along walls and doesn't walk up floors that are too
+  steep. Jedi Knight, Mysteries of the Sith and DroidWorks run as before.
 - Test a lightsaber where its swing is on every game step. The body was posed
   only once per drawn frame, so below the step rate the blade stood still in
   between and a quick cut could jump past its target. Between two stock
