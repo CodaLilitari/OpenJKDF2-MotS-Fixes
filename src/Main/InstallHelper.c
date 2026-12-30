@@ -95,20 +95,33 @@ const char* InstallHelper_DiskAssetPath(const char* pName)
 
 #define BUF_SIZE 65536 //2^16
 
+// DroidWorks loads four flat archives. It has no resource/jk_.cd.
+#define INSTALL_ROOT_MARKER (Main_bDroidWorks ? "dwMin.GOB" : "resource/jk_.cd")
 #define INSTALL_APPDATA_FOLDER_NAME (Main_bMotsCompat ? "openjkmots" : Main_bDroidWorks ? "opendroidworks" : "openjkdf2")
 #define INSTALL_OVERRIDE_ENVVAR_NAME (Main_bMotsCompat ? "OPENJKMOTS_ROOT" : Main_bDroidWorks ? "OPENDROIDWORKS_ROOT" : "OPENJKDF2_ROOT")
 
 int InstallHelper_copy(const char* in_path, const char* out_path)
 {
+    FILE* in = fopen(in_path, "rb");
+    if (!in) return EXIT_FAILURE;
+    // A failed DroidWorks install must never leave a partial multi-MB archive
+    // that looks like a valid existing game on the next launch.
+    FILE* out = fopen(out_path, Main_bDroidWorks ? "wbx" : "wb");
+    if (!out) {
+        fclose(in);
+        return EXIT_FAILURE;
+    }
+    char* buf = (char*)malloc(BUF_SIZE);
+    int ok = buf != NULL;
     size_t n;
-    FILE* in=NULL, * out=NULL;
-    char* buf = (char*)calloc(BUF_SIZE, 1);
-    if((in = fopen(in_path, "rb")) && (out = fopen(out_path, "wb")))
-    while((n = fread(buf, 1, BUF_SIZE, in)) && fwrite(buf, 1, n, out));
+    while (ok && (n = fread(buf, 1, BUF_SIZE, in)) != 0)
+        ok = fwrite(buf, 1, n, out) == n;
+    if (ferror(in)) ok = 0;
     free(buf);
-    if(in) fclose(in);
-    if(out) fclose(out);
-    return EXIT_SUCCESS;
+    fclose(in);
+    if (fclose(out)) ok = 0;
+    if (!ok && Main_bDroidWorks) remove(out_path); // created exclusively above
+    return ok ? EXIT_SUCCESS : EXIT_FAILURE;
 }
 
 int InstallHelper_CopyFile(const char* pFolder, const char* pName)
@@ -116,10 +129,9 @@ int InstallHelper_CopyFile(const char* pFolder, const char* pName)
     char tmp[4096];
     char tmpTo[4096];
     
-    strncpy(tmp, pFolder, sizeof(tmp)-1);
-    strncat(tmp, "/", sizeof(tmp)-1);
-    strncat(tmp, pName, sizeof(tmp)-1);
-    strncpy(tmpTo, pName, sizeof(tmpTo)-1);
+    int length = snprintf(tmp, sizeof(tmp), "%s/%s", pFolder, pName);
+    if (length < 0 || (size_t)length >= sizeof(tmp) || strlen(pName) >= sizeof(tmpTo)) return 0;
+    strcpy(tmpTo, pName);
 
 #ifdef LINUX
     char *r = (char*)malloc(strlen(tmp) + 16);
@@ -164,8 +176,7 @@ int InstallHelper_CopyFile(const char* pFolder, const char* pName)
         return 0;
     }
 
-    InstallHelper_copy(tmp, tmpTo);
-
+    if (InstallHelper_copy(tmp, tmpTo) != EXIT_SUCCESS) return 0;
     if (!util_FileExists(tmpTo)) {
         return 0;
     }
@@ -229,8 +240,7 @@ int InstallHelper_CopyFileDisk(const char* pFolder, const char* pName)
         return 0;
     }
 
-    InstallHelper_copy(tmp, tmpTo);
-
+    if (InstallHelper_copy(tmp, tmpTo) != EXIT_SUCCESS) return 0;
     if (!util_FileExists(tmpTo)) {
         return 0;
     }
@@ -273,8 +283,8 @@ Windows:
 int InstallHelper_GetLocalDataDir(char* pOut, size_t pOut_sz, int bChdir)
 {
     const char *homedir;
-    char fname[256];
-    char fname_tmp[256];
+    char fname[256] = {0};
+    char fname_tmp[512] = {0};
     int bIsOverride = 0;
 
     if (pOut_sz > sizeof(fname)) {
@@ -324,7 +334,7 @@ int InstallHelper_GetLocalDataDir(char* pOut, size_t pOut_sz, int bChdir)
     char* data_home;
     if ((data_home = getenv(INSTALL_OVERRIDE_ENVVAR_NAME)) != NULL) {
 
-        strncpy(fname, data_home, 256);
+        snprintf(fname, sizeof(fname), "%s", data_home);
 
         // Expand home directory
         if (data_home[0] == '~') {
@@ -368,8 +378,7 @@ int InstallHelper_GetLocalDataDir(char* pOut, size_t pOut_sz, int bChdir)
         stdFnames_MakePath(fname, 256, data_home, INSTALL_APPDATA_FOLDER_NAME);
         
         // Check if data exists here. If it does not, we want to use the newer organization structure.
-        strncpy(fname_tmp, fname, sizeof(fname_tmp)-1);
-        strncat(fname_tmp, "/resource/jk_.cd", sizeof(fname_tmp)-1);
+        snprintf(fname_tmp, sizeof(fname_tmp), "%s/%s", fname, INSTALL_ROOT_MARKER);
 
         if(util_FileExists(fname_tmp)) {
             stdFileUtil_MkDir(fname);
@@ -380,8 +389,9 @@ int InstallHelper_GetLocalDataDir(char* pOut, size_t pOut_sz, int bChdir)
         }
         else {
             stdFnames_MakePath(fname, 256, data_home, "OpenJKDF2");
-            strncat(fname, "/", sizeof(fname)-1);
-            strncat(fname, INSTALL_APPDATA_FOLDER_NAME, sizeof(fname)-1);
+            stdFileUtil_MkDir(fname);
+            size_t used = strlen(fname);
+            snprintf(fname + used, sizeof(fname) - used, "/%s", INSTALL_APPDATA_FOLDER_NAME);
             stdFileUtil_MkDir(fname);
 
             if (bChdir) {
@@ -402,8 +412,7 @@ int InstallHelper_GetLocalDataDir(char* pOut, size_t pOut_sz, int bChdir)
             snprintf(fname, sizeof(fname), "%s/.local/share/%s", homedir, INSTALL_APPDATA_FOLDER_NAME);
 
             // If ~/.local/share/openjkdf2/resource/jk_.cd exists, use that directory as resource root
-            strncpy(fname_tmp, fname, sizeof(fname_tmp)-1);
-            strncat(fname_tmp, "/resource/jk_.cd", sizeof(fname_tmp)-1);
+            snprintf(fname_tmp, sizeof(fname_tmp), "%s/%s", fname, INSTALL_ROOT_MARKER);
             if(util_FileExists(fname_tmp)) {
                 stdFileUtil_MkDir(fname);
                 if (bChdir) {
@@ -417,7 +426,7 @@ int InstallHelper_GetLocalDataDir(char* pOut, size_t pOut_sz, int bChdir)
         if (!bFound) {
             data_home = SDL_GetPrefPath("OpenJKDF2", INSTALL_APPDATA_FOLDER_NAME);
             if (data_home) {
-                strncpy(fname, data_home, sizeof(fname));
+                snprintf(fname, sizeof(fname), "%s", data_home);
                 stdFileUtil_MkDir(fname);
                 if (bChdir) {
                     chdir(fname);
@@ -432,7 +441,7 @@ int InstallHelper_GetLocalDataDir(char* pOut, size_t pOut_sz, int bChdir)
     char* data_home = NULL;
 
     if ((homedir = getenv(INSTALL_OVERRIDE_ENVVAR_NAME)) != NULL) {
-        strcpy(fname, homedir);
+        snprintf(fname, sizeof(fname), "%s", homedir);
         stdFileUtil_MkDir(fname);
         if (bChdir) {
             chdir(fname);
@@ -443,15 +452,10 @@ int InstallHelper_GetLocalDataDir(char* pOut, size_t pOut_sz, int bChdir)
     else if ((homedir = getenv("AppData")) != NULL) {
         int bFound = 0;
 
-        strcpy(fname, homedir);
+        snprintf(fname, sizeof(fname), "%s\\Local", homedir);
         stdFileUtil_MkDir(fname);
-        strncat(fname, "\\Local", sizeof(fname)-1);
-        stdFileUtil_MkDir(fname);
-        strncat(fname, "\\", sizeof(fname)-1);
-        strncat(fname, INSTALL_APPDATA_FOLDER_NAME, sizeof(fname)-1);
-
-        strncpy(fname_tmp, fname, sizeof(fname_tmp)-1);
-        strncat(fname_tmp, "\\resource\\jk_.cd", sizeof(fname_tmp)-1);
+        snprintf(fname, sizeof(fname), "%s\\Local\\%s", homedir, INSTALL_APPDATA_FOLDER_NAME);
+        snprintf(fname_tmp, sizeof(fname_tmp), "%s\\%s", fname, Main_bDroidWorks ? "dwMin.GOB" : "resource\\jk_.cd");
 
         // If %appdata%/local/openjkdf2/resource/jk_.cd exists, use that directory as resource root
         if(util_FileExists(fname_tmp)) {
@@ -466,7 +470,7 @@ int InstallHelper_GetLocalDataDir(char* pOut, size_t pOut_sz, int bChdir)
         if (!bFound) {
             data_home = SDL_GetPrefPath("OpenJKDF2", INSTALL_APPDATA_FOLDER_NAME);
             if (data_home) {
-                strncpy(fname, data_home, sizeof(fname));
+                snprintf(fname, sizeof(fname), "%s", data_home);
                 stdFileUtil_MkDir(fname);
                 if (bChdir) {
                     chdir(fname);
@@ -480,7 +484,7 @@ int InstallHelper_GetLocalDataDir(char* pOut, size_t pOut_sz, int bChdir)
 #endif
 
     if (pOut && pOut_sz) {
-        strncpy(pOut, fname, pOut_sz);
+        snprintf(pOut, pOut_sz, "%s", fname);
     }
     return bIsOverride;
 }
@@ -725,8 +729,31 @@ const char* aInstallOptionalAssets[] = {
 const size_t aInstallOptionalAssets_len = sizeof(aInstallOptionalAssets) / sizeof(const char*);
 
 #if !defined(TARGET_ANDROID) && !defined(TARGET_IOS)
+static int InstallHelper_CopyDroidInstall(const char* source)
+{
+    char root[256];
+    InstallHelper_GetLocalDataDir(root, sizeof(root), 0);
+    if (!root[0] || chdir(root)) return 0;
+
+    // Check the entire selection before copying any missing files. Never
+    // replace a working archive when repairing an incomplete installation.
+    for (size_t i = 0; i < aRequiredAssetsDroidworks_len; ++i) {
+        const char* name = aRequiredAssetsDroidworks[i];
+        if (util_FileExists(name)) continue;
+        char filename[4096];
+        int n = snprintf(filename, sizeof(filename), "%s/%s", source, name);
+        if (n < 0 || (size_t)n >= sizeof(filename) || !util_FileExists(filename)) return 0;
+    }
+    for (size_t i = 0; i < aRequiredAssetsDroidworks_len; ++i) {
+        const char* name = aRequiredAssetsDroidworks[i];
+        if (!util_FileExists(name) && !InstallHelper_CopyFile(source, name)) return 0;
+    }
+    return 1;
+}
+
 int InstallHelper_AttemptInstallFromExisting(char* path)
 {
+    if (!path || !path[0]) return 0;
     const char** paOptionalAssets = aInstallOptionalAssets;
     const char** paRequiredAssets = Main_bMotsCompat ? aRequiredAssetsMots : Main_bDroidWorks ? aRequiredAssetsDroidworks : aRequiredAssets;
     size_t paRequiredAssets_len = Main_bMotsCompat ? aRequiredAssetsMots_len : Main_bDroidWorks ? aRequiredAssetsDroidworks_len : aRequiredAssets_len;
@@ -738,6 +765,12 @@ int InstallHelper_AttemptInstallFromExisting(char* path)
 
     const size_t aOptionalAssets_len = aInstallOptionalAssets_len;
 
+    if (Main_bDroidWorks) {
+        int complete = InstallHelper_CopyDroidInstall(path);
+        if (!complete)
+            SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "DroidWorks", "Could not install the four DroidWorks archives. Check the selected folder and destination.", NULL);
+        return complete;
+    }
     InstallHelper_UseLocalData();
     stdFileUtil_MkDir("episode");
     stdFileUtil_MkDir("MUSIC");
@@ -1177,7 +1210,9 @@ int InstallHelper_AttemptInstall()
 
     if (buttonid == -1 || buttonid == 1) return 0;
 
-    if (Main_bMotsCompat)
+    if (Main_bDroidWorks)
+        SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_INFORMATION, "OpenJKDF2 Install Helper", "Select the DroidWorks folder with dwCD.GOB, dwHD.GOB, dwMin.GOB and dwStream.GOB.", NULL);
+    else if (Main_bMotsCompat)
         SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_INFORMATION, "OpenJKDF2 Install Helper", "Please select your existing JKMOTS installation, or an install disk mount.", NULL);
     else
         SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_INFORMATION, "OpenJKDF2 Install Helper", "Please select your existing JKDF2 installation, or an install disk mount.", NULL);
@@ -1193,11 +1228,17 @@ int InstallHelper_AttemptInstall()
     nfdu8char_t* path;
     nfdresult_t selRet = NFD_PickFolderU8(&path, NULL);
     if (selRet != NFD_OKAY || !path) {
-        //SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Error", "Failed during file chooser", NULL);
+        NFD_Quit();
         return 0;
     }
-    //SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "OpenJKDF2 Install Helper", path, NULL);
 
+    // DroidWorks media may also have AUTORUN.INF. The JK disk layout does not apply.
+    if (Main_bDroidWorks) {
+        int installed = InstallHelper_AttemptInstallFromExisting(path);
+        NFD_FreePathU8(path);
+        NFD_Quit();
+        return installed;
+    }
     // Check if this is a disk
     char checkDisk[4096];
 
@@ -1228,6 +1269,21 @@ static int InstallHelper_HasDemoAssets(void)
         && util_FileExists("resource/res1demo.gob");
 }
 
+static int InstallHelper_Available(const char* name)
+{
+    if (util_FileExists(name)) return 1;
+    if (!Main_bDroidWorks) return 0;
+    // Match the two fallback roots used by dwInits before asking to install.
+    const char* roots[] = {getenv("OPENJKDF2_DW_INSTALL_PATH"), getenv("OPENJKDF2_DW_SOURCE_PATH")};
+    for (size_t i = 0; i < sizeof(roots)/sizeof(roots[0]); ++i) {
+        if (!roots[i] || !*roots[i]) continue;
+        char filename[4096];
+        int n = snprintf(filename, sizeof(filename), "%s/%s", roots[i], name);
+        if (n > 0 && (size_t)n < sizeof(filename) && util_FileExists(filename)) return 1;
+    }
+    return 0;
+}
+
 void InstallHelper_CheckRequiredAssets(int doInstall)
 {
     if (InstallHelper_HasDemoAssets())
@@ -1235,15 +1291,15 @@ void InstallHelper_CheckRequiredAssets(int doInstall)
     if (stdCapture_IsRequested()) { fprintf(stderr, "capture: required assets unavailable; installation UI is disabled\n"); exit(6); }
     const char* msg = "OpenJKDF2 is missing the following required assets:\n";
 
-    const char** paRequiredAssets = Main_bMotsCompat ? aRequiredAssetsMots : aRequiredAssets;
-    size_t paRequiredAssets_len = Main_bMotsCompat ? aRequiredAssetsMots_len : aRequiredAssets_len;
+    const char** paRequiredAssets = Main_bDroidWorks ? aRequiredAssetsDroidworks : Main_bMotsCompat ? aRequiredAssetsMots : aRequiredAssets;
+    size_t paRequiredAssets_len = Main_bDroidWorks ? aRequiredAssetsDroidworks_len : Main_bMotsCompat ? aRequiredAssetsMots_len : aRequiredAssets_len;
 
     char* bigList = NULL;
     size_t bigList_len = strlen(msg);
     bool missingRequireds = false;
     for (size_t i = 0; i < paRequiredAssets_len; i++)
     {
-        if (!util_FileExists(paRequiredAssets[i]))
+        if (!InstallHelper_Available(paRequiredAssets[i]))
         {
             missingRequireds = true;
             bigList_len += strlen(paRequiredAssets[i]) + 2;
@@ -1255,29 +1311,38 @@ void InstallHelper_CheckRequiredAssets(int doInstall)
     if (!missingRequireds) return;
 
     bigList = (char*)malloc(bigList_len);
-    if (!bigList) return;
+    if (!bigList) {
+        if (Main_bDroidWorks) exit(6);
+        return;
+    }
     memset(bigList, 0, bigList_len);
 
     strcpy(bigList, msg);
 
     for (size_t i = 0; i < paRequiredAssets_len; i++)
     {
-        if (!util_FileExists(paRequiredAssets[i]))
+        if (!InstallHelper_Available(paRequiredAssets[i]))
         {
             strcat(bigList, paRequiredAssets[i]);
             strcat(bigList, "\n");
         }
     }
 
-    char tmpCwd[256];
-    getcwd(tmpCwd, sizeof(tmpCwd));
+    char tmpCwd[256] = {0};
+    if (!getcwd(tmpCwd, sizeof(tmpCwd))) tmpCwd[0] = 0;
     strcat(bigList, "\nRoot dir: ");
     strcat(bigList, tmpCwd);
 
     SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Error", bigList, NULL);
 
+    free(bigList);
     if (doInstall) {
-        InstallHelper_AttemptInstall();
+        int installed = InstallHelper_AttemptInstall();
+        if (Main_bDroidWorks && !installed) {
+            // dwMain would otherwise continue into the empty workshop.
+            fprintf(stderr, "DroidWorks requires dwCD.GOB, dwHD.GOB, dwMin.GOB and dwStream.GOB. Installation incomplete.\n");
+            exit(6);
+        }
     }
 }
 
@@ -1306,11 +1371,11 @@ void InstallHelper_SetCwd()
     char data_home[256];
     found_override = InstallHelper_GetLocalDataDir(data_home, sizeof(data_home), 0);
 
-    stdFnames_MakePath(fname, 256, data_home, "resource/jk_.cd");
+    stdFnames_MakePath(fname, 256, data_home, INSTALL_ROOT_MARKER);
 
     // OPENJKDF2_ROOT / OPENJKMOTS_ROOT always trumps CWD; otherwise prefer
     // ~/.local/share/openjkdf2 when CWD has no resource/jk_.cd.
-    if(found_override || openjkdf2_bSkipWorkingDirData || (util_FileExists(fname) && !util_FileExists("resource/jk_.cd"))) {
+    if(found_override || openjkdf2_bSkipWorkingDirData || (util_FileExists(fname) && !util_FileExists(INSTALL_ROOT_MARKER))) {
         InstallHelper_UseLocalData();
         found_override = 1;
     }
@@ -1331,7 +1396,7 @@ void InstallHelper_SetCwd()
     }
 
     // If we can tell that we're loading MoTS assets, enable Main_bMotsCompat
-    int keyval = jkRes_ReadKeyRawEarly();
+    int keyval = Main_bDroidWorks ? 0 : jkRes_ReadKeyRawEarly();
     if (JKRES_IS_MOTS_MAGIC(keyval)) {
         Main_bMotsCompat = 1;
         if (openjkdf2_bIsFirstLaunch) {
@@ -1347,7 +1412,7 @@ void InstallHelper_SetCwd()
         //SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Error", "OpenJKDF2 could not find any game assets (`resource/jk_.cd` is missing). Would you like to install assets now?", NULL);
         InstallHelper_AttemptInstall();
     }*/
-    if (!util_FileExists("resource/jk_.cd") && !InstallHelper_HasDemoAssets()) {
+    if (Main_bDroidWorks || (!util_FileExists("resource/jk_.cd") && !InstallHelper_HasDemoAssets())) {
         InstallHelper_CheckRequiredAssets(1);
     }
 
@@ -1388,8 +1453,8 @@ void InstallHelper_SetCwd()
         chdir("/mots/");
     }
 #endif
-    char tmpCwd[256];
-    getcwd(tmpCwd, sizeof(tmpCwd));
+    char tmpCwd[256] = {0};
+    if (!getcwd(tmpCwd, sizeof(tmpCwd))) tmpCwd[0] = 0;
 
     stdPlatform_Printf("Running from: %s\n", tmpCwd);
 }

@@ -2,14 +2,28 @@
  * Shared by raster, hybrid and path tracing so changing visibility cannot
  * change a light's falloff, BRDF or the level's authored lighting. */
 // vk_rt.c packs an optional emission tile plus one above the material flags.
-uint emissionTile(vec4 metalFlags)
+uint emissionTile(uint flags)
 {
-    return (floatBitsToUint(metalFlags.z) >> 16u) - 1u;
+    return (flags >> 16u) - 1u;
 }
 
-vec3 paletteEmission(vec3 color)
+// Added: JKGM uses the emissive factor as a multiplier, with unit strength
+// when omitted. Match modern_world_f.glsl, including black or missing maps.
+vec3 materialEmission(uint flags, vec3 factor, vec3 color)
 {
-    return srgbToLinear(color) * 0.85;
+    if ((flags & (1u << 12u)) != 0u) { // STD3D_MAT_FLAG_JKGM_ATLAS
+        vec3 scale = dot(factor, factor) > 1e-6 ? factor : vec3(1.0);
+        return pow(max(color, vec3(0.0)), vec3(2.2)) * scale;
+    }
+    return (flags >> 16u) == 0u ? factor : factor + srgbToLinear(color) * 0.85;
+}
+
+// A sky's picture hangs on the view and not on the face. Its coordinates have
+// their divisor in the vertex color's red, see std3D_scene.h. As in Classic a
+// ceiling sky goes on for 1000 units.
+vec2 skyPictureUv(vec2 uv, float divisor, vec3 worldPos)
+{
+    return uv / max(divisor, max(0.001 * distance(worldPos, ubo.camPos.xyz), 1e-6));
 }
 
 // Classic applies the light to the palette color before gamma decoding.

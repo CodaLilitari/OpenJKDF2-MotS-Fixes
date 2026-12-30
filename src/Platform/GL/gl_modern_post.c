@@ -69,6 +69,7 @@ typedef struct glModern_TexTarget_t
 typedef struct glModern_Stage_t
 {
     GLuint program;
+    int attempted; // Added: keep failure and success state per stage.
     GLint  attr_coord3d;
     GLint  attr_v_color;
     GLint  attr_v_uv;
@@ -106,7 +107,6 @@ typedef struct glModern_MsaaState_t
 static glModern_Caps_t      s_caps = {0};
 static glModern_MsaaState_t s_msaa = {0};
 
-static int s_shadersAttempted = 0;
 static glModern_Stage_t s_stageBloomDown = {0};
 static glModern_Stage_t s_stageBloomUp   = {0};
 static glModern_Stage_t s_stageGtao      = {0};
@@ -248,7 +248,10 @@ GLuint glModern_LoadProgramVertFrag(const char* vertPath, const char* fragPath)
 
 static int glModern_InitStage(glModern_Stage_t* s, const char* fragPath, const char* projUniformName)
 {
+    if (s->attempted)
+        return s->program != 0;
     memset(s, 0, sizeof(*s));
+    s->attempted = 1;
     s->program = glModern_LoadProgramVertFrag("shaders/texfbo_v.glsl", fragPath);
     if (!s->program)
         return 0;
@@ -278,21 +281,28 @@ static void glModern_DestroyStage(glModern_Stage_t* s)
         memset(s, 0, sizeof(*s));
 }
 
-static void glModern_EnsureShadersLoaded(void)
+// Altered: avoid compiling every optional shader when enabling GPU
+// lighting. A NULL config is the explicit full-program verification path.
+static void glModern_EnsureShadersLoaded(const std3D_modernConfig_t* cfg)
 {
-    if (s_shadersAttempted)
-        return;
-    s_shadersAttempted = 1;
-
-    glModern_InitStage(&s_stageBloomDown, "shaders/bloom_down_f.glsl", NULL);
-    glModern_InitStage(&s_stageBloomUp,   "shaders/bloom_up_f.glsl",   NULL);
-    glModern_InitStage(&s_stageGtao,      "shaders/gtao_f.glsl",       "gtaoProjParams");
-    glModern_InitStage(&s_stageGtaoBlur,  "shaders/gtao_blur_f.glsl",  NULL);
-    glModern_InitStage(&s_stageSmaa,      "shaders/smaa_f.glsl",       NULL);
-    glModern_InitStage(&s_stageCas,       "shaders/cas_f.glsl",        NULL);
-    glModern_InitStage(&s_stageSsr,       "shaders/ssr_f.glsl",        "ssrProjParams");
-    glModern_InitStage(&s_stageSsgi,      "shaders/ssgi_f.glsl",       "ssgiProjParams");
-    glModern_InitStage(&s_stageTaa,       "shaders/taa_f.glsl",        NULL);
+    if (!cfg || cfg->bloomQuality == STD3D_BLOOM_DUAL_KAWASE) {
+        glModern_InitStage(&s_stageBloomDown, "shaders/bloom_down_f.glsl", NULL);
+        glModern_InitStage(&s_stageBloomUp, "shaders/bloom_up_f.glsl", NULL);
+    }
+    if (!cfg || cfg->aoMode == STD3D_AO_GTAO) {
+        glModern_InitStage(&s_stageGtao, "shaders/gtao_f.glsl", "gtaoProjParams");
+        glModern_InitStage(&s_stageGtaoBlur, "shaders/gtao_blur_f.glsl", NULL);
+    }
+    if (!cfg || cfg->aaMode == STD3D_AA_SMAA)
+        glModern_InitStage(&s_stageSmaa, "shaders/smaa_f.glsl", NULL);
+    if (!cfg || cfg->casSharpness > 0.001f)
+        glModern_InitStage(&s_stageCas, "shaders/cas_f.glsl", NULL);
+    if (!cfg || cfg->ssrMode)
+        glModern_InitStage(&s_stageSsr, "shaders/ssr_f.glsl", "ssrProjParams");
+    if (!cfg || cfg->ssgiMode)
+        glModern_InitStage(&s_stageSsgi, "shaders/ssgi_f.glsl", "ssgiProjParams");
+    if (!cfg || cfg->aaMode == STD3D_AA_TAA)
+        glModern_InitStage(&s_stageTaa, "shaders/taa_f.glsl", NULL);
 }
 
 static int glModern_QueryExtension(const char* extName)
@@ -419,7 +429,6 @@ void glModern_Shutdown(void)
     glModern_DestroyStage(&s_stageSsr);
     glModern_DestroyStage(&s_stageSsgi);
     glModern_DestroyStage(&s_stageTaa);
-    s_shadersAttempted = 0;
 
     memset(&s_caps, 0, sizeof(s_caps));
 }
@@ -1046,7 +1055,7 @@ int glModern_ExecutePostPipeline(const glModern_PostPassInput_t* in,
 
     if (!s_caps.initialized)
         glModern_Init();
-    glModern_EnsureShadersLoaded();
+    glModern_EnsureShadersLoaded(cfg);
 
     GLboolean prevDepthTest = glIsEnabled(GL_DEPTH_TEST);
     GLboolean prevCullFace  = glIsEnabled(GL_CULL_FACE);
@@ -1369,7 +1378,7 @@ int glModern_ExecutePostPipeline(const glModern_PostPassInput_t* in,
 
 int glModern_VerifyPostShaders(void)
 {
-    glModern_EnsureShadersLoaded();
+    glModern_EnsureShadersLoaded(NULL);
     return (s_stageBloomDown.program != 0 &&
             s_stageBloomUp.program   != 0 &&
             s_stageGtao.program      != 0 &&

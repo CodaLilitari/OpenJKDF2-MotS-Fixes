@@ -34,6 +34,7 @@ typedef struct rdSprite
     rdFace face;
     rdVector2* aTexVerticies;
     rdVector3 offset;
+    flex_t opacity; // Added: see rdProcEntry
 } rdSprite;
 
 rdSprite* rdSprite_New(int type, char *fpath, char *materialFpath, flex_t width, flex_t height, int geometryMode, int lightMode, int textureMode, flex_t extraLight, rdVector3 *offset);

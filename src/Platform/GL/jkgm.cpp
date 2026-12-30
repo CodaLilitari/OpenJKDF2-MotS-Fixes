@@ -60,6 +60,7 @@ void jkgm_aligned_free(void* p)
 #ifdef SDL2_RENDER
 #if defined(TARGET_CAN_JKGM)
 
+#include "Platform/GL/jkgm_atlas.h"
 #include "Platform/GL/jkgm_texture_upload.hpp"
 #ifndef OPENJKDF2_GL_HOST_TEST
 #include "Platform/std3D_modern.h"
@@ -186,7 +187,10 @@ bool loadPngImage(const char *name, int* outWidth, int* outHeight, int* outHasAl
      * PNG_TRANSFORM_EXPAND forces to
      *  expand a palette into RGB
      */
-    png_read_png(png_ptr, info_ptr, PNG_TRANSFORM_STRIP_16 | PNG_TRANSFORM_PACKING | PNG_TRANSFORM_EXPAND | (flip_bgr ? PNG_TRANSFORM_BGR : 0), NULL); // 
+    // Altered: both the GL uploads and atlas conversion consume RGB or RGBA.
+    png_read_png(png_ptr, info_ptr, PNG_TRANSFORM_STRIP_16 | PNG_TRANSFORM_PACKING |
+                 PNG_TRANSFORM_EXPAND | PNG_TRANSFORM_GRAY_TO_RGB |
+                 (flip_bgr ? PNG_TRANSFORM_BGR : 0), NULL);
     //printf("png_read_png\n");
 
     png_uint_32 width = 0, height = 0;
@@ -1217,6 +1221,39 @@ int jkgm_std3D_AddToTextureCache(tVBuffer *vbuf, rdDDrawSurface *texture, int is
     stdPlatform_Printf("Cache miss, %s\n", cache_key.c_str());
 
     return 0;
+}
+
+// Added: capture the same decoded PNGs that GL uploaded. The albedo
+// upload uses BGR plus a shader swizzle, so both inputs here are RGB(A).
+// Do not lend decode buffers to the scene: another surface can purge them.
+int jkgm_make_atlas_tiles(const rdDDrawSurface* surface, uint8_t** albedo, uint8_t** emission)
+{
+    if (!surface || !surface->texture_loaded || !surface->texture_id ||
+        !surface->cache_entry || !albedo || !emission)
+        return 0;
+    const jkgm_cache_entry_t* e = surface->cache_entry;
+    const uint8_t white[3] = { 255, 255, 255 };
+    if (!e->constant_albedo && (!e->albedo_data || e->albedo_data != surface->albedo_data))
+        return 0;
+    if (surface->emissive_texture_id &&
+        (!e->emissive_data || e->emissive_data != surface->emissive_data))
+        return 0;
+    uint8_t* color = e->constant_albedo ? jkgm_atlas_tile(white, 1, 1, 0) :
+        jkgm_atlas_tile((const uint8_t*)e->albedo_data, e->albedo_width,
+                        e->albedo_height, e->albedo_hasAlpha);
+    if (!color) return 0;
+    uint8_t* glow = NULL;
+    if (surface->emissive_texture_id) {
+        glow = jkgm_atlas_tile((const uint8_t*)e->emissive_data, e->emissive_width,
+                               e->emissive_height, e->emissive_hasAlpha);
+        if (!glow) {
+            free(color);
+            return 0;
+        }
+    }
+    *albedo = color;
+    *emission = glow;
+    return 1;
 }
 
 void jkgm_free_cache_entry(jkgm_cache_entry_t* entry)

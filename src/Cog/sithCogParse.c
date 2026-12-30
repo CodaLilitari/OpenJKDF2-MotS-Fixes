@@ -29,6 +29,10 @@ extern int yyparse();
 // Added: debug
 char* sithCogParse_lastParsedFile = "INVALID";
 
+// Added: Jedi Knight's games leave out what comes after the 128th value, and all but 31 letters of a long name.
+#define SITHCOGPARSE_MAX_REFS (Main_bIndy ? SITHCOG_MAX_SYMBOL_REFS : 0x80u)
+#define SITHCOGPARSE_REF_TEXT (Main_bIndy ? SITHCOG_SYMBOL_REF_TEXT : 32)
+
 void sithCogParse_FreeParseTree()
 {
     if ( cogparser_nodes_alloc )
@@ -631,10 +635,11 @@ SithCogSymbol* sithCogParse_GetSymbolByID(SithCogSymbolTable *pTable, unsigned i
 {
     SithCogSymbol *result; // eax
 
-    if ( symbolId >= 0x100 )
+    // Altered: see SITHCOG_FIRST_GLOBAL_SYMBOL
+    if ( symbolId >= SITHCOG_FIRST_GLOBAL_SYMBOL )
     {
         pTable = sithCog_g_pSymbolTable;
-        symbolId -= 256;
+        symbolId -= SITHCOG_FIRST_GLOBAL_SYMBOL;
     }
 
     if ( pTable && symbolId < pTable->numUsedSymbols )
@@ -775,7 +780,9 @@ void sithCogParse_LexerSetVector(char* pString)
 
     SITH_ASSERTREL(pString); // Added: J3D assert (pString dereferenced unconditionally)
 
-    _sscanf(pString, "'%f %f %f'", &scan_x, &scan_y, &scan_z);
+    // Altered: Infernal Machine's scripts write some vectors with commas
+    if (!Main_bIndy || _sscanf(pString, "'%f , %f , %f", &scan_x, &scan_y, &scan_z) != 3)
+        _sscanf(pString, "'%f %f %f'", &scan_x, &scan_y, &scan_z);
 
     // Added: flex_t
     yylval.as_vector[0] = scan_x;
@@ -869,7 +876,7 @@ int sithCogParse_ParseSymbolRef(SithCogScript *pScript, int symbolType, int bPar
 {
     SithCogSymbolRef *cogIdk;
 
-    if ( pScript->numSymbolRefs >= 0x80u )
+    if ( pScript->numSymbolRefs >= SITHCOGPARSE_MAX_REFS ) // Altered: was 0x80
         return 0;
     if ( stdConffile_g_entry.numArgs < 2u )
         return 0;
@@ -929,7 +936,7 @@ int sithCogParse_ParseSymbolRef(SithCogScript *pScript, int symbolType, int bPar
     {
         if ( stdConffile_g_entry.aArgs[1].value != stdConffile_g_entry.aArgs[1].key )
         {
-            stdString_SafeStrCopy(pScript->aSymRefs[pScript->numSymbolRefs].value, stdConffile_g_entry.aArgs[1].value, 32);
+            stdString_SafeStrCopy(pScript->aSymRefs[pScript->numSymbolRefs].value, stdConffile_g_entry.aArgs[1].value, SITHCOGPARSE_REF_TEXT);
         }
     }
     ++pScript->numSymbolRefs;
@@ -940,7 +947,7 @@ int sithCogParse_ParseFlex(SithCogScript *pScript, int bParseDescription)
 {
     char* v20 = 0;
 
-    if ( pScript->numSymbolRefs >= 0x80u ) // added
+    if ( pScript->numSymbolRefs >= SITHCOGPARSE_MAX_REFS ) // added
         return 0;
 
     SithCogSymbol* symbol = sithCogParse_AddSymbol(pScript->pSymbolTable, stdConffile_g_entry.aArgs[1].key);
@@ -991,7 +998,7 @@ int sithCogParse_ParseInt(SithCogScript *pScript, int bParseDescription)
 {
     char* v20 = 0;
 
-    if ( pScript->numSymbolRefs >= 0x80u ) // added
+    if ( pScript->numSymbolRefs >= SITHCOGPARSE_MAX_REFS ) // added
         return 0;
 
     SithCogSymbol* symbol = sithCogParse_AddSymbol(pScript->pSymbolTable, stdConffile_g_entry.aArgs[1].key);
@@ -1042,7 +1049,7 @@ int sithCogParse_ParseVector(SithCogScript *pScript, int bParseDescription)
 {
     char* v20 = 0;
 
-    if ( pScript->numSymbolRefs >= 0x80u ) // added
+    if ( pScript->numSymbolRefs >= SITHCOGPARSE_MAX_REFS ) // added
         return 0;
 
     SithCogSymbol* symbol = sithCogParse_AddSymbol(pScript->pSymbolTable, stdConffile_g_entry.aArgs[1].key);

@@ -31,6 +31,9 @@ int rdMaterial_EnsureMetadata(rdMaterial* pMaterial);
 void rdMaterial_OptionalFree(rdMaterial* pMaterial);
 int rdMaterial_AddToTextureCache(rdMaterial *material, rdTexture *texture, int mipmap_level, int no_alpha, int cel_idx);
 void rdMaterial_ResetCacheInfo(rdMaterial *material);
+#if defined(QOL_IMPROVEMENTS) && !defined(TARGET_RETRO_HOMEBREW)
+rdVector2* rdMaterial_FitWholePicture(const rdMaterial* pMaterial, rdVector2* paTexVertices, rdVector2* paScaled, int numVertices); // Added
+#endif
 //static int (*rdMaterial_AddToTextureCache)(rdMaterial *material, rdTexture *a2, int mipmap_level, int no_alpha) = (void*)rdMaterial_AddToTextureCache_ADDR;
 //static void (*rdMaterial_ResetCacheInfo)(rdMaterial *material) = (void*)rdMaterial_ResetCacheInfo_ADDR;
 

@@ -291,6 +291,9 @@ struct dwGuiOptions : dwGuiScreen
     // control pointers (the controls group owns/frees the widgets).
     virtual void Deactivate();
 
+    // Added: the setup screen's checkbox for missions in OpenGL, below the original's settings.
+    void AddOpenGLToggle();
+
     // dwGuiOptions_LoadSubScreen — scriptName =
     // "<subScreenNames[index]>.ifc", destroy the current controls, then
     // virtual Deactivate() + Activate() to rebuild.

@@ -331,6 +331,10 @@ void rdPolyline_DrawFace(rdThing *pLine, rdFace *pFace, rdVector3 *aVertices, rd
     aUVs->numVertices = pFace->numVertices;
     aUVs->vertexPosIdx = pFace->vertexPosIdx;
     aUVs->vertexUVIdx = pFace->vertexUVIdx;
+#if defined(QOL_IMPROVEMENTS) && !defined(TARGET_RETRO_HOMEBREW)
+    rdVector2 aFittedVerts[4]; // Added: show a picture over 256 once, not 2x2 times
+    aUVs->aTexVerticies = rdMaterial_FitWholePicture(pFace->material, aUVs->aTexVerticies, aFittedVerts, 4);
+#endif
     
     rdGeoMode_t curGeometryMode_ = rdroid_g_curGeometryMode;
     rdLightMode_t curLightingMode_ = rdroid_g_curLightingMode;

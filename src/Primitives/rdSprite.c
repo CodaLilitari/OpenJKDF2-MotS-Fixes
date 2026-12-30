@@ -42,6 +42,7 @@ int rdSprite_NewEntry(rdSprite *sprite, char *spritepath, int type, char *materi
     sprite->face.lightingMode = lightMode;
     sprite->face.textureMode = textureMode;
     sprite->face.extraLight = extraLight;
+    sprite->opacity = 1.0; // Added
     sprite->face.material = rdMaterial_Load(material, 0, 0);
     if ( sprite->face.material )
     {
@@ -89,6 +90,12 @@ int rdSprite_NewEntry(rdSprite *sprite, char *spritepath, int type, char *materi
                 sprite->aTexVerticies[2].y = 0.5;
                 sprite->aTexVerticies[3].x = 0.5;
                 sprite->aTexVerticies[3].y = 0.5;
+                // Added: they count whole pictures there, see rdCache_GetTextureSpan
+                for (int i = 0; Main_bIndy && i < 4; i++)
+                {
+                    sprite->aTexVerticies[i].x /= (flex_t)width;
+                    sprite->aTexVerticies[i].y /= (flex_t)height;
+                }
             }
             sprite->widthHalf = sprite->width * 0.5;
             sprite->heightHalf = sprite->height * 0.5;
@@ -142,6 +149,19 @@ int rdSprite_Draw(rdThing *prdThing, rdMatrix34 *orient)
     rdMeshinfo mesh_in;
 
     rdSprite *sprite = prdThing->sprite3;
+#ifdef SITH_COLORED_ROOMS
+    rdSprite sized; // Added: one that a script of Infernal Machine makes larger, smaller or see-through
+    if ( Main_bIndy && prdThing->pThing && prdThing->pThing->spriteSize.x > 0.0 )
+    {
+        const rdVector3 *pSize = &prdThing->pThing->spriteSize;
+        sized = *sprite;
+        sized.widthHalf = pSize->x * 0.5;
+        sized.heightHalf = pSize->y * 0.5;
+        sized.radius = stdMath_Sqrt(sized.widthHalf * sized.widthHalf + sized.heightHalf * sized.heightHalf);
+        sized.opacity = sprite->opacity * pSize->z;
+        sprite = &sized;
+    }
+#endif
     rdMatrix_TransformPoint34(&vertex_out, &orient->scale, &rdCamera_g_pCurCamera->orient);
     if ( rdroid_curCullFlags & 2 )
         clipResult = rdClip_SphereInFrustrum(rdCamera_g_pCurCamera->pClipFrustum, &vertex_out, sprite->radius);
@@ -161,6 +181,10 @@ int rdSprite_Draw(rdThing *prdThing, rdMatrix34 *orient)
     mesh_in.aVertices = rdSprite_inVerts;
     mesh_in.paDynamicLight = 0;
     mesh_in.aTexVerticies = sprite->aTexVerticies;
+#if defined(QOL_IMPROVEMENTS) && !defined(TARGET_RETRO_HOMEBREW)
+    rdVector2 aFittedVerts[4]; // Added: show a picture over 256 once, not 2x2 times
+    mesh_in.aTexVerticies = rdMaterial_FitWholePicture(sprite->face.material, sprite->aTexVerticies, aFittedVerts, 4);
+#endif
     mesh_in.intensities = 0;
     mesh_out.aVertices = rdSprite_tmpVerts;
     mesh_out.verticesOrig = procEntry->aVertices;
@@ -178,6 +202,26 @@ int rdSprite_Draw(rdThing *prdThing, rdMatrix34 *orient)
     rdSprite_inVerts[1].x = sprite->widthHalf + sprite->offset.x + vertex_out.x;
     rdSprite_inVerts[3].y = sprite->offset.y + vertex_out.y;
     rdSprite_inVerts[3].z = sprite->offset.z + sprite->heightHalf + vertex_out.z;
+
+    // Added: Infernal Machine's sprites of type 2 don't turn to the camera. They lie as their object does: its look
+    // direction goes straight out of the picture, whose top points to the object's right. Foam lies on the water that
+    // way, with its straight edge at the waterfall. Both sides can be seen.
+    int bFromBehind = 0;
+    if ( Main_bIndy && sprite->type == 2 )
+    {
+        rdMatrix34 toCamera;
+        rdVector3 look;
+        rdMatrix_Multiply34(&toCamera, &rdCamera_g_pCurCamera->orient, orient);
+        for (int i = 0; i < 4; i++)
+        {
+            rdVector3 corner = sprite->offset;
+            corner.x += i >= 2 ? sprite->heightHalf : -sprite->heightHalf;
+            corner.z += i == 1 || i == 2 ? sprite->widthHalf : -sprite->widthHalf;
+            rdMatrix_TransformPoint34(&rdSprite_inVerts[i], &corner, &toCamera);
+        }
+        rdVector_Copy3(&look, &toCamera.lvec);
+        bFromBehind = rdVector_Dot3(&look, &rdSprite_inVerts[0]) > 0.0;
+    }
 
     rdGeoMode_t curGeometryMode_ = rdroid_g_curGeometryMode;
     rdLightMode_t curLightingMode_ = rdroid_g_curLightingMode;
@@ -217,6 +261,13 @@ int rdSprite_Draw(rdThing *prdThing, rdMatrix34 *orient)
         procEntry->lightingMode = sprite->face.lightingMode;
     }
 
+    // Added: a light for every corner, as some of Infernal Machine's ask for, is something that no sprite has
+    if ( procEntry->lightingMode > RD_LIGHTMODE_DIFFUSE )
+    {
+        procEntry->lightingMode = RD_LIGHTMODE_DIFFUSE;
+        procEntry->light_level_static = 0.0;
+    }
+
     if ( curTextureMode_ >= sprite->face.textureMode )
         curTextureMode_ = sprite->face.textureMode;
     
@@ -245,6 +296,7 @@ int rdSprite_Draw(rdThing *prdThing, rdMatrix34 *orient)
 
     rdCamera_g_pCurCamera->pfProjectList(mesh_out.verticesOrig, mesh_out.aVertices, mesh_out.numVertices);
 
+    procEntry->opacity = sprite->opacity; // Added
     if ( rdroid_g_curRenderOptions & 2 )
         procEntry->ambientLight = rdCamera_g_pCurCamera->ambientLight;
     else
@@ -321,7 +373,7 @@ int rdSprite_Draw(rdThing *prdThing, rdMatrix34 *orient)
     if ( procEntry->lightingMode >= 3 )
         procFlags |= 4u;
 
-    procEntry->light_flags = 0;
+    procEntry->light_flags = bFromBehind; // Altered
     procEntry->wallCel = prdThing->wallCel;
     procEntry->type = sprite->face.type;
     procEntry->extralight = sprite->face.extraLight;

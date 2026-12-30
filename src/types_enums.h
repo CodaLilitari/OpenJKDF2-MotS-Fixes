@@ -126,6 +126,17 @@ typedef enum eSithCogMsgType
     // MOTS ext
     SITH_MESSAGE_ENTERBUBBLE = 45,
     SITH_MESSAGE_EXITBUBBLE = 46,
+
+    // Added: Infernal Machine. The numbers after 40 are our own, scripts know the names only.
+    SITH_MESSAGE_INDY_CALLBACK = 49,    // an animation has reached one of its marks
+    SITH_MESSAGE_INDY_AIM = 50,
+    SITH_MESSAGE_INDY_ARRIVEDWPNT = 51,
+    SITH_MESSAGE_INDY_UPDATEWPNTS = 52,
+    SITH_MESSAGE_INDY_BOARDED = 53,
+    SITH_MESSAGE_INDY_UNBOARDED = 54,
+    SITH_MESSAGE_INDY_STATECHANGE = 55,
+    SITH_MESSAGE_INDY_INITIALIZED = 56,
+    SITH_MESSAGE_INDY_MISSED = 57,
 } SithCogMsgType;
 
 typedef uint32_t sithWeaponFlags_t;
@@ -793,10 +804,11 @@ enum INPUT_FUNC
 
 #ifdef QOL_IMPROVEMENTS
     INPUT_FUNC_USELASTSELECTED = 74,
-    INPUT_FUNC_MAX = 75,
-#else
-    INPUT_FUNC_MAX = 74,
 #endif
+    // Keep 74 (selected item) and 75 (web duel) stable across player profiles.
+    INPUT_FUNC_RP_TAUNT = 76,
+    INPUT_FUNC_RP_FLOURISH = 77,
+    INPUT_FUNC_MAX = 78,
 
 };
 

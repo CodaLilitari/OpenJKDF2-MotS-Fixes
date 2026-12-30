@@ -60,7 +60,7 @@ typedef struct { uint32_t numGeos; rdGeoset aGeos[4]; } rdModel3;
 typedef struct { rdModel3* model3; int type; } rdThing;
 typedef struct { int archlightIdx; rdThing renderData; } SithThing;
 static const rdThing* rdModel3_pArchLightThing;
-static int Main_bMotsCompat=1;
+static int Main_bMotsCompat=1, Main_bIndy;
 typedef struct {
     rdClipFrustum* pClipFrustum;
     flex_t ambientLight, extraLight;
@@ -159,6 +159,7 @@ static void rdVector_Add2Acc(rdVector2* a, const rdVector2* b) { a->x+=b->x; a->
 static int sithRender_bLevelSurfaceRGB, sithRender_bColoredWorld;
 static flex_t* sithRender_aVertDynamicRGB;
 #include "actual_world_dynamic.inc"
+#include "actual_face_rgb.inc"
 #ifdef OLD_STORED_RGB
 #include "old_stored_rgb.inc"
 #else
@@ -373,6 +374,9 @@ static void test_alpha(void) {
     CHECK(!sithRender_faceView.paDynamicRed && !sithRender_faceView.paDynamicGreen && !sithRender_faceView.paDynamicBlue);
     setup_alpha(); surface.flags=0; render_alpha();
     for(int i=0;i<3;++i) { NEAR(outR[i],1); NEAR(outG[i],1); NEAR(outB[i],1); }
+    // Infernal Machine's faces always have the four rows, and the flag means something else there.
+    setup_alpha(); surface.flags=0; Main_bIndy=1; render_alpha(); Main_bIndy=0;
+    for(int i=0;i<3;++i) { NEAR(outR[i],.2+.1*i); NEAR(outG[i],.3+.1*i); NEAR(outB[i],.4+.1*i); }
     setup_alpha(); sithRender_renderflags=0; colorMode=1; render_alpha();
     CHECK(colorMode==0); CHECK(monoClipCalls==1);
     setup_alpha(); rdroid_curAcceleration=0; render_alpha(); CHECK(colorMode==0);
@@ -416,6 +420,30 @@ static void test_alpha(void) {
             CHECK(projected[i].x>=-projected[i].y-.00001f && projected[i].x<=projected[i].y+.00001f);
             CHECK(projected[i].z>=-projected[i].y-.00001f && projected[i].z<=projected[i].y+.00001f);
             NEAR(outG[i]-outR[i],.1); NEAR(outB[i]-outG[i],.1);
+        }
+    }
+}
+
+// Infernal Machine has faces with up to 42 corners. Every plane that cuts off one corner makes two of it. The
+// work arrays are the production's, so the sanitizers see one that is too small.
+static void test_many_corners(void) {
+    scenario="corners";
+    enum { N = 44 };
+    setup_alpha();
+    for(int textured=0;textured<2;++textured) {
+        rdVector3 v[RDCLIP_WORK_VERTICES]; rdVector2 uv[RDCLIP_WORK_VERTICES];
+        flex_t r[RDCLIP_WORK_VERTICES],g[RDCLIP_WORK_VERTICES],b[RDCLIP_WORK_VERTICES];
+        for(int i=0;i<N;++i) {
+            const double turn=6.283185307179586*i/N;
+            v[i]=(rdVector3){(flex_t)(2.01*cos(turn)),2,(flex_t)(2.01*sin(turn))}; // just over the edge on all four sides
+            uv[i]=(rdVector2){v[i].x,v[i].z}; r[i]=v[i].x; g[i]=v[i].z; b[i]=.5f;
+        }
+        int n=textured ? rdClip_Face3GTRGB(&frustum,v,uv,r,g,b,N) : rdClip_Face3GSRGB(&frustum,v,r,g,b,N);
+        CHECK(n==N+4);
+        for(int i=0;i<n;++i) {
+            CHECK(fabs(v[i].x)<=2.0001 && fabs(v[i].z)<=2.0001);
+            NEAR(r[i],v[i].x); NEAR(g[i],v[i].z); NEAR(b[i],.5);
+            if(textured) { NEAR(uv[i].x,v[i].x); NEAR(uv[i].y,v[i].z); }
         }
     }
 }
@@ -562,6 +590,7 @@ static void test_model(void) {
 int main(int argc,char** argv) {
     if(argc==1 || !strcmp(argv[1],"opaque")) test_opaque();
     if(argc==1 || !strcmp(argv[1],"alpha")) test_alpha();
+    if(argc==1 || !strcmp(argv[1],"corners")) test_many_corners();
     if(argc==1 || !strcmp(argv[1],"solid")) test_solid();
     if(argc==1 || !strcmp(argv[1],"arch")) test_arch();
     if(argc==1 || !strcmp(argv[1],"model")) test_model();

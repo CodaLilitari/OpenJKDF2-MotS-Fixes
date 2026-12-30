@@ -1,6 +1,6 @@
 # Mod integration checks informed by SM Sith Lord
 
-This is an original validation workflow for our OpenJKDF2-MotS-Fixes fork,
+This is an original validation workflow for our OpenJedaii fork,
 informed by **SM Sith Lord's COG Factory**. His project implementations, art,
 documentation and research retain their authorship. The linked pages are source
 evidence and inspiration; their reported results are not tests of our engine.
@@ -13,7 +13,7 @@ That page is an obsolete first-generation experiment. Its durable lesson is to
 account for every producer of instances before diagnosing gameplay behavior.
 
 Our published engine source at
-[`74e4657c`](https://gitlab.com/codalilitari/OpenJKDF2-MotS-Fixes/-/tree/74e4657c4f1751d09af9ad9e056acb8f41997acb)
+[`74e4657c`](https://gitlab.com/codalilitari/OpenJedaii/-/tree/74e4657c4f1751d09af9ad9e056acb8f41997acb)
 independently establishes the relevant accounting: `sithCog_ReadCogsListText`
 allocates `World cogs` slots; `sithCog_Load` checks `sizeCogs` and increments
 `numCogs` after a successful instance load; `jkHudInv_ItemDatLoad` calls that

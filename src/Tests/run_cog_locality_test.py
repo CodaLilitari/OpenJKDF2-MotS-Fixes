@@ -2,7 +2,7 @@
 """Test current COG binding/dispatch code with a native GCC or Clang compiler.
 
 Run from any directory:
-    python3 /path/to/OpenJKDF2-MotS-Fixes/src/Tests/run_cog_locality_test.py --cc gcc --ubsan
+    python3 /path/to/OpenJedaii/src/Tests/run_cog_locality_test.py --cc gcc --ubsan
 
 Only original test code is checked in. Production fragments, the old-condition
 mutant, and binaries are generated in a temporary directory and removed on exit.

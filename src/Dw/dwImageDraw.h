@@ -43,6 +43,10 @@ void dwImageDraw_Circle(dwImageBits* pBits, dwPoint* pCenter, int16_t radius, in
 // horizontal fill-run table.
 void dwImageDraw_FillRect(dwImageBits* pBits, dwRect* pRect, int color, dwRect* pClip);
 
+// Added: gives the pixels of color 0 in pRect the palette color closest to the same pixel of pRgb, an RGB picture as
+// big as the surface. Pure black stays color 0. 8bpp only.
+void dwImageDraw_FillOpenPixels(dwImageBits* pBits, const dwRect* pRect, const uint8_t* pRgb, const uint8_t* pPalette);
+
 // Translucent color overlay: dest = transparency[dest*256 + color]. 8bpp only.
 void dwImageDraw_BlendRect(dwImageBits* pBits, dwRect* pRect, int color, dwRect* pClip);
 

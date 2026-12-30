@@ -4,7 +4,17 @@
 #include "Engine/sithCamera.h"
 #include "Engine/sithIntersect.h"
 #include "World/sithSector.h"
+#include "World/sithSurface.h"
 #include "jk.h"
+
+// Added: what sithRenderSky_WorldToLastWorld has to know about the picture before
+static struct
+{
+    rdMatrix34 view;
+    rdVector2 roll; // cosine, sine
+    rdVector2 horizon;
+    rdVector2 ceiling;
+} sithRenderSky_last;
 
 int sithRenderSky_Open(flex_t horizontalPixelsPerRev, flex_t horizontalDist, flex_t ceilingSkyHeight)
 {
@@ -19,6 +29,23 @@ int sithRenderSky_Open(flex_t horizontalPixelsPerRev, flex_t horizontalDist, fle
     sithSector_zMinVec.y = 0.0;
     sithSector_zMinVec.z = -ceilingSkyHeight;
     return 1;
+}
+
+// Added: both skies measure their picture in texels. Infernal Machine's coordinates count whole pictures.
+static rdVector2 sithRenderSky_PictureScale(const sithSurfaceInfo* pSurfaceInfo)
+{
+    rdVector2 scale = {1.0, 1.0};
+    if (Main_bIndy)
+    {
+        const rdMaterial* pMaterial = pSurfaceInfo->face.material;
+        const rdTexinfo* pTexinfo = pMaterial ? pMaterial->texinfos[0] : NULL;
+        if (pTexinfo && pTexinfo->texture_ptr)
+        {
+            scale.x = 1.0 / (flex_t)(pTexinfo->texture_ptr->width_minus_1 + 1);
+            scale.y = 1.0 / (flex_t)(pTexinfo->texture_ptr->height_minus_1 + 1);
+        }
+    }
+    return scale;
 }
 
 void sithRenderSky_Close()
@@ -47,6 +74,7 @@ void sithRenderSky_HorizonFaceToPlane(rdProcEntry *pProcEntry, sithSurfaceInfo *
     
     pVertUV = pProcEntry->aTexVerticies;
     pVertXYZ = pProcEntry->aVertices;
+    const rdVector2 pictureScale = sithRenderSky_PictureScale(pSurfaceInfo); // Added
 
     while ( num_vertices )
     {
@@ -71,6 +99,8 @@ void sithRenderSky_HorizonFaceToPlane(rdProcEntry *pProcEntry, sithSurfaceInfo *
 
         pVertUV->x = tmp1 * sithSector_flt_8553C8 - tmp2 * sithSector_flt_8553F4 + sithSector_flt_8553B8;
         pVertUV->y = tmp2 * sithSector_flt_8553C8 + tmp1 * sithSector_flt_8553F4 + sithSector_flt_8553C4;
+        pVertUV->x *= pictureScale.x;
+        pVertUV->y *= pictureScale.y;
         rdVector_Add2Acc(pVertUV, &sithWorld_g_pCurrentWorld->horizonSkyOffset);
         rdVector_Add2Acc(pVertUV, &pSurfaceInfo->face.texVertOffset);
 
@@ -95,11 +125,7 @@ void sithRenderSky_CeilingFaceToPlane(rdProcEntry *pProcEntry, sithSurfaceInfo *
     pProcEntry->textureMode = sithRender_texMode > RD_TEXTUREMODE_AFFINE ? RD_TEXTUREMODE_AFFINE : sithRender_texMode;
 #endif
 
-    // Jones3D does this, idk
-#ifdef QOL_IMPROVEMENTS
-    //float invMatWidth = 1.0f / (float)pSurfaceInfo->face.material->texinfos[0]->texture_ptr->texture_struct[0]->format.width;
-    //float invMatHeight = 1.0f / (float)pSurfaceInfo->face.material->texinfos[0]->texture_ptr->texture_struct[0]->format.height;
-#endif
+    const rdVector2 pictureScale = sithRenderSky_PictureScale(pSurfaceInfo); // Added
 
     // TODO: Clamp aVertices to horizon? Would be easier to just have a skybox tbh
 #ifdef QOL_IMPROVEMENTS
@@ -128,10 +154,8 @@ void sithRenderSky_CeilingFaceToPlane(rdProcEntry *pProcEntry, sithSurfaceInfo *
         rdVector_Add3Acc(&a1a, &sithCamera_g_pCurCamera->lookPos);
         rdVector_Scale2(pVertUV, (rdVector2*)&a1a, 16.0);
 
-#ifdef QOL_IMPROVEMENTS
-        //pVertUV->x *= invMatWidth;
-        //pVertUV->y *= invMatHeight;
-#endif
+        pVertUV->x *= pictureScale.x; // Altered: was commented out
+        pVertUV->y *= pictureScale.y;
 
         rdVector_Add2Acc(pVertUV, &sithWorld_g_pCurrentWorld->ceilingSkyOffset);
         rdVector_Add2Acc(pVertUV, &pSurfaceInfo->face.texVertOffset);
@@ -157,4 +181,91 @@ void sithRenderSky_CeilingFaceToPlane(rdProcEntry *pProcEntry, sithSurfaceInfo *
         pProcEntry->geometryMode = RD_GEOMETRY_SOLID;
     }*/
 #endif
+}
+
+// Added: the same skies for a renderer that draws whole faces in the world. The picture hangs on the view instead of the
+// face, so a corner gets three numbers. They are linear in space and may be interpolated along the face. The picture's
+// coordinates are (x / z, y / z) everywhere on it. z isn't above 0 where a ceiling sky is out of reach.
+void sithRenderSky_WorldToPicture(rdVector3* pOut, const SithSurface* pSurface, const rdVector3* pPos)
+{
+    const rdVector3* pEye = &sithCamera_g_pCurCamera->lookPos;
+    const rdVector2 pictureScale = sithRenderSky_PictureScale(&pSurface->surfaceInfo);
+    const rdVector2* pSkyOffset;
+    rdVector3 ray;
+
+    rdVector_Sub3(&ray, pPos, pEye);
+    if (pSurface->flags & SITH_SURFACE_HORIZON_SKY)
+    {
+        rdVector3 seen;
+        rdMatrix_TransformVector34(&seen, &ray, &rdCamera_g_pCurCamera->orient);
+        pOut->x = (seen.x * sithSector_flt_8553C8 + seen.z * sithSector_flt_8553F4) * sithSector_horizontalDist + sithSector_flt_8553B8 * seen.y;
+        pOut->y = (seen.x * sithSector_flt_8553F4 - seen.z * sithSector_flt_8553C8) * sithSector_horizontalDist + sithSector_flt_8553C4 * seen.y;
+        pOut->z = seen.y;
+        pSkyOffset = &sithWorld_g_pCurrentWorld->horizonSkyOffset;
+    }
+    else
+    {
+        const flex_t height = sithSector_ceilingSky - pEye->z;
+        pOut->z = height > 0.0 ? ray.z / height : 0.0;
+        pOut->x = (pEye->x * pOut->z + ray.x) * 16.0;
+        pOut->y = (pEye->y * pOut->z + ray.y) * 16.0;
+        pSkyOffset = &sithWorld_g_pCurrentWorld->ceilingSkyOffset;
+    }
+    pOut->x = pOut->x * pictureScale.x + (pSkyOffset->x + pSurface->surfaceInfo.face.texVertOffset.x) * pOut->z;
+    pOut->y = pOut->y * pictureScale.y + (pSkyOffset->y + pSurface->surfaceInfo.face.texVertOffset.y) * pOut->z;
+}
+
+// Added: a renderer that smooths over time looks for a point where it was in the last picture. A sky's face hasn't moved,
+// but what is seen on it has. This gives the place that showed the same spot of the sky, as it was seen by the last camera.
+// It is linear in space too.
+void sithRenderSky_WorldToLastWorld(rdVector3* pOut, const SithSurface* pSurface, const rdVector3* pPos)
+{
+    const rdVector3* pEye = &sithCamera_g_pCurCamera->lookPos;
+    const rdVector3* pLastEye = &sithRenderSky_last.view.scale;
+    rdVector3 ray, step;
+
+    rdVector_Sub3(&ray, pPos, pEye);
+    if (pSurface->flags & SITH_SURFACE_HORIZON_SKY)
+    {
+        const flex_t c = sithRenderSky_last.roll.x, s = sithRenderSky_last.roll.y;
+        const flex_t perTexel = sithSector_horizontalDist != 0.0 ? 1.0 / sithSector_horizontalDist : 0.0;
+        rdVector3 seen;
+        rdVector2 spot;
+
+        // A turn past 180 degrees jumps by a whole revolution of the picture.
+        spot.x = sithSector_flt_8553B8 + sithWorld_g_pCurrentWorld->horizonSkyOffset.x - sithRenderSky_last.horizon.x;
+        spot.y = sithSector_flt_8553C4 + sithWorld_g_pCurrentWorld->horizonSkyOffset.y - sithRenderSky_last.horizon.y;
+        if (spot.x > sithSector_horizontalPixelsPerRev * 0.5)
+            spot.x -= sithSector_horizontalPixelsPerRev;
+        else if (spot.x < sithSector_horizontalPixelsPerRev * -0.5)
+            spot.x += sithSector_horizontalPixelsPerRev;
+
+        rdMatrix_TransformVector34(&seen, &ray, &rdCamera_g_pCurCamera->orient);
+        spot.x = seen.x * sithSector_flt_8553C8 + seen.z * sithSector_flt_8553F4 + spot.x * seen.y * perTexel;
+        spot.y = seen.x * sithSector_flt_8553F4 - seen.z * sithSector_flt_8553C8 + spot.y * seen.y * perTexel;
+        step.x = spot.x * c + spot.y * s;
+        step.y = seen.y;
+        step.z = spot.x * s - spot.y * c;
+        rdMatrix_TransformPoint34(pOut, &step, &sithRenderSky_last.view);
+        return;
+    }
+
+    const flex_t height = sithSector_ceilingSky - pEye->z;
+    const flex_t reach = height > 0.0 ? ray.z / height : 0.0;
+    rdVector_Sub3(&step, pEye, pLastEye);
+    step.x += (sithWorld_g_pCurrentWorld->ceilingSkyOffset.x - sithRenderSky_last.ceiling.x) / 16.0;
+    step.y += (sithWorld_g_pCurrentWorld->ceilingSkyOffset.y - sithRenderSky_last.ceiling.y) / 16.0;
+    rdVector_Add3(pOut, pLastEye, &ray);
+    rdVector_ScaleAdd3Acc(pOut, &step, reach);
+}
+
+// Added: called when a picture is done, for the next one
+void sithRenderSky_KeepView()
+{
+    const SithWorld* pWorld = sithWorld_g_pCurrentWorld;
+    sithRenderSky_last.view = rdCamera_g_camMatrix;
+    rdVector_Copy3(&sithRenderSky_last.view.scale, &sithCamera_g_pCurCamera->lookPos);
+    rdVector_Set2(&sithRenderSky_last.roll, sithSector_flt_8553C8, sithSector_flt_8553F4);
+    rdVector_Set2(&sithRenderSky_last.horizon, sithSector_flt_8553B8 + pWorld->horizonSkyOffset.x, sithSector_flt_8553C4 + pWorld->horizonSkyOffset.y);
+    sithRenderSky_last.ceiling = pWorld->ceilingSkyOffset;
 }

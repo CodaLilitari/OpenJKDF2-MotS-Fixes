@@ -816,8 +816,8 @@ int glModernPbr_RenderScene(const std3D_sceneFrame_t* scene,
     camUbo.fogParams[1]   = (scene->fogMode == 1)
         ? (1.0f / (fogRange > 1e-4f ? fogRange : 1e-4f))
         : scene->fogDensity;
-    camUbo.fogParams[2]   = 1.0f;
-    camUbo.fogParams[3]   = 0.35f;
+    camUbo.fogParams[2]   = scene->fogMaxOpacity;
+    camUbo.fogParams[3]   = scene->fogSky;
 
     camUbo.shadowParams[0] = (s_shadowSize > 0) ? (1.0f / (float)s_shadowSize) : (1.0f / 1024.0f);
     camUbo.shadowParams[1] = 0.0018f;

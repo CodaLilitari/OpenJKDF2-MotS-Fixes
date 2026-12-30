@@ -8,8 +8,8 @@ No model, texture, game data or capture is distributed with this note.
 ## Large MAT dimensions and the UV domain
 
 `std3D_GetValidDimension` in `src/Platform/GL/std3D.c` returns the smaller of the
-selected texture dimension and 256. `src/Raster/rdCache.c` uses that returned
-dimension, shifted by the selected mip level, to normalize 3DO UV coordinates.
+texture dimension and 256. `src/Raster/rdCache.c` uses that returned dimension to
+normalize UV coordinates of surfaces and 3DO models.
 The ordinary GL upload still uses the material surface's actual dimensions.
 Consequently, the normalization limit is not a 256-pixel GPU storage limit.
 
@@ -26,30 +26,42 @@ renderer's effective denominator first; atlas repacking still requires explicit
 island remapping. Retail DirectDraw, wrappers and external PNG replacements
 must be assessed in their own paths.
 
-The selected-mip interaction also matters. With a 1024 base MAT, selected stored
-mips 0, 1 and 2 give normalization denominators 256, 512 and 1024. That predicts
-changed mapping across distance transitions for a model expecting a fixed 256-unit
-domain. This source-derived prediction has not been accepted as a reproduced
-runtime defect. Use one stored mip for the initial oversized-MAT control and
-test distance/motion before promising release quality.
-
 ## Large MATs with several stored sizes
 
-*Added 2026-12-23. This settles the prediction above for the GL path.*
+Every stored size of a MAT covers the same part of a surface. A 512 or 1024 MAT
+spans 256 units at each of them, so it can carry ordinary smaller sizes for the
+distance.
 
-A 512 or 1024 MAT with ordinary smaller sizes does change its mapping with
-distance. `rdCache.c` measures each stored size as its own width, capped at 256,
-shifted left by the number of the size. A 1024 MAT therefore spans 256 units at
-size 0, 512 at size 1 and 1024 from size 2 on: the picture turns twice as large,
-then four times, as the player walks away. It is easy to see on a floor with a
-regular pattern.
+Up to release `mots-fixes-2026.12.27.1`, and in upstream OpenJKDF2 and JKWeb, it
+does not. `rdCache.c` measured each stored size as its own width, capped at 256,
+shifted left by the number of the size. A 1024 MAT spanned 256 units at size 0,
+512 at size 1 and 1024 from size 2 on: the picture turned twice as large, then
+four times, as the player walked away.
 
-Repeating the picture inside the smaller sizes cancels this. For a 1024 MAT,
+Repeating the picture inside the smaller sizes cancels that. For a 1024 MAT,
 store at size 1 (512 texels) a 2x2 block of the picture at 256, at size 2 (256
-texels) a 4x4 block at 64, and at size 3 (128 texels) a 4x4 block at 32. Every
-size then covers 256 units per copy. This works for pictures that tile. The
-KOTOR Flight School and Naboo Hills ports use it for floors and walls, in this
-fork and in JKWeb.
+texels) a 4x4 block at 64, and at size 3 (128 texels) a 4x4 block at 32. This
+works for pictures that tile. The KOTOR Flight School and Naboo Hills ports use
+it for floors and walls, in this fork and in JKWeb.
+
+Such MATs look as before. `rdMaterial_FindTiledMips` in `rdMaterial.c` finds the
+sizes that hold the picture exactly as often as they used to come out too large,
+and they keep the measure they were made for. The copies have to be equal to the
+byte: reduce and dither one copy, then repeat it. If a single texel differs, the
+size counts as an ordinary one.
+
+| The MAT stores | This fork | JKWeb, upstream, older releases |
+| --- | --- | --- |
+| One size | right | right |
+| Ordinary smaller sizes | right | grows with distance |
+| Smaller sizes that repeat the picture | right | right |
+
+An image from a JKGM pack shows the picture once, whatever the MAT stores, and
+is measured that way. Sprites and lightsaber blades show their whole picture. A
+large one used to appear 2x2 or 4x4 times there; it now appears once.
+
+The software renderer has no cap. There, as in the original game, a 512 MAT spans
+512 units, and sizes that repeat the picture shrink it with distance.
 
 MipMap Distances in the JKL header are multiplied by the window width divided by
 640, and then by 2. At 1920 wide, a first distance of 0.5 switches at 3 JKU. The

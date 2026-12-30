@@ -235,7 +235,7 @@ void dwGuiPicture::SelectById(int id)
 // ============================================================================
 
 // dwGuiStatus_Ctor
-dwGuiStatus::dwGuiStatus(dwMission* pContextArg, float itemPctArg, float healthPctArg, int chargeMaxArg)
+dwGuiStatus::dwGuiStatus(dwMission* pContextArg, float itemPctArg, float healthPctArg, int missionSecsArg)
     : dwGuiScreen("Status", NULL)
 {
     this->pContext = pContextArg;
@@ -257,7 +257,7 @@ dwGuiStatus::dwGuiStatus(dwMission* pContextArg, float itemPctArg, float healthP
     this->pGroup = NULL;
     this->itemPct = itemPctArg;
     this->healthPct = healthPctArg;
-    this->chargeMax = chargeMaxArg;
+    this->missionSecs = missionSecsArg;
 }
 
 // dwGuiStatus_Dtor
@@ -423,7 +423,7 @@ dwWidget* dwGuiStatus::CreateControl(char* pKeyword, dwConfFile* pConf)
         dwConfFile_ParseRect(pConf, &rect);
         char* pFontName = dwConfFile_NextToken(pConf);
         dwConfFile_ParseULong(pConf, &color);
-        return new dwGuiClock(rect, pFontName, (uint8_t)color, 0, this->chargeMax);
+        return new dwGuiClock(rect, pFontName, (uint8_t)color, 0, this->missionSecs);
     }
     if (dwString_Equals(pKeyword, "WIDGETBAR"))
     {
@@ -777,7 +777,7 @@ extern "C" void dwGuiStatus_Startup(void)
 
 // Added: C-callable factory (see dwGuiStatus.h). Upcasts through the MI
 // hierarchy to the dwSegment subobject. OWNS the former dwMain.c placeholder.
-extern "C" dwSegment* dwGuiStatus_New(dwMission* pMission, float itemPct, float healthPct, int chargeMax)
+extern "C" dwSegment* dwGuiStatus_New(dwMission* pMission, float itemPct, float healthPct, int missionSecs)
 {
-    return static_cast<dwSegment*>(new dwGuiStatus(pMission, itemPct, healthPct, chargeMax));
+    return static_cast<dwSegment*>(new dwGuiStatus(pMission, itemPct, healthPct, missionSecs));
 }

@@ -52,6 +52,7 @@ SUITES = {
         ("Main/sithMain.c", "void sithOpenPostProcess("),
     ]),
     "coop_movers_test": (("src/World/sithTrackThing.c", *MATH), "movers.inc", [
+        ("stdPlatform.c", "void stdPlatform_Memset32("),
         ("World/sithThing.c", "SithThing* sithThing_GetGuidThing("),
         *(("Dss/sithDSSThing.c", start) for start in (
             "static void sithDSSThing_ExtractSentAngles(", "void sithDSSThing_FullDescription(",
@@ -68,10 +69,12 @@ SUITES = {
         ("Dss/sithDSS.c", "int sithDSS_ProcessPuppetStatus("),
         ("Gameplay/jkCoop.c", "void jkCoop_SendRunningKeysTo("),
         ("Cog/sithCogFunctionThing.c", "void sithCogFunctionThing_PlayKey("),
+        ("Engine/sithPuppet.c", "static flex_t sithPuppet_FramesPerUnit("),
         ("Engine/sithPuppet.c", "void sithPuppet_UpdatePuppet("),
     ]),
     # What changes in any game's level while somebody is being sent it.
     "join_sync_test": (MATH, "join-sync.inc", [
+        ("stdPlatform.c", "void stdPlatform_Memset32("),
         ("World/sithSector.c", "SithSector* sithSector_GetPtrFromIdx("),
         ("World/sithThing.c", "SithThing* sithThing_GetGuidThing("),
         ("World/sithThing.c", "int sithThing_CanSync("),

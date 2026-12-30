@@ -1041,6 +1041,19 @@ void vk_backend_destroy_offscreen_targets(vk_context_t* ctx)
     vk_backend_destroy_buffer(ctx, &ctx->readbackStaging);
 }
 
+// Added: the CPU reads every byte of the finished picture. The first coherent
+// heap can be uncached, which is fine for uploads but very slow for readback.
+// Keep coherence mandatory since the mapped range is read without invalidation.
+static int vk_create_readback_buffer(vk_context_t* ctx, VkDeviceSize bytes, vk_buffer_t* out)
+{
+    const VkMemoryPropertyFlags required = VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT |
+                                           VK_MEMORY_PROPERTY_HOST_COHERENT_BIT;
+    return vk_backend_create_buffer(ctx, bytes, VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+                                    required | VK_MEMORY_PROPERTY_HOST_CACHED_BIT, 0, out) ||
+           vk_backend_create_buffer(ctx, bytes, VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+                                    required, 0, out);
+}
+
 int vk_backend_create_offscreen_targets(vk_context_t* ctx, uint32_t width, uint32_t height)
 {
     if (!ctx || width == 0 || height == 0) return 0;
@@ -1072,9 +1085,7 @@ int vk_backend_create_offscreen_targets(vk_context_t* ctx, uint32_t width, uint3
     }
 
     VkDeviceSize stagingBytes = (VkDeviceSize)width * (VkDeviceSize)height * 4u;
-    if (!vk_backend_create_buffer(ctx, stagingBytes, VK_BUFFER_USAGE_TRANSFER_DST_BIT,
-                                  VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
-                                  0, &ctx->readbackStaging)) {
+    if (!vk_create_readback_buffer(ctx, stagingBytes, &ctx->readbackStaging)) {
         vk_backend_destroy_offscreen_targets(ctx);
         vk_set_error(ctx, "Failed to create RGBA8 readback staging buffer");
         return 0;
@@ -1085,10 +1096,11 @@ int vk_backend_create_offscreen_targets(vk_context_t* ctx, uint32_t width, uint3
     return 1;
 }
 
-static int vk_backend_readback(vk_context_t* ctx, vk_image_t* image, size_t pixelBytes,
-                               void* outRgba, size_t outBytes, uint32_t* outW, uint32_t* outH)
+// Altered: share the synchronous transfer between owned copies and the GL presenter.
+static int vk_backend_stage_readback(vk_context_t* ctx, vk_image_t* image, size_t pixelBytes,
+                                     size_t outBytes, uint32_t* outW, uint32_t* outH, size_t* byteCount)
 {
-    if (!ctx || !ctx->initialized || !outRgba) return 0;
+    if (!ctx || !ctx->initialized) return 0;
     uint32_t w = image->width, h = image->height;
     if (!w || !h || w > SIZE_MAX / h / pixelBytes || !image->image ||
         image->layout == VK_IMAGE_LAYOUT_UNDEFINED) return 0;
@@ -1097,9 +1109,7 @@ static int vk_backend_readback(vk_context_t* ctx, vk_image_t* image, size_t pixe
     /* Only scRGB needs a larger buffer. Keep the SDR path intact on OOM. */
     if (ctx->readbackStaging.size < needed) {
         vk_buffer_t staging;
-        if (!vk_backend_create_buffer(ctx, needed, VK_BUFFER_USAGE_TRANSFER_DST_BIT,
-                                      VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
-                                      0, &staging)) return 0;
+        if (!vk_create_readback_buffer(ctx, needed, &staging)) return 0;
         vk_backend_destroy_buffer(ctx, &ctx->readbackStaging);
         ctx->readbackStaging = staging;
     }
@@ -1129,10 +1139,27 @@ static int vk_backend_readback(vk_context_t* ctx, vk_image_t* image, size_t pixe
 
     if (!vk_backend_end_oneshot(ctx, cmd)) return 0;
 
-    memcpy(outRgba, ctx->readbackStaging.mapped, needed);
+    if (byteCount) *byteCount = needed;
     if (outW) *outW = w;
     if (outH) *outH = h;
     return 1;
+}
+
+static int vk_backend_readback(vk_context_t* ctx, vk_image_t* image, size_t pixelBytes,
+                               void* outRgba, size_t outBytes, uint32_t* outW, uint32_t* outH)
+{
+    size_t needed;
+    if (!outRgba || !vk_backend_stage_readback(ctx, image, pixelBytes, outBytes, outW, outH, &needed))
+        return 0;
+    memcpy(outRgba, ctx->readbackStaging.mapped, needed);
+    return 1;
+}
+
+const uint8_t* vk_backend_borrow_rgba8(vk_context_t* ctx, uint32_t* outW, uint32_t* outH)
+{
+    if (!ctx || !vk_backend_stage_readback(ctx, &ctx->offscreenDisplay, 4, SIZE_MAX, outW, outH, NULL))
+        return NULL;
+    return (const uint8_t*)ctx->readbackStaging.mapped;
 }
 
 int vk_backend_readback_rgba8(vk_context_t* ctx, uint8_t* outRgba, size_t outBytes,

@@ -8,6 +8,9 @@
 #include "SDL2_helper.h"
 #include "globals.h"
 #include "Main/Main.h"
+#ifdef PLATFORM_DROIDWORKS
+#include "Dw/dwGuiInGame.h"
+#endif
 #include "Gui/jkGUIRend.h"
 #include "Platform/std3D.h"
 #include "Win95/Window.h"
@@ -53,7 +56,7 @@ static void sample_render_stats(void)
 {
     SithWorld* world = sithWorld_g_pCurrentWorld;
     if (!(sith_bOpen && sithWorld_bLoaded && world)) { renderStats.unloaded = 1; return; }
-    if (!jkMain_bLevelActive || jkGuiRend_IsMenuActive()) return;
+    if (Main_bDroidWorks || !jkMain_bLevelActive || jkGuiRend_IsMenuActive()) return;
     /* Start over for another world, after an unload, or when game time runs
        backwards: a reload or a restored save can reuse the world's address. */
     const uint32_t gameTimeMs = sithTime_g_msecGameTime;
@@ -100,6 +103,46 @@ static int option(const char* arg, const char* name)
 { return (arg[0] == '-' || arg[0] == '/') && !strcasecmp(arg+1, name); }
 
 static stdAgentNetwork network;
+static int droidFailed;
+static char droidMission[28]; // 31-byte world filename, less ".jkl".
+
+const char* stdAgent_DroidMission(void)
+{
+    return active && droidMission[0] ? droidMission : NULL;
+}
+
+void stdAgent_FailDroidMission(void)
+{
+    if (!stdAgent_DroidMission()) return;
+    droidFailed = 1;
+    g_should_exit = 1;
+}
+
+int stdAgent_DroidMissionFailed(void) { return droidFailed; }
+
+static int droid_options(int argc, char** argv)
+{
+#ifndef PLATFORM_DROIDWORKS
+    (void)argc;
+    (void)argv;
+    return 0;
+#else
+    // Only a staged, named mission with the disposable Agent profile. Never
+    // route JK autostart, multiplayer or a path override through dwMain.
+    if (getenv("OPENJKDF2_DW_INSTALL_PATH") || getenv("OPENJKDF2_DW_SOURCE_PATH") ||
+        getenv("DW_AUTO_MISSION") || getenv("DW_AUTO_WORKSHOP") || getenv("OPENDROIDWORKS_ROOT")) return 0;
+    for (int i = 1; i < argc; ++i) {
+        if (option(argv[i], "agent") || option(argv[i], "droidworks") || option(argv[i], "windowGUI")) continue;
+        if (!option(argv[i], "map") || ++i >= argc || droidMission[0]) return 0;
+        const char* name = argv[i];
+        size_t len = strspn(name, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-");
+        if (!len || name[0] == '-' || len >= sizeof(droidMission) || strcasecmp(name + len, ".jkl")) return 0;
+        memcpy(droidMission, name, len);
+        droidMission[len] = '\0';
+    }
+    return droidMission[0] != 0;
+#endif
+}
 
 const stdAgentNetwork* stdAgent_Network(void)
 {
@@ -171,13 +214,19 @@ int stdAgent_Init(int argc, char** argv)
     stdAgent_SetCogPrefixes(NULL);
 
     int requested = 0, autostart = 0, singleplayer = 0, multiplayer = 0, startupPath = 0;
-    for (int i = 1; i < argc; ++i) if (option(argv[i], "agent")) ++requested;
+    droidMission[0] = 0;
+    droidFailed = 0;
+    int droid = 0;
+    for (int i = 1; i < argc; ++i) {
+        if (option(argv[i], "agent")) ++requested;
+        if (option(argv[i], "droidworks")) ++droid;
+    }
     if (!requested) return 1;
-    if (requested != 1) return 0;
+    if (requested != 1 || droid > 1 || (droid && !droid_options(argc, argv))) return 0;
 #if defined(RENDER_GL11)
     return 0;
 #endif
-    const char* incompatible[] = {"capture", "renderprobe", "headless", "dedicatedServer", "droidworks", "droidworksCompat", "dwCompat", "character"};
+    const char* incompatible[] = {"capture", "renderprobe", "headless", "dedicatedServer", "droidworksCompat", "dwCompat", "character"};
     size_t argumentBytes = 0;
     for (int i = 1; i < argc; ++i) {
         argumentBytes += strlen(argv[i]) + 1;
@@ -206,7 +255,8 @@ int stdAgent_Init(int argc, char** argv)
         return 0;
     }
     int previousId = session.lastId;
-    if (!stdAgent_OpenSession(&session, getenv("OPENJKDF2_AGENT_DIR"))) {
+    const char* directory = getenv("OPENJKDF2_AGENT_DIR");
+    if (!(droid ? stdAgent_OpenDroidSession(&session, directory) : stdAgent_OpenSession(&session, directory))) {
         stdAgent_SetCogPrefixes(NULL);
         return 0;
     }
@@ -378,6 +428,16 @@ static void state_response(const stdAgentCommand* command, uint64_t now)
     char* text = NULL; size_t size = 0;
     FILE* file = open_memstream(&text, &size);
     if (!file) { respond(command, NULL, "cannot allocate state response"); return; }
+    SithWorld* world = sithWorld_g_pCurrentWorld;
+    int level = jkMain_bLevelActive;
+#ifdef PLATFORM_DROIDWORKS
+    // dwMain replaces jkMain. The mission screen can exist while the world
+    // is still opening, so a screen pointer alone cannot authorize a read.
+    if (Main_bDroidWorks)
+        level = dwGuiInGame_pActive && g_sithMode && sith_bOpen && sithWorld_bLoaded && world;
+#endif
+    int worldReady = sith_bOpen && sithWorld_bLoaded && level && world;
+    int menu = Main_bDroidWorks ? !level : jkGuiRend_IsMenuActive();
     int windowW = 0, windowH = 0, drawableW = 0, drawableH = 0;
     if (displayWindow) {
         SDL_GetWindowSize(displayWindow, &windowW, &windowH);
@@ -385,7 +445,7 @@ static void state_response(const stdAgentCommand* command, uint64_t now)
     }
     fprintf(file, "{\"monotonicMs\":%llu,\"renderedFrame\":%llu,\"guiState\":%d,\"menuActive\":%s,\"levelActive\":%s,\"worldLoaded\":%s,\"multiplayer\":%s,\"gameTimeMs\":%u,\"paused\":%s,\"windowSize\":[%d,%d],\"drawableSize\":[%d,%d],\"pointer\":[%.0f,%.0f],\"heldKeys\":[",
         (unsigned long long)now, (unsigned long long)presentedFrames, jkSmack_currentGuiState,
-        jkGuiRend_IsMenuActive() ? "true" : "false", jkMain_bLevelActive ? "true" : "false",
+        menu ? "true" : "false", level ? "true" : "false",
         sithWorld_bLoaded ? "true" : "false", sithNet_isMulti ? "true" : "false",
         sithTime_g_msecGameTime, sithTime_g_bPaused ? "true" : "false",
         windowW, windowH, drawableW, drawableH, (double)pointerX, (double)pointerY);
@@ -394,13 +454,19 @@ static void state_response(const stdAgentCommand* command, uint64_t now)
     fputs("],\"heldButtons\":[", file); first = 1;
     for (int button = 1; button <= 5; ++button) if (input.buttons[button]) { fprintf(file, "%s%d", first ? "" : ",", button); first = 0; }
     fputs("],\"world\":", file);
-    SithWorld* world = sithWorld_g_pCurrentWorld;
-    SithThing* player = sithPlayer_g_pLocalPlayerThing;
-    int worldReady = sith_bOpen && sithWorld_bLoaded && jkMain_bLevelActive && world;
+    SithThing* player = Main_bDroidWorks
+        ? (worldReady ? world->pLocalPlayer : NULL) : sithPlayer_g_pLocalPlayerThing;
     if (worldReady) {
         json_name(file, world->map_jkl_fname, sizeof(world->map_jkl_fname));
         fprintf(file, ",\"thingCapacity\":%d,\"sectorCount\":%d", world->numThingsLoaded, world->numSectors);
     } else fputs("null,\"thingCapacity\":null,\"sectorCount\":null", file);
+    if (Main_bDroidWorks) {
+        fputs(",\"droidworks\":{\"mission\":", file);
+        json_name(file, droidMission, sizeof(droidMission));
+        fputs(",\"gravity\":", file);
+        if (worldReady) json_number(file, world->gravity); else fputs("null", file);
+        fputc('}', file);
+    }
     stdAgent_JsonWorldObservations(file, worldReady && !sithNet_isMulti ? world : NULL);
     if (sithNet_isMulti) json_network(file, worldReady ? world : NULL);
     /* The last presented world frame's draw counts and their peaks since this
@@ -447,7 +513,7 @@ static void state_response(const stdAgentCommand* command, uint64_t now)
         fputs(",\"orientationPYR\":", file); json_vector(file, &bodyPYR);
         // The selected inventory bin, first-person mesh and saber blade can
         // change independently. Observe the same local slot as jkPlayer_DrawPov.
-        const jkPlayerInfo* view = (unsigned)playerThingIdx < JKPLAYER_NUM_INFOS
+        const jkPlayerInfo* view = !Main_bDroidWorks && (unsigned)playerThingIdx < JKPLAYER_NUM_INFOS
             ? &playerThings[playerThingIdx] : NULL;
         if (view && view->actorThing == player) {
             const rdModel3* model = view->povModel.type == RD_THING_MODEL3 ? view->povModel.model3 : NULL;
@@ -462,7 +528,12 @@ static void state_response(const stdAgentCommand* command, uint64_t now)
            player thing applies: only follow a player record inside the table. */
         SithPlayer* info = player->actorParams.pPlayer;
         if (array_member(info, jkPlayer_playerInfos, JKPLAYER_NUM_INFOS, sizeof(SithPlayer))) {
-            fprintf(file, ",\"weapon\":%d,\"inventory\":{", info->curWeaponID);
+            if (Main_bDroidWorks) {
+                // DroidWorks displays battery charge in inventory bin 20.
+                fputs(",\"battery\":", file); json_number(file, info->aItems[20].amount);
+                fputs(",\"batteryMax\":", file); json_number(file, sithInventory_g_aTypes[20].max);
+                fputs(",\"weapon\":null,\"inventory\":{", file);
+            } else fprintf(file, ",\"weapon\":%d,\"inventory\":{", info->curWeaponID);
             int firstBin = 1;
             const int bins = (int)(sizeof(info->aItems)/sizeof(info->aItems[0])) < SITHBIN_NUMBINS
                 ? (int)(sizeof(info->aItems)/sizeof(info->aItems[0])) : SITHBIN_NUMBINS;
@@ -479,7 +550,8 @@ static void state_response(const stdAgentCommand* command, uint64_t now)
         fputc('}', file);
     } else fputs("null", file);
     /* OpenJKDF2 Roleplay Mod telemetry snapshot */
-    {
+    if (Main_bDroidWorks) fputs(",\"roleplay\":null", file);
+    else {
         jkRpTelemetry rp;
         jkRoleplay_GetTelemetry(&rp);
         fprintf(file, ",\"roleplay\":{\"pose\":%d,\"poseName\":", rp.pose);
@@ -553,6 +625,9 @@ void stdAgent_Poll(void)
     }
     if (command.verb == STDAGENT_CAPTURE) {
         pendingCapture = command; captureDeadline = now + 10000; return;
+    }
+    if (Main_bDroidWorks && (command.verb == STDAGENT_RPCMD || command.verb == STDAGENT_TEXT)) {
+        respond(&command, NULL, "DroidWorks accepts key, mouse and button input only"); return;
     }
     if (blockNetworkInput || (sithNet_isMulti && command.verb == STDAGENT_RPCMD)) {
         respond(&command, NULL, "input unavailable for this network session"); return;

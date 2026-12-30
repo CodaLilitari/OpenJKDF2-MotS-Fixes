@@ -350,10 +350,10 @@ jobs:
               "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_SHA"
             printf 'Upstream project: https://github.com/shinyquagsire23/OpenJKDF2\n'
             printf '\nExact engine, vendored, and submodule source checkout:\n'
-            printf '  git clone --recurse-submodules %s/%s.git OpenJKDF2-MotS-Fixes\n' \
+            printf '  git clone --recurse-submodules %s/%s.git OpenJedaii\n' \
               "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY"
-            printf '  git -C OpenJKDF2-MotS-Fixes checkout %s\n' "$GITHUB_SHA"
-            printf '  git -C OpenJKDF2-MotS-Fixes submodule update --init --recursive\n'
+            printf '  git -C OpenJedaii checkout %s\n' "$GITHUB_SHA"
+            printf '  git -C OpenJedaii submodule update --init --recursive\n'
             printf 'Compiler runtime package/version records are in licenses/MinGW-static-runtime-PACKAGES.txt.\n'
             printf 'Game data is not included; a licensed JK or MotS installation is required.\n'
           } > "$PACKAGE_DIR/SOURCE_URL.txt"

@@ -61,11 +61,14 @@ from png_util import (
     inspect_png_bytes,
     frame_levels,
     parse_ppm,
+    parse_indy_bmp,
     ppm_to_png_bytes,
 )
 from server import create_mcp_server, load_config
 
 EXPECTED_TOOLS = {
+    "indy_inspect",
+    "indy_run",
     "engine_doctor",
     "capture_view",
     "render_probe",
@@ -282,8 +285,14 @@ def make_fake_engine(path: Path, *, agent_hooks: bool = True) -> Path:
             # Simulate real MotS starting in JK_GAMEMODE_MOTS_CUTSCENE (15) with menuActive=False
             # where only Escape skips the cutscene, while JK starts on briefing menu (guiState=2).
             cutscene_active = mots_mode
-            menu_active = not mots_mode
-            level_active = False
+            droid = "-droidworks" in argv
+            if droid:
+                if (any(x in argv for x in ("-autostart", "-episode", "-path", "-sp", "-mp", "-debug"))
+                        or any(k in os.environ for k in ("DW_AUTO_MISSION", "OPENJKDF2_DW_SOURCE_PATH", "OPENDROIDWORKS_ROOT"))
+                        or not Path("Player/Agent/Agent.plr").is_file() or Path("resource/jk_.cd").exists()):
+                    return 6
+            menu_active = not (mots_mode or droid)
+            level_active = droid
             net = os.environ.get("OPENJKDF2_AGENT_NETWORK")
             if net:
                 if "-mp" not in argv or "-sp" in argv or backend != "sdl-offscreen":
@@ -364,7 +373,10 @@ def make_fake_engine(path: Path, *, agent_hooks: bool = True) -> Path:
                                 {{"slot": 0, "key": "kystand1.key", "keyId": 12, "status": 3, "weight": 1.0, "frame": 1.25, "lowPriority": 0, "highPriority": 0}},
                             ],
                         }}
+                    if droid:
+                        player_obj.update(battery=7500, batteryMax=10000)
                     state = {{
+                        **({{"droidworks": {{"mission": world[:-4], "gravity": 4}}}} if droid else {{}}),
                         "monotonicMs": int(time.monotonic() * 1000) & 0x7FFFFFFF,
                         "renderedFrame": rendered_frame,
                         "guiState": 15 if cutscene_active else (5 if level_active and not paused else (6 if paused else 2)),
@@ -654,6 +666,1182 @@ class TestPathAndImageUtilities(unittest.TestCase):
         self.assertEqual(meta["bloom"], 1)
         self.assertEqual(meta["ssaa"], 1.5)
         self.assertEqual(meta["gl_vendor"], "Mesa")
+
+
+
+class TestIndy(unittest.TestCase):
+    """No game files or engine dependencies required."""
+
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory(prefix="openjedaii-indy-")
+        self.addCleanup(tmp.cleanup)
+        self.base = Path(tmp.name)
+        self.root = self.base / "Game Data"
+        self.data = self.root / "Resource"
+        self.data.mkdir(parents=True)
+        for name in ("Jones3D.GOB", "cd1.gob", "CD2.Gob"):
+            (self.data / name).write_bytes(struct.pack("<4sIII", b"GOB ", 20, 12, 1) + bytes(136))
+        self.binary = self.base / "Jones3D-headless"
+        self.fake()
+        self.settings = {"sessions_dir": str(self.base / "sessions"), "indy_root": str(self.root),
+                         "indy_binary": str(self.binary)}
+        self.config_file = self.base / "config.json"
+        self.config_file.write_text(json.dumps(self.settings))
+        self.server, manager, registry = create_mcp_server(load_config(["--config", str(self.config_file)]))
+        self.addCleanup(registry.cleanup_all)
+        self.addCleanup(manager.shutdown_all)
+
+    def fake(self, mode="normal"):
+        self.binary.write_text("#!/usr/bin/env python3\nmode = " + repr(mode) + "\n" + textwrap.dedent(r"""
+            import sys, json, os, time
+            from pathlib import Path
+            def option(key):
+                return sys.argv[sys.argv.index("--" + key) + 1]
+            integrated = sys.argv[1:2] == ["-indy"]
+            if integrated and "--list" in sys.argv:
+                print(json.dumps({"game": "indy", "count": 1, "levels": [{"level": "01_bab.cnd"}]}))
+                sys.exit(0)
+            if integrated and "--inspect" in sys.argv:
+                if "--shared" in sys.argv:
+                    assert option("material") == "324" and "--level" not in sys.argv
+                    print(json.dumps({"game": "indy", "level": "jones3dstatic.cnd", "version": 3}))
+                    sys.exit(0)
+                if "--file" in sys.argv:
+                    candidate = Path(option("file"))
+                    assert candidate == Path.cwd() / "candidate" / "01_bab.cnd"
+                    assert candidate.read_bytes()[-8:] == b"from RED"
+                else:
+                    assert option("level") == "01_bab.cnd" and Path(option("data")).name == "Resource"
+                route = sys.argv.index("--route")
+                assert sys.argv[route+1:route+3] == ["72", "70"]
+                assert option("surface") == "626" and option("material") == "111"
+                print(json.dumps({"game": "indy", "level": "01_bab.cnd", "version": 3}))
+                sys.exit(0)
+            data = Path(option("data"))
+            assert data.name == "Resource" and (data / "cd1.gob").is_file()
+            user = Path(option("user-dir"))
+            assert user.parent == Path.cwd() and user.is_dir()
+            assert json.loads((user / "Jones.cfg").read_text())["startMode"] == 0
+            assert "DISPLAY" not in os.environ and "PRIV_TEST" not in os.environ
+            assert Path(os.environ["HOME"]) == Path.cwd()
+            if mode == "timeout":
+                Path("pid").write_text(str(os.getpid()))
+                time.sleep(10)
+            if mode == "exit":
+                sys.exit(8)
+            if mode == "large":
+                print("!" * 3000000)
+            test_map = Path("ndy/00_cyn.cnd")
+            if mode in ("edited", "rewrite", "exit-edited", "next-level"):
+                assert test_map.is_file() and test_map.read_bytes()[-8:] == b"from RED"
+                assert not (test_map.stat().st_mode & 0o222)
+                if mode == "rewrite":
+                    test_map.chmod(0o600)
+                    test_map.write_bytes(b"changed")
+                if mode == "exit-edited":
+                    sys.exit(8)
+            if mode == "stock":
+                assert not test_map.exists()
+            count = int(option("frames"))
+            print("Game data: using '%s' (found by the --data option)." % ("/elsewhere" if mode == "wrong-root" else data))
+            print("Game data: 'CD1.GOB' does not match a known release.")
+            if not integrated:
+                print("sithWorld.c(1): 0.300000 seconds to load 00_cyn.cnd.")
+            if integrated:
+                assert "--headless" in sys.argv
+                if "--file" in sys.argv:
+                    assert "--level" not in sys.argv and not test_map.exists()
+                    candidate = Path(option("file"))
+                    name = candidate.name
+                    assert candidate.parent == Path.cwd() / "candidate"
+                    if mode != "no-file-access":
+                        assert candidate.read_bytes()[-8:] == b"from RED"
+                    if mode != "preflight-only":
+                        print("OpenJedaii file read level=%s" % name)
+                elif "--load" in sys.argv:
+                    name = "00_cyn.cnd"
+                else:
+                    name = option("level")
+                if "--load" in sys.argv:
+                    path = Path(option("load"))
+                    assert "--level" not in sys.argv and path == Path.cwd() / "checkpoint" / "QUICKSAVE.nds"
+                    assert not (path.stat().st_mode & 0o222)
+                    if mode != "resume-no-read":
+                        loaded = path.read_bytes()[68:196].split(b"\0", 1)[0].decode()
+                        if "--file" in sys.argv:
+                            assert loaded == name
+                        name = loaded
+                    if mode == "resume-changed":
+                        path.chmod(0o600)
+                        path.write_bytes(b"changed")
+                    if mode == "resume-exit":
+                        sys.exit(7)
+                    print("ojIndySave.inc(169): RESTORE: simulation frame=956 actors=18 sounds=0 attacks=1 projectiles=0 cart=0")
+                    if mode in ("queued-save", "resume-bad-clock"):
+                        print("sithGamesave.c(659): RESTORE: next task in %d ms" %
+                              (31 if mode == "resume-bad-clock" else 129))
+                    if mode == "resume-damaged":
+                        print("sithGamesaveExtra.c(292): RESTORE: ignoring damaged savegame extra data.")
+                    if mode != "resume-ignored":
+                        print("sithGamesave.c(656): RESTORE: returning SUCCESS!")
+                    if mode == "resume-duplicate":
+                        print("sithGamesave.c(656): RESTORE: returning SUCCESS!")
+                if "--oj-shot" in sys.argv:
+                    import struct
+                    assert option("render") == "gpu" and os.environ["SDL_VIDEODRIVER"] == "offscreen"
+                    frame = int(option("oj-shot"))
+                    bmp = struct.pack("<2sIIIIiiHHII16x", b"BM", 70, 0, 54, 40, 2, 2, 1, 24, 0, 16) + bytes(range(16))
+                    file = Path("frame-%d.bmp" % frame)
+                    if mode == "linked-bmp":
+                        file.symlink_to(data / "cd1.gob")
+                    else:
+                        file.write_bytes(bmp[:-1] if mode == "damaged-bmp" else bmp)
+                    if mode != "missed":
+                        print("OpenJedaii capture frame=%d file=%s" % (frame, file))
+                else:
+                    frame = 1
+                if "--oj-probe" in sys.argv:
+                    idx = 0 if mode == "wrong-probe" else int(option("oj-probe"))
+                    print("OpenJedaii probe frame=%d surface=%d material=111 width=128 height=128 cels=1 cel=-1 nameHex=612e6d6174" % (frame, idx))
+                if "--oj-cog" in sys.argv and mode == "old-module":
+                    print("ERROR: Jones3D-headless: unknown option '--oj-cog'!")
+                    sys.exit(1)
+                if "--oj-cog-links" in sys.argv:
+                    if mode == "old-module":
+                        print("ERROR: Jones3D-headless: unknown option '--oj-cog-links'!")
+                        sys.exit(1)
+                    row = "OpenJedaii cog slot=%d worldSlots=%d nameHex=676174652e636f67 parameters=1 references=%d"
+                    if mode != "empty-map":
+                        print("OpenJedaii cog-ref slot=0 parameter=0 kind=thing value=17 linkId=3 mask=1025 registered=1")
+                        print(row % (0, 2, 1))
+                        if mode != "missing-end":
+                            print(row % (0 if mode == "dup-slot" else 1, 3 if mode == "world-size" else 2, 0))
+                    if "--oj-cog" in sys.argv:
+                        print("OpenJedaii handlers slot=%d total=0" % int(option("oj-cog")))
+                    if mode != "missing-map":
+                        slots = 0 if mode == "empty-map" else 2
+                        summary = "OpenJedaii links worldSlots=%d references=%d" % (
+                            slots, 7 if mode == "wrong-count" else int(slots > 0))
+                        print(summary)
+                        if mode == "dup-map":
+                            print(summary)
+                        if mode == "after-map":
+                            print(row % (2, 3, 0))
+                elif "--oj-cog" in sys.argv and mode != "no-cog":
+                    slot = int(option("oj-cog"))
+                    if mode == "wrong-cog":
+                        slot += 1
+                    ref = "OpenJedaii cog-ref slot=%d " % slot
+                    header = "OpenJedaii cog slot=%d worldSlots=12 nameHex=676174652e636f67 " % slot
+                    if mode == "no-refs":
+                        print(header + "parameters=2 references=0")
+                    else:
+                        first = ref + "parameter=0 kind=thing value=559 linkId=0 mask=1025 registered=1"
+                        second = ref + "parameter=2 kind=surface value=28 linkId=7 mask=0 registered=1"
+                        third = ref + "parameter=3 kind=cog value=-1 linkId=-1 mask=4294967295 registered=0"
+                        print(first)
+                        print({"repeated-ref": first, "bad-param": second.replace("parameter=2", "parameter=4"),
+                               "bad-mask": second.replace("mask=0", "mask=4294967296"),
+                               "wrong-ref": second.replace("slot=%d" % slot, "slot=11"),
+                               "bad-ref": second + " extra"}.get(mode, second))
+                        if mode != "partial-refs":
+                            print(third.replace("registered=0", "registered=1") if mode == "bad-link" else third)
+                        full = header + "parameters=4 references=3"
+                        print(full.replace("676174652e636f67", "123") if mode == "bad-name" else full)
+                        if mode == "repeated-cog":
+                            print(full)
+                    total = 0 if mode == "no-refs" else (35 if mode == "many-handlers" else 1)
+                    for _ in range(min(total, 32)):
+                        idx = 8 if mode == "wrong-handler" else slot
+                        receipt = ("OpenJedaii handler slot=%d timeMs=30907 message=6 address=0 sender=6:668 "
+                                   "source=3:0 linkId=0" % idx)
+                        print({"bad-time": receipt.replace("30907", "4294967296"),
+                               "bad-sender": receipt.replace(":668", ":-2147483649"),
+                               "bad-event": receipt + " extra"}.get(mode, receipt))
+                    if mode != "no-summary":
+                        reported = 3 if mode == "wrong-total" else total
+                        print("OpenJedaii handlers slot=%d total=%d" % (slot, reported))
+                observed = 99 if mode == "bad-camera" else int(option("oj-view"))
+                camera = {"off-map": -1, "bad-camera-sector": 716}.get(mode, 72)
+                player = {"moving": 71, "bad-view-sector": 716}.get(mode, 70)
+                print("OpenJedaii view frame=%d camera=1 sector=%d playerSector=%d controlsDisabled=0 invisible=0 thingDisabled=1 visited=1 pos=0.5,0.5,3.25 forward=0,1,0" % (observed, camera, player))
+                world = "00_cyn.cnd" if mode == "wrong-world" else name
+                print("OpenJedaii world frame=1 level=%s sectors=716 surfaces=7956" % world)
+                print("sithWorld.c(1): 0.300000 seconds to load %s." % name)
+            if mode == "next-level":
+                print("sithWorld.c(2): 0.100000 seconds to load 01_bab.cnd.")
+            if mode == "joined-diagnostics":
+                print("sithCog.c(2): Cog Example.COG: Bad mesh.", end="")
+            print("sithCogExec.c(1): Cog example.cog: Bad thing index 2 on stack.")
+            if "--input" in sys.argv and mode != "dropped":
+                for line in Path(option("input")).read_text().splitlines():
+                    print("input frame=" + line.split()[1][:-1], line)
+                    if line.endswith("key 63 down") and mode != "ignored-save":
+                        import struct
+                        assert not (Path.cwd().parent / "SaveGames").exists()
+                        save = user / "SaveGames" / "QUICKSAVE.nds"
+                        save.parent.mkdir()
+                        buf = bytearray(1188 + 64)
+                        struct.pack_into("<i", buf, 0, 10 if mode == "old-save" else 13)
+                        level = "01_bab.cnd" if mode == "wrong-save" else name
+                        struct.pack_into("<128s", buf, 68, level.encode())
+                        struct.pack_into("<I", buf, 324, 32471)
+                        if mode in ("short-thumbnail", "bad-thumbnail"):
+                            struct.pack_into("<i", buf, 920, 1 if mode == "short-thumbnail" else -1)
+                        start = 1188
+                        if mode == "good-thumbnail":
+                            struct.pack_into("<i", buf, 920, 1)
+                            start += 128 * 96 * 3
+                        stream = struct.pack("<HIi", 1, 4, 0)
+                        if mode in ("queued-save", "wrong-delay", "missing-delay", "bad-timer", "good-thumbnail", "resume-bad-clock"):
+                            for delay in (129, 129, 333):
+                                stream += struct.pack("<HIiiiiiH", 23, 21 if mode == "bad-timer" else 22,
+                                                      delay, 47, 1, 0, 0, 1)
+                        if mode == "big-block":
+                            stream += struct.pack("<HI", 15, 3073) + bytes(3073)
+                        if mode != "no-end":
+                            stream += struct.pack("<HI", 44, 0) + bytes(16)
+                        buf = buf[:1188] + bytearray(start - 1188) + stream
+                        if mode.startswith("source-"):
+                            import hashlib
+                            digest = (hashlib.sha256(candidate.read_bytes()).hexdigest().encode()
+                                      if "--file" in sys.argv else bytes(64))
+                            if mode == "source-wrong":
+                                digest = b"1" * 64
+                            elif mode == "source-bad":
+                                digest = b"!" * 64
+                            buf += struct.pack("<4sI64s", b"OJLV", 65 if mode == "source-size" else 64, digest)
+                        if mode == "save-link":
+                            save.symlink_to(data / "cd1.gob")
+                        else:
+                            save.write_bytes(buf[:1188] if mode == "short-save" else buf)
+                        if mode != "uncommitted-save":
+                            last = str(user) + r"\SaveGames\QUICKSAVE.nds"
+                            if mode == "foreign-save":
+                                last = "/elsewhere/SaveGames/QUICKSAVE.nds"
+                            (user / "Jones.cfg").write_text(json.dumps({"gameplay": {"lastSaveGame": last}}))
+                    if line.endswith("key 66 down") and mode != "ignored-load":
+                        if mode != "no-reload":
+                            print("sithWorld.c(2): 0.020000 seconds to load %s." % name)
+                        if mode.startswith("simulation-"):
+                            count_actors = 258 if mode == "simulation-large" else 23
+                            receipt = ("ojIndySave.inc(169): RESTORE: simulation frame=956 actors=%d "
+                                       "sounds=2 attacks=1 projectiles=3 cart=0") % count_actors
+                            print(receipt)
+                            if mode == "simulation-twice":
+                                print(receipt)
+                        if mode == "wrong-delay":
+                            print("sithGamesave.c(659): RESTORE: next task in -59550 ms")
+                        if mode in ("queued-save", "double-queue", "good-thumbnail"):
+                            print("sithGamesave.c(659): RESTORE: next task in 129 ms")
+                        if mode == "double-queue":
+                            print("sithGamesave.c(659): RESTORE: next task in 333 ms")
+                        if mode == "damaged-extra":
+                            print("sithGamesaveExtra.c(292): RESTORE: ignoring damaged savegame extra data.")
+                        if mode != "failed-load":
+                            print("sithGamesave.c(656): RESTORE: returning SUCCESS!")
+                        if mode == "double-load":
+                            print("sithGamesave.c(657): RESTORE: returning SUCCESS!")
+            if mode == "undelivered":
+                print("WARNING: Jones3D-headless: input frame=900: key 200 can't be delivered on this platform")
+            if mode.startswith("finish-") or mode == "short":
+                count -= 1
+            state = ("cvar game.profile enhanced\nframe %d\ngameTime 31.81\n"
+                     "playerPos 1.25 2 -3\nplayerSector 70\nplayerHealth 1000\n"
+                     "things 2\nactiveThings 1\nthing 0 10 1.25 2 -3\n") % count
+            if mode.startswith("finish-"):
+                state = state.replace("playerHealth 1000", "playerHealth 0")
+            if mode in ("nan", "finish-invalid"):
+                state = state.replace("1.25", "nan")
+            if mode == "empty":
+                state = state.replace("playerSector 70", "playerSector -1")
+            if mode == "bad-final-sector":
+                state = state.replace("playerSector 70", "playerSector 716")
+            if mode == "truncated":
+                state = state.split("\nthing ")[0]
+            if mode == "duplicate":
+                state += "playerSector 99\n"
+            if mode == "link":
+                Path(option("state")).symlink_to(data / "cd1.gob")
+            else:
+                Path(option("state")).write_text(state)
+            if mode.startswith("finish-"):
+                stopped = "stopped: JonesMain_Process() returned 1 (finish requested) (frames=%d)"
+                print(stopped % (count - 1 if mode == "finish-stale" else count))
+                if mode == "finish-twice":
+                    print(stopped % count)
+                sys.exit(2 if mode == "finish-status" else 1)
+            print("stopped: frame limit reached (frames=%d)" % count)
+        """))
+        self.binary.chmod(0o700)
+
+    def invoke(self, args, failure=False, name="indy_run"):
+        reply = self.server.handle_message({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                                            "params": {"name": name, "arguments": args}})
+        self.assertIn("result", reply)
+        result = reply["result"]
+        self.assertEqual(result["isError"], failure, result)
+        return json.loads(result["content"][0]["text"])
+
+    move = {"frame": 900, "key": "Up", "duration": 20}
+
+    def test_live_opening_cog_entered_requires_complete_controls(self):
+        with mock.patch.object(sys, "path", [str(MCP_DIR / "tests"), *sys.path]):
+            from live_indy import verify_entered
+
+        surface = {"kind": "surface", "value": 668, "linkId": 0, "eventCandidate": True}
+        event = {"messageId": 6, "senderType": 6, "senderIndex": 668, "sourceType": 3,
+                 "sourceIndex": 0, "linkId": 0, "timeMs": 30907, "address": 0}
+        quiet = {"references": [surface], "messages": {"items": [], "truncated": False}}
+        moved = dict(quiet, messages={"items": [event], "truncated": False})
+        self.assertEqual(verify_entered(quiet, moved, 668), event)
+        for why, before, after in (
+                ("no input effect", quiet, quiet), ("unprompted", moved, moved),
+                ("incomplete control", dict(quiet, messages={"items": [], "truncated": True}), moved),
+                ("incomplete step", quiet, dict(moved, messages={"items": [event], "truncated": True})),
+                ("duplicate", quiet, dict(moved, messages={"items": [event, event], "truncated": False})),
+                ("changed reference", quiet, dict(moved, references=[]))):
+            with self.subTest(why=why), self.assertRaises(AssertionError):
+                verify_entered(before, after, 668)
+        for field in ("senderType", "senderIndex", "sourceType", "sourceIndex", "linkId", "messageId"):
+            bad = dict(event, **{field: 2})
+            with self.subTest(field=field), self.assertRaises(AssertionError):
+                verify_entered(quiet, dict(moved, messages={"items": [bad], "truncated": False}), 668)
+        for change in ({"kind": "thing"}, {"value": 626}, {"linkId": 42}, {"eventCandidate": False}):
+            ref = [dict(surface, **change)]
+            with self.subTest(change=change), self.assertRaises(AssertionError):
+                verify_entered(dict(quiet, references=ref), dict(moved, references=ref), 668)
+
+    def test_live_opening_cog_player_requires_gameplay_and_valid_indices(self):
+        script = MCP_DIR / "tests" / "live_indy_player.py"
+        cases = [
+            (["--cog-index", "0"], "--gameplay"),
+            (["--cog-links", "unused.json"], "--gameplay"),
+            (["--expect-entered", "668"], "--cog-index"),
+            (["--cog-index", "0", "--expect-entered", "-1"], "32-bit"),
+        ]
+        for options, reason in cases:
+            with self.subTest(options=options):
+                run = subprocess.run([sys.executable, "-B", str(script), "--player", "unused",
+                                      *options], capture_output=True, text=True, timeout=10)
+                self.assertEqual(run.returncode, 2, run.stderr)
+                self.assertIn("error: ", run.stderr)
+                self.assertIn(reason, run.stderr.split("error: ", 1)[-1])
+
+    def test_live_campaign_arguments(self):
+        script = MCP_DIR / "tests" / "live_indy.py"
+        for options in (["--compare-load"], ["--mission", "12"], ["--campaign", "--mission", "18"],
+                        ["--expect-entered", "668"], ["--cog-index", "-1"], ["--cog-index", "2147483648"],
+                        ["--cog-index", "15", "--expect-entered", "-1"], ["--campaign", "--cog-index", "0"],
+                        ["--quicksave", "--cog-index", "15"],
+                        ["--campaign", "--resume-frames", "100"],
+                        ["--campaign", "--quicksave", "--resume-frames", "2"],
+                        ["--campaign", "--quicksave", "--resume-frames", "17000"],
+                        ["--campaign", "--quicksave", "--campaign-frames", "100", "--resume-frames", "41"]):
+            with self.subTest(options=options):
+                run = subprocess.run([sys.executable, "-B", str(script), "--config", str(self.config_file),
+                                      *options], capture_output=True, text=True, timeout=10)
+                self.assertEqual(run.returncode, 2, run.stderr)
+                self.assertIn("error:", run.stderr)
+
+    def test_early_finish_remains_an_error_with_only_verified_state(self):
+        self.fake("finish-health")
+        message = self.invoke({}, failure=True)["error"]
+        self.assertIn("status 1: game requested finish at frame 934 before requested frame 935", message)
+        self.assertIn("health 0, player sector 70", message)
+        for mode in ("finish-stale", "finish-twice", "finish-invalid", "finish-status"):
+            with self.subTest(mode=mode):
+                self.fake(mode)
+                error = self.invoke({}, failure=True)["error"]
+                self.assertIn("process exited with status", error)
+                self.assertNotIn("health", error)
+                self.assertNotIn("player sector", error)
+
+    def test_run_and_diagnostics(self):
+        before = {x.name: x.read_bytes() for x in self.data.iterdir()}
+        doctor = self.invoke({}, name="engine_doctor")["gameRoots"]["indy"]
+        self.assertTrue(doctor["valid"])
+        with mock.patch.dict(os.environ, {"PRIV_TEST": "do not inherit", "DISPLAY": ":32"}):
+            result = self.invoke({"keys": [self.move]})
+        self.assertEqual(result["state"]["frame"], 935)
+        self.assertEqual(result["state"]["playerPos"], [1.25, 2, -3])
+        self.assertEqual(result["state"]["playerSector"], 70)
+        self.assertEqual(result["level"], "00_cyn.cnd")
+        self.assertEqual(result["eventsConfirmed"], 2)
+        self.assertEqual(result["dataWarnings"], ["CD1.GOB"])
+        self.assertEqual(result["cogWarnings"], 1)
+        folder = Path(result["sessionDir"])
+        self.assertEqual(folder.stat().st_mode & 0o777, 0o700)
+        self.assertEqual((folder / "input.txt").read_text(), "frame 900: key Up down\nframe 920: key Up up\n")
+        self.assertEqual(hashlib.sha256((folder / "state.txt").read_bytes()).hexdigest(), result["stateSha256"])
+        self.assertEqual(hashlib.sha256(self.binary.read_bytes()).hexdigest(), result["binarySha256"])
+        self.assertEqual(json.loads((folder / "result.json").read_text()), result)
+        self.assertEqual({x.name: x.read_bytes() for x in self.data.iterdir()}, before)
+        self.assertEqual(list(self.root.iterdir()), [self.data])
+
+    def test_flat_root_and_cli(self):
+        proc = subprocess.run([sys.executable, "-B", str(MCP_DIR / "server.py"), "--config", str(self.config_file),
+                               "--indy-root", str(self.data), "--call", "indy_run", "--args", '{"frames":18}'],
+                              capture_output=True, timeout=8)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        obj = json.loads(proc.stdout)
+        self.assertEqual(obj["state"]["frame"], 18)
+        self.assertEqual(obj["eventsConfirmed"], 0)
+
+    def configure_test_level(self):
+        path = self.base / "RED export" / "00_cyn.cnd"
+        path.parent.mkdir()
+        content = bytearray(1620)
+        struct.pack_into("<I", content, 0, len(content))
+        content[1220:1230] = b"00_cyn.cnd"
+        struct.pack_into("<I", content, 1288, 3)
+        content[-8:] = b"from RED"
+        path.write_bytes(content)
+        self.settings["indy_test_level"] = str(path)
+        self.config_file.write_text(json.dumps(self.settings))
+        self.server, manager, registry = create_mcp_server(load_config(["--config", str(self.config_file)]))
+        self.addCleanup(registry.cleanup_all)
+        self.addCleanup(manager.shutdown_all)
+        return path, hashlib.sha256(content).hexdigest()
+
+    def test_indy_level_is_explicit_and_ephemeral(self):
+        path, digest = self.configure_test_level()
+        self.fake("stock")
+        info = self.invoke({}, name="engine_doctor")["gameRoots"]["indy"]["testLevel"]
+        self.assertTrue(info["valid"])
+        self.assertEqual((info["sha256"], info["bytes"]), (digest, path.stat().st_size))
+        self.assertNotIn("testLevel", self.invoke({}))
+        self.fake("edited")
+        receipt = self.invoke({"level_sha256": digest, "keys": [self.move]})
+        self.assertEqual(receipt["testLevel"], {"sha256": digest, "bytes": path.stat().st_size,
+                                               "readObserved": True, "level": "00_cyn.cnd"})
+        self.assertEqual(receipt["eventsConfirmed"], 2)
+        folder = Path(receipt["sessionDir"])
+        self.assertFalse((folder / "ndy" / "00_cyn.cnd").exists())
+        self.assertEqual(json.loads((folder / "result.json").read_text()), receipt)
+        self.assertEqual(hashlib.sha256(path.read_bytes()).hexdigest(), digest)
+
+    def test_indy_test_level_rejects_changed_wrong_or_unconfigured_input(self):
+        with mock.patch("subprocess.Popen") as launch:
+            self.invoke({"level_sha256": "1" * 64}, failure=True)
+            p, digest = self.configure_test_level()
+            for value in (None, False, 1, "a", digest + "\n", "0" * 64, digest.upper()):
+                self.invoke({"level_sha256": value}, failure=True)
+            self.invoke({"indy_test_level": str(p)}, failure=True)
+            raw = p.read_bytes()
+            p.write_bytes(raw[:-1] + b"!")
+            self.invoke({"level_sha256": digest}, failure=True)
+            for off in (0, 1220, 1288):
+                bad = bytearray(raw)
+                bad[off] ^= 1
+                p.write_bytes(bad)
+                self.invoke({"level_sha256": hashlib.sha256(bad).hexdigest()}, failure=True)
+            p.write_bytes(b"not a level")
+            self.invoke({"level_sha256": hashlib.sha256(p.read_bytes()).hexdigest()}, failure=True)
+            p.unlink()
+            p.symlink_to(self.data / "cd1.gob")
+            self.invoke({"level_sha256": digest}, failure=True)
+            launch.assert_not_called()
+        self.assertFalse(self.invoke({}, name="engine_doctor")["gameRoots"]["indy"]["testLevel"]["valid"])
+        self.assertFalse(list((self.base / "sessions").glob("indy-*")))
+
+    def test_indy_test_level_stays_outside_the_install_and_sessions(self):
+        source, digest = self.configure_test_level()
+        for parent in (self.data, self.base / "sessions"):
+            parent.mkdir(exist_ok=True, mode=0o700)
+            copy = parent / "00_cyn.cnd"
+            copy.write_bytes(source.read_bytes())
+            config = load_config(["--config", str(self.config_file), "--indy-test-level", str(copy)])
+            self.server, manager, registry = create_mcp_server(config)
+            self.addCleanup(registry.cleanup_all)
+            self.addCleanup(manager.shutdown_all)
+            with self.subTest(parent=parent):
+                info = self.invoke({}, name="engine_doctor")["gameRoots"]["indy"]["testLevel"]
+                self.assertFalse(info["valid"])
+                self.assertIn("outside the game and session", info["error"])
+                with mock.patch("subprocess.Popen") as launch:
+                    self.invoke({"level_sha256": digest}, failure=True)
+                    launch.assert_not_called()
+                self.assertEqual(hashlib.sha256(copy.read_bytes()).hexdigest(), digest)
+
+    def test_indy_test_level_does_not_confuse_a_stock_fallback_with_a_read(self):
+        path, digest = self.configure_test_level()
+        for mode in ("normal", "next-level", "exit-edited", "rewrite"):
+            with self.subTest(mode=mode):
+                self.fake(mode)
+                self.invoke({"level_sha256": digest}, failure=True)
+                sessions = self.base / "sessions"
+                self.assertFalse(list(sessions.glob("indy-*/ndy/00_cyn.cnd")))
+                self.assertFalse(list(sessions.glob("indy-*/result.json")))
+                self.assertEqual(hashlib.sha256(path.read_bytes()).hexdigest(), digest)
+
+    def test_indy_test_level_cli(self):
+        path, digest = self.configure_test_level()
+        self.fake("edited")
+        proc = subprocess.run([sys.executable, "-B", str(MCP_DIR / "server.py"),
+                               "--indy-test-level", str(path), "--config", str(self.config_file),
+                               "--call", "indy_run", "--args", json.dumps({"level_sha256": digest})],
+                              capture_output=True, timeout=8)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(json.loads(proc.stdout)["testLevel"]["sha256"], digest)
+
+    def test_bad_requests_do_not_launch(self):
+        move = self.move
+        with mock.patch("subprocess.Popen") as launch:
+            for args in ({"binary": "other"}, {"indy_root": str(self.root)}, {"cmd": "exit"},
+                         {"frames": True}, {"frames": 100000}, {"step_ms": 0}, {"timeout_seconds": 999},
+                         {"keys": None}, {"keys": [move] * 65}, {"keys": ["Up"]}, {"keys": [dict(move, key="Up\n")]},
+                         {"keys": [dict(move, frame=-1)]}, {"keys": [dict(move, duration=0)]},
+                         {"keys": [dict(move, key="42")]}, {"keys": [dict(move, cmd=True)]},
+                         {"keys": [move, dict(move, frame=910)]}, {"keys": [move], "frames": 920}):
+                with self.subTest(args=str(args)[:65]):
+                    self.invoke(args, failure=True)
+            launch.assert_not_called()
+
+    def test_ambiguous_and_symlinked_installations(self):
+        with mock.patch("subprocess.Popen") as launch:
+            alias = self.data / "Cd1.GOB"
+            alias.write_bytes(b"ambiguous")
+            if not alias.samefile(self.data / "cd1.gob"):
+                self.invoke({}, failure=True)
+                alias.unlink()
+            cd = self.data / "cd1.gob"
+            cd.unlink()
+            self.invoke({}, failure=True)
+            cd.symlink_to(self.data / "Jones3D.GOB")
+            self.invoke({}, failure=True)
+            cd.unlink()
+            cd.write_bytes(bytes(40))
+            self.invoke({}, failure=True)
+            launch.assert_not_called()
+        self.assertFalse(self.invoke({}, name="engine_doctor")["gameRoots"]["indy"]["valid"])
+        with self.assertRaisesRegex(ValueError, "sessions_dir"):
+            load_config(["--config", str(self.config_file), "--sessions-dir", str(self.root / "sessions")])
+        self.assertFalse((self.root / "sessions").exists())
+
+    def test_refuse_unreliable_runs(self):
+        for mode in ("dropped", "undelivered", "exit", "nan", "short", "empty", "truncated", "link",
+                     "duplicate", "wrong-root", "large"):
+            with self.subTest(mode=mode):
+                self.fake(mode)
+                self.invoke({"keys": [self.move]}, failure=True)
+
+    def integrated(self, mode="normal", *, module=True):
+        self.fake(mode)
+        self.settings["binary"] = str(self.binary)
+        if module:
+            path = self.base / "indy" / "OpenJedaii-Indy-headless"
+            path.parent.mkdir(exist_ok=True)
+            path.write_bytes(b"simulated module")
+            path.chmod(0o700)
+        self.config_file.write_text(json.dumps(self.settings))
+        self.server, manager, registry = create_mcp_server(load_config(["--config", str(self.config_file)]))
+        self.addCleanup(registry.cleanup_all)
+        self.addCleanup(manager.shutdown_all)
+
+    def test_integrated_inspection_without_game_module(self):
+        self.integrated(module=False)
+        doctor = self.invoke({}, name="engine_doctor")["gameRoots"]["indy"]
+        self.assertFalse(doctor["valid"])
+        self.assertTrue(doctor["nativeInspection"])
+        self.invoke({}, failure=True)
+        stock = self.invoke({"list_levels": True}, name="indy_inspect")
+        self.assertEqual(stock["levels"], [{"level": "01_bab.cnd"}])
+        bank = self.invoke({"shared": True, "material": 324}, name="indy_inspect")
+        self.assertEqual(bank["level"], "jones3dstatic.cnd")
+        selection = {"level": "01_BAB.CND", "surface": 626, "material": 111, "route": [72, 70]}
+        result = self.invoke(selection, name="indy_inspect")
+        self.assertEqual(result["level"], "01_bab.cnd")
+        path, first = self.configure_test_level()
+        self.invoke(dict(selection, level_sha256=first), failure=True, name="indy_inspect")
+        data = path.read_bytes().replace(b"00_cyn.cnd", b"01_BAB.cnd")
+        path.write_bytes(data)
+        sha = hashlib.sha256(data).hexdigest()
+        result = self.invoke(dict(selection, level_sha256=sha), name="indy_inspect")
+        self.assertTrue(result["testLevel"]["readObserved"])
+        self.assertEqual(result["testLevel"]["sha256"], sha)
+        self.assertFalse((Path(result["sessionDir"]) / "candidate" / "01_bab.cnd").exists())
+        self.assertEqual(path.read_bytes(), data)
+
+    def test_joined_cog_diagnostics(self):
+        self.integrated(mode="joined-diagnostics")
+        report = self.invoke({})
+        self.assertEqual(report["cogWarnings"], 2)
+        self.assertEqual(report["cogWarningsByScript"], {"example.cog": 2})
+
+    def test_integrated_file_requires_game_read_after_preflight(self):
+        path, sha = self.configure_test_level()
+        self.integrated()
+        report = self.invoke({"level_sha256": sha, "surface": 626})
+        self.assertTrue(report["testLevel"]["gameRead"])
+        self.assertTrue(report["testLevel"]["readObserved"])
+        for mode in ("preflight-only", "no-file-access"):
+            with self.subTest(mode=mode):
+                self.fake(mode)
+                self.invoke({"level_sha256": sha}, failure=True)
+        self.assertFalse(list((self.base / "sessions").glob("indy-*/candidate/*.cnd")))
+        self.assertEqual(hashlib.sha256(path.read_bytes()).hexdigest(), sha)
+
+    def test_capture_and_live_binding(self):
+        self.integrated()
+        args = {"level": "01_bab.cnd", "surface": 626, "capture_frame": 5, "frames": 6}
+        reply = self.server.handle_message({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                                            "params": {"name": "indy_run", "arguments": args}})["result"]
+        self.assertFalse(reply["isError"], reply)
+        text, image = reply["content"]
+        result = json.loads(text["text"])
+        self.assertEqual(result["backend"], "integrated-headless")
+        self.assertEqual(result["moduleSha256"], hashlib.sha256(b"simulated module").hexdigest())
+        self.assertEqual(result["world"]["level"], args["level"])
+        self.assertEqual(result["world"]["surface"], {"frame": 5, "index": 626, "material": 111,
+                                                      "width": 128, "height": 128, "cels": 1, "cel": -1,
+                                                      "name": "a.mat"})
+        self.assertEqual(image["mimeType"], "image/png")
+        png = base64.b64decode(image["data"], validate=True)
+        self.assertEqual(png, Path(result["capture"]["pngPath"]).read_bytes())
+        self.assertEqual(hashlib.sha256(png).hexdigest(), result["capture"]["pngSha256"])
+        self.assertEqual(result["view"]["camera"], 1)
+        self.assertEqual(result["view"]["frame"], 5)
+        self.assertTrue(result["view"]["surfaceVisited"])
+        self.assertTrue(result["view"]["thingDisabled"])
+        self.assertFalse(result["view"]["invisible"])
+        self.assertEqual(result["cogWarningsByScript"], {"example.cog": 1})
+        self.assertEqual(result["otherCogWarnings"], 0)
+        self.assertEqual(result["capture"]["frame"], 5)
+        self.assertEqual(result["state"]["frame"], 6)
+        folder = Path(result["sessionDir"])
+        self.assertEqual(json.loads((folder / "result.json").read_text()), result)
+        self.assertEqual(self.invoke({"surface": 0})["world"]["surface"]["frame"], 1)
+
+    def test_look_key_is_named_and_confirmed(self):
+        self.integrated()
+        tools = self.server.handle_message({"jsonrpc": "2.0", "id": 1, "method": "tools/list"})["result"]["tools"]
+        spec = next(t for t in tools if t["name"] == "indy_run")
+        names = spec["inputSchema"]["properties"]["keys"]["items"]["properties"]["key"]["enum"]
+        self.assertIn("Insert", names)
+        self.assertNotIn("210", names)
+        keys = [{"frame": 900, "key": "Down", "duration": 3},
+                {"frame": 914, "key": "Insert", "duration": 2}]
+        result = self.invoke({"frames": 965, "keys": keys})
+        self.assertEqual(result["eventsConfirmed"], 4)
+        self.assertEqual((Path(result["sessionDir"]) / "input.txt").read_text().splitlines(), [
+            "frame 900: key Down down", "frame 903: key Down up",
+            "frame 914: key 210 down", "frame 916: key 210 up"])
+        self.fake("dropped")
+        self.invoke({"keys": keys}, failure=True)
+
+    def test_look_does_not_accept_arbitrary_key_numbers(self):
+        self.integrated()
+        with mock.patch("subprocess.Popen") as launch:
+            for key in (210, "210", "0xd2", "Insert 1", "Insert\n", "Insert "):
+                with self.subTest(key=key):
+                    self.invoke({"keys": [{"frame": 0, "key": key, "duration": 2}]}, failure=True)
+            launch.assert_not_called()
+
+    save = {"frame": 955, "key": "F5", "duration": 2}
+    restore = {"frame": 1010, "key": "F8", "duration": 2}
+
+    def test_quicksave_receipt_and_quickload(self):
+        self.integrated()
+        # The runtime migrates ../SaveGames. Keep even a matching old file out.
+        legacy = self.base / "sessions" / "SaveGames" / "QUICKSAVE.nds"
+        legacy.parent.mkdir(parents=True, exist_ok=True)
+        legacy.write_bytes(b"existing player's save")
+        for actions in ([self.save], [self.save, self.restore]):
+            with self.subTest(keys=actions):
+                result = self.invoke({"frames": 1040, "keys": actions})
+                folder = Path(result["sessionDir"])
+                self.assertEqual(result["eventsConfirmed"], len(actions) * 2)
+                self.assertEqual((folder / "input.txt").read_text().splitlines(), [
+                    "frame 955: key 63 down", "frame 957: key 63 up",
+                    "frame 1010: key 66 down", "frame 1012: key 66 up"][:2 * len(actions)])
+                name = "user/SaveGames/QUICKSAVE.nds"
+                save = (folder / name).read_bytes()
+                self.assertEqual(result["quickSave"], {
+                    "file": name, "level": "00_cyn.cnd", "version": 13, "gameTimeMs": 32471,
+                    "resume": {"session": folder.parent.name, "sha256": hashlib.sha256(save).hexdigest()},
+                    "bytes": len(save), "sha256": hashlib.sha256(save).hexdigest(),
+                    "saveKeyFrame": 955, "loadKeyFrame": 1010 if len(actions) == 2 else None,
+                    "restored": len(actions) == 2, "savedTaskDelaysMs": [], "nextTaskDelayMs": None})
+                self.assertEqual(json.loads((folder / "result.json").read_text()), result)
+        self.assertEqual(legacy.read_bytes(), b"existing player's save")
+        self.assertNotIn("quickSave", self.invoke({}))
+
+    def test_resume_from_verified_save_can_make_an_independent_save(self):
+        self.integrated("queued-save")
+        first = self.invoke({"level": "01_bab.cnd", "frames": 1040, "keys": [self.save]})
+        info = first["quickSave"]
+        source = Path(first["sessionDir"]) / info["file"]
+        before = source.read_bytes()
+        args = {"level": "01_bab.cnd", "resume": info["resume"], "frames": 1040}
+        again = self.invoke(args)
+        self.assertNotIn("quickSave", again)
+        self.assertEqual(again["eventsConfirmed"], 0)
+        self.assertNotEqual(again["sessionDir"], first["sessionDir"])
+        receipt = again["loadedSave"]
+        self.assertTrue(receipt["restored"] and receipt["readObserved"])
+        self.assertEqual(receipt["session"], info["resume"]["session"])
+        self.assertEqual(receipt["sha256"], info["sha256"])
+        self.assertEqual(receipt["nextTaskDelayMs"], 129)
+        self.assertEqual(receipt["restoredSimulation"]["frame"], 956)
+        for actions in ([self.save], [self.save, self.restore]):
+            branch = self.invoke({**args, "keys": actions})
+            self.assertEqual(branch["loadedSave"], receipt)
+            self.assertNotEqual(branch["quickSave"]["resume"]["session"], info["resume"]["session"])
+            self.assertEqual(branch["quickSave"]["restored"], len(actions) == 2)
+            self.assertEqual(branch["quickSave"]["nextTaskDelayMs"], 129 if len(actions) == 2 else None)
+            chained = self.invoke({**args, "resume": branch["quickSave"]["resume"]})
+            self.assertEqual(chained["loadedSave"]["session"], branch["quickSave"]["resume"]["session"])
+        self.assertEqual(source.read_bytes(), before)
+        self.assertFalse(list((self.base / "sessions").glob("indy-*/play/checkpoint/*.nds")))
+
+    def test_resume_checks_read_and_game_confirmation_even_without_keys(self):
+        for mode in ("resume-no-read", "resume-changed", "resume-ignored", "resume-bad-clock",
+                     "resume-damaged", "resume-duplicate", "resume-exit"):
+            with self.subTest(mode=mode):
+                self.integrated(mode)
+                first = self.invoke({"frames": 1040, "keys": [self.save]})
+                source = Path(first["sessionDir"]) / first["quickSave"]["file"]
+                before = source.read_bytes()
+                self.invoke({"resume": first["quickSave"]["resume"]}, failure=True)
+                self.assertEqual(source.read_bytes(), before)
+                self.assertFalse(list((self.base / "sessions").glob("indy-*/play/checkpoint/*.nds")))
+
+    def test_quicksave_records_and_checks_cnd_identity(self):
+        path, digest = self.configure_test_level()
+        request = {"frames": 1040, "keys": [self.save]}
+        self.integrated("source-present")
+        for fields, source in (({}, {"kind": "stock"}),
+                               ({"level_sha256": digest}, {"kind": "file", "sha256": digest})):
+            with self.subTest(source=source):
+                save = self.invoke({**request, **fields})["quickSave"]
+                self.assertEqual(save["levelSource"], source)
+                again = self.invoke({"resume": save["resume"], **fields})
+                self.assertEqual(again["loadedSave"]["levelSource"], source)
+        for mode in ("source-wrong", "source-bad", "source-size"):
+            with self.subTest(mode=mode):
+                self.integrated(mode)
+                self.invoke(request, failure=True)
+                self.invoke({**request, "level_sha256": digest}, failure=True)
+        self.assertEqual(hashlib.sha256(path.read_bytes()).hexdigest(), digest)
+
+    def test_resume_requires_original_stock_or_identical_approved_edit(self):
+        self.integrated()
+        path, digest = self.configure_test_level()
+        opts = {"frames": 1040, "keys": [self.save]}
+        stock = self.invoke(opts)["quickSave"]["resume"]
+        edited = self.invoke({**opts, "level_sha256": digest})["quickSave"]["resume"]
+        again = self.invoke({"resume": edited, "level_sha256": digest, "surface": 626})
+        self.assertEqual(again["loadedSave"]["sha256"], edited["sha256"])
+        self.assertTrue(again["testLevel"]["readObserved"] and again["testLevel"]["gameRead"])
+        self.assertEqual(again["world"]["surface"]["material"], 111)
+        with mock.patch("subprocess.Popen") as launch:
+            self.invoke({"resume": stock, "level_sha256": digest}, failure=True)
+            self.invoke({"resume": edited}, failure=True)
+            other = bytearray(path.read_bytes())
+            other[1389] ^= 1
+            path.write_bytes(other)
+            self.invoke({"resume": edited, "level_sha256": digest}, failure=True)
+            self.invoke({"resume": edited, "level_sha256": hashlib.sha256(other).hexdigest()}, failure=True)
+            launch.assert_not_called()
+
+    def test_resume_rejects_unverified_selection_before_launch(self):
+        self.integrated()
+        first = self.invoke({"frames": 1040, "keys": [self.save]})
+        folder = Path(first["sessionDir"])
+        token = first["quickSave"]["resume"]
+        source = folder / first["quickSave"]["file"]
+        with mock.patch("subprocess.Popen") as launch:
+            for value in (None, False, 1, [], {}, str(source), {**token, "path": str(source)},
+                          {**token, "session": "../" + token["session"]}, {**token, "session": "indy-________"},
+                          {**token, "session": None}, {**token, "sha256": "a" * 64}, {**token, "sha256": 7}):
+                with self.subTest(value=value):
+                    self.invoke({"resume": value}, failure=True)
+            self.invoke({"resume": token, "level": "01_bab.cnd"}, failure=True)
+            receipt = folder / "result.json"
+            for key, value in (("level", None), ("testLevel", None), ("ok", False),
+                               ("moduleSha256", "1" * 64), ("binarySha256", "2" * 64),
+                               ("archiveBytes", {}), ("sessionDir", str(self.base))):
+                receipt.write_text(json.dumps({**first, key: value}))
+                self.invoke({"resume": token}, failure=True)
+            receipt.write_text(json.dumps(first))
+            data = source.read_bytes()
+            source.write_bytes(data[:-1] + bytes([data[-1] ^ 1]))
+            self.invoke({"resume": token}, failure=True)
+            source.unlink()
+            self.invoke({"resume": token}, failure=True)
+            replacement = self.base / "outside.nds"
+            replacement.write_bytes(data)
+            source.symlink_to(replacement)
+            self.invoke({"resume": token}, failure=True)
+            source.unlink()
+            source.write_bytes(data)
+            folder.rename(folder.with_name("previous"))
+            folder.symlink_to(folder.with_name("previous"), target_is_directory=True)
+            self.invoke({"resume": token}, failure=True)
+            launch.assert_not_called()
+
+    def test_quicksave_reports_applied_simulation_records(self):
+        self.integrated()
+        args = {"frames": 1040, "keys": [self.save, self.restore]}
+        self.fake("simulation-good")
+        result = self.invoke(args)
+        self.assertEqual(result["quickSave"]["restoredSimulation"], {
+            "frame": 956, "actors": 23, "sounds": 2, "delayedAttacks": 1,
+            "projectileOwners": 3, "minecart": False})
+        for mode in ("simulation-large", "simulation-twice"):
+            with self.subTest(mode=mode):
+                self.fake(mode)
+                self.assertIn("simulation restore", self.invoke(args, failure=True)["error"])
+
+    def test_quicksave_includes_restored_queue_delay_when_available(self):
+        self.integrated()
+        for mode in ("queued-save", "good-thumbnail"):
+            self.fake(mode)
+            for actions in ([self.save], [self.save, self.restore]):
+                with self.subTest(mode=mode, keys=actions):
+                    receipt = self.invoke({"frames": 1040, "keys": actions})["quickSave"]
+                    self.assertEqual(receipt["savedTaskDelaysMs"], [129, 129, 333])
+                    self.assertEqual(receipt["nextTaskDelayMs"], 129 if len(actions) == 2 else None)
+
+    def test_quicksave_uses_the_staged_level_and_reports_named_keys(self):
+        self.integrated()
+        tools = self.server.handle_message({"jsonrpc": "2.0", "id": 1, "method": "tools/list"})["result"]["tools"]
+        spec = next(t for t in tools if t["name"] == "indy_run")
+        names = spec["inputSchema"]["properties"]["keys"]["items"]["properties"]["key"]["enum"]
+        self.assertTrue({"F5", "F8"} <= set(names))
+        self.assertFalse({"63", "66"} & set(names))
+        path, digest = self.configure_test_level()
+        result = self.invoke({"level_sha256": digest, "frames": 1040, "keys": [self.save, self.restore]})
+        self.assertTrue(result["quickSave"]["restored"])
+        self.assertTrue(result["testLevel"]["gameRead"] and result["testLevel"]["readObserved"])
+        self.assertFalse((Path(result["sessionDir"]) / "candidate" / "00_cyn.cnd").exists())
+        self.assertEqual(hashlib.sha256(path.read_bytes()).hexdigest(), digest)
+
+    def test_quicksave_requires_a_completed_save_and_requested_restore(self):
+        self.integrated()
+        for mode in ("ignored-save", "old-save", "wrong-save", "short-save", "save-link",
+                     "short-thumbnail", "bad-thumbnail",
+                     "uncommitted-save", "foreign-save", "ignored-load", "failed-load",
+                     "no-reload", "double-load", "dropped", "double-queue", "damaged-extra",
+                     "wrong-delay", "missing-delay", "bad-timer", "big-block", "no-end"):
+            with self.subTest(mode=mode):
+                self.fake(mode)
+                self.invoke({"frames": 1040, "keys": [self.save, self.restore]}, failure=True)
+
+    def test_quicksave_fails_before_launch_for_invalid_sequences_or_legacy_engine(self):
+        with mock.patch("subprocess.Popen") as launch:
+            self.invoke({"frames": 1040, "keys": [self.save]}, failure=True)
+            self.integrated()
+            for actions in ([self.restore], [self.save, dict(self.restore, frame=957)],
+                            [self.save, dict(self.save, frame=970)],
+                            [self.save, self.restore, dict(self.restore, frame=1020)],
+                            [dict(self.save, key="63")], [dict(self.save, key="66")]):
+                with self.subTest(keys=actions):
+                    self.invoke({"frames": 1040, "keys": actions}, failure=True)
+            launch.assert_not_called()
+
+    def test_opening_cog_reports_the_observed_slot_and_event_masks(self):
+        self.integrated()
+        self.assertNotIn("openingCog", self.invoke({}))
+        run = self.invoke({"level": "09_olv.cnd", "cog_index": 0, "surface": 626})
+        self.assertEqual(run["openingCog"], {
+            "slot": 0, "worldSlots": 12, "script": "gate.cog", "parameterCount": 4,
+            "messages": {"total": 1, "truncated": False, "items": [
+                {"timeMs": 30907, "messageId": 6, "address": 0, "senderType": 6,
+                 "senderIndex": 668, "sourceType": 3, "sourceIndex": 0, "linkId": 0},
+            ]},
+            "references": [
+                {"parameter": 0, "kind": "thing", "value": 559, "linkId": 0, "mask": 1025,
+                 "registered": True, "eventCandidate": True},
+                {"parameter": 2, "kind": "surface", "value": 28, "linkId": 7, "mask": 0,
+                 "registered": True, "eventCandidate": False},
+                {"parameter": 3, "kind": "cog", "value": -1, "linkId": -1, "mask": 4294967295,
+                 "registered": False, "eventCandidate": False},
+            ],
+        })
+        self.assertEqual(run["world"]["surface"]["index"], 626)
+        self.fake("no-refs")
+        empty = self.invoke({"cog_index": 11})["openingCog"]
+        self.assertEqual(empty["references"], [])
+        self.assertEqual(empty["messages"], {"total": 0, "truncated": False, "items": []})
+        self.invoke({"cog_index": 12}, failure=True)
+
+    def test_opening_cog_bounds_the_handler_trace_and_checks_totals(self):
+        self.integrated("many-handlers")
+        events = self.invoke({"cog_index": 2})["openingCog"]["messages"]
+        self.assertEqual(events["total"], 35)
+        self.assertEqual(len(events["items"]), 32)
+        self.assertTrue(events["truncated"])
+        for mode in ("no-summary", "wrong-total", "wrong-handler", "bad-time", "bad-sender", "bad-event"):
+            with self.subTest(mode=mode):
+                self.fake(mode)
+                self.invoke({"cog_index": 2}, failure=True)
+
+    def test_opening_cog_links_write_a_checked_session_file(self):
+        self.integrated()
+        run = self.invoke({"cog_links": True, "cog_index": 1, "level": "09_olv.cnd"})
+        receipt = run["cogLinks"]
+        path = Path(run["sessionDir"]) / "cog-links.json"
+        raw = path.read_bytes()
+        self.assertEqual(receipt, {"file": path.name, "bytes": len(raw), "sha256": hashlib.sha256(raw).hexdigest(),
+                                   "worldSlots": 2, "references": 1, "registered": 1, "eventCandidates": 1})
+        graph = json.loads(raw)
+        self.assertEqual(graph["version"], 1)
+        self.assertEqual(graph["level"], "09_olv.cnd")
+        self.assertEqual(graph["moduleSha256"], run["moduleSha256"])
+        self.assertEqual(graph["binarySha256"], run["binarySha256"])
+        self.assertIsNone(graph["levelSha256"])
+        self.assertEqual([s["slot"] for s in graph["instances"]], [0, 1])
+        self.assertEqual(graph["instances"][0]["references"][0]["value"], 17)
+        self.assertEqual(graph["instances"][1], {k: v for k, v in run["openingCog"].items() if k != "messages"})
+        self.assertEqual(run["openingCog"]["messages"]["total"], 0)
+        self.assertNotIn("cogLinks", self.invoke({"cog_links": False}))
+        self.fake("empty-map")
+        empty = self.invoke({"cog_links": True})
+        self.assertNotIn("openingCog", empty)
+        self.assertEqual(empty["cogLinks"]["worldSlots"], 0)
+        self.assertEqual(empty["cogLinks"]["references"], 0)
+        self.invoke({"cog_links": True, "cog_index": 0}, failure=True)
+
+    def test_opening_cog_links_compare_with_red_pages(self):
+        self.integrated()
+        run = self.invoke({"cog_links": True})
+        session = Path(run["sessionDir"])
+        digest = run["cogLinks"]["sha256"]
+        instance = {"record": "instance", "status": "typed", "cog": 0, "script": "GATE.cog",
+                    "actualParameters": 1, "expectedParameters": 1}
+        binding = {"record": "binding", "cog": 0, "parameter": 0, "kind": "thing", "index": 17,
+                   "status": "level", "effectiveLinkId": 3, "effectiveMask": 1025, "eventLinkCandidate": True}
+        common = {"ok": True, "command": "cog-links", "schemaVersion": 1, "textEncoding": "ascii-byte-escape-v1",
+                  "inputSha256": "a" * 64, "archiveSha256": ["b" * 64], "bindingResourceRevision": "c" * 64,
+                  "placedCogs": 1, "typedInstances": 1, "resolvedReferences": 1, "nullReferences": 0,
+                  "invalidReferences": 0, "uncheckedReferences": 0, "candidateEventLinks": 1, "total": 2}
+        first = dict(common, offset=0, nextOffset=1, items=[instance])
+        end = dict(common, offset=1, nextOffset=None, items=[binding])
+
+        def compare(pages, expected, sha=digest):
+            red = session / "red.json"
+            red.write_text(json.dumps(pages), encoding="utf-8")
+            run = subprocess.run([sys.executable, "-B", str(MCP_DIR / "compare_indy_links.py"),
+                                  "--game", str(session / "cog-links.json"), "--sha256", sha,
+                                  "--red", str(red)], capture_output=True, text=True, timeout=8)
+            self.assertEqual(run.returncode, expected, (run.stdout, run.stderr))
+            result = json.loads(run.stdout)
+            self.assertEqual(result["ok"], expected == 0)
+            return result
+
+        good = compare([first, end], 0)
+        self.assertEqual((good["matchedReferences"], good["extraWorldSlots"]), (1, 1))
+        self.assertEqual(good["status"], "match")
+        self.assertFalse(good["handlerDeliveryVerified"])
+        mismatch = compare([first, dict(end, items=[dict(binding, index=18)])], 1)
+        self.assertEqual(mismatch["status"], "mismatch")
+        self.assertEqual(mismatch["differences"][0]["parameter"], 0)
+        self.assertEqual(mismatch["differences"][0]["cog"], 0)
+        compare([first, dict(end, items=[dict(binding, effectiveMask=3)])], 1)
+        compare([dict(first, items=[dict(instance, script="wrong.cog")]), end], 1)
+        unknown = dict(instance, status="incomplete", expectedParameters=None)
+        skipped = dict(common, total=1, offset=0, nextOffset=None, items=[unknown], typedInstances=0,
+                       resolvedReferences=0, candidateEventLinks=0)
+        partial = compare(skipped, 3)
+        self.assertEqual(partial["status"], "partial")
+        self.assertEqual((partial["untypedInstances"], partial["untypedReferences"]), (1, 1))
+        self.assertEqual(partial["untyped"][0], {"cog": 0, "script": "GATE.cog", "status": "incomplete",
+                                                 "references": 1})
+        issue = {"code": "duplicateSymbol", "line": 37, "total": 2}
+        precise = compare(dict(skipped, items=[dict(unknown, schemaIssue=issue)]), 3)
+        self.assertEqual(precise["untyped"][0]["schemaIssue"], issue)
+        self.assertEqual((good["positionalOnlyInstances"], good["positionalOnlyReferences"]), (0, 0))
+        read_only = dict(instance, positionalOnly=True, schemaIssue=issue)
+        positional = dict(first, items=[read_only], positionalOnlyInstances=1)
+        tail = dict(end, positionalOnlyInstances=1)
+        checked = compare([positional, tail], 0)
+        self.assertEqual((checked["positionalOnlyInstances"], checked["positionalOnlyReferences"]), (1, 1))
+        self.assertEqual(checked["positionalOnly"], [
+            {"cog": 0, "script": "GATE.cog", "references": 1, "schemaIssue": issue}])
+        self.assertEqual(checked["untypedInstances"], 0)
+        self.assertFalse(checked["handlerDeliveryVerified"])
+        mismatch = compare([positional, dict(tail, items=[dict(binding, index=18)])], 1)
+        self.assertEqual(mismatch["differences"][0]["parameter"], 0)
+        for bad in (dict(positional, positionalOnlyInstances=0),
+                    dict(positional, items=[dict(instance, positionalOnly=True)]),
+                    dict(positional, items=[dict(read_only, positionalOnly=1)]),
+                    dict(positional, items=[dict(read_only, schemaIssue=dict(issue, line=0))]),
+                    dict(positional, items=[dict(read_only, status="incomplete")]),
+                    dict(positional, items=[dict(instance, schemaIssue=issue)])):
+            compare([bad, tail], 2)
+        compare([positional, end], 2)
+        compare([positional, dict(tail, positionalOnlyInstances=True)], 2)
+        for pages in ([first], [end, first], [first, first], [first, dict(end, inputSha256="d" * 64)],
+                      [first, dict(end, archiveSha256=["e" * 64])], [first, dict(end, items=[])],
+                      [first, dict(end, items=[dict(binding, eventLinkCandidate=1)])], []):
+            with self.subTest(rows=len(pages)):
+                compare(pages, 2)
+        compare([first, end], 2, sha="0" * 64)
+        wrong = json.loads((session / "cog-links.json").read_text(encoding="utf-8"))
+        wrong["instances"][1]["slot"] = 0
+        raw = json.dumps(wrong).encode()
+        (session / "cog-links.json").write_bytes(raw)
+        compare([first, end], 2, sha=hashlib.sha256(raw).hexdigest())
+
+    def test_indy_comparison_distinguishes_repeated_slots_and_zero_mask_registration(self):
+        import compare_indy_links as links
+
+        common = {"record": "binding", "cog": 0, "kind": "thing", "symbol": "latch", "status": "level",
+                  "effectiveLinkId": 4, "effectiveMask": 1025, "eventLinkCandidate": True}
+        first = dict(common, parameter=0, index=17, line=2)
+        second = dict(common, parameter=1, index=21, line=3)
+        masked = dict(common, parameter=2, index=32, line=4, effectiveMask=0, eventLinkCandidate=False)
+        placement = {"record": "instance", "status": "typed", "cog": 0, "script": "gate.cog",
+                     "actualParameters": 3, "expectedParameters": 3, "positionalOnly": True,
+                     "schemaIssue": {"code": "duplicateSymbol", "line": 3, "total": 2}}
+        red = {"ok": True, "command": "cog-links", "schemaVersion": 1, "textEncoding": "ascii-byte-escape-v1",
+               "inputSha256": "a" * 64, "archiveSha256": ["b" * 64], "bindingResourceRevision": "c" * 64,
+               "placedCogs": 1, "typedInstances": 1, "positionalOnlyInstances": 1, "resolvedReferences": 3,
+               "nullReferences": 0, "invalidReferences": 0, "uncheckedReferences": 0, "candidateEventLinks": 2,
+               "offset": 0, "nextOffset": None, "total": 4, "items": [placement, first, second, masked]}
+        ref = {"kind": "thing", "linkId": 4, "mask": 1025, "registered": True, "eventCandidate": True}
+        refs = [dict(ref, parameter=0, value=17), dict(ref, parameter=1, value=21),
+                dict(ref, parameter=2, value=32, mask=0, eventCandidate=False)]
+        game = {"version": 1, "level": "test.cnd", "binarySha256": "d" * 64, "moduleSha256": "e" * 64,
+                "levelSha256": None, "registered": 3, "eventCandidates": 2, "worldSlots": 1, "references": 3,
+                "instances": [{"slot": 0, "worldSlots": 1, "script": "gate.cog", "parameterCount": 3,
+                               "references": refs}]}
+        good = links.compare(red, game)
+        self.assertTrue(good["ok"])
+        self.assertEqual(good["positionalOnlyReferences"], 3)
+        self.assertEqual((good["matchedRegistrations"], good["matchedEventCandidates"]), (3, 2))
+
+        # Identical names, values and flags as a set. Only the two positions changed.
+        swap = dict(red, items=[placement, dict(first, index=21), dict(second, index=17), masked])
+        mismatch = links.compare(swap, game)
+        self.assertEqual(mismatch["status"], "mismatch")
+        self.assertEqual([r["parameter"] for r in mismatch["differences"]], [0, 1])
+        self.assertEqual(mismatch["matchedRegistrations"], 1)
+        with self.assertRaises(ValueError):
+            links.compare(dict(red, items=[placement, first, first, masked]), game)
+
+        # The zero mask suppresses candidacy but does not suppress insertion.
+        refs[2]["registered"] = False
+        mismatch = links.compare(red, dict(game, registered=2))
+        self.assertEqual(mismatch["differenceCount"], 1)
+        delta = mismatch["differences"][0]
+        self.assertEqual(delta["parameter"], 2)
+        self.assertTrue(delta["red"]["registered"])
+        self.assertFalse(delta["game"]["registered"])
+        self.assertFalse(delta["game"]["eventCandidate"])
+
+    def test_opening_cog_links_reject_partial_and_inconsistent_maps(self):
+        self.integrated()
+        for mode in ("missing-end", "dup-slot", "world-size", "missing-map", "wrong-count", "dup-map", "after-map"):
+            with self.subTest(mode=mode):
+                self.fake(mode)
+                self.invoke({"cog_links": True}, failure=True)
+        self.fake("old-module")
+        self.assertIn("--oj-cog-links", self.invoke({"cog_links": True}, failure=True)["error"])
+
+    def test_opening_cog_explains_an_older_module(self):
+        self.integrated("old-module")
+        self.assertIn("--oj-cog", self.invoke({"cog_index": 0}, failure=True)["error"])
+        self.assertNotIn("openingCog", self.invoke({}))
+
+    def test_opening_cog_requires_a_complete_unambiguous_sample(self):
+        self.integrated()
+        for mode in ("no-cog", "wrong-cog", "partial-refs", "repeated-ref", "wrong-ref",
+                     "bad-name", "bad-param", "bad-mask", "bad-link", "bad-ref", "repeated-cog"):
+            with self.subTest(mode=mode):
+                self.fake(mode)
+                self.invoke({"cog_index": 2}, failure=True)
+
+    def test_opening_cog_requires_fresh_integrated_gameplay(self):
+        with mock.patch("subprocess.Popen") as launch:
+            self.invoke({"cog_index": 0}, failure=True)
+            self.invoke({"cog_links": True}, failure=True)
+            self.integrated()
+            for flag in (1, None, "true", [], {}):
+                self.invoke({"cog_links": flag}, failure=True)
+            self.invoke({"cog_index": 0}, name="indy_inspect", failure=True)
+            for index in (True, None, -1, 1.25, "2", 2**31):
+                self.invoke({"cog_index": index}, failure=True)
+            token = {"session": "indy-12345678", "sha256": "a" * 64}
+            self.invoke({"cog_links": True, "resume": token}, failure=True)
+            error = self.invoke({"cog_index": 0, "resume": token}, failure=True)
+            self.assertIn("fresh level", error["error"])
+            launch.assert_not_called()
+        tools = self.server.handle_message({"jsonrpc": "2.0", "id": 1, "method": "tools/list"})["result"]["tools"]
+        fields = {t["name"]: t["inputSchema"]["properties"] for t in tools if t["name"].startswith("indy_")}
+        self.assertEqual(fields["indy_run"]["cog_links"]["type"], "boolean")
+        self.assertNotIn("cog_links", fields["indy_inspect"])
+        self.assertNotIn("cog_index", fields["indy_inspect"])
+        self.assertEqual(fields["indy_run"]["cog_index"]["minimum"], 0)
+        self.assertEqual(fields["indy_run"]["cog_index"]["maximum"], 2**31 - 1)
+
+    def test_camera_and_player_can_occupy_different_sectors(self):
+        self.integrated()
+        result = self.invoke({})
+        self.assertEqual(result["view"]["sector"], 72)
+        self.assertEqual(result["view"]["playerSector"], result["state"]["playerSector"])
+        self.fake("off-map")
+        self.assertEqual(self.invoke({})["view"]["sector"], -1)
+
+    def test_player_sector_consistency_depends_on_sample_time(self):
+        self.integrated("moving")
+        earlier = self.invoke({"capture_frame": 5, "frames": 6})
+        self.assertEqual(earlier["view"]["playerSector"], 71)
+        self.assertEqual(earlier["state"]["playerSector"], 70)
+        for args in ({"frames": 6}, {"frames": 6, "capture_frame": 6}):
+            with self.subTest(args=args):
+                self.invoke(args, failure=True)
+
+    def test_integrated_rejects_sectors_outside_the_live_world(self):
+        self.integrated()
+        for mode in ("bad-camera-sector", "bad-view-sector", "bad-final-sector"):
+            with self.subTest(mode=mode):
+                self.fake(mode)
+                self.invoke({"capture_frame": 5, "frames": 6}, failure=True)
+
+    def test_integrated_rejects_unreliable_observations(self):
+        for mode in ("missed", "wrong-probe", "wrong-world", "bad-camera", "damaged-bmp", "linked-bmp"):
+            with self.subTest(mode=mode):
+                self.integrated(mode)
+                self.invoke({"capture_frame": 3, "surface": 626, "level": "01_bab.cnd"}, failure=True)
+
+    def test_indy_operator_boundary(self):
+        with mock.patch("subprocess.Popen") as launch:
+            self.invoke({"list_levels": True}, failure=True, name="indy_inspect")
+            for args in ({"level": "01_bab.cnd"}, {"surface": 0}, {"capture_frame": 1}):
+                self.invoke(args, failure=True)
+            self.integrated()
+            for args in ({"level": "../00_cyn.cnd"}, {"level": None}, {"surface": True}, {"surface": -1},
+                         {"capture_frame": 0}, {"capture_frame": 4, "frames": 3}, {"capture_frame": 1.5},
+                         {"capture_frame": True}, {"path": str(self.binary)}, {"level": "04_bad.cnd"}):
+                self.invoke(args, failure=True)
+            for args in ({"list_levels": True, "surface": 0}, {"list_levels": 1}, {"route": "1 2"},
+                         {"shared": 42}, {"shared": True, "surface": 1}, {"shared": True, "level": "00_cyn.cnd"},
+                         {"level": None}, {"material": -1}, {"surface": 2**32}, {"route": [None, 0]},
+                         {"route": [0]}, {"route": [1, 2, 3]}, {"--file": "/tmp/level"}):
+                self.invoke(args, failure=True, name="indy_inspect")
+            launch.assert_not_called()
+
+    def test_bmp_bottom_up_bgr_padded(self):
+        bmp = struct.pack("<2sIIIIiiHHII16x", b"BM", 70, 0, 54, 40, 2, 2, 1, 24, 0, 16) + bytes(range(16))
+        self.assertEqual(parse_indy_bmp(bmp), (2, 2, bytes([10, 9, 8, 13, 12, 11, 2, 1, 0, 5, 4, 3])))
+        for offset in (0, 2, 6, 10, 14, 18, 22, 26, 28, 30, 34):
+            with self.subTest(offset=offset), self.assertRaises(ImageError):
+                bad = bytearray(bmp)
+                bad[offset] ^= 8
+                parse_indy_bmp(bad)
+        with self.assertRaises(ImageError):
+            parse_indy_bmp(bmp[:-1])
+
+    def test_timeout_reaps_process(self):
+        self.fake("timeout")
+        err = self.invoke({"timeout_seconds": 1}, failure=True)
+        self.assertIn("timed out", err["error"])
+        pid = next((self.base / "sessions").glob("*/pid"))
+        with self.assertRaises(ProcessLookupError):
+            os.kill(int(pid.read_text()), 0)
 
 
 class TestToolsEndToEnd(unittest.TestCase):
@@ -1144,6 +2332,13 @@ class TestToolsEndToEnd(unittest.TestCase):
         self.assertFalse(self.manager.list_sessions())
         self.assertFalse(list(self.sessions_dir.iterdir()))
 
+    def test_indy_disabled_without_operator_paths(self) -> None:
+        with mock.patch("subprocess.Popen") as launch:
+            error, _, failed = self._call("indy_run", {})
+            self.assertTrue(failed)
+            self.assertIn("indy_binary", error["error"])
+            launch.assert_not_called()
+
     def test_tools_list_has_expected_tools(self) -> None:
         resp = self.server.handle_message({"jsonrpc": "2.0", "id": 1, "method": "tools/list"})
         assert resp is not None
@@ -1225,6 +2420,60 @@ class TestToolsEndToEnd(unittest.TestCase):
         alias.symlink_to(self.tmpdir, target_is_directory=True)
         with self.assertRaises(PathValidationError):
             load_config(cli + ["--binary", str(alias / self.fake_bin.name)])
+
+    def test_droidworks_lifecycle(self):
+        root = self.tmpdir / "droid"
+        root.mkdir()
+        for name in ("dwCD", "dwHD", "dwMin", "dwStream"):
+            (root / (name + ".gob")).write_bytes(struct.pack("<4sIII", b"GOB ", 20, 12, 1) + bytes(136))
+        self.config.droidworks_root = root
+        parsed = load_config(["--droidworks-root", str(root), "--sessions-dir", str(self.sessions_dir)])
+        self.assertEqual(parsed.droidworks_root, root)
+        doctor, _, bad = self._call("engine_doctor", {})
+        self.assertFalse(bad)
+        self.assertTrue(doctor["gameRoots"]["droidworks"]["valid"])
+        request = {"game": "droidworks", "map": "Incline.jkl"}
+        for extra in ({"episode": "jk1"}, {"episode_files": [str(root / "dwHD.gob")]},
+                      {"dismiss_briefing": True}, {"map": "../Mine.jkl"}, {"data_root": str(self.jk_root)}):
+            with self.subTest(extra=extra):
+                self.assertTrue(self._call("session_start", {**request, **extra})[-1])
+        self.assertFalse(list(self.sessions_dir.iterdir()))
+        override = self.tmpdir / "prism"
+        override.mkdir()
+        (override / "cliff.mat").write_bytes(b"MAT ")
+        misplaced = override / "edited.jkl"
+        misplaced.write_text("test")
+        self.assertTrue(self._call("session_start", {**request, "startup": str(override)})[-1])
+        self.assertFalse(list(self.sessions_dir.iterdir()))
+        misplaced.unlink()
+        with mock.patch.dict(os.environ, {"DW_AUTO_MISSION": "private", "OPENJKDF2_DW_SOURCE_PATH": str(root),
+                                         "OPENDROIDWORKS_ROOT": str(root)}):
+            start, _, bad = self._call("session_start", {**request, "startup": str(override)})
+        self.assertFalse(bad, start)
+        sid = start["session_id"]
+        self.assertTrue(start["levelReady"])
+        self.assertEqual(start["state"]["droidworks"]["mission"], "Incline")
+        self.assertEqual(start["stagedAssets"]["startupFileCount"], 1)
+        for step in ({"op": "text", "text": "xyz"}, {"op": "rp_cmd", "command": "sit"}):
+            _, _, invalid = self._call("session_input", {"session_id": sid,
+                "sequence": [{"op": "key", "key": "Up", "down": True}, step]})
+            self.assertTrue(invalid)
+        state, _, _ = self._call("session_state", {"session_id": sid})
+        self.assertEqual(state["state"]["heldKeys"], [])
+        stop, _, bad = self._call("session_stop", {"session_id": sid, "build_report": True})
+        self.assertFalse(bad, stop)
+        self.assertTrue(stop["cleanExit"])
+        report = json.loads(Path(stop["summaryPath"]).read_text())
+        self.assertEqual(report["assets"]["game"], "droidworks")
+        self.assertNotIn("Agent.plr", json.dumps(report["assets"]))
+        scenario = {"schemaVersion": 1, "name": "DroidWorks", "launch": request, "steps": [
+            {"op": "assert", "expect": {"player.battery": 7500, "droidworks.gravity": 4}},
+            {"op": "checkpoint", "capture": True}]}
+        reply, _, bad = self._call("run_scenario", {"scenario": scenario, "timeout_seconds": 12})
+        self.assertFalse(bad, reply)
+        self.assertEqual(reply["status"], "passed", reply)
+        (root / "dwCD.gob").write_bytes(b"bad")
+        self.assertFalse(self._call("engine_doctor", {})[0]["gameRoots"]["droidworks"]["valid"])
 
     def test_01_engine_doctor(self) -> None:
         payload, _, is_err = self._call("engine_doctor", {})

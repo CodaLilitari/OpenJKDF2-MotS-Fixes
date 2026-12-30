@@ -60,8 +60,9 @@ Checked with Naboo Hills on a software Vulkan driver, next to the GL renderer.
   (see [MAT authoring](mat-authoring.md)). The scene capture divided by the real
   size instead, which magnified every MAT over 256 two to eight times. It now
   asks the same function as the GL renderer.
-- Still open: the Vulkan scene draws horizon and ceiling sky surfaces with their
-  plain UVs, as a flat picture. The GL renderer projects them.
+- The Vulkan scene drew horizon and ceiling sky surfaces with their plain UVs, as
+  a flat picture. So did the Modern and Ultra presets. All of them project a sky
+  now, see [Skies](MODERN_GRAPHICS.md#skies).
 
 ## Status and handoff, 23 December 2026
 
