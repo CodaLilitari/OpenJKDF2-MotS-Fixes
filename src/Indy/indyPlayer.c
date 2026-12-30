@@ -2,34 +2,45 @@
  * OpenJedaii. Indy himself in the engine's own Infernal Machine mode.
  *
  * The engine moves him as it moves Kyle, against walls, floors and objects. Only his speed on firm ground, how he
- * swims and the camera follow rules of their own, see indyWalk.h. There are no scripts yet, so nothing hurts him.
+ * swims and the camera follow rules of their own, see indyWalk.h. Nothing hurts him yet.
  */
 #include "Indy/indyPlayer.h"
+#include "Indy/indyGround.h"
+#include "Indy/indyMeshes.h"
+#include "Indy/indyPoses.h"
+#include "Indy/indyScene.h"
+#include "Indy/indyScripts.h"
 #include "Indy/indyThings.h"
 #include "Indy/indyWalk.h"
 
+#include "Cog/sithCog.h"
 #include "Engine/rdPuppet.h"
 #include "Engine/sithCamera.h"
 #include "Engine/sithCollision.h"
 #include "Engine/sithIntersect.h"
 #include "Engine/sithPhysics.h"
 #include "Engine/sithPuppet.h"
+#include "Gameplay/sithInventory.h"
 #include "Gameplay/sithPlayer.h"
 #include "Gameplay/sithPlayerActions.h"
 #include "General/stdHashtbl.h"
 #include "General/stdMath.h"
+#include "General/stdString.h"
 #include "Primitives/rdMatrix.h"
 #include "Primitives/rdVector.h"
 #include "World/jkPlayer.h"
+#include "World/sithModel.h"
 #include "World/sithThing.h"
 #include "World/sithWorld.h"
 #include "jk.h"
 
 #define OJ_INDY_BODY_TURN   (720.0) // degrees per second, towards where he goes
 #define OJ_INDY_CAMERA_ROOM (0.02)
+#define OJ_INDY_FAR         (2.0)   // the camera doesn't follow him over such a distance, it is there at once
 #define OJ_INDY_HEIGHT      (0.09)  // above the floor. His model says a little more
 #define OJ_INDY_FLOAT_SPEED (0.2)   // up to the surface of the water and down from it
 #define OJ_INDY_WADE        (0.04)  // where he can stand in the water: so far above its surface
+#define OJ_INDY_REACH       (0.15)  // of his hands
 
 typedef enum ojIndyWater
 {
@@ -55,15 +66,21 @@ static flex_t ojIndyPlayer_yaw;         // where the player looks
 static flex_t ojIndyPlayer_look;        // and how far up
 static flex_t ojIndyPlayer_bodyYaw;     // where Indy himself faces, from there
 static float ojIndyPlayer_velocity[2];  // to the right and forward
+static float ojIndyPlayer_way[2];       // where he ran to in the last step
 static int ojIndyPlayer_bLeaping;       // in a jump that he ran into
 static ojIndyWater ojIndyPlayer_water;
 static int ojIndyPlayer_bUpHeld;        // since the dive, so it doesn't take him up again
 static ojIndyClimb ojIndyPlayer_climb;
-static flex_t ojIndyPlayer_rest;        // time that is too short for a step yet
-static int ojIndyPlayer_bJump;          // the player wants to jump, and there was no step since
+static ojIndyWish ojIndyPlayer_wish;    // what the player wants in this frame. A jump waits for the next step
+static flex_t ojIndyPlayer_turned;      // in this frame
+static rdVector3 ojIndyPlayer_before;   // where he was before this frame's steps, and how long they took so far
+static flex_t ojIndyPlayer_stepped;
 static flex_t ojIndyPlayer_speed;       // how fast he got on in the last steps
+static ojIndyRef ojIndyPlayer_item;     // what he is about to pick up
 static rdVector3 ojIndyPlayer_camera;
 static flex_t ojIndyPlayer_lookHeight;
+static rdVector3 ojIndyPlayer_cameraOffset, ojIndyPlayer_lookOffset;
+static int ojIndyPlayer_bCameraOffset, ojIndyPlayer_bLookOffset;
 
 static void ojIndyPlayer_Ahead(rdMatrix34* pOut, flex_t pitch, flex_t yaw)
 {
@@ -80,9 +97,10 @@ static int ojIndyPlayer_IsInWater(void)
 
 static void ojIndyPlayer_CameraGoal(rdVector3* pOut)
 {
-    float place[3];
+    float place[3] = {(float)ojIndyPlayer_cameraOffset.x, (float)ojIndyPlayer_cameraOffset.y, (float)ojIndyPlayer_cameraOffset.z};
     rdMatrix34 ahead;
-    ojIndy_CameraPlace((float)ojIndyPlayer_look, place);
+    if (!ojIndyPlayer_bCameraOffset)
+        ojIndy_CameraPlace((float)ojIndyPlayer_look, place);
     ojIndyPlayer_Ahead(&ahead, 0.0, ojIndyPlayer_yaw);
     rdVector_Set3(pOut, place[0], place[1], 0.0);
     rdMatrix_TransformVector34Acc(pOut, &ahead);
@@ -174,13 +192,15 @@ static void ojIndyPlayer_Animate(const rdVector3* pBefore, flex_t turned, flex_t
 
 // ---- where he is ----
 
-// He takes his hat off in the water.
+// He takes his hat off in the water. A script does that if there is one.
 static void ojIndyPlayer_SetWater(ojIndyWater water)
 {
     SithThing* pIndy = ojIndyPlayer_pThing;
     ojIndyPlayer_water = water;
     if (pIndy->puppet && pIndy->puppet->field_0 != (water == OJ_INDY_AFLOAT))
         sithPuppet_SetArmedMode(pIndy, water == OJ_INDY_AFLOAT);
+    if (ojIndyScripts_AreReady())
+        return;
     if (pIndy->renderData.type != RD_THING_MODEL3 || !pIndy->renderData.paJointAmputationFlags)
         return;
     const rdModel3* pModel = pIndy->renderData.model3;
@@ -191,8 +211,8 @@ static void ojIndyPlayer_SetWater(ojIndyWater water)
     }
 }
 
-// Where one level starts, an invisible plate holds him in the air until a script lets him go after the opening. There
-// are no scripts yet, so such plates go at once.
+// Where one level starts, an invisible plate holds him in the air until a script lets him go after the opening. Without
+// scripts such plates go at once.
 static void ojIndyPlayer_LetGo(void)
 {
     const SithThing* pIndy = ojIndyPlayer_pThing;
@@ -211,6 +231,14 @@ static void ojIndyPlayer_LetGo(void)
     }
 }
 
+// His whip and his revolver hang on his belt. A script does that too if there is one.
+static void ojIndyPlayer_Hang(int holster, const char* pMesh, const char* pModel)
+{
+    char name[32];
+    stdString_SafeStrCopy(name, pModel, sizeof(name));
+    ojIndyMeshes_SetHolster(ojIndyPlayer_pThing, holster, ojIndyMeshes_Find(ojIndyPlayer_pThing, pMesh), sithModel_Load(name, 1));
+}
+
 int ojIndyPlayer_Open(void)
 {
     ojIndyPlayer_pThing = NULL;
@@ -222,9 +250,9 @@ int ojIndyPlayer_Open(void)
     pIndy->actorParams.flags |= SITH_AF_INVULNERABLE | SITH_AF_BREATHEUNDERWATER;
     pIndy->physicsParams.surfDrag = 0.0; // his speed on the ground is ojIndy_Walk's
     pIndy->physicsParams.height = OJ_INDY_HEIGHT;
-    ojIndyThings_Wear(pIndy, "inwhip", "weap_whip_hip.3do");
+    ojIndyPlayer_Hang(OJ_INDY_HOLSTER_WHIP, "inwhip", "weap_whip_hip.3do");
     if (pIndy->renderData.type == RD_THING_MODEL3 && _strcmp(pIndy->renderData.model3->filename, "gen_in.3do"))
-        ojIndyThings_Wear(pIndy, "inholster", "holster_in_revolver.3do"); // his jacket covers it
+        ojIndyPlayer_Hang(OJ_INDY_HOLSTER_PISTOL, "inholster", "holster_in_revolver.3do"); // his jacket covers it
     if (pIndy->pPuppetClass)
     {
         ojIndyPlayer_PrepareJump(SITH_ANIM_LEAP);
@@ -232,7 +260,10 @@ int ojIndyPlayer_Open(void)
         ojIndyPlayer_PrepareSwim();
     }
 
-    ojIndyPlayer_LetGo();
+    if (!ojIndyScripts_AreReady())
+        ojIndyPlayer_LetGo();
+    ojIndyPlayer_ResetCameraOffset();
+    _memset(&ojIndyPlayer_item, 0, sizeof(ojIndyPlayer_item));
 
     rdVector3 pyr;
     rdMatrix_ExtractAngles34(&pIndy->orient, &pyr);
@@ -287,37 +318,16 @@ int ojIndyPlayer_Place(const rdVector3* pPos, SithSector* pSector, flex_t yaw)
     ojIndyPlayer_bLeaping = 0;
     ojIndyPlayer_bUpHeld = 0;
     ojIndyPlayer_SetWater(ojIndyPlayer_IsInWater() ? OJ_INDY_UNDER : OJ_INDY_DRY);
-    ojIndyPlayer_rest = 0.0;
-    ojIndyPlayer_bJump = 0;
+    _memset(&ojIndyPlayer_wish, 0, sizeof(ojIndyPlayer_wish));
+    ojIndyPlayer_turned = ojIndyPlayer_stepped = 0.0;
     ojIndyPlayer_speed = 0.0;
     ojIndyPlayer_lookHeight = pIndy->position.z + OJ_INDY_LOOK_ABOVE;
-    ojIndyPlayer_CameraGoal(&ojIndyPlayer_camera);
+    if (ojIndyScene_GetCurrentCamera() == OJ_INDY_CAMERA_BEHIND)
+        ojIndyPlayer_CameraGoal(&ojIndyPlayer_camera);
     return 1;
 }
 
 // ---- in the water ----
-
-// Goes straight on through the rooms, until something solid. Returns how far that is and where it ends.
-static flex_t ojIndyPlayer_Reach(SithSector** ppSector, rdVector3* pPos, const rdVector3* pDir, flex_t distance, flex_t radius)
-{
-    flex_t reached = distance;
-    sithCollision_SearchForCollisions(*ppSector, ojIndyPlayer_pThing, pPos, pDir, distance, radius, RAYCAST_1);
-    for (SithCollision* pHit = sithCollision_PopStack(); pHit; pHit = sithCollision_PopStack())
-    {
-        if (pHit->type & SITHCOLLISION_ADJOINCROSS)
-        {
-            *ppSector = pHit->surface->pAdjoin->sector;
-        }
-        else if (pHit->type & SITHCOLLISION_WORLD)
-        {
-            reached = stdMath_Clamp(pHit->distance, 0.0, distance);
-            break;
-        }
-    }
-    sithCollision_DecreaseStackLevel();
-    rdVector_ScaleAdd3Acc(pPos, pDir, reached);
-    return reached;
-}
 
 // How far he is below the surface, or -1 if it isn't near.
 static flex_t ojIndyPlayer_GetDepth(void)
@@ -350,14 +360,16 @@ static int ojIndyPlayer_ClimbOut(void)
         SithSector* pSector = pIndy->sector;
         const flex_t up = aWays[i].up + 0.02;
         const flex_t forward = aWays[i].forward + 0.02;
+        const SithSurface* pFloor = NULL;
         if (!pKey || !pIndy->renderData.puppet
-            || ojIndyPlayer_Reach(&pSector, &to, &rdroid_zVector3, up, 0.02) < up
-            || ojIndyPlayer_Reach(&pSector, &to, &pIndy->orient.lvec, forward, 0.02) < forward
-            || ojIndyPlayer_Reach(&pSector, &to, &down, up + 0.1, 0.0) >= up + 0.1
-            || (pSector->flags & SITH_SECTOR_UNDERWATER))
+            || ojIndyGround_Reach(pIndy, &pSector, &to, &rdroid_zVector3, up, 0.02, NULL) < up
+            || ojIndyGround_Reach(pIndy, &pSector, &to, &pIndy->orient.lvec, forward, 0.02, NULL) < forward)
         {
             continue;
         }
+        ojIndyGround_Reach(pIndy, &pSector, &to, &down, up + 0.1, 0.0, &pFloor);
+        if (!pFloor || (pSector->flags & SITH_SECTOR_UNDERWATER))
+            continue;
         // In shallow water the surface itself is what he stands on, and he stands a little lower.
         const flex_t height = to.z < surface + 0.01 ? OJ_INDY_WADE : OJ_INDY_HEIGHT;
         if (to.z + height > pIndy->position.z + up)
@@ -469,9 +481,79 @@ static flex_t ojIndyPlayer_Float(const ojIndyWish* pWish, flex_t seconds)
     return water == OJ_INDY_RISING || water == OJ_INDY_DIVING ? stdMath_Fabs(pPhysics->deltaVelocity.z) : 0.0;
 }
 
+// ---- his hands ----
+
+// What lies within his reach, the nearest first. Not behind him, unless he almost stands on it.
+static SithThing* ojIndyPlayer_FindItem(void)
+{
+    SithThing* pIndy = ojIndyPlayer_pThing;
+    SithWorld* pWorld = sithWorld_g_pCurrentWorld;
+    SithThing* pFound = NULL;
+    flex_t least = OJ_INDY_REACH;
+    for (int i = 0; i <= pWorld->numThings; i++)
+    {
+        SithThing* pItem = &pWorld->aThings[i];
+        rdVector3 way;
+        if (pItem->type != SITH_THING_ITEM || (pItem->flags & (SITH_TF_DISABLED | SITH_TF_10 | SITH_TF_DESTROYED)))
+            continue;
+        rdVector_Sub3(&way, &pItem->position, &pIndy->position);
+        if (stdMath_Fabs(way.z) > 1.5 * OJ_INDY_HEIGHT)
+            continue;
+        way.z = 0.0;
+        const flex_t distance = rdVector_Len3(&way);
+        if (distance >= least || (distance > pIndy->moveSize && rdVector_Dot3(&way, &pIndy->orient.lvec) < 0.0)
+            || !sithCollision_HasLOS(pIndy, pItem, 0))
+            continue;
+        least = distance;
+        pFound = pItem;
+    }
+    return pFound;
+}
+
+static void ojIndyPlayer_Use(void)
+{
+    SithThing* pIndy = ojIndyPlayer_pThing;
+    if (!ojIndyScripts_AreReady() || !ojIndyPlayer_IsStill() || ojIndyThings_Recall(ojIndyPlayer_item))
+        return;
+    SithThing* pItem = ojIndyPlayer_FindItem();
+    if (!pItem)
+    {
+        sithPlayerActions_Activate(pIndy);
+        return;
+    }
+    ojIndyPlayer_bodyYaw = stdMath_NormalizeAngle(ojIndy_Yaw((float)(pItem->position.x - pIndy->position.x),
+                                                             (float)(pItem->position.y - pIndy->position.y)) - ojIndyPlayer_yaw);
+    if (ojIndyPoses_Play(pIndy, OJ_INDY_POSE_PICKUP) < 0)
+    {
+        sithCog_ThingSendMessage(pItem, pIndy, SITH_MESSAGE_TOUCHED);
+        return;
+    }
+    ojIndyPlayer_item = ojIndyThings_Remember(pItem);
+    sithCog_ThingSendMessage(pItem, pIndy, SITH_MESSAGE_ACTIVATE);
+}
+
+int ojIndyPlayer_GetTreasure(void)
+{
+    enum { TREASURE = 36 }; // in misc\\items.dat
+    return ojIndyPlayer_pThing ? (int)sithInventory_GetInventory(ojIndyPlayer_pThing, TREASURE) : 0;
+}
+
+int ojIndyPlayer_HandleMark(uint32_t mark)
+{
+    enum { TAKES_OFF = 11, TAKES_OFF_HIGH = 12, HAND_IS_THERE = 19 };
+    if (mark == HAND_IS_THERE)
+    {
+        SithThing* pItem = ojIndyThings_Recall(ojIndyPlayer_item);
+        _memset(&ojIndyPlayer_item, 0, sizeof(ojIndyPlayer_item));
+        if (pItem)
+            sithCog_ThingSendMessage(pItem, ojIndyPlayer_pThing, SITH_MESSAGE_TOUCHED);
+    }
+    return mark == TAKES_OFF || mark == TAKES_OFF_HIGH; // he has jumped already
+}
+
 // ---- one step ----
 
-static void ojIndyPlayer_Step(const ojIndyWish* pWish, flex_t seconds)
+static void ojIndyPlayer_Move(const ojIndyWish* pWish, flex_t seconds)
 {
     SithThing* pIndy = ojIndyPlayer_pThing;
     SithPhysicsInfo* pPhysics = &pIndy->physicsParams;
@@ -482,7 +564,10 @@ static void ojIndyPlayer_Step(const ojIndyWish* pWish, flex_t seconds)
 
     if (bWasOnFloor)
     {
-        ojIndy_Walk(ojIndyPlayer_velocity, pWish->way, pWish->bSlowly, (float)seconds);
+        static const float aNowhere[2] = {0.0f, 0.0f};
+        rdVector3 down;
+        const int bSlides = ojIndyGround_IsSteep(pIndy, &down);
+        ojIndy_Walk(ojIndyPlayer_velocity, ojIndyPlayer_way, bSlides ? aNowhere : pWish->way, pWish->bSlowly, (float)seconds);
         rdVector_Set3(&pPhysics->vel, ojIndyPlayer_velocity[0], ojIndyPlayer_velocity[1], 0.0);
         ojIndyPlayer_bLeaping = 0;
         if (pWish->bJump)
@@ -492,8 +577,22 @@ static void ojIndyPlayer_Step(const ojIndyWish* pWish, flex_t seconds)
             rdVector_Scale3Acc(&pPhysics->vel, OJ_INDY_JUMP_AHEAD * (pWish->bSlowly ? OJ_INDY_WALK / OJ_INDY_RUN : 1.0));
         }
         rdMatrix_TransformVector34Acc(&pPhysics->vel, &ahead);
+        if (bSlides && pWish->bJump)
+        {
+            ojIndyPlayer_bLeaping = 1;
+            down.z = 0.0;
+            rdVector_Normalize3Acc(&down);
+            rdVector_Scale3(&pPhysics->vel, &down, OJ_INDY_JUMP_OFF);
+        }
         if (pWish->bJump && pIndy->actorParams.jumpSpeed > 0.0)
+        {
             sithPlayerActions_JumpWithVel(pIndy, OJ_INDY_JUMP_UP / pIndy->actorParams.jumpSpeed);
+        }
+        else if (ojIndyGround_IsSteepAhead(pIndy, &pPhysics->vel))
+        {
+            ojIndyPlayer_velocity[0] = ojIndyPlayer_velocity[1] = 0.0f;
+            rdVector_Zero3(&pPhysics->vel);
+        }
     }
     else if (ojIndyPlayer_water != OJ_INDY_DRY)
     {
@@ -503,13 +602,24 @@ static void ojIndyPlayer_Step(const ojIndyWish* pWish, flex_t seconds)
     flex_t rise = 0.0;
     const flex_t height = pIndy->position.z;
     sithPhysics_UpdateThing(pIndy, seconds);
+    ojIndyGround_Slide(pIndy, seconds);
     if (ojIndyPlayer_water != OJ_INDY_DRY)
     {
         rise = ojIndyPlayer_Float(pWish, seconds);
         if (ojIndyPlayer_climb.pKey)
             return;
     }
+    rdVector3 lost, velocity;
+    rdVector_Copy3(&lost, &pPhysics->vel);
     sithThing_UpdateMove(pIndy, seconds);
+    if (bWasOnFloor && pIndy->attach_flags)
+    {
+        // A wall takes the part of his run that goes into it. Along the wall he gets faster all the same.
+        rdVector_Sub3(&lost, &pPhysics->vel, &lost);
+        rdMatrix_TransformVectorOrtho34(&velocity, &lost, &ahead);
+        ojIndyPlayer_velocity[0] += (float)velocity.x;
+        ojIndyPlayer_velocity[1] += (float)velocity.y;
+    }
     if (rise > 0.0 && stdMath_Fabs(pIndy->position.z - height) < 0.1 * rise)
         ojIndyPlayer_SetWater(OJ_INDY_UNDER); // a ceiling or the ground is in his way
 
@@ -530,14 +640,13 @@ static void ojIndyPlayer_Step(const ojIndyWish* pWish, flex_t seconds)
     if (!bWasOnFloor && pIndy->attach_flags)
     {
         // He runs on from where he lands.
-        rdVector3 velocity;
         rdMatrix_TransformVectorOrtho34(&velocity, &pPhysics->vel, &ahead);
         ojIndyPlayer_velocity[0] = (float)velocity.x;
         ojIndyPlayer_velocity[1] = (float)velocity.y;
     }
 }
 
-void ojIndyPlayer_Advance(const ojIndyWish* pWish, flex_t seconds)
+void ojIndyPlayer_Steer(const ojIndyWish* pWish, flex_t seconds)
 {
     SithThing* pIndy = ojIndyPlayer_pThing;
     if (!pIndy || !pIndy->sector)
@@ -545,53 +654,154 @@ void ojIndyPlayer_Advance(const ojIndyWish* pWish, flex_t seconds)
 
     // What the mouse turns takes the camera along at once. Everything else it follows at its own pace.
     rdVector3 from, to;
+    const int bJump = ojIndyPlayer_wish.bJump;
     ojIndyPlayer_CameraGoal(&from);
     ojIndyPlayer_yaw += pWish->turn;
     ojIndyPlayer_look = stdMath_Clamp(ojIndyPlayer_look + pWish->look, -60.0, 60.0);
     ojIndyPlayer_CameraGoal(&to);
     rdVector_Sub3Acc(&to, &from);
     rdVector_Add3Acc(&ojIndyPlayer_camera, &to);
-    ojIndyPlayer_bJump |= pWish->bJump;
-    if (seconds <= 0.0)
-        return;
+    ojIndyPlayer_wish = *pWish;
+    ojIndyPlayer_wish.bJump |= bJump;
+    if (pWish->bUse)
+        ojIndyPlayer_Use();
 
-    flex_t turned = pWish->turn + pWish->turnSpeed * seconds;
+    ojIndyPlayer_turned = pWish->turn + pWish->turnSpeed * seconds;
     ojIndyPlayer_yaw = stdMath_NormalizeAngle(ojIndyPlayer_yaw + pWish->turnSpeed * seconds);
+    ojIndyPlayer_before = pIndy->position;
+    ojIndyPlayer_stepped = 0.0;
     if (ojIndyPlayer_climb.pKey)
     {
-        ojIndyPlayer_bodyYaw = stdMath_NormalizeAngle(ojIndyPlayer_bodyYaw - turned); // he goes on facing the edge
-        ojIndyPlayer_bJump = 0;
+        ojIndyPlayer_bodyYaw = stdMath_NormalizeAngle(ojIndyPlayer_bodyYaw - ojIndyPlayer_turned); // he goes on facing the edge
+        return;
+    }
+    rdVector3 down;
+    if (ojIndyGround_IsSteep(pIndy, &down))
+    {
+        // He sits down facing the way he slides, or away from it.
+        const int bBack = rdVector_Dot3(&down, &pIndy->orient.lvec) < 0.0;
+        ojIndyPlayer_bodyYaw = ojIndy_Turn((float)ojIndyPlayer_bodyYaw,
+                                           ojIndy_Yaw((float)down.x, (float)down.y) + (bBack ? 180.0f : 0.0f) - (float)ojIndyPlayer_yaw,
+                                           (float)(OJ_INDY_BODY_TURN * seconds));
+    }
+    else if ((pWish->way[0] != 0.0f || pWish->way[1] != 0.0f) && (pIndy->attach_flags || ojIndyPlayer_water != OJ_INDY_DRY))
+    {
+        ojIndyPlayer_bodyYaw = ojIndy_Turn((float)ojIndyPlayer_bodyYaw, ojIndy_Yaw(pWish->way[0], pWish->way[1]),
+                                           (float)(OJ_INDY_BODY_TURN * seconds));
+    }
+    ojIndyPlayer_Ahead(&pIndy->orient, 0.0, ojIndyPlayer_yaw + ojIndyPlayer_bodyYaw);
+}
+
+void ojIndyPlayer_Step(flex_t seconds)
+{
+    SithThing* pIndy = ojIndyPlayer_pThing;
+    if (!pIndy || !pIndy->sector || (pIndy->flags & SITH_TF_DISABLED))
+        return;
+    if (ojIndyPlayer_climb.pKey)
+    {
         ojIndyPlayer_speed = 0.0;
         ojIndyPlayer_Climb(seconds);
     }
     else
     {
-        if ((pWish->way[0] != 0.0f || pWish->way[1] != 0.0f) && (pIndy->attach_flags || ojIndyPlayer_water != OJ_INDY_DRY))
-        {
-            ojIndyPlayer_bodyYaw = ojIndy_Turn((float)ojIndyPlayer_bodyYaw, ojIndy_Yaw(pWish->way[0], pWish->way[1]),
-                                               (float)(OJ_INDY_BODY_TURN * seconds));
-        }
-        ojIndyPlayer_Ahead(&pIndy->orient, 0.0, ojIndyPlayer_yaw + ojIndyPlayer_bodyYaw);
-
-        const rdVector3 before = pIndy->position;
-        ojIndyWish wish = *pWish;
-        flex_t stepped = 0.0;
-        ojIndyPlayer_rest += seconds;
-        for (; ojIndyPlayer_rest >= DELTA_PHYSTICK_FPS && !ojIndyPlayer_climb.pKey; ojIndyPlayer_rest -= DELTA_PHYSTICK_FPS)
-        {
-            wish.bJump = ojIndyPlayer_bJump;
-            ojIndyPlayer_bJump = 0;
-            ojIndyPlayer_Step(&wish, DELTA_PHYSTICK_FPS);
-            stepped += DELTA_PHYSTICK_FPS;
-        }
-        ojIndyPlayer_Animate(&before, turned, seconds, stepped);
+        ojIndyPlayer_Move(&ojIndyPlayer_wish, seconds);
+        ojIndyPlayer_stepped += seconds;
     }
+    ojIndyPlayer_wish.bJump = 0;
+}
 
+void ojIndyPlayer_Finish(flex_t seconds)
+{
+    SithThing* pIndy = ojIndyPlayer_pThing;
+    if (!pIndy || !pIndy->sector || seconds <= 0.0)
+        return;
+    if (!ojIndyPlayer_climb.pKey && !(pIndy->flags & SITH_TF_DISABLED))
+        ojIndyPlayer_Animate(&ojIndyPlayer_before, ojIndyPlayer_turned, seconds, ojIndyPlayer_stepped);
+
+    // While a scene has another camera, this one waits where it is. When its turn comes, it looks at him at once.
+    if (ojIndyScene_GetCurrentCamera() != OJ_INDY_CAMERA_BEHIND)
+    {
+        ojIndyPlayer_lookHeight = pIndy->position.z + OJ_INDY_LOOK_ABOVE;
+        return;
+    }
+    rdVector3 to;
     ojIndyPlayer_lookHeight += (pIndy->position.z + OJ_INDY_LOOK_ABOVE - ojIndyPlayer_lookHeight)
         * ojIndy_LookFollow((float)seconds);
     ojIndyPlayer_CameraGoal(&to);
     rdVector_Sub3Acc(&to, &ojIndyPlayer_camera);
-    rdVector_ScaleAdd3Acc(&ojIndyPlayer_camera, &to, ojIndy_CameraFollow((float)seconds));
+    rdVector_ScaleAdd3Acc(&ojIndyPlayer_camera, &to, rdVector_Len3(&to) > OJ_INDY_FAR ? 1.0 : ojIndy_CameraFollow((float)seconds));
+}
+
+int ojIndyPlayer_IsStill(void)
+{
+    const SithThing* pIndy = ojIndyPlayer_pThing;
+    rdVector3 down;
+    if (!pIndy || (pIndy->flags & SITH_TF_DISABLED))
+        return 1;
+    return !ojIndyPlayer_climb.pKey && ojIndyPlayer_speed < 0.03 && !ojIndyGround_IsSteep(pIndy, &down)
+        && (pIndy->attach_flags || ojIndyPlayer_water == OJ_INDY_AFLOAT || ojIndyPlayer_water == OJ_INDY_UNDER);
+}
+
+void ojIndyPlayer_Stop(void)
+{
+    if (!ojIndyPlayer_pThing)
+        return;
+    _memset(&ojIndyPlayer_wish, 0, sizeof(ojIndyPlayer_wish));
+    ojIndyPlayer_velocity[0] = ojIndyPlayer_velocity[1] = 0.0f;
+    if (ojIndyPlayer_pThing->attach_flags || ojIndyPlayer_water != OJ_INDY_DRY)
+        sithPhysics_ResetThingMovement(ojIndyPlayer_pThing);
+}
+
+int ojIndyPlayer_GetMoveStatus(void)
+{
+    enum { STILL = 0, WALKS = 1, RUNS = 2, JUMPS = 3, SWIMS = 12, FALLS = 15, PULLS_HIMSELF_UP = 26 };
+    const SithThing* pIndy = ojIndyPlayer_pThing;
+    if (!pIndy)
+        return STILL;
+    if (ojIndyPlayer_climb.pKey)
+        return PULLS_HIMSELF_UP;
+    if (ojIndyPlayer_water != OJ_INDY_DRY)
+        return SWIMS;
+    if (!pIndy->attach_flags)
+        return pIndy->physicsParams.vel.z > 0.0 ? JUMPS : FALLS;
+    return ojIndyPlayer_speed < 0.03 ? STILL : ojIndyPlayer_speed < 0.2 ? WALKS : RUNS;
+}
+
+// ---- the camera behind him ----
+
+void ojIndyPlayer_SetCamera(const rdVector3* pPos)
+{
+    ojIndyPlayer_camera = *pPos;
+}
+
+void ojIndyPlayer_SetCameraOffset(const rdVector3* pOffset)
+{
+    ojIndyPlayer_bCameraOffset = pOffset != NULL;
+    if (pOffset)
+        ojIndyPlayer_cameraOffset = *pOffset;
+}
+
+void ojIndyPlayer_SetCameraLook(const rdVector3* pOffset)
+{
+    ojIndyPlayer_bLookOffset = pOffset != NULL;
+    if (pOffset)
+        ojIndyPlayer_lookOffset = *pOffset;
+}
+
+void ojIndyPlayer_ResetCameraOffset(void)
+{
+    ojIndyPlayer_SetCameraOffset(NULL);
+    ojIndyPlayer_SetCameraLook(NULL);
+}
+
+void ojIndyPlayer_GetOffsetOf(const rdVector3* pPos, rdVector3* pOffset)
+{
+    rdMatrix34 ahead;
+    rdVector3 way = {0};
+    if (ojIndyPlayer_pThing)
+        rdVector_Sub3(&way, pPos, &ojIndyPlayer_pThing->position);
+    ojIndyPlayer_Ahead(&ahead, 0.0, ojIndyPlayer_yaw);
+    rdMatrix_TransformVectorOrtho34(pOffset, &way, &ahead);
 }
 
 SithSector* ojIndyPlayer_GetCamera(rdVector3* pPos, rdVector3* pPYR)
@@ -601,8 +811,13 @@ SithSector* ojIndyPlayer_GetCamera(rdVector3* pPos, rdVector3* pPYR)
     rdVector3 look, way;
     ojIndyPlayer_Ahead(&ahead, 0.0, ojIndyPlayer_yaw);
     rdVector_Copy3(&look, &pIndy->position);
-    rdVector_ScaleAdd3Acc(&look, &ahead.lvec, OJ_INDY_LOOK_AHEAD);
+    rdVector_ScaleAdd3Acc(&look, &ahead.lvec, ojIndyPlayer_bLookOffset ? ojIndyPlayer_lookOffset.y : OJ_INDY_LOOK_AHEAD);
     look.z = ojIndyPlayer_lookHeight;
+    if (ojIndyPlayer_bLookOffset)
+    {
+        rdVector_ScaleAdd3Acc(&look, &ahead.rvec, ojIndyPlayer_lookOffset.x);
+        look.z += ojIndyPlayer_lookOffset.z - OJ_INDY_LOOK_ABOVE;
+    }
     rdVector_Sub3(&way, &look, &ojIndyPlayer_camera);
     const float direction[3] = {(float)way.x, (float)way.y, (float)way.z};
     float pitch, yaw;

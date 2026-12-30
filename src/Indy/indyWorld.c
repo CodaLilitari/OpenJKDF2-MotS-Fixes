@@ -8,8 +8,10 @@
  * rdCache_GetTextureSpan).
  */
 #include "Indy/indyWorld.h"
+#include "Indy/indyAudio.h"
 #include "Indy/indyLevel.h"
 #include "Indy/indyObjects.h"
+#include "Indy/indyScripts.h"
 #include "Indy/indyThings.h"
 
 #include "Engine/rdMaterial.h"
@@ -159,7 +161,8 @@ static const char* ojIndyWorld_AddMaterials(SithWorld* pWorld, const ojIndyLevel
         ojIndyMaterial source;
         end = ojIndy_GetMaterial(pTables, i, end, &source);
         pWorld->numMaterials = i + 1; // so that a failure frees this one too
-        const char* pError = ojIndyWorld_AddMaterial(&pWorld->aMaterials[i], i, &source, pTables->pixels + source.firstByte);
+        const uint32_t id = i | (pWorld->level_type_maybe & 1 ? 0x8000 : 0);
+        const char* pError = ojIndyWorld_AddMaterial(&pWorld->aMaterials[i], id, &source, pTables->pixels + source.firstByte);
         if (pError)
             return pError;
     }
@@ -168,7 +171,7 @@ static const char* ojIndyWorld_AddMaterials(SithWorld* pWorld, const ojIndyLevel
 
 // Models and sprites name their pictures. All of them are in the level's file or in the shared one's, and some names
 // are longer than the engine's own list of materials takes.
-static rdMaterial* ojIndyWorld_FindMaterial(const char* pName, int unused, int unused2)
+rdMaterial* ojIndyWorld_FindMaterial(const char* pName, int unused, int unused2)
 {
     SithWorld* const apWorlds[] = {sithWorld_g_pLastLoadedWorld, sithWorld_g_pStaticWorld};
     for (int i = 0; i < 2; i++)
@@ -427,6 +430,17 @@ static void ojIndyWorld_AddSurroundings(SithWorld* pWorld, const ojIndyLevel* pL
     ojIndyWorld_fog.maxOpacity = 1.0f;
 }
 
+static const char* ojIndyWorld_AddContents(SithWorld* pWorld, const uint8_t* pData, size_t size, const ojIndyObjects* pObjects)
+{
+    const char* pProblem = ojIndyAudio_Add(pWorld, pData, size);
+    if (pProblem) // everything else is
+        stdPlatform_Printf("OpenJedaii Indy: `%s` isn't heard: %s.\n", pWorld->map_jkl_fname, pProblem);
+    pProblem = ojIndyThings_Add(pWorld, pObjects);
+    if (!pProblem && pObjects->things.count && ojIndyScripts_AreReady())
+        ojIndyScripts_Link(pObjects);
+    return pProblem;
+}
+
 SithWorld* ojIndyWorld_New(const uint8_t* pData, size_t size, const SithWorld* pShared, const char** ppError)
 {
     ojIndyLevel level;
@@ -466,7 +480,7 @@ SithWorld* ojIndyWorld_New(const uint8_t* pData, size_t size, const SithWorld* p
         if (pProblem) // the place itself is fine
             stdPlatform_Printf("OpenJedaii Indy: `%s` shows no objects: %s.\n", level.name, pProblem);
         else
-            *ppError = ojIndyThings_Add(pWorld, &objects);
+            *ppError = ojIndyWorld_AddContents(pWorld, pData, size, &objects);
     }
     if (*ppError)
     {

@@ -17,6 +17,10 @@ extern "C" {
  * Free the result with sithWorld_FreeEntry. */
 SithWorld* ojIndyWorld_New(const uint8_t* pData, size_t size, const SithWorld* pShared, const char** ppError);
 
+/* A picture by its name, for rdMaterial_RegisterLoader too. The level that is loaded comes before the shared world.
+ * NULL if there is none. */
+rdMaterial* ojIndyWorld_FindMaterial(const char* pName, int unused, int unused2);
+
 /* The fog of the level that was made last. The engine's worlds have no place for it. */
 void ojIndyWorld_GetFog(std3DFogParams* pFog);
 

@@ -15,6 +15,9 @@
 #include "stdPlatform.h"
 #include "AI/sithAI.h"
 #include "Gameplay/jkRoleplay.h"
+#ifdef OPENJEDAII_INDY_DESKTOP
+#include "Indy/indyScripts.h" // Added
+#endif
 #include "jk.h"
 
 #include <math.h>
@@ -800,6 +803,12 @@ void sithPuppet_DefaultCallback(SithThing *pThing, int32_t track, uint32_t marke
     int v10; // eax
     SithThing *v11; // esi
     SithAIControlBlock *v12; // eax
+
+#ifdef OPENJEDAII_INDY_DESKTOP
+    // Added: Infernal Machine has more kinds of marks, which its scripts wait for
+    if ( Main_bIndy && ojIndyScripts_HandleMark(pThing, markerType) )
+        return;
+#endif
 
     v3 = 0;
     switch ( markerType )

@@ -2,6 +2,10 @@
  * code that places the objects are the real files. The engine's loaders have stand-ins that note what they are asked.
  */
 #include "Indy/indyThings.h"
+#include "Indy/indyPoses.h"
+#include "Indy/indyScripts.h"
+#include "Indy/indyWorld.h"
+#include "AI/sithAIClass.h"
 #include "Engine/rdKeyframe.h"
 #include "Engine/rdPuppet.h"
 #include "Engine/rdThing.h"
@@ -11,6 +15,7 @@
 #include "Engine/sithPuppet.h"
 #include "General/stdHashtbl.h"
 #include "World/sithModel.h"
+#include "World/sithSoundClass.h"
 #include "World/sithSprite.h"
 #include "World/sithTemplate.h"
 #include "World/sithThing.h"
@@ -19,6 +24,7 @@
 
 #include "indy_objects_file.h"
 #include <ctype.h>
+#include <math.h>
 #include <strings.h>
 
 // ---- stand-ins for the rest of the engine ----
@@ -86,6 +92,30 @@ static int puppets;
 rdPuppet* rdPuppet_New(rdThing* p) { static rdPuppet puppet; ++puppets; return p->puppet = &puppet; }
 
 int stdHashtbl_Add(tHashTable* pTable, const char* pName, void* pData) { CHECK(pName && pData); return 1; }
+int sithAIClass_AllocWorldAIClasses(SithWorld* pWorld, int size) { CHECK(size > 1); return noRoom != 6; }
+SithAIClass* sithAIClass_Load(char* pName) { return load(pName, sizeof(SithAIClass)); }
+sithSoundClass* sithSoundClass_Load(char* pName)
+{
+    CHECK(sithWorld_g_pLastLoadedWorld->aSoundClasses && sithWorld_g_pLastLoadedWorld->sizeSoundClasses == 1);
+    return load(pName, sizeof(sithSoundClass));
+}
+static const void* pPosesOf;
+void ojIndyPoses_Add(const SithPuppetClass* pClass, const char* pName) { CHECK(!strcmp(pName, "indy.pup")); pPosesOf = pClass; }
+static rdMaterial foam;
+rdMaterial* ojIndyWorld_FindMaterial(const char* pName, int unused, int unused2) { return strcmp(pName, "foam.mat") ? NULL : &foam; }
+
+/* Whether the level's scripts run. */
+static int bScripts, scripts, checked;
+const char* ojIndyScripts_Add(SithWorld* pWorld, const ojIndyObjects* pObjects)
+{
+    CHECK(!pWorld->numThingTemplates && pObjects->cogs.count == 2); // before the templates, which can have some of their own
+    ++scripts;
+    return NULL;
+}
+sithCog* ojIndyScripts_ForTemplate(const char* pName) { return load(pName, 8); }
+void ojIndyScripts_Check(void) { CHECK(!sithWorld_g_pCurrentWorld); ++checked; } // before the objects
+int ojIndyScripts_AreReady(void) { return bScripts; }
+
 static SithThing aTemplates[16];
 int sithTemplate_AllocWorldTemplates(SithWorld* pWorld, unsigned int size)
 {
@@ -115,7 +145,16 @@ SithThing* sithThing_SetThingBasedOn(SithThing* pThing, SithThing* pTemplate)
 }
 void sithThing_SetPositionAndOrient(SithThing* pThing, rdVector3* pPos, rdMatrix34* pOrient) { pThing->position = *pPos; pThing->orient = *pOrient; }
 void sithThing_EnterSector(SithThing* pThing, SithSector* pSector, int bQuiet, int bNoNotify) { CHECK(bQuiet && bNoNotify); pThing->sector = pSector; }
-void sithThing_Initialize(SithThing* pThing) { CHECK(pThing->sector); }
+static SithAIControlBlock guard;
+void sithThing_Initialize(SithThing* pThing)
+{
+    CHECK(pThing->sector);
+    pThing->actor = NULL;
+    if (pThing->controlType != SITH_CT_AI)
+        return;
+    memset(&guard, 0, sizeof(guard));
+    pThing->actor = &guard;
+}
 static int finished;
 void sithThing_LoadPostProcess(void) { ++finished; }
 static int moved;
@@ -138,6 +177,9 @@ static void forget(void)
     for (int i = 0; world.aThings && i < world.numThingsLoaded; i++)
         if (world.aThings[i].moveType == SITH_MT_PATH) free(world.aThings[i].trackParams.aFrames);
     free(world.aThings);
+    free(world.aSoundClasses);
+    free(guard.aFrames);
+    memset(&guard, 0, sizeof(guard));
     memset(&world, 0, sizeof(world));
     while (loaded) free(aLoaded[--loaded].p);
     memset(aLoaded, 0, sizeof(aLoaded));
@@ -154,7 +196,7 @@ static const char* add(void)
     memset(&world, 0, sizeof(world));
     world.aSectors = aSectors;
     world.numThings = -1;
-    puppets = finished = 0;
+    puppets = finished = scripts = checked = 0;
     sithWorld_g_pCurrentWorld = sithWorld_g_pLastLoadedWorld = NULL;
     const char* pError = ojIndyThings_Add(&world, &objects);
     memset(copy, 0xee, level.bytes);
@@ -181,7 +223,9 @@ static void values(void)
     CHECK(find("tent.3do") && find("hat.3do") && find("dust.spr") && find("indy.pup") && find("indy.3do") && !find("TENT.3do"));
 
     CHECK(world.numKeyframes == 2 && !strcmp(aKeys[0].name, "walk.key") && aKeys[1].id == 1);
-    CHECK(aKeys[0].type == 0xffff && aKeys[0].numFrames == 30 && aKeys[0].fps == 15.0 && aKeys[0].numJoints == 5 && !aKeys[0].numMarkers);
+    CHECK(aKeys[0].type == 0xffff && aKeys[0].numFrames == 30 && aKeys[0].fps == 15.0 && aKeys[0].numJoints == 5);
+    CHECK(aKeys[0].numMarkers == 2 && aKeys[0].markers.marker_float[0] == 3.5 && aKeys[0].markers.marker_int[1] == 19);
+    CHECK(aKeys[1].numMarkers == 1 && aKeys[1].markers.marker_int[0] == 2);
     CHECK(!strcmp(aKeys[0].aNodes[4].aMeshName, "a") && aKeys[0].aNodes[4].numEntries == 3 && aKeys[0].aNodes[4].nodeNum == 4);
     CHECK(aKeys[0].aNodes[0].numEntries == 1 && !aKeys[0].aNodes[1].numEntries && !aKeys[0].aNodes[1].aEntries);
     const rdAnimEntry* pStep = &aKeys[0].aNodes[4].aEntries[2];
@@ -191,11 +235,14 @@ static void values(void)
 
     const SithThing* t = aTemplates;
     CHECK(world.numThingTemplates == 9 && !strcmp(t[0].aName, "_actor") && t[0].type == SITH_THING_ACTOR);
-    CHECK(t[0].flags == (SITH_TF_10 | SITH_TF_STANDABLE | SITH_TF_80 | SITH_TF_DISABLED | SITH_TF_METAL | SITH_TF_EARTH | SITH_TF_WATER));
+    CHECK(t[0].flags == (SITH_TF_10 | SITH_TF_STANDABLE | SITH_TF_80 | SITH_TF_CAPTURED | SITH_TF_DISABLED | SITH_TF_METAL | SITH_TF_EARTH
+                         | SITH_TF_WATER | SITH_TF_DROWNS | SITH_TF_WATERCREATURE | SITH_TF_SPLASHES));
     CHECK(t[0].moveType == SITH_MT_PHYSICS && t[0].collide == SITH_COLLIDE_FACE && t[0].moveSize == 0.25 && t[0].collideSize == 0.5);
     CHECK((float)t[0].ownLight.y == 0.1f * 2.0f);
     CHECK(t[1].physicsParams.flags == 0x4a50 && t[1].physicsParams.mass == 1000.0 && t[1].physicsParams.height == 1001.0);
-    CHECK(t[1].physicsParams.airDrag == 1002.0 && t[1].physicsParams.surfDrag == 1003.0 && t[1].physicsParams.staticDrag == 1004.0);
+    CHECK(t[1].physicsParams.airDrag == 1002.0 && t[1].physicsParams.surfDrag == 1003.0);
+    // Who is slower than this stands still. It goes by a frame of the original, and this engine takes five steps in one.
+    CHECK(fabs(t[1].physicsParams.staticDrag - 1004.0 * 30.0 * DELTA_PHYSTICK_FPS) < 0.01);
     CHECK(t[1].physicsParams.angularVelocity.x == 1005.0 && t[1].physicsParams.vel.x == 1008.0 && t[1].physicsParams.maxRotationVelocity == 1011.0);
     CHECK(t[1].physicsParams.maxVelocity == 1012.0 && t[1].physicsParams.orientSpeed == 1013.0 && t[1].physicsParams.buoyancy == 1014.0);
     CHECK(t[1].actorParams.health == 50.0 && t[1].actorParams.maxHealth == 51.0 && t[1].actorParams.maxThrust == 52.0);
@@ -205,18 +252,44 @@ static void values(void)
     CHECK(t[0].pPuppetClass == find("indy.pup") && t[1].pPuppetClass == t[0].pPuppetClass && !t[2].pPuppetClass && puppets == 2);
     CHECK(t[1].renderData.model3 == find("indy.3do") && t[2].renderData.model3 == find("tent.3do") && t[6].renderData.sprite3 == find("dust.spr"));
     CHECK(t[3].type == SITH_THING_WEAPON && t[7].type == SITH_THING_GHOST && t[8].type == SITH_THING_GHOST);
+    CHECK(pPosesOf == t[0].pPuppetClass && t[1].pSoundClass == find("indy.snd") && !t[2].pSoundClass);
 
-    const SithThing* p = world.aThings;
-    CHECK(sithWorld_g_pCurrentWorld == &world && finished == 1 && world.numThingsLoaded == 4);
-    CHECK(p[0].type == SITH_THING_COG && p[0].sector == &aSectors[1] && p[0].position.x == 10.0 && p[0].position.z == 12.0);
+    // What only some of them have. Whoever makes one is turned some way, and its own turn comes on top.
     rdMatrix34 orient;
     rdVector3 turn = {13.0, 14.0, 15.0};
     rdMatrix_BuildRotate34(&orient, &turn);
+    CHECK(!memcmp(&t[2].orient, &orient, sizeof(orient)) && t[2].msecLifeLeft == 1507);
+    CHECK(t[0].actorParams.flags == 0x20 && t[0].controlType == SITH_CT_AI && t[0].pClass == find("guard.ai"));
+    CHECK(!t[0].actorParams.pWeaponTemplate && t[1].pCog == find("door.cog") && !t[2].pCog); // nobody has read `shot` yet
+    const SithWeaponInfo* w = &t[3].weaponParams;
+    CHECK(w->flags == 0x300 && w->damage == 7.0 && w->minDamage == 3.0 && w->damageType == 16 && w->range == 2.5);
+    const SithExplosionInfo* e = &t[4].explosionParams;
+    CHECK(e->damage == 20.0 && e->damageType == 4 && e->range == 1.5 && e->force == 60.0 && e->msecBlastTime == 100);
+    const SithParticleInfo* c = &t[6].particleParams;
+    CHECK(t[6].type == SITH_THING_PARTICLE && c->flags == 0x11 && c->count == 80 && c->material == &foam && (float)c->size == 0.008f);
+    CHECK(c->growthSpeed == 9.0 && (float)c->minRadius == 0.01f && (float)c->range == 0.1f && c->rate == 15.0);
+    CHECK(c->pitchRange == 30.0 && c->yawRange == 60.0);
+
+    const SithThing* p = world.aThings;
+    CHECK(sithWorld_g_pCurrentWorld == &world && finished == 1 && world.numThingsLoaded == 5 && scripts == 1 && checked == 1);
+    CHECK(p[0].type == SITH_THING_COG && p[0].sector == &aSectors[1] && p[0].position.x == 10.0 && p[0].position.z == 12.0);
     CHECK(!memcmp(&p[0].orient, &orient, sizeof(orient)) && p[0].flags == (aTemplates[0].flags & ~SITH_TF_DISABLED));
     CHECK(p[0].trackParams.loadedFrames == 1 && p[0].trackParams.sizeFrames == 1 && p[0].trackParams.aFrames[0].pos.y == 1.0);
     CHECK(p[0].trackParams.aFrames[0].rot.z == 5.0 && p[0].signature == 7 && p[0].guid == 0);
     CHECK(p[1].type == SITH_THING_PLAYER && p[1].sector == &aSectors[0] && p[1].pPuppetClass && p[1].signature == 8 && p[1].guid == 1);
     CHECK(!p[2].type && !p[3].type); // one has no room, the other is an empty place
+    CHECK(p[4].type == SITH_THING_ACTOR && p[4].controlType == SITH_CT_PLOT && !p[4].actor); // no scripts, so he only stands there
+
+    // An object that is gone isn't mistaken for the one that has its place now.
+    world.numThings = 4;
+    const ojIndyRef tent = ojIndyThings_Remember(&p[0]), nobody = ojIndyThings_Remember(NULL);
+    CHECK(ojIndyThings_Recall(tent) == &p[0] && !ojIndyThings_Recall(nobody));
+    world.aThings[0].signature = 100;
+    CHECK(!ojIndyThings_Recall(tent));
+    world.aThings[0].signature = tent.signature;
+    world.aThings[0].type = SITH_THING_FREE;
+    CHECK(!ojIndyThings_Recall(tent));
+    world.aThings[0].type = SITH_THING_COG;
 
     // Only those who are there and awake get new poses.
     world.numThings = 3;
@@ -231,6 +304,27 @@ static void values(void)
     ojIndyThings_Advance(0.5, &world.aThings[1]);
     CHECK(!moved);
     forget();
+}
+
+/* With scripts people think for themselves, and what a scene fades with waits for its script. */
+static void alive(void)
+{
+    bScripts = 1;
+    prepare();
+    memcpy(file + at.templates + 568 * 2 + 216, "gen_FadePlate.3do", 18);
+    CHECK(!add());
+    const SithThing* p = world.aThings;
+    CHECK(!(p[0].flags & SITH_TF_DISABLED) && p[4].controlType == SITH_CT_AI && p[4].pClass == find("guard.ai") && p[4].actor == &guard);
+    CHECK(guard.sizeFrames == 1 && guard.loadedFrames == 1 && guard.aFrames[0].x == 80.0 && guard.aFrames[0].z == 82.0);
+    forget();
+
+    prepare();
+    memcpy(file + at.particles + 36, "gone.mat", 8);
+    memcpy(file + at.templates + 64, "shot", 5); // a name that two of them have: the first one counts
+    CHECK(!add());
+    CHECK(aTemplates[6].type == SITH_THING_GHOST); // particles without a picture
+    forget();
+    bScripts = 0;
 }
 
 /* A model or an animation class that can't be read, and objects that aren't meant to be seen yet. */
@@ -261,8 +355,9 @@ static void gaps(void)
 
 static void refusals(void)
 {
-    static const char* const aErrors[] = {"models", "models", "animations", "animations", "templates"};
-    for (noRoom = 1; noRoom <= 5; noRoom++)
+    static const char* const aErrors[] = {"models", "models", "animations", "animations", "templates", "people"};
+    bScripts = 1;
+    for (noRoom = 1; noRoom <= 6; noRoom++)
     {
         prepare();
         const char* pError = add();
@@ -275,7 +370,7 @@ static void refusals(void)
     CHECK(!add());
     forget();
     const int needed = allocations;
-    CHECK(needed == 7); // two lists of joints, three joints, the list of objects and one way
+    CHECK(needed == 9); // two lists of joints, three joints, sounds of people, the objects, one way and one point to go to
     for (failing = 0; failing < needed; failing++)
     {
         prepare();
@@ -287,33 +382,6 @@ static void refusals(void)
     failing = -1;
 }
 
-static void wear(void)
-{
-    static rdMesh aBody[2], aHat[1], aTwo[2];
-    static rdHierarchyNode aNodes[2];
-    static SithThing thing;
-    static rdModel3 body;
-    rdModel3* pHat = load("hat.3do", sizeof(rdModel3));
-    rdModel3* pTwo = load("two.3do", sizeof(rdModel3));
-    aBody[0].mesh_num = 0; aBody[1].mesh_num = 1;
-    aBody[0].radius = 1.0; aBody[1].radius = 2.0; aHat[0].radius = 3.0;
-    strcpy(aNodes[0].name, "INBODY"); strcpy(aNodes[1].name, "INHAT");
-    aNodes[1].meshIdx = 1;
-    body.numGeos = 1; body.aGeos[0].numMeshes = 2; body.aGeos[0].aMeshes = aBody; body.numHNodes = 2; body.aHierarchyNodes = aNodes;
-    pHat->numGeos = 1; pHat->aGeos[0].numMeshes = 1; pHat->aGeos[0].aMeshes = aHat;
-    pTwo->numGeos = 1; pTwo->aGeos[0].numMeshes = 2; pTwo->aGeos[0].aMeshes = aTwo;
-    thing.renderData.type = RD_THING_MODEL3;
-    thing.renderData.model3 = &body;
-    ojIndyThings_Wear(&thing, "inhat", "two.3do"); // of these one doesn't know which
-    ojIndyThings_Wear(&thing, "inshoe", "hat.3do");
-    ojIndyThings_Wear(&thing, "inhat", "not_here.3do");
-    CHECK(aBody[0].radius == 1.0 && aBody[1].radius == 2.0 && aHat[0].radius == 3.0);
-    ojIndyThings_Wear(&thing, "inhat", "HAT.3do");
-    CHECK(aBody[0].radius == 1.0 && aBody[1].radius == 3.0 && aHat[0].radius == 2.0);
-    CHECK(aBody[1].mesh_num == 1 && aHat[0].mesh_num == 0);
-    forget();
-}
-
 int main(void)
 {
     services.alloc = test_alloc;
@@ -321,8 +389,8 @@ int main(void)
     pSithHS = rdroid_g_pHS = std_g_pHS = &services;
     values();
     gaps();
+    alive();
     refusals();
-    wear();
     free(copy);
     puts("Infernal Machine models, animations, templates and objects passed");
     return 0;

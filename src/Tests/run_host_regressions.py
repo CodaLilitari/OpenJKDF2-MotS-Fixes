@@ -38,7 +38,7 @@ GROUPS = (
     ("indy-objects", "Indy models, animations, templates and objects in a level's file", ["address", "undefined"]),
     ("indy-sounds", "Indy sounds, which come packed in a level's file", ["address", "undefined"]),
     ("indy-walk", "Indy's pace, jump and camera against the game's own numbers", ["address", "undefined"]),
-    ("indy-world", "Indy levels and objects as worlds of this engine, skies and options", ["address", "undefined"]),
+    ("indy-world", "Indy levels, objects and scenes as worlds of this engine, skies and options", ["address", "undefined"]),
     ("material-rows", "Packed material rows", ["address", "undefined"]),
     ("mip-span", "Large pictures cover the same area at every stored size", ["address", "undefined"]),
     ("droidworks-missions", "DroidWorks mission start, goals, paint tool and beam commands", ["address", "undefined"]),

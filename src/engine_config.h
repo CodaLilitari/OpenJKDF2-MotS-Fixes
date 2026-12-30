@@ -105,6 +105,10 @@
 #define SITHCOG_SYMBOL_LIMIT (2048) // JK was 512, MoTS/DW are 1024
 #define SITHCOG_LINKED_SYMBOL_LIMIT (2048)
 #define SITHCOG_MAX_LINKS (2048)
+// Added: how many values a level can hand to one script, and how long a value's text can be. Jedi Knight's games
+// stop at 128 and 32 as before. Scripts of Infernal Machine have up to 174 and names of up to 39 letters.
+#define SITHCOG_MAX_SYMBOL_REFS (256)
+#define SITHCOG_SYMBOL_REF_TEXT (64)
 #define SITHCOG_NODE_STACKDEPTH (0x800) // JK was 0x200, MoTS is 0x400
 #elif defined(TARGET_RETRO_HOMEBREW)
 
@@ -112,6 +116,8 @@
 #define SITHCOG_SYMBOL_LIMIT (1024) // JK was 512, MoTS/DW are 1024
 #define SITHCOG_LINKED_SYMBOL_LIMIT (256)
 #define SITHCOG_MAX_LINKS (512)
+#define SITHCOG_MAX_SYMBOL_REFS (128)
+#define SITHCOG_SYMBOL_REF_TEXT (32)
 #define SITHCOG_NODE_STACKDEPTH (0x400) // JK was 0x200, MoTS is 0x400
 
 #else // !QOL_IMPROVEMENTS
@@ -119,8 +125,14 @@
 #define SITHCOG_SYMBOL_LIMIT (1024) // JK was 512, MoTS/DW are 1024
 #define SITHCOG_LINKED_SYMBOL_LIMIT (256)
 #define SITHCOG_MAX_LINKS (512)
+#define SITHCOG_MAX_SYMBOL_REFS (128)
+#define SITHCOG_SYMBOL_REF_TEXT (32)
 #define SITHCOG_NODE_STACKDEPTH (0x400) // JK was 0x200, MoTS is 0x400
 #endif // QOL_IMPROVEMENTS
+
+// Added: a script's own symbols are numbered from 0, and the verbs and messages that all scripts share follow after them
+// from here on. Jedi Knight's games leave room for 256. A script of Infernal Machine can have more.
+#define SITHCOG_FIRST_GLOBAL_SYMBOL (Main_bIndy ? SITHCOG_LINKED_SYMBOL_LIMIT : 0x100)
 
 // Weapon-related limits
 #define MAX_DEFLECTION_BOUNCES (6)

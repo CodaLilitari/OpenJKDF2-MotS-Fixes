@@ -42,6 +42,12 @@ static void values(void)
     CHECK(key.markers == 2 && key.joints == 5 && key.nodes == 2);
     ojIndy_GetKey(&o,1,&key);
     CHECK(!strcmp(key.name,"stand.key") && key.frames == 1 && key.fps == 30.0f && key.joints == 64 && key.nodes == 1);
+    float frame;
+    uint32_t what;
+    ojIndy_GetKeyMarker(&o,0,&frame,&what);
+    CHECK(frame == 3.5f && what == 1);
+    ojIndy_GetKeyMarker(&o,1,&frame,&what);
+    CHECK(frame == 7.0f && what == 19);
     ojIndyKeyNode node;
     ojIndy_GetKeyNode(&o,1,&node);
     CHECK(!strcmp(node.name,"b") && node.joint == 0 && node.entries == 1);
@@ -67,6 +73,10 @@ static void values(void)
     CHECK(t.isActor && t.actor.flags == 0x20 && t.actor.health == 0.0f && t.actor.maxHealth == 1.0f);
     CHECK(t.actor.maxThrust == 2.0f && t.actor.maxTurnThrust == 3.0f && t.actor.jumpSpeed == 6.0f);
     CHECK(same(t.actor.eyeOffset,7,3) && t.actor.minHeadPitch == 10.0f && t.actor.maxHeadPitch == 11.0f);
+    CHECK(!strcmp(t.actor.weapon,"shot") && !strcmp(t.aiClass,"guard.ai") && t.pointCount == 2);
+    float point[3];
+    ojIndy_GetPoint(&t,1,point);
+    CHECK(same(point,73,3));
     CHECK(ojIndy_NextThing(&reader,&t));
     CHECK(!strcmp(t.base,"_actor") && !strcmp(t.name,"indy") && t.type == OJ_INDY_THING_PLAYER && t.look == OJ_INDY_LOOK_MODEL);
     CHECK(!strcmp(t.picture,"indy.3do") && !strcmp(t.soundClass,"indy.snd") && !strcmp(t.created,"dust") && !strcmp(t.script,"door.cog"));
@@ -74,9 +84,17 @@ static void values(void)
     CHECK(ojIndy_NextThing(&reader,&t));
     CHECK(t.move == OJ_INDY_MOVE_PATH && !t.frameCount && !t.hasPhysics && !t.isActor);
     CHECK(ojIndy_NextThing(&reader,&t) && t.type == OJ_INDY_THING_WEAPON && t.physics.flags == 0x4a51);
-    CHECK(ojIndy_NextThing(&reader,&t) && t.type == OJ_INDY_THING_EXPLOSION && !t.hasPhysics);
+    CHECK(t.weapon.flags == 0x300 && !strcmp(t.weapon.hit,"bang") && t.weapon.damage == 7.0f && t.weapon.leastDamage == 3.0f);
+    CHECK(t.weapon.damageType == 16 && t.weapon.range == 2.5f);
+    CHECK(ojIndy_NextThing(&reader,&t) && t.type == OJ_INDY_THING_EXPLOSION && !t.hasPhysics && !t.aiClass);
+    CHECK(t.explosion.flags == 0x105 && t.explosion.damage == 20.0f && t.explosion.damageType == 4 && t.explosion.range == 1.5f);
+    CHECK(t.explosion.force == 60.0f && t.explosion.blastTime == 100);
     CHECK(ojIndy_NextThing(&reader,&t) && t.type == OJ_INDY_THING_ITEM && t.physics.flags == 0x4a52);
-    for (int i = 0; i < 3; ++i) CHECK(ojIndy_NextThing(&reader,&t));
+    CHECK(ojIndy_NextThing(&reader,&t) && t.type == OJ_INDY_THING_PARTICLE && t.particles.flags == 0x11 && t.particles.count == 80);
+    CHECK(!strcmp(t.particles.material,"foam.mat") && t.particles.growth == 9.0f && t.particles.least == 0.01f && t.particles.most == 0.1f);
+    CHECK(t.particles.size == 0.008f && t.particles.rate == 15.0f && t.particles.pitch == 30.0f && t.particles.yaw == 60.0f);
+    CHECK(ojIndy_NextThing(&reader,&t) && t.type == OJ_INDY_THING_HINT);
+    CHECK(ojIndy_NextThing(&reader,&t));
     CHECK(t.type == OJ_INDY_THING_POLYLINE && !ojIndy_NextThing(&reader,&t));
 
     float position[3], turn[3];
@@ -89,6 +107,9 @@ static void values(void)
     ojIndy_GetFrame(&t,1,position,turn);
     CHECK(same(position,12,3) && same(turn,15,3));
     CHECK(ojIndy_NextThing(&reader,&t) && t.type == OJ_INDY_THING_FREE && !t.frameCount);
+    CHECK(ojIndy_NextThing(&reader,&t) && t.type == OJ_INDY_THING_ACTOR && t.physics.flags == 8 && t.pointCount == 1);
+    ojIndy_GetPoint(&t,0,point);
+    CHECK(!strcmp(t.aiClass,"GUARD.ai") && same(point,80,3));
     CHECK(!ojIndy_NextThing(&reader,&t));
 }
 
@@ -120,6 +141,7 @@ static void refusals(void)
     REFUSED(at.keys+80,1); REFUSED(at.keys+80,many); REFUSED(at.keys+84,65); REFUSED(at.keys+84,1); REFUSED(at.keys+88,3); REFUSED(at.keys+88,many);
     write(); memset(file+at.keys,'x',64); CHECK(read(&o));
     write(); memset(file+at.nodes,'x',64); CHECK(read(&o));
+    REFUSED(at.markers,endless); REFUSED(at.markers+16,endless);
     REFUSED(at.nodes+64,5); REFUSED(at.nodes+64,0); REFUSED(at.nodes+68,0); REFUSED(at.nodes+68,many);
     REFUSED(at.entries,endless); REFUSED(at.entries,0xbf800000); REFUSED(at.entries+56,0); REFUSED(at.entries+56+8,endless); REFUSED(at.entries+52,endless);
 
@@ -136,6 +158,16 @@ static void refusals(void)
     for (unsigned i = 0; i < 11; ++i) { REFUSED(at.templateCounts+4*i,many); REFUSED(at.thingCounts+4*i,many); }
     REFUSED(at.frameCounts,2); REFUSED(at.frameCounts,0); REFUSED(at.frameCounts,many); REFUSED(at.frames+4,endless);
     REFUSED(at.templatePhysics+60,endless); REFUSED(at.templateActors+68,endless); REFUSED(at.templateActors+136,endless);
+    REFUSED(at.weapon+68,endless); REFUSED(at.weapon+84,endless); REFUSED(at.explosion+4,endless); REFUSED(at.explosion+16,endless);
+    REFUSED(at.particles+4,endless); REFUSED(at.particles+20,endless); REFUSED(at.particles+32,endless);
+    REFUSED(at.mind+64,1); REFUSED(at.mind+64,3); REFUSED(at.mind+64,many); REFUSED(at.points+20,endless);
+    REFUSED(at.thingMind+64,0); REFUSED(at.thingMind+64,2); REFUSED(at.thingPoints,endless);
+    static const char *const ends[] = {"weapon","particles","mind","actor"};
+    for (unsigned i = 0; i < 4; ++i) {
+        write();
+        memset(file+(i == 0 ? at.weapon+4 : i == 1 ? at.particles+36 : i == 2 ? at.mind : at.templateActors+4),'x',64);
+        if (!read(&o)) { fprintf(stderr,"a name without an end: %s\n",ends[i]); exit(1); }
+    }
     REFUSED(at.pvs,4); REFUSED(at.pvs,many);
     write(); level.templates++; CHECK(read(&o));
     write(); level.things = UINT32_MAX; CHECK(read(&o));

@@ -66,7 +66,7 @@ int32_t sithCog_Startup()
         stdPrintf(pSithHS->errorPrint, ".\\Cog\\sithCog.c", 124, "Could not allocate COG hashtable.");
         return 0;
     }
-    sithCog_g_pSymbolTable->firstId = 0x100;
+    sithCog_g_pSymbolTable->firstId = SITHCOG_FIRST_GLOBAL_SYMBOL; // Altered: was 0x100
     sithCogFunction_Startup(sithCog_g_pSymbolTable);
     sithCogFunctionThing_Startup(sithCog_g_pSymbolTable);
     sithCogFunctionAI_Startup(sithCog_g_pSymbolTable);
@@ -115,7 +115,18 @@ int32_t sithCog_Startup()
     sithCog_AddIntSymbol(sithCog_g_pSymbolTable, 38, "leave");
     sithCog_AddIntSymbol(sithCog_g_pSymbolTable, 39, "splash");
     sithCog_AddIntSymbol(sithCog_g_pSymbolTable, 40, "trigger");
-    if (Main_bDwCompat) {
+    if (Main_bIndy) { // Added: the numbers are our own, nothing but this table knows them
+        sithCog_AddIntSymbol(sithCog_g_pSymbolTable, SITH_MESSAGE_INDY_CALLBACK, "callback");
+        sithCog_AddIntSymbol(sithCog_g_pSymbolTable, SITH_MESSAGE_INDY_AIM, "aim");
+        sithCog_AddIntSymbol(sithCog_g_pSymbolTable, SITH_MESSAGE_INDY_ARRIVEDWPNT, "arrivedwpnt");
+        sithCog_AddIntSymbol(sithCog_g_pSymbolTable, SITH_MESSAGE_INDY_UPDATEWPNTS, "updatewpnts");
+        sithCog_AddIntSymbol(sithCog_g_pSymbolTable, SITH_MESSAGE_INDY_BOARDED, "boarded");
+        sithCog_AddIntSymbol(sithCog_g_pSymbolTable, SITH_MESSAGE_INDY_UNBOARDED, "unboarded");
+        sithCog_AddIntSymbol(sithCog_g_pSymbolTable, SITH_MESSAGE_INDY_STATECHANGE, "statechange");
+        sithCog_AddIntSymbol(sithCog_g_pSymbolTable, SITH_MESSAGE_INDY_INITIALIZED, "initialized");
+        sithCog_AddIntSymbol(sithCog_g_pSymbolTable, SITH_MESSAGE_INDY_MISSED, "missed");
+    }
+    else if (Main_bDwCompat) {
         sithCog_AddIntSymbol(sithCog_g_pSymbolTable, 41, "laserhit");
         sithCog_AddIntSymbol(sithCog_g_pSymbolTable, 42, "cut");
         sithCog_AddIntSymbol(sithCog_g_pSymbolTable, 43, "injected");
@@ -449,7 +460,7 @@ int32_t sithCog_Open()
         v2 = sithWorld_g_pStaticWorld->aCogs;
         for (int32_t i = 0; i < sithWorld_g_pStaticWorld->numCogs; i++)
         {
-            for (int32_t j = 0; j < v2->pScript->numSymbolRefs; j++)
+            for (int32_t j = 0; !Main_bIndy && j < v2->pScript->numSymbolRefs; j++) // Altered: see ojIndyScripts_Link
             {
                 v3 = &v2->pScript->aSymRefs[j];
                 if ( _strlen(v3->value) )
@@ -475,7 +486,7 @@ int32_t sithCog_Open()
         {
             v10 = 0;
             v6 = aCogs->pScript->aSymRefs;
-            if ( aCogs->pScript->numSymbolRefs )
+            if ( aCogs->pScript->numSymbolRefs && !Main_bIndy ) // Altered: see ojIndyScripts_Link
                 break;
 LABEL_25:
 #ifdef COG_HEAP_INIT_ARGS
@@ -1953,6 +1964,8 @@ int sithCog_LinkCogToThing(sithCog *pCog, SithThing *pThing, int linkId, int mas
         return 0;
     if ( linkId >= 0 )
     {
+        if ( sithCog_numThingLinks >= SITHCOG_MAX_LINKS ) // Added: the list is full
+            return 0;
         pThing->flags |= SITH_TF_CAPTURED;
         sithCog_aThingLinks[sithCog_numThingLinks].thing = pThing;
         sithCog_aThingLinks[sithCog_numThingLinks].cog = pCog;
@@ -1972,6 +1985,8 @@ int sithCog_LinkCogToSurface(sithCog *pCog, SithSurface *pSurface, int linkId, i
         return 0;
     if ( linkId >= 0 )
     {
+        if ( sithCog_numSurfaceLinks >= SITHCOG_MAX_LINKS ) // Added: the list is full
+            return 0;
         pSurface->flags |= SITH_SURFACE_COG_LINKED;
         sithCog_aSurfaceLinks[sithCog_numSurfaceLinks].surface = pSurface;
         sithCog_aSurfaceLinks[sithCog_numSurfaceLinks].cog = pCog;
@@ -1990,6 +2005,8 @@ int sithCog_LinkCogToSector(sithCog *pCog, SithSector *pSector, int linkId, int 
         return 0;
     if ( linkId >= 0 )
     {
+        if ( sithCog_numSectorLinks >= SITHCOG_MAX_LINKS ) // Added: the list is full
+            return 0;
         pSector->flags |= SITH_SECTOR_COGLINKED;
         sithCog_aSectorLinks[sithCog_numSectorLinks].sector = pSector;
         sithCog_aSectorLinks[sithCog_numSectorLinks].cog = pCog;

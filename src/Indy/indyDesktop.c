@@ -25,7 +25,7 @@ static const char *const banks[] = {"Jones3D.gob", "CD1.gob", "CD2.gob"};
 
 typedef struct {
     const char *data, *file, *level;
-    int inspect, list, headless, shared, version, fly, walk, hasView, presses;
+    int inspect, list, headless, shared, version, fly, walk, scene, hasView, presses;
     const char *userDir, *shot;
     float view[5];
     ojIndyPress press[OJ_INDY_MAX_PRESSES];
@@ -76,7 +76,7 @@ static int place(const char *s, float out[5])
 static int pressList(const char *s, ojIndyPress out[OJ_INDY_MAX_PRESSES])
 {
     static const char *const names[] = {"forward","back","left","right","turnleft","turnright",
-                                        "lookup","lookdown","up","down","shift","fly","wait"};
+                                        "lookup","lookdown","up","down","shift","fly","use","wait"};
     int count = 0;
     while (s && count < OJ_INDY_MAX_PRESSES) {
         ojIndyPress press = {0,0};
@@ -121,6 +121,7 @@ static int parse(Request *r, int argc, char **argv)
         else if (!strcmp(arg,"--headless")) r->headless = 1;
         else if (!strcmp(arg,"--fly")) r->fly = 1;
         else if (!strcmp(arg,"--walk")) r->walk = 1;
+        else if (!strcmp(arg,"--scene")) r->scene = 1;
         else if (!strcmp(arg,"--view")) {
             if (r->hasView || !place(value,r->view)) return 0;
             r->hasView = 1;
@@ -162,6 +163,7 @@ static int parse(Request *r, int argc, char **argv)
     if (r->fly && r->walk) return 0;
     if (r->fly || r->walk ? !r->data || r->headless || r->version : r->hasView || r->shot) return 0;
     if (r->presses && !r->shot) return 0;
+    if (r->scene && (!r->walk || !r->shot || r->hasView)) return 0;
     if (!r->inspect && (r->selection.material >= 0 || r->selection.surface >= 0 ||
                         r->selection.fromSector >= 0)) return 0;
     return 1;
@@ -458,6 +460,7 @@ static int inEngine(const Request *r, int argc, char **argv)
         return fail(error);
     }
     game.bWalk = r->walk;
+    game.bScene = r->scene;
     game.bHasView = r->hasView;
     memcpy(game.view,r->view,sizeof(game.view));
     game.numPresses = r->presses;
@@ -547,7 +550,7 @@ int ojIndy_TryMain(int argc, char **argv)
         puts("OpenJedaii -indy [--data GAME_DIR] [--level NAME.cnd | --file COPY.cnd] [--user-dir DIR] [--headless] [game options]\n"
              "  -indy --data GAME_DIR --file COPY.cnd [--headless] [game options]\n"
              "  -indy (--walk | --fly) --data GAME_DIR [--level NAME.cnd | --file COPY.cnd] [--view X,Y,Z,PITCH,YAW]\n"
-             "        [--shot NEW.png [--press KEY[+KEY]:FRAMES[,...]]] [--user-dir DIR] [graphics options]\n"
+             "        [--shot NEW.png [--press KEY[+KEY]:FRAMES[,...]] [--scene]] [--user-dir DIR] [graphics options]\n"
              "  -indy --data GAME_DIR --list\n"
              "  -indy --inspect (--file COPY.cnd [--data GAME_DIR] | --data GAME_DIR [--level NAME.cnd | --shared])\n"
              "        [--surface INDEX] [--material SLOT] [--route FROM TO]\n"

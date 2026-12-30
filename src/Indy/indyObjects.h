@@ -29,6 +29,8 @@ enum {
     OJ_INDY_MOVE_PHYSICS = 1,
     OJ_INDY_MOVE_PATH = 2,
     OJ_INDY_CONTROL_AI = 2,
+    OJ_INDY_CONTROL_EXPLOSION = 6,
+    OJ_INDY_CONTROL_PARTICLE = 7,
     OJ_INDY_LOOK_MODEL = 1,
     OJ_INDY_LOOK_SPRITE = 4
 };
@@ -41,7 +43,7 @@ typedef struct ojIndyNames {
 /* A list of templates or of placed objects. Only some rows have details, such as
  * how they move. Those are in tables of their own, in the same order. */
 typedef struct ojIndyThings {
-    const uint8_t *rows, *physics, *frameCounts, *frames, *actors;
+    const uint8_t *rows, *physics, *frameCounts, *frames, *actors, *weapons, *explosions, *particles, *minds, *points;
     uint32_t count;
 } ojIndyThings;
 
@@ -81,9 +83,28 @@ typedef struct ojIndyPhysics {
 
 typedef struct ojIndyActor {
     uint32_t flags;
+    const char *weapon; /* the template that he attacks with */
     float health, maxHealth, maxThrust, maxTurnThrust, jumpSpeed;
     float eyeOffset[3], minHeadPitch, maxHeadPitch;
 } ojIndyActor;
+
+/* What flies about: shots, bites and pieces of something that broke. */
+typedef struct ojIndyWeapon {
+    uint32_t flags, damageType;
+    const char *hit; /* the template of what one sees where it hits */
+    float damage, leastDamage, range;
+} ojIndyWeapon;
+
+typedef struct ojIndyExplosion {
+    uint32_t flags, damageType, blastTime; /* milliseconds */
+    float damage, range, force;
+} ojIndyExplosion;
+
+typedef struct ojIndyParticles {
+    uint32_t flags, count;
+    const char *material;
+    float size, growth, least, most, pitch, yaw, rate;
+} ojIndyParticles;
 
 /* A name is empty if there is nothing to tell. An object leaves its model,
  * puppet and script to its template, and a template its puppet and script to the
@@ -102,14 +123,20 @@ typedef struct ojIndyThing {
     float moveSize, collideSize;
     const uint8_t *frames; /* stops of a moving object, see ojIndy_GetFrame */
     uint32_t frameCount;
-    int hasPhysics, isActor;
+    int hasPhysics, isActor; /* the other details are there if type and control say so */
     ojIndyPhysics physics;
     ojIndyActor actor;
+    ojIndyWeapon weapon;
+    ojIndyExplosion explosion;
+    ojIndyParticles particles;
+    const char *aiClass;
+    const uint8_t *points; /* where an actor goes to by himself, see ojIndy_GetPoint */
+    uint32_t pointCount;
 } ojIndyThing;
 
 typedef struct ojIndyThingReader {
     const ojIndyThings *things;
-    uint32_t next, physics, paths, frames, actors;
+    uint32_t next, physics, paths, frames, actors, weapons, explosions, particles, minds, points;
 } ojIndyThingReader;
 
 /* NULL on success. level is what ojIndy_OpenLevel said about the same bytes, and
@@ -119,7 +146,9 @@ const char *ojIndy_OpenObjects(const uint8_t *data, size_t size, const ojIndyLev
 const char *ojIndy_GetName(const ojIndyNames *names, uint32_t index);
 
 void ojIndy_GetKey(const ojIndyObjects *o, uint32_t index, ojIndyKey *out);
-/* Nodes and entries of all animations count on from one animation to the next. */
+/* Marks, nodes and entries of all animations count on from one animation to the next. A mark says at which frame
+ * something happens, such as a foot on the ground, and what. */
+void ojIndy_GetKeyMarker(const ojIndyObjects *o, uint32_t index, float *frame, uint32_t *what);
 void ojIndy_GetKeyNode(const ojIndyObjects *o, uint32_t index, ojIndyKeyNode *out);
 void ojIndy_GetKeyEntry(const ojIndyObjects *o, uint32_t index, ojIndyKeyEntry *out);
 
@@ -127,6 +156,7 @@ void ojIndy_GetKeyEntry(const ojIndyObjects *o, uint32_t index, ojIndyKeyEntry *
 void ojIndy_ReadThings(const ojIndyThings *things, ojIndyThingReader *reader);
 int ojIndy_NextThing(ojIndyThingReader *reader, ojIndyThing *out);
 void ojIndy_GetFrame(const ojIndyThing *thing, uint32_t index, float position[3], float turn[3]);
+void ojIndy_GetPoint(const ojIndyThing *thing, uint32_t index, float position[3]);
 
 #ifdef __cplusplus
 }

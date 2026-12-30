@@ -27,8 +27,13 @@ SOURCES = {
         'Indy/indyLevel', 'Indy/indyObjects', 'Indy/indyThings', 'Primitives/rdVector', 'Primitives/rdMatrix',
         'General/stdMath', 'General/stdString',
     ),
+    'indy_scene_test': (
+        'Indy/indyMotion', 'Indy/indyScene', 'Indy/indyMeshes', 'Indy/indyMinds', 'Indy/indyGround', 'Indy/indyPoses',
+        'Indy/indyWalk', 'Primitives/rdVector', 'Primitives/rdMatrix', 'General/stdMath', 'General/stdString',
+        'General/stdConffile',
+    ),
     'indy_sprite_test': (
-        'Primitives/rdSprite', 'Primitives/rdVector', 'Primitives/rdMatrix', 'General/stdMath', 'General/stdString',
+        'Primitives/rdSprite', 'Primitives/rdParticle', 'Primitives/rdVector', 'Primitives/rdMatrix', 'General/stdMath', 'General/stdString',
     ),
 }
 HEADERS = ('engine_config.h', 'types.h', 'Engine/rdLight.h', 'Engine/rdCamera.h', 'Engine/sithCamera.h',

@@ -8,19 +8,26 @@
 #define ABOVE 0.065f
 #define DEGREE 0.01745329252f
 
-void ojIndy_Walk(float velocity[2], const float way[2], int slowly, float seconds)
+void ojIndy_Walk(float velocity[2], float before[2], const float way[2], int slowly, float seconds)
 {
     const float length = sqrtf(way[0]*way[0] + way[1]*way[1]);
     if (!(length > 0.001f)) { /* he stops at once */
-        velocity[0] = velocity[1] = 0.0f;
+        velocity[0] = velocity[1] = before[0] = before[1] = 0.0f;
         return;
     }
+    const float ahead[2] = {way[0]/length, way[1]/length};
+    float speed = sqrtf(velocity[0]*velocity[0] + velocity[1]*velocity[1]);
     float kept = 1.0f - DRAG*seconds;
     if (kept < 0.0f) kept = 0.0f;
-    for (int i = 0; i < 2; ++i) velocity[i] = velocity[i]*kept + way[i]/length*PUSH*seconds;
+    const int turned = ahead[0]*before[0] + ahead[1]*before[1] < 0.9999f;
+    for (int i = 0; i < 2; ++i) {
+        if (turned) velocity[i] = ahead[i]*speed;
+        velocity[i] = velocity[i]*kept + ahead[i]*PUSH*seconds;
+        before[i] = ahead[i];
+    }
 
     const float most = slowly ? OJ_INDY_WALK : OJ_INDY_RUN;
-    const float speed = sqrtf(velocity[0]*velocity[0] + velocity[1]*velocity[1]);
+    speed = sqrtf(velocity[0]*velocity[0] + velocity[1]*velocity[1]);
     if (speed > most)
         for (int i = 0; i < 2; ++i) velocity[i] *= most/speed;
 }

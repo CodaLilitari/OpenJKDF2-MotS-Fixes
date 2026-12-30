@@ -10,15 +10,18 @@
 
 enum {
     NAME = 64, KEY = 92, MARKER = 8, NODE = 72, ENTRY = 56, THING = 568,
-    PHYSICS = 64, FRAME = 24, ACTOR = 284,
+    PHYSICS = 64, FRAME = 24, ACTOR = 284, WEAPON = 92, EXPLOSION = 1152, PARTICLE = 100, MIND = 68, POINT = 12,
     TABLES = 11, MOST_JOINTS = 64
 };
 
-/* Rows of the tables after a list of things, in their order: physics, number of
- * frames, frames, actors, weapons, explosions, items, particles, hints, minds
- * and the points where those go. */
-static const uint16_t rowSizes[TABLES] = {PHYSICS, 4, FRAME, ACTOR, 92, 1152, 8, 100, 4, 68, 12};
+/* After a list of things come eleven counts, and then as many tables: physics,
+ * number of frames, frames, actors, weapons, explosions, items, hints,
+ * particles, minds and the points where those go. The counts have the particles
+ * before the hints. */
 enum { T_PHYSICS, T_PATHS, T_FRAMES, T_ACTORS, T_WEAPONS, T_EXPLOSIONS, T_ITEMS, T_PARTICLES, T_HINTS, T_MINDS, T_POINTS };
+static const uint16_t rowSizes[TABLES] = {PHYSICS, 4, FRAME, ACTOR, WEAPON, EXPLOSION, 8, PARTICLE, 4, MIND, POINT};
+static const uint8_t tableOrder[TABLES] = {T_PHYSICS, T_PATHS, T_FRAMES, T_ACTORS, T_WEAPONS, T_EXPLOSIONS, T_ITEMS, T_HINTS,
+                                           T_PARTICLES, T_MINDS, T_POINTS};
 
 static int ends(const uint8_t *name)
 {
@@ -56,7 +59,8 @@ static const char *takeKeys(Cursor *c, uint32_t count, ojIndyObjects *o)
             return "an animation without a length";
         if (joints > MOST_JOINTS || keyNodes > joints || keyMarkers > markers - marker || keyNodes > nodes - node)
             return "an animation with too many parts";
-        marker += keyMarkers;
+        for (uint32_t end = marker + keyMarkers; marker < end; ++marker)
+            if (!finiteFloats(o->markers + MARKER*(size_t)marker,1)) return "an animation with an endless mark";
         uint64_t moving = 0;
         for (uint32_t end = node + keyNodes; node < end; ++node) {
             const uint8_t *row = o->nodes + NODE*(size_t)node;
@@ -87,9 +91,10 @@ static const char *takeThings(Cursor *c, uint32_t count, uint32_t sectors, ojInd
     const uint8_t *counts = take(c,TABLES,4);
     if (!out->rows || !counts) return "truncated objects";
     for (unsigned i = 0; i < TABLES; ++i) {
-        sizes[i] = u32(counts + 4*i);
-        tables[i] = take(c,sizes[i],rowSizes[i]);
-        if (!tables[i]) return "truncated details of objects";
+        const unsigned t = tableOrder[i];
+        sizes[t] = u32(counts + 4*t);
+        tables[t] = take(c,sizes[t],rowSizes[t]);
+        if (!tables[t]) return "truncated details of objects";
     }
 
     for (uint32_t i = 0; i < count; ++i) {
@@ -119,7 +124,7 @@ static const char *takeThings(Cursor *c, uint32_t count, uint32_t sectors, ojInd
         frames += n;
     }
     for (uint32_t i = 0; i < sizes[T_MINDS]; ++i) {
-        const uint32_t n = u32(tables[T_MINDS] + 68*(size_t)i + 64);
+        const uint32_t n = u32(tables[T_MINDS] + MIND*(size_t)i + 64);
         if (n > sizes[T_POINTS] - points) return "an actor with too many points to go to";
         points += n;
     }
@@ -130,12 +135,34 @@ static const char *takeThings(Cursor *c, uint32_t count, uint32_t sectors, ojInd
     if (!finiteFloats(tables[T_FRAMES],6*(size_t)frames)) return "an endless path";
     for (uint32_t i = 0; i < sizes[T_PHYSICS]; ++i)
         if (!finiteFloats(tables[T_PHYSICS] + PHYSICS*(size_t)i + 4,15)) return "endless physics";
-    for (uint32_t i = 0; i < sizes[T_ACTORS]; ++i)
-        if (!finiteFloats(tables[T_ACTORS] + ACTOR*(size_t)i + 68,18)) return "an actor with endless numbers";
+    for (uint32_t i = 0; i < sizes[T_ACTORS]; ++i) {
+        const uint8_t *row = tables[T_ACTORS] + ACTOR*(size_t)i;
+        if (!ends(row+4) || !finiteFloats(row+68,18)) return "an actor with endless numbers";
+    }
+    for (uint32_t i = 0; i < sizes[T_WEAPONS]; ++i) {
+        const uint8_t *row = tables[T_WEAPONS] + WEAPON*(size_t)i;
+        if (!ends(row+4) || !finiteFloats(row+68,2) || !finiteFloats(row+84,1)) return "a shot with endless numbers";
+    }
+    for (uint32_t i = 0; i < sizes[T_EXPLOSIONS]; ++i) {
+        const uint8_t *row = tables[T_EXPLOSIONS] + EXPLOSION*(size_t)i;
+        if (!finiteFloats(row+4,1) || !finiteFloats(row+12,2)) return "an endless explosion";
+    }
+    for (uint32_t i = 0; i < sizes[T_PARTICLES]; ++i) {
+        const uint8_t *row = tables[T_PARTICLES] + PARTICLE*(size_t)i;
+        if (!ends(row+36) || !finiteFloats(row+4,5) || !finiteFloats(row+28,2)) return "endless particles";
+    }
+    for (uint32_t i = 0; i < sizes[T_MINDS]; ++i)
+        if (!ends(tables[T_MINDS] + MIND*(size_t)i)) return "a name without an end";
+    if (!finiteFloats(tables[T_POINTS],3*(size_t)points)) return "an actor with an endless way to go";
     out->physics = tables[T_PHYSICS];
     out->frameCounts = tables[T_PATHS];
     out->frames = tables[T_FRAMES];
     out->actors = tables[T_ACTORS];
+    out->weapons = tables[T_WEAPONS];
+    out->explosions = tables[T_EXPLOSIONS];
+    out->particles = tables[T_PARTICLES];
+    out->minds = tables[T_MINDS];
+    out->points = tables[T_POINTS];
     return NULL;
 }
 
@@ -183,6 +210,13 @@ void ojIndy_GetKey(const ojIndyObjects *o, uint32_t index, ojIndyKey *out)
     out->nodes = u32(row+88);
 }
 
+void ojIndy_GetKeyMarker(const ojIndyObjects *o, uint32_t index, float *frame, uint32_t *what)
+{
+    const uint8_t *row = o->markers + MARKER*(size_t)index;
+    *frame = f32(row);
+    *what = u32(row+4);
+}
+
 void ojIndy_GetKeyNode(const ojIndyObjects *o, uint32_t index, ojIndyKeyNode *out)
 {
     const uint8_t *row = o->nodes + NODE*(size_t)index;
@@ -227,6 +261,7 @@ static void getPhysics(const uint8_t *row, ojIndyPhysics *out)
 static void getActor(const uint8_t *row, ojIndyActor *out)
 {
     out->flags = u32(row);
+    out->weapon = (const char *)row+4;
     out->health = f32(row+68);
     out->maxHealth = f32(row+72);
     out->maxThrust = f32(row+76);
@@ -235,6 +270,40 @@ static void getActor(const uint8_t *row, ojIndyActor *out)
     floats(row+96,out->eyeOffset,3);
     out->minHeadPitch = f32(row+108);
     out->maxHeadPitch = f32(row+112);
+}
+
+static void getWeapon(const uint8_t *row, ojIndyWeapon *out)
+{
+    out->flags = u32(row);
+    out->hit = (const char *)row+4;
+    out->damage = f32(row+68);
+    out->leastDamage = f32(row+72);
+    out->damageType = u32(row+80);
+    out->range = f32(row+84);
+}
+
+static void getExplosion(const uint8_t *row, ojIndyExplosion *out)
+{
+    out->flags = u32(row);
+    out->damage = f32(row+4);
+    out->damageType = u32(row+8);
+    out->range = f32(row+12);
+    out->force = f32(row+16);
+    out->blastTime = u32(row+20);
+}
+
+static void getParticles(const uint8_t *row, ojIndyParticles *out)
+{
+    out->flags = u32(row);
+    out->growth = f32(row+4);
+    out->least = f32(row+8);
+    out->most = f32(row+12);
+    out->size = f32(row+16);
+    out->rate = f32(row+20);
+    out->count = u32(row+24);
+    out->pitch = f32(row+28);
+    out->yaw = f32(row+32);
+    out->material = (const char *)row+36;
 }
 
 int ojIndy_NextThing(ojIndyThingReader *r, ojIndyThing *out)
@@ -275,7 +344,24 @@ int ojIndy_NextThing(ojIndyThingReader *r, ojIndyThing *out)
         out->isActor = 1;
         getActor(t->actors + ACTOR*(size_t)r->actors++,&out->actor);
     }
+    if (out->type == OJ_INDY_THING_WEAPON) getWeapon(t->weapons + WEAPON*(size_t)r->weapons++,&out->weapon);
+    if (out->type == OJ_INDY_THING_EXPLOSION)
+        getExplosion(t->explosions + EXPLOSION*(size_t)r->explosions++,&out->explosion);
+    if (out->type == OJ_INDY_THING_PARTICLE)
+        getParticles(t->particles + PARTICLE*(size_t)r->particles++,&out->particles);
+    if (out->control == OJ_INDY_CONTROL_AI) {
+        const uint8_t *mind = t->minds + MIND*(size_t)r->minds++;
+        out->aiClass = (const char *)mind;
+        out->pointCount = u32(mind+64);
+        out->points = t->points + POINT*(size_t)r->points;
+        r->points += out->pointCount;
+    }
     return 1;
+}
+
+void ojIndy_GetPoint(const ojIndyThing *thing, uint32_t index, float position[3])
+{
+    floats(thing->points + POINT*(size_t)index,position,3);
 }
 
 void ojIndy_GetFrame(const ojIndyThing *thing, uint32_t index, float position[3], float turn[3])

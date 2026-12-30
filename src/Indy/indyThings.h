@@ -16,8 +16,10 @@ extern "C" {
  * the like come from the game's archives, see ojIndyGame_Startup. NULL on success, otherwise the reason. */
 const char* ojIndyThings_Add(SithWorld* pWorld, const ojIndyObjects* pObjects);
 
-/* Puts the only mesh of another model in the place of this mesh, as the game's scripts hang things on Indy's belt. */
-void ojIndyThings_Wear(SithThing* pThing, const char* pMesh, const char* pModel);
+/* Objects go, and others take their places. This remembers one all the same. */
+typedef struct ojIndyRef { int32_t place, signature; } ojIndyRef;
+ojIndyRef ojIndyThings_Remember(const SithThing* pThing); // NULL is nobody
+SithThing* ojIndyThings_Recall(ojIndyRef ref);            // NULL if it is gone
 
 /* People and animals of the current world breathe and look about, all but pBut. */
 void ojIndyThings_Advance(flex_t seconds, const SithThing* pBut);

@@ -131,9 +131,9 @@ The optional [exact floor-query cache](../../docs/FLOOR_MISS_CACHE.md) has a sta
 
 `run_indy_world_test.py` compiles the code that turns an Infernal Machine level into a world of this engine, together with the engine's own types, globals and the functions that make and free a world. Made-up levels check the light of every corner, all three kinds of pictures with every stored size, openings, rooms, sky and fog. Then every allocation fails once, and nothing may stay behind. It also checks both skies in Jedi Knight's and Indy's measure, their coordinates for the renderers that draw whole faces, and the options of `-indy --fly`. The gate runs it as `indy-world`. With `--gob CD1.GOB` it builds every level in an archive of your own as well.
 
-The same runner builds two more programs. `indy_things_test.c` places made-up objects: their animations, physics, looks, rooms and ways, and there too every allocation fails once. `indy_sprite_test.c` draws sprites that turn to the camera and sprites that lie as their object does. The first one also checks the light that a room gives to its objects and the options of `-indy --walk`.
+The same runner builds three more programs. `indy_things_test.c` places made-up objects: their animations, physics, looks, rooms, ways, minds and what only some kinds have, with and without scripts, and there too every allocation fails once. `indy_sprite_test.c` draws sprites that turn to the camera, sprites that lie as their object does, and particles. `indy_scene_test.c` runs what scripts set in motion: things that glide, fade and turn, cameras, waiting, voices, hats and holsters, poses, steep floors and animals. In it somebody turns for ten minutes and must still stand upright. The first one also checks the light that a room gives to its objects and the options of `-indy --walk`.
 
-`indy_objects_test.c` reads the part of a level's file that says what stands in it, from a made-up file that is also cut short at every byte and broken at every count. With archives of your own as arguments it reads every level in them. `indy_walk_test.c` compares how Indy runs, jumps and turns, and how the camera follows him, with numbers that were measured on the running game. The gate runs them as `indy-objects` and `indy-walk`.
+`indy_objects_test.c` reads the part of a level's file that says what stands in it, from a made-up file that is also cut short at every byte and broken at every count. With archives of your own as arguments it reads every level in them. `indy_sounds_test.c` packs sounds as the game does, compares every sample, and breaks the blocks. It takes archives too. `indy_walk_test.c` compares how Indy runs, jumps and turns, and how the camera follows him, with numbers that were measured on the running game. The gate runs them as `indy-objects`, `indy-sounds` and `indy-walk`.
 
 ## DroidWorks missions
 
@@ -193,7 +193,11 @@ ctest --test-dir /tmp/openjkdf2-tests --output-on-failure --no-tests=error
   the same process across the JK/MotS cases. It also covers disabled/paused
   scripts, missing handlers, missing files and capacity exhaustion. Client pulse
   cases avoid sending a network message; this is not a remote-peer multiplayer
-  test. Full-game restart or mode-switch behavior is not tested.
+  test. Full-game restart or mode-switch behavior is not tested. On Linux x86-64
+  it also loads two made-up scripts of an Infernal Machine level with the values
+  that the level has for them, more than Jedi Knight's scripts can take. It checks
+  that they stay off if one of them has a command that nobody knows, waits with one
+  of them, and goes back to Jedi Knight.
 
 The resource test uses the existing headless path to bypass GPU uploads. It
 checks bitmap conversion metadata and colorkey behavior, but does not claim

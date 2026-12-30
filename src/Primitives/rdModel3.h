@@ -195,6 +195,8 @@ typedef struct rdMesh
 // Added: the light of the room that a model stands in, instead of the camera's ambient light. NULL for Jedi Knight's.
 extern const rdRoomLight* rdModel3_pRoomLight;
 extern flex_t rdModel3_opacity; // of the whole model, see rdProcEntry
+// Added: says what to draw in the place of an object's mesh. NULL if nothing in the level wears anything.
+extern rdMesh* (*rdModel3_pfGetMesh)(const rdThing* pThing, int mesh, rdMesh* pOwn);
 #endif
 
 model3Loader_t rdModel3_RegisterLoader(model3Loader_t pfFunc);

@@ -1,8 +1,9 @@
 /*
  * OpenJedaii. Infernal Machine levels in OpenJedaii's own engine.
  *
- * So far one flies through a level, or Indy walks through it. The playable game
- * is the separate module that indyDesktop.c starts.
+ * One flies through a level, or Indy walks through it. Its scripts run if the
+ * engine knows all their commands, as in Canyonlands. The playable game is the
+ * separate module that indyDesktop.c starts.
  */
 #ifndef OPENJEDAII_INDY_GAME_H
 #define OPENJEDAII_INDY_GAME_H
@@ -28,6 +29,7 @@ enum
     OJ_INDY_KEY_DOWN = 0x200,
     OJ_INDY_KEY_SHIFT = 0x400,  // faster in flight, slower on foot
     OJ_INDY_KEY_FLY = 0x800,    // from one to the other
+    OJ_INDY_KEY_USE = 0x1000,   // picks something up, or pulls a lever
 };
 
 typedef struct ojIndyPress
@@ -46,6 +48,7 @@ typedef struct ojIndyGameRequest
     char aArchives[3][1024]; // whole paths, the first one wins. Empty ones are skipped
     char folder[1024];      // the settings, where the program works
     int bWalk;              // Indy walks from where the level starts, otherwise one flies
+    int bScene;             // a picture shows the level's opening scene. It has passed by otherwise
     int bHasView;           // otherwise a flight starts in the largest dry room that isn't mostly sky
     float view[5];          // where the camera or Indy starts: position, then pitch and yaw in degrees
     ojIndyPress aPresses[OJ_INDY_MAX_PRESSES]; // instead of the keyboard and the mouse, before the picture
@@ -55,6 +58,9 @@ typedef struct ojIndyGameRequest
 
 // Hands over what to show. Main_bIndy is set from here on.
 void ojIndyGame_Request(const ojIndyGameRequest* pRequest);
+
+// The level's last scene is over, and the program ends. The next level isn't loaded yet.
+void ojIndyGame_EndLevel(void);
 
 int ojIndyGame_Startup(void);
 void ojIndyGame_Advance(void);

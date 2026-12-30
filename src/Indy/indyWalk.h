@@ -14,12 +14,14 @@ extern "C" {
 #define OJ_INDY_WALK 0.13f
 #define OJ_INDY_JUMP_UP 0.72f
 #define OJ_INDY_JUMP_AHEAD 0.75f /* if he runs */
+#define OJ_INDY_JUMP_OFF 0.57f   /* if he slides */
 #define OJ_INDY_SWIM 0.14f
 #define OJ_INDY_SWIM_UNDER 0.28f /* under the surface */
 
-/* One step on firm ground. Both pairs are to the right and forward, and the way
- * is a direction: he runs diagonally as fast as straight ahead. */
-void ojIndy_Walk(float velocity[2], const float way[2], int slowly, float seconds);
+/* One step on firm ground. All pairs are to the right and forward, and the way
+ * is a direction: he runs diagonally as fast as straight ahead. If it is another
+ * one than before, he goes on there with the speed that he has. */
+void ojIndy_Walk(float velocity[2], float before[2], const float way[2], int slowly, float seconds);
 
 /* From one direction to the other by the shorter way, at most that far. Degrees. */
 float ojIndy_Turn(float from, float to, float most);

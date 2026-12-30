@@ -149,6 +149,19 @@ int rdSprite_Draw(rdThing *prdThing, rdMatrix34 *orient)
     rdMeshinfo mesh_in;
 
     rdSprite *sprite = prdThing->sprite3;
+#ifdef SITH_COLORED_ROOMS
+    rdSprite sized; // Added: one that a script of Infernal Machine makes larger, smaller or see-through
+    if ( Main_bIndy && prdThing->pThing && prdThing->pThing->spriteSize.x > 0.0 )
+    {
+        const rdVector3 *pSize = &prdThing->pThing->spriteSize;
+        sized = *sprite;
+        sized.widthHalf = pSize->x * 0.5;
+        sized.heightHalf = pSize->y * 0.5;
+        sized.radius = stdMath_Sqrt(sized.widthHalf * sized.widthHalf + sized.heightHalf * sized.heightHalf);
+        sized.opacity = sprite->opacity * pSize->z;
+        sprite = &sized;
+    }
+#endif
     rdMatrix_TransformPoint34(&vertex_out, &orient->scale, &rdCamera_g_pCurCamera->orient);
     if ( rdroid_curCullFlags & 2 )
         clipResult = rdClip_SphereInFrustrum(rdCamera_g_pCurCamera->pClipFrustum, &vertex_out, sprite->radius);
@@ -246,6 +259,13 @@ int rdSprite_Draw(rdThing *prdThing, rdMatrix34 *orient)
             sprite->face.lightingMode = rdroid_g_curLightingMode;
         }
         procEntry->lightingMode = sprite->face.lightingMode;
+    }
+
+    // Added: a light for every corner, as some of Infernal Machine's ask for, is something that no sprite has
+    if ( procEntry->lightingMode > RD_LIGHTMODE_DIFFUSE )
+    {
+        procEntry->lightingMode = RD_LIGHTMODE_DIFFUSE;
+        procEntry->light_level_static = 0.0;
     }
 
     if ( curTextureMode_ >= sprite->face.textureMode )
