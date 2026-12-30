@@ -81,36 +81,42 @@ static flex_t* sithRender_aVertDynamicRGB = NULL; // red, green and blue blocks 
 static int sithRender_numVertDynamicRGB = 0;
 
 #ifdef SITH_COLORED_ROOMS
-// Added: Infernal Machine sorts its sprites together with the see-through surfaces. Foam below a waterfall covers the
-// water behind it that way, and shines through the water in front of it.
-#define SITHRENDER_MAX_SORTED_SPRITES (256)
-static struct { SithThing* pThing; flex_t ambientLight; } sithRender_aSortedSprites[SITHRENDER_MAX_SORTED_SPRITES];
-static int sithRender_numSortedSprites = 0;
+// Added: Infernal Machine sorts its sprites, its particles and whatever fades with the see-through surfaces. Foam below a
+// waterfall covers the water behind it that way, and shines through the water in front of it.
+#define SITHRENDER_MAX_SORTED_THINGS (256)
+static struct { SithThing* pThing; flex_t ambientLight; rdRoomLight roomLight; } sithRender_aSortedThings[SITHRENDER_MAX_SORTED_THINGS];
+static int sithRender_numSortedThings = 0;
 
-// Keep a sprite for the see-through surfaces. More of them than the list holds are drawn like in the other games.
-static int sithRender_SortSprite(SithThing* pThing)
+// Keep an object for the see-through surfaces. More of them than the list holds are drawn like in the other games.
+static int sithRender_SortThing(SithThing* pThing, const rdRoomLight* pRoomLight)
 {
-    if (pThing->renderData.type != RD_THING_SPRITE3 || sithRender_numSortedSprites >= SITHRENDER_MAX_SORTED_SPRITES)
+    const int bPicture = pThing->renderData.type == RD_THING_SPRITE3 || pThing->renderData.type == RD_THING_PARTICLE;
+    if ((!bPicture && pThing->fading <= 0.0) || sithRender_numSortedThings >= SITHRENDER_MAX_SORTED_THINGS)
         return 0;
-    sithRender_aSortedSprites[sithRender_numSortedSprites].pThing = pThing;
-    sithRender_aSortedSprites[sithRender_numSortedSprites++].ambientLight = rdCamera_g_pCurCamera->ambientLight;
+    sithRender_aSortedThings[sithRender_numSortedThings].pThing = pThing;
+    sithRender_aSortedThings[sithRender_numSortedThings].roomLight = *pRoomLight;
+    sithRender_aSortedThings[sithRender_numSortedThings++].ambientLight = rdCamera_g_pCurCamera->ambientLight;
     return 1;
 }
 
-static void sithRender_AddSortedSprites(void)
+static void sithRender_AddSortedThings(void)
 {
-    if (!sithRender_numSortedSprites)
+    if (!sithRender_numSortedThings)
         return;
     rdSetVertexColorMode(0);
-    for (int i = 0; i < sithRender_numSortedSprites; i++)
+    for (int i = 0; i < sithRender_numSortedThings; i++)
     {
-        SithThing* pThing = sithRender_aSortedSprites[i].pThing;
+        SithThing* pThing = sithRender_aSortedThings[i].pThing;
         rdColormap_SetCurrent(pThing->sector->colormap);
-        rdCamera_SetAmbientLight(rdCamera_g_pCurCamera, sithRender_aSortedSprites[i].ambientLight);
+        rdCamera_SetAmbientLight(rdCamera_g_pCurCamera, sithRender_aSortedThings[i].ambientLight);
+        rdModel3_pRoomLight = &sithRender_aSortedThings[i].roomLight;
+        rdModel3_opacity = 1.0 - pThing->fading;
         if (sithRender_RenderThing(pThing))
             ++sithRender_nongeoThingsDrawn;
     }
-    sithRender_numSortedSprites = 0;
+    rdModel3_pRoomLight = NULL;
+    rdModel3_opacity = 1.0;
+    sithRender_numSortedThings = 0;
 }
 #endif
 
@@ -1953,7 +1959,8 @@ void sithRender_Draw()
         flex_t aspect = sithCamera_g_pCurCamera->aspectRatio;
 
 #ifdef QOL_IMPROVEMENTS
-        fov = jkPlayer_fov;
+        if (!Main_bIndy) // Altered: a scene of Infernal Machine chooses its own
+            fov = jkPlayer_fov;
         aspect = sithMain_lastAspect;
 #endif
         stdMath_SinCos(sithTime_g_secGameTime * 70.0, &a3, &a4);
@@ -2198,7 +2205,7 @@ void sithRender_Draw()
     // TWL: 0ms
     if ( sithRender_numAlphaAdjoins
 #ifdef SITH_COLORED_ROOMS
-      || sithRender_numSortedSprites // Added
+      || sithRender_numSortedThings // Added
 #endif
     )
         sithRender_RenderAlphaAdjoins();
@@ -4570,10 +4577,10 @@ void sithRender_RenderThings()
                     rdRoomLight roomLight;
                     if (Main_bIndy)
                     {
-                        if (thingIter->fading >= 1.0 || sithRender_SortSprite(thingIter))
-                            continue;
                         roomLight = v1->roomLight;
                         rdVector_Add3Acc(&roomLight.everywhere, &thingIter->ownLight);
+                        if (thingIter->fading >= 1.0 || sithRender_SortThing(thingIter, &roomLight))
+                            continue;
                         rdModel3_pRoomLight = &roomLight;
                         rdModel3_opacity = 1.0 - thingIter->fading;
                     }
@@ -4978,7 +4985,7 @@ void sithRender_RenderAlphaAdjoins()
     }
 
 #ifdef SITH_COLORED_ROOMS
-    sithRender_AddSortedSprites(); // Added
+    sithRender_AddSortedThings(); // Added
 #endif
 
     // DSi doesn't really have Z buffer options, so just batch everything

@@ -1,4 +1,5 @@
-/* How a sprite is placed in front of the camera, see run_indy_world_test.py. The drawing function is the real file.
+/* How sprites and particles are placed in front of the camera, see run_indy_world_test.py. The drawing functions are the
+ * real files.
  * The camera of this test looks along y from the origin, so its space is the world's.
  */
 #include "Engine/rdCamera.h"
@@ -6,6 +7,7 @@
 #include "Engine/rdThing.h"
 #include "Engine/rdroid.h"
 #include "Primitives/rdPrimit3.h"
+#include "Primitives/rdParticle.h"
 #include "Primitives/rdSprite.h"
 #include "Raster/rdCache.h"
 
@@ -44,24 +46,37 @@ rdProcEntry* rdCache_GetProcEntry() { memset(&entry, 0xcd, sizeof(entry)); retur
 int rdCache_AddProcFace(int a1, unsigned int count, char flags) { added++; return 1; }
 
 static rdVector3 corners[4];
-static void take(rdMeshinfo* pFrom, rdMeshinfo* pTo)
+static rdVector2 pictureCorners[4];
+static int left = 4; // corners after the picture was cut off at the screen's edge
+static void take(rdMeshinfo* pFrom, rdMeshinfo* pTo, int light)
 {
-    CHECK(pFrom->numVertices == 4);
+    CHECK(pFrom->numVertices == 4 && (light < RD_LIGHTMODE_GOURAUD || pFrom->paDynamicLight)); // nobody has a light for every corner
     for (int i = 0; i < 4; i++) corners[i] = pFrom->aVertices[pFrom->vertexPosIdx[i]];
-    pTo->numVertices = 4;
+    for (int i = 0; i < 4; i++) pictureCorners[i] = pFrom->aTexVerticies[pFrom->vertexUVIdx[i]];
+    pTo->numVertices = left;
 }
-void rdPrimit3_ClipFace(const rdClipFrustum* pFrustum, rdGeoMode_t geo, signed int light, int tex, rdMeshinfo* pFrom, rdMeshinfo* pTo, rdVector2* pOffset) { take(pFrom, pTo); }
-void rdPrimit3_NoClipFace(rdGeoMode_t geo, signed int light, int tex, rdMeshinfo* pFrom, rdMeshinfo* pTo, rdVector2* pOffset) { take(pFrom, pTo); }
+void rdPrimit3_ClipFace(const rdClipFrustum* pFrustum, rdGeoMode_t geo, signed int light, int tex, rdMeshinfo* pFrom, rdMeshinfo* pTo, rdVector2* pOffset) { take(pFrom, pTo, light); }
+void rdPrimit3_NoClipFace(rdGeoMode_t geo, signed int light, int tex, rdMeshinfo* pFrom, rdMeshinfo* pTo, rdVector2* pOffset) { take(pFrom, pTo, light); }
 static void project(rdVector3* pOut, rdVector3* pIn, unsigned int count) {}
+
+static int dots;
+int rdClip_Face3S(const rdClipFrustum* pFrustum, rdVector3* paVertices, int count)
+{
+    for (int i = 0; i < 4; i++) corners[i] = paVertices[i];
+    dots++;
+    return count;
+}
 
 static int isAt(int corner, double x, double y, double z)
 {
     return fabs(corners[corner].x - x) < 1e-5 && fabs(corners[corner].y - y) < 1e-5 && fabs(corners[corner].z - z) < 1e-5;
 }
 
+static SithThing* pOwner;
 static void draw(rdSprite* pSprite, double x, double y, double z, double pitch, double yaw, double roll)
 {
     rdThing thing = {0};
+    thing.pThing = pOwner;
     rdMatrix34 place;
     rdVector3 turn = {pitch, yaw, roll};
     thing.sprite3 = pSprite;
@@ -69,6 +84,44 @@ static void draw(rdSprite* pSprite, double x, double y, double z, double pitch, 
     rdVector_Set3(&place.scale, x, y, z);
     const int before = added;
     CHECK(rdSprite_Draw(&thing, &place) == 1 && added == before + 1);
+}
+
+/* Three small pictures in Infernal Machine. The other games have dots of one color. */
+static void particles(void)
+{
+    rdVector3 aPlaces[3] = {{1.0, 3.0, 0.0}, {0.0, 2.0, 0.5}, {-1.0, 4.0, 0.0}};
+    flex_t aIntensities[3] = {0};
+    int aCels[3] = {5, 6, 7};
+    rdParticle cloud = {0};
+    rdThing thing = {0};
+    rdMatrix34 place;
+    cloud.numVertices = 3;
+    cloud.aVertices = aPlaces;
+    cloud.aVertMatCelNums = aCels;
+    cloud.material = &material;
+    cloud.radius = 0.1;
+    cloud.lightingMode = RD_LIGHTMODE_DIFFUSE;
+    thing.type = RD_THING_PARTICLE;
+    thing.particlecloud = &cloud;
+    rdMatrix_Identity34(&place);
+    clipped = 0;
+
+    Main_bIndy = 1;
+    dots = 0;
+    int before = added;
+    CHECK(rdParticle_Draw(&thing, &place) && added == before + 3 && !dots);
+    CHECK(isAt(0, -1.1, 4.0, -0.1) && isAt(1, -0.9, 4.0, -0.1) && isAt(2, -0.9, 4.0, 0.1) && isAt(3, -1.1, 4.0, 0.1));
+    CHECK(pictureCorners[0].x == 0.0 && pictureCorners[0].y == 1.0 && pictureCorners[2].x == 1.0 && pictureCorners[2].y == 0.0);
+    CHECK(entry.geometryMode == RD_GEOMETRY_FULL && entry.textureMode == 1 && entry.wallCel == 7 && entry.material == &material);
+    left = 0; // out of the picture
+    before = added;
+    CHECK(rdParticle_Draw(&thing, &place) && added == before);
+    left = 4;
+
+    Main_bIndy = 0;
+    before = added;
+    CHECK(rdParticle_Draw(&thing, &place) && added == before + 3 && dots == 3);
+    CHECK(entry.geometryMode == 3 && entry.wallCel == 7 && isAt(0, -1.1, 4.0, -0.1));
 }
 
 int main(void)
@@ -123,6 +176,31 @@ int main(void)
     draw(&flame, 1.0, 3.0, -0.5, 0.0, 0.0, 0.0);
     CHECK(entry.opacity == 0.25f);
 
+    // A script makes one larger and fades it, and the others with the same picture stay as they are
+    static SithThing ring;
+    pOwner = &ring;
+    draw(&flame, 1.0, 3.0, -0.5, 0.0, 0.0, 0.0);
+    CHECK(isAt(0, 0.75, 3.0, -0.7) && entry.opacity == 0.25f);
+    rdVector_Set3(&ring.spriteSize, 2.0, 1.0, 0.5);
+    draw(&flame, 1.0, 3.0, -0.5, 0.0, 0.0, 0.0);
+    CHECK(isAt(0, 0.0, 3.0, -1.0) && isAt(2, 2.0, 3.0, 0.0) && entry.opacity == 0.125f);
+    pOwner = NULL;
+    draw(&flame, 1.0, 3.0, -0.5, 0.0, 0.0, 0.0);
+    CHECK(isAt(0, 0.75, 3.0, -0.7) && entry.opacity == 0.25f);
+
+    // Smoke that asks for a light at every corner, which nobody has for it. See take()
+    static rdSprite smoke;
+    CHECK(rdSprite_NewEntry(&smoke, "smoke.spr", 0, "smoke.mat", 0.5, 0.4, 4, RD_LIGHTMODE_GOURAUD, 0, 0.0, &none));
+    rdroid_g_curLightingMode = RD_LIGHTMODE_GOURAUD;
+    rdThing cloud = {0};
+    rdMatrix34 there;
+    rdMatrix_Identity34(&there);
+    cloud.sprite3 = &smoke;
+    cloud.curLightMode = RD_LIGHTMODE_GOURAUD;
+    CHECK(rdSprite_Draw(&cloud, &there) == 1 && entry.lightingMode <= RD_LIGHTMODE_DIFFUSE && entry.light_level_static == 0.0);
+    rdroid_g_curLightingMode = 0;
+    rdSprite_FreeEntry(&smoke);
+
     // Jedi Knight has no such type, and its pictures count their own points
     Main_bIndy = 0;
     draw(&foam, 1.0, 3.0, -0.5, 90.0, 0.0, 0.0);
@@ -145,6 +223,7 @@ int main(void)
 
     rdSprite_FreeEntry(&foam);
     rdSprite_FreeEntry(&flame);
-    puts("Infernal Machine sprites passed");
+    particles();
+    puts("Infernal Machine sprites and particles passed");
     return 0;
 }

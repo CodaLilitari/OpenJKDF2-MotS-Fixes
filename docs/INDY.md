@@ -49,7 +49,11 @@ COGs, initialize the JK engine or write a player profile.
 `--walk` opens a level in the engine that runs Jedi Knight, without the game
 module. Indy stands where the level starts, among its objects, and runs, jumps
 and swims. It is the first part of playing Infernal Machine here directly.
-Scripts don't run yet, so doors stay shut and nobody attacks.
+
+**Canyonlands is alive.** Its scripts run: the opening scene and the ones on the
+way play with their voices and music, the water moves, snakes and vultures do
+what they do, and Indy picks up treasure. In the other levels scripts don't run
+yet, so doors stay shut and nobody attacks.
 [What is there and what is missing](#what-this-mode-shows).
 
 ```sh
@@ -62,15 +66,17 @@ Scripts don't run yet, so doors stay shut and nobody attacks.
 | --- | --- |
 | W, A, S and D, or Up and Down | Run. Indy turns to where he goes, and the camera stays behind the view |
 | Shift | Walk |
-| Space | Jump. At the surface of the water he dives, or pulls himself out if there is an edge in front of him. Under water he comes up |
+| E or Enter | Pick up what lies in front of him |
+| Space | Jump. At the surface of the water he dives, or pulls himself out if there is an edge in front of him. Under water he comes up. In a scene, skip it |
 | Ctrl or C | Dive and go down in the water |
-| Mouse, Left and Right, Q and E, Page Up and Page Down | Look around. Under water he swims where he looks |
+| Mouse, Left and Right, Page Up and Page Down | Look around. Under water he swims where he looks |
 | F | Fly. Press it again to put him down where the camera is |
 | Esc | Quit |
 
 ### Fly through a level in this engine
 
-`--fly` opens a level in the same way, but without steering Indy.
+`--fly` opens a level in the same way, but without steering Indy. Its scripts run
+as well, and the opening scene has passed by.
 
 ```sh
 "$player" -indy --fly --data "$game"
@@ -84,7 +90,7 @@ Scripts don't run yet, so doors stay shut and nobody attacks.
 | A and D | Fly left and right |
 | Space, and Ctrl or C | Rise and sink |
 | Shift | Four times as fast |
-| Mouse, Left and Right, Q and E, Page Up and Page Down | Look around |
+| Mouse, Left and Right, Page Up and Page Down | Look around |
 | F | Walk as Indy from here |
 | Esc | Quit |
 
@@ -100,11 +106,15 @@ slides along walls.
   is refused.
 - `--press KEY[+KEY]:FRAMES[,...]` holds keys before that picture, for so many
   steps of 34 ms. The keys are `forward`, `back`, `left`, `right`, `turnleft`,
-  `turnright`, `lookup`, `lookdown`, `up`, `down`, `shift` and `fly`. `wait`
-  holds none. The same keys give the same picture every time. `up` and `down`
-  are Space and Ctrl.
+  `turnright`, `lookup`, `lookdown`, `up`, `down`, `shift`, `fly` and `use`.
+  `wait` holds none. The same keys give the same picture every time. `up` and
+  `down` are Space and Ctrl, and `use` is E.
+- `--scene` shows the opening scene in a picture with `--walk`. Otherwise it has
+  passed by before the first key, and Indy stands where it leaves him. It doesn't
+  go with `--view`.
 - With a picture the program prints one line of JSON: where the camera and Indy
-  are, which rooms they are in, and whether he stands on a floor.
+  are, which rooms they are in, whether he stands on a floor, how much treasure
+  he has, whether the level's scripts run, and whether a scene is on.
 - The program returns 0 if the level opened and the picture was saved, and
   otherwise 2.
 - The settings are in SDL's `OpenJedaii/IndyEngine` folder, or in the one given
@@ -119,6 +129,10 @@ slides along walls.
 # Run for two seconds, jump and land. Then look at the picture and the numbers.
 "$player" -indy --walk --data "$game" --level 01_bab.cnd --shot jump.png \
   --press forward:58,forward+up:1,forward:25
+# The title of Canyonlands, and gold coins at the end of the level.
+"$player" -indy --walk --data "$game" --shot title.png --scene --press wait:100
+"$player" -indy --walk --data "$game" --shot coins.png \
+  --view -2.78,3.061,3.051,0,-90 --press use:2,wait:60
 ```
 
 ### What this mode shows
@@ -130,14 +144,22 @@ slides along walls.
 - Indy, dressed as in this level, with whip and revolver on his belt. He starts
   where the player gets to move him in the game, or a few steps before that. In
   Teotihuacan that is inside the pyramid, where the opening scene takes him.
+- His steps, jumps and strokes can be heard.
+- In Canyonlands, everything that its 33 scripts do as far as he gets there:
+  scenes with their cameras, titles, voices, moving mouths and music, the
+  helicopter, the river that carries him over the waterfall, spray and rings on
+  the water, ten pieces of treasure and a potsherd, two rattlesnakes, two
+  vultures and the noises of the canyon. After its last scene the program ends,
+  because it doesn't go on to the next level yet.
 
-Scripts, sound, music, enemies' behavior, weapons, the inventory, climbing,
-crawling, the whip, the mine cart and floating in the Aetherium are still
-missing. Doors, lifts and whatever else a script moves stay as they are stored.
-Water, foam, flames and sky stand still. Nothing hurts Indy, and he can't run out
-of air. The boards that a cutscene fades the picture with are hidden. Of the one
-material with 17 pictures (`gen_a_water_rapids.mat` in the Palawan Temple) the
-last is left out.
+Climbing, crawling, hanging on ledges, the whip, weapons, the inventory, the mine
+cart and floating in the Aetherium are still missing. So he can't get from one
+end of Canyonlands to the other by himself, and `--view` puts him down further
+on. Nothing hurts him, and he can't run out of air. In the other 16 levels doors,
+lifts and whatever else a script moves stay as they are stored, water, foam and
+flames stand still, people and animals only breathe, and the boards that a scene
+fades the picture with are hidden. Of the one material with 17 pictures
+(`gen_a_water_rapids.mat` in the Palawan Temple) the last is left out.
 
 [How it compares with the game module](#what-the-levels-look-like).
 
@@ -594,8 +616,10 @@ loaders read them.
 | --- | --- |
 | Light of an object | The room's light and extra light, the object's own light, and the room's lamp. The lamp counts by how much a corner faces it, times one less the square of its distance divided by the lamp's reach. |
 | Column 11 of a sprite | How solid its picture is. A few sprites say 0 and are solid. |
+| Particles | Small pictures that turn to the camera, where Jedi Knight draws dots of one color. In the file the eleven counts after a list of objects name them before the hints, and their table comes after the one of the hints. |
+| Turn of a template | Comes on top of how the object that makes one is turned. A ring on the water lies flat that way. |
 | Type 2 of a sprite | It lies as its object does instead of turning to the camera. The object looks straight out of the picture, whose top points to the object's right. Foam lies on the water that way. |
-| Sprites and see-through surfaces | Drawn together from back to front, by their nearest point. Foam covers the water behind it and shines through the water in front of it. |
+| Sprites, particles, whatever fades, and see-through surfaces | Drawn together from back to front, by their nearest point. Foam covers the water behind it and shines through the water in front of it. |
 | Animations of a walk | 167 pictures to a unit of the way, 96 when he runs and 180 when he swims. |
 
 The Shambhala start and the Volcano start look the same as in the module, except
@@ -609,14 +633,53 @@ They were measured on the module, step by step from saved games, and
 
 | What he does | How |
 | --- | --- |
-| Run and walk | 0.39 and 0.13 units per second, the same in every direction |
+| Run and walk | 0.39 and 0.13 units per second, the same in every direction. With two keys he goes two steps to the side for one ahead or back. In a new direction he goes on as fast as he was |
+| Run into a wall | The wall takes the part of his speed that goes into it. Along it he gets faster all the same |
+| Steep floors | Those of 36 degrees can be walked on and those of 41 can't. He stops at their foot. Where he lands on one he slides down with 0.449 units per second, and jumps off with 0.57 |
 | Jump | 0.72 up, and 0.75 forward if he runs. In the module he bends his knees first and takes off half a second after the key. Here he does so at once |
 | Swim | 0.14 at the surface, 0.051 below it. 0.28 under water |
 | Camera | 0.2 behind and 0.065 above him, 0.165 when he swims at the surface. It closes in by three times the distance per second |
 | Camera too close to him | He fades from 0.113 on and is gone at 0.0975 |
 
 After 90 steps under water he is 0.008 units short of where the module has him.
-Running, he is in the same place and in the same step of his walk.
+Running, he is in the same place and in the same step of his walk. Along a wall in
+Babylon he is within 0.005 of it after 30 and 40 steps.
+
+**Sounds.** They stand in the level's file behind the header, packed in blocks of
+up to 2,048 samples: one byte each, moved up by one of the block's two numbers of
+bits in turns, or the byte `0x80` and then the sample itself.
+`src/Indy/indySounds.c` unpacks the 4,177 sounds of the retail levels and the 175
+that they share to their last byte. The engine asks for one when it is played for the first time.
+
+**Scripts.** They are COGs, and the engine's own compiler and interpreter run
+them. `src/Indy/indyScripts.c` loads one for every placed COG and for every
+template that names one, and gives each its values from the level's list. In
+Canyonlands it links the same 91 objects, 40 surfaces and 17 rooms to them as the
+module. `src/Indy/indyVerbs.c` adds 85 commands and takes the place of 23 that mean
+something else in Jedi Knight or take other values. For weapons, the whip and the
+inventory they do nothing yet. A level's scripts run only if the engine knows
+every command in them and in the shared world's, because they count on each other.
+Otherwise the log says which ones are missing.
+
+| In a script | What it does here |
+| --- | --- |
+| Camera 0, 1 and 2 | Looks along with an object, stays behind Indy, or looks from one object to another one. Each has a field of view of its own |
+| Field of view | At 4:3 it is `2 * atan(0.75 * tan(fov / 2))` across. 90 stands for the player's camera |
+| A last value of 1 | The script waits for the end: of an animation, a voice, a way or a fade |
+| `Sleep` | Ends with a step of the engine, and in the module with a drawn frame. So the opening takes 24.5 seconds here and 25 there |
+| `callback` | Tells a script that an animation has reached a mark from 16 on. The marks below that are Jedi Knight's |
+
+A scene that is skipped runs to its end in steps of 34 ms, without pictures and
+sounds, so everybody is where the script leaves him. `src/Indy/indyScene.c` has the
+cameras, voices and everything that a script waits for, `indyMotion.c` what fades,
+glides or turns, and `indyMeshes.c` hats, holsters and faces.
+
+**People and animals.** Their `.ai` files are Jedi Knight's, and say in remarks
+what every number is for. Where that differs, `src/Indy/indyMinds.c` has the
+instinct: following, retreating and talking. A vulture is never still. It goes
+where it looks and turns on its way. That it glides on in circles between two
+goals is our own idea and not measured on the game. Poses come from the `.pup`
+files with the numbers that the scripts use (`src/Indy/indyPoses.c`).
 
 The engine clips a face in arrays that had room for 32 corners. Five of the
 17 retail levels have faces with more than that, up to 42, so there is room
@@ -626,22 +689,27 @@ largest have 524, 705 and 843, and Jedi Knight's loader stops at 512, 768 and 51
 
 ### What this engine still has to learn
 
-- **Scripts.** `ojIndy_OpenObjects` hands out every placed COG and its values,
-  and nothing runs them yet. All levels together use about 390 verbs. The engine
-  has 225 of those names from Jedi Knight and Mysteries of the Sith, but nobody
-  has checked that they mean the same here. Canyonlands needs 54 new ones for its
-  33 scripts, Babylon 30 more, and all 17 levels 148. Many are for the cameras of
-  cutscenes, for what Indy holds and for the paths of enemies.
+- **The other levels' scripts.** They need between 10 (Jeep Trek) and 45
+  commands (Nub's Tomb) that aren't there, 85 different ones in all. The log
+  names them. Many are for the paths of enemies, for turning an object's head and
+  for vectors, and eight have the name of one that Mysteries of the Sith has. Of
+  Jedi Knight's commands, nobody has checked yet whether those that Canyonlands
+  doesn't use mean the same here.
 - **Until then** `ojIndyThings_IsBoard`, `ojIndyPlayer_LetGo` and
-  `ojIndyGame_FollowOpening` do what a script would have done. They hide the
-  boards of the cutscenes, free Indy at the start of Nub's Tomb and take him into
-  the pyramid of Teotihuacan. They can go when the scripts run.
-- **Sound.** The marks in the animations, for steps and the like, are read and
-  left out in `ojIndyThings_AddKey`.
+  `ojIndyGame_FollowOpening` do what a script would have done in those levels.
+  They hide the boards of the scenes, free Indy at the start of Nub's Tomb and
+  take him into the pyramid of Teotihuacan. They can go when the scripts run.
 - **Indy.** Climbing, crawling, hanging on ledges, the whip, his weapons, the
-  mine cart and floating in the Aetherium. The lists of animations have a mode for
-  each thing that he holds, and `sithAnimClass_GetModeSlot` takes only the first
-  one on land and in the water.
+  mine cart and floating in the Aetherium. His lists have the animations for all
+  of it, and `ojIndyPoses_Play` finds them by what he holds and whether he swims.
+  He can't be hurt yet: floors that kill him and bites have no effect.
+- **From one level to the next.** `ojIndyGame_EndLevel` ends the program.
+- **Enemies.** Eight instincts have no counterpart here: `AlternateFire`,
+  `FearGunshot`, `Hop`, `HoverDrift`, `HumanCombatMove`, `RandomMove`,
+  `SnakeFollow` and `WallCrawl`. The numbers of `Flee` stand for other things
+  than in Jedi Knight.
+- **Explosions** have no sprites of their own yet, and an object that a script lets
+  shine doesn't light its surroundings.
 
 ### Placed COGs at world opening
 

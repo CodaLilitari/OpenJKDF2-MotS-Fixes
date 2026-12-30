@@ -97,6 +97,16 @@ const char* ojIndyThings_Add(SithWorld* pWorld, const ojIndyObjects* pObjects)
     return pThingsError;
 }
 
+/* So have its sounds and scripts. Without the sounds the level is as good as before. */
+static int heard;
+const char* ojIndyAudio_Add(SithWorld* pWorld, const uint8_t* pData, size_t size)
+{
+    CHECK(pData && size > OJ_INDY_HEADER_SIZE && heard == handed); // before what stands in the level
+    return ++heard % 2 ? "no loudspeaker" : NULL;
+}
+int ojIndyScripts_AreReady(void) { return 1; }
+void ojIndyScripts_Link(const ojIndyObjects* pObjects) { abort(); } // there is nobody that they could be about
+
 /* A level without objects brings none of these along. */
 #define UNUSED(name) void name(SithWorld* pWorld) { abort(); }
 UNUSED(sithAIClass_FreeWorldAIClasses)

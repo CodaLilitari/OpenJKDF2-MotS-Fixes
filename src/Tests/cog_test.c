@@ -11,6 +11,15 @@
 #include "World/sithThing.h"
 #include "Gameplay/sithEvent.h"
 
+#ifdef OPENJEDAII_INDY_DESKTOP
+#include "Engine/sithPuppet.h"
+#include "Gameplay/sithTime.h"
+#include "General/stdHashtbl.h"
+#include "Indy/indyScene.h"
+#include "Indy/indyScripts.h"
+#include "Indy/indyVerbs.h"
+#endif
+
 #include <stdio.h>
 #include <string.h>
 
@@ -181,6 +190,167 @@ static int run_mode(int mots)
     return 1;
 }
 
+#ifdef OPENJEDAII_INDY_DESKTOP
+// Infernal Machine's levels hand their scripts a list of texts. These scripts ask for more values than Jedi Knight's
+// can have, name an animation with 39 letters, write a vector with commas and have letters beyond the lexer's table.
+enum { INDY_VALUES = 170 };
+static char indy_names[2][64] = {"indy_first.cog", "indy_second.cog"};
+static char indy_texts[2 * (INDY_VALUES + 4)][64];
+
+static int write_indy_cog(const char *path, const char *command)
+{
+    FILE *fp = fopen(path, "wb");
+    CHECK(fp != NULL);
+    fprintf(fp, "# Caf\xe9 \xdc" "ber\nsymbols\nmessage startup\nmessage user0\nmessage callback\nmessage statechange\n"
+        "thing object0\nthing object1 nolink\nvector place\nflex part\n");
+    for (int i = 0; i < INDY_VALUES; ++i) fprintf(fp, "int value%d\n", i);
+    fprintf(fp,
+        "keyframe pose=0in_a_name_as_long_as_the_longest_one.key local\n"
+        "keyframe none=0in_nobody_has_this_one.key local\n"
+        "int calls=0 local\nint i local\nvector way local\n"
+        "end\ncode\n"
+        "startup:\n"
+        "for (i = 0; i < %d; i = i + 1) calls = calls + value0[i];\n"
+        "way = '1.0, 2.0, 3.5';\n"
+        "calls = calls + VectorX(way) * 1000000 + VectorZ(way) * 2000000;\n"
+        "return;\n"
+        "user0:\n"
+        "Sleep(0.5);\n"
+        "calls = calls + 1;\n"
+        "return;\n"
+        "callback:\n"
+        "calls = GetParam(1);\n"
+        "return;\n"
+        "statechange:\n"
+        "%s\n"
+        "return;\n"
+        "end\n", INDY_VALUES, command);
+    CHECK(fclose(fp) == 0);
+    return 1;
+}
+
+static double indy_value(sithCog *cog, const char *name, int part)
+{
+    SithCogSymbol *declaration = sithCogParse_GetSymbol(cog->pScript->pSymbolTable, name);
+    SithCogSymbol *symbol = declaration ? sithCogParse_GetSymbolByID(cog->pSymbolTable, declaration->id) : NULL;
+    if (!symbol) return -12345.0;
+    return symbol->val.type == SITHCOG_VALUE_INT ? symbol->val.data[0] : symbol->val.dataAsFloat[part];
+}
+
+static int run_indy(void)
+{
+    Main_bIndy = 1;
+    Main_bMotsCompat = 0;
+    sithNet_isMulti = sithNet_isServer = 0;
+    CHECK(sithEvent_Startup());
+    CHECK(sithThing_Startup());
+    CHECK(sithCog_Startup());
+    ojIndyVerbs_Register();
+    sithPuppet_pKeyHashtable = stdHashtbl_New(16);
+    rdKeyframe pose = {0};
+    pose.id = 33;
+    stdHashtbl_Add(sithPuppet_pKeyHashtable, "0in_a_name_as_long_as_the_longest_one.key", &pose);
+
+    SithThing things[3];
+    ojIndyObjects objects;
+    ojIndyThings nobody = {0};
+    memset(things, 0, sizeof(things));
+    memset(&objects, 0, sizeof(objects));
+    objects.templates = nobody;
+    objects.scripts.first = objects.cogs.first = indy_names[0];
+    objects.scripts.count = objects.cogs.count = 2;
+    objects.cogValues.first = indy_texts[0];
+    objects.cogValues.count = 2 * (INDY_VALUES + 4);
+    int row = 0;
+    for (int k = 0; k < 2; ++k) {
+        strcpy(indy_texts[row++], k ? "-1" : "2");
+        strcpy(indy_texts[row++], "1");
+        strcpy(indy_texts[row++], "(1.5/-2.0/3.25)");
+        strcpy(indy_texts[row++], k ? "0.25" : "0.5");
+        for (int i = 0; i < INDY_VALUES; ++i) snprintf(indy_texts[row++], 64, "%d", k ? 1 : i);
+    }
+
+    SithWorld world = {0};
+    world.aThings = things;
+    world.numThings = 2;
+    world.numThingsLoaded = 3;
+    for (int i = 0; i < 3; ++i) { things[i].idx = i; things[i].type = SITH_THING_COG; }
+    sithWorld_g_pLastLoadedWorld = sithWorld_g_pCurrentWorld = &world;
+    CHECK(write_indy_cog("cog/indy_first.cog", "calls = 5;") && write_indy_cog("cog/indy_second.cog", "calls = GetTreasure();"));
+    CHECK(!ojIndyScripts_Add(&world, &objects) && world.numCogs == 2 && world.numCogScripts == 2);
+    CHECK(world.aCogScripts[0].numSymbolRefs > 128);
+    ojIndyScripts_Check();
+    // One command that nobody knows yet, and none of the level's scripts run: they count on each other.
+    CHECK(!ojIndyScripts_AreReady() && !world.numCogs && !world.aCogs);
+
+    CHECK(write_indy_cog("cog/indy_second.cog", "calls = 6;"));
+    CHECK(!ojIndyScripts_Add(&world, &objects) && world.numCogs == 2);
+    ojIndyScripts_Check();
+    CHECK(ojIndyScripts_AreReady());
+    ojIndyScripts_Link(&objects);
+    sithCog *first = &world.aCogs[0], *second = &world.aCogs[1];
+    CHECK(indy_value(first, "object0", 0) == 2 && indy_value(second, "object0", 0) == -1 && indy_value(second, "object1", 0) == 1);
+    CHECK((things[2].flags & SITH_TF_CAPTURED) && !(things[1].flags & SITH_TF_CAPTURED)); // it hears of the first one only
+    CHECK(indy_value(first, "place", 0) == 1.5 && indy_value(first, "place", 1) == -2.0 && indy_value(second, "place", 2) == 3.25);
+    CHECK(indy_value(first, "part", 0) == 0.5 && indy_value(second, "part", 0) == 0.25);
+    CHECK(indy_value(first, "value169", 0) == 169 && indy_value(second, "value169", 0) == 1);
+    CHECK(indy_value(first, "pose", 0) == 33 && indy_value(first, "none", 0) == -1);
+
+    // The values stand in a row, and the numbers with commas are three.
+    send_message(first, SITH_MESSAGE_STARTUP);
+    send_message(second, SITH_MESSAGE_STARTUP);
+    CHECK(indy_value(first, "calls", 0) == INDY_VALUES * (INDY_VALUES - 1) / 2 + 8000000);
+    CHECK(indy_value(second, "calls", 0) == INDY_VALUES + 8000000);
+    sithCog_SendMessageEx(first, SITH_MESSAGE_INDY_CALLBACK, SENDERTYPE_SYSTEM, 0, SENDERTYPE_SYSTEM, 0, 0, 0.0, 19.0, 0.0, 0.0);
+    CHECK(indy_value(first, "calls", 0) == 19);
+    send_message(first, SITH_MESSAGE_INDY_STATECHANGE);
+    CHECK(indy_value(first, "calls", 0) == 5);
+
+    // Half a second, and then somebody who never comes
+    sithTime_g_msecGameTime = 1000;
+    send_message(first, SITH_MESSAGE_USER0);
+    sithTime_g_msecGameTime = 1400;
+    sithCog_ProcessCogs();
+    CHECK(indy_value(first, "calls", 0) == 5);
+    sithTime_g_msecGameTime = 1501;
+    sithCog_ProcessCogs();
+    CHECK(indy_value(first, "calls", 0) == 6);
+    ojIndyScene_Open();
+    send_message(second, SITH_MESSAGE_INDY_STATECHANGE);
+    send_message(second, SITH_MESSAGE_USER0);
+    things[1].controlType = SITH_CT_AI;
+    SithAIControlBlock mind = {0};
+    mind.flags = SITHAI_MODE_MOVING;
+    things[1].actor = &mind;
+    ojIndyScene_WaitForStop(second, &things[1]);
+    for (int i = 0; i < 100; ++i) { sithTime_g_msecGameTime += 60000; ojIndyScene_Advance(0.1); sithCog_ProcessCogs(); }
+    CHECK(indy_value(second, "calls", 0) == 6);
+    mind.flags = 0;
+    ojIndyScene_Advance(0.1);
+    sithCog_ProcessCogs();
+    CHECK(indy_value(second, "calls", 0) == 7);
+
+    // A script that isn't there: nobody knows whose values come after its own.
+    ojIndyScene_Close();
+    sithCog_FreeWorldCogs(&world);
+    CHECK(remove("cog/indy_first.cog") == 0);
+    CHECK(!ojIndyScripts_Add(&world, &objects) && !world.aCogs);
+    CHECK(remove("cog/indy_second.cog") == 0);
+
+    ojIndyScripts_Close();
+    ojIndyVerbs_Close();
+    stdHashtbl_Free(sithPuppet_pKeyHashtable);
+    sithPuppet_pKeyHashtable = NULL;
+    sithWorld_g_pLastLoadedWorld = sithWorld_g_pCurrentWorld = NULL;
+    sithCog_Shutdown();
+    sithThing_Shutdown();
+    sithEvent_Shutdown();
+    sithTime_g_msecGameTime = 0;
+    Main_bIndy = 0;
+    return 1;
+}
+#endif
+
 int main(void)
 {
     stdInitServices(&hs);
@@ -189,7 +359,10 @@ int main(void)
     stdStartup(&hs);
     Main_bHeadless = 1;
     if (!run_mode(0) || !run_mode(1)) return 1;
+#ifdef OPENJEDAII_INDY_DESKTOP
+    if (!run_indy() || !run_mode(0)) return 1; // and Jedi Knight again after it
+#endif
     stdShutdown();
-    printf("COG lifecycle: %u checks passed (parse/bind/execute/instance isolation/teardown, JK and MotS).\n", checks);
+    printf("COG lifecycle: %u checks passed (parse/bind/execute/instance isolation/teardown, JK, MotS and Infernal Machine).\n", checks);
     return 0;
 }

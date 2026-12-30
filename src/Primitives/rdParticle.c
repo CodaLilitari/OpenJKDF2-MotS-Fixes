@@ -7,6 +7,7 @@
 #include "jk.h"
 #include "Raster/rdCache.h"
 #include "Engine/rdClip.h"
+#include "Primitives/rdPrimit3.h" // Added
 #include "Win95/std.h"
 
 static rdVector3 aParticleVerticesTmp[32];
@@ -297,6 +298,46 @@ int rdParticle_Write(char *pFilename, rdParticle *pParticle, char *pCreatedName)
     return 1;
 }
 
+#ifdef SITH_COLORED_ROOMS
+// Added: Infernal Machine's particles are small pictures, and those of the others are dots of one color
+static void rdParticle_DrawPicture(rdProcEntry *pFace, const rdParticle *pParticle, int cel, int lightingMode, flex_t ambientLight)
+{
+    static rdVector3 aClipped[32];
+    int aPlaces[4] = {0, 1, 2, 3};
+    rdVector2 aCorners[4] = {{0.0, 1.0}, {1.0, 1.0}, {1.0, 0.0}, {0.0, 0.0}};
+    rdVector2 offset = {0.0, 0.0};
+    rdMeshinfo in = {0};
+    rdMeshinfo out = {0};
+
+    in.numVertices = 4;
+    in.vertexPosIdx = aPlaces;
+    in.vertexUVIdx = aPlaces;
+    in.aVertices = aParticleVerticesTmp;
+    in.aTexVerticies = aCorners;
+    out.aVertices = aClipped;
+    out.verticesOrig = pFace->aVertices;
+    out.aTexVerticies = pFace->aTexVerticies;
+    out.paDynamicLight = pFace->vertexIntensities;
+    rdPrimit3_ClipFace(rdCamera_g_pCurCamera->pClipFrustum, RD_GEOMETRY_FULL, lightingMode, 1, &in, &out, &offset);
+    if ( out.numVertices < 3 )
+        return;
+
+    rdCamera_g_pCurCamera->pfProjectList(out.verticesOrig, out.aVertices, out.numVertices);
+    pFace->geometryMode = RD_GEOMETRY_FULL;
+    pFace->lightingMode = lightingMode;
+    pFace->textureMode = 1;
+    pFace->ambientLight = ambientLight;
+    pFace->light_level_static = 0.0;
+    pFace->extralight = 0.0;
+    pFace->light_flags = 0;
+    pFace->type = 0;
+    pFace->wallCel = cel;
+    pFace->material = pParticle->material;
+    rdMaterial_EnsureDataForced(pFace->material);
+    rdCache_AddProcFace(0, out.numVertices, 3);
+}
+#endif
+
 int rdParticle_Draw(rdThing *pParticle, rdMatrix34 *pOrient)
 {
     rdParticle *particle; // edi
@@ -401,6 +442,16 @@ int rdParticle_Draw(rdThing *pParticle, rdMatrix34 *pOrient)
             aParticleVerticesTmp[0].z = v18;
             aParticleVerticesTmp[1].x = v24;
             aParticleVerticesTmp[3].z = v25; 
+#ifdef SITH_COLORED_ROOMS
+            if ( Main_bIndy ) // Added
+            {
+                rdParticle_DrawPicture(v5, particle, particle->aVertMatCelNums[v32], v35, matrix_4_3a);
+                v4 += 3;
+                if ( (unsigned int)++v32 >= particle->numVertices )
+                    return 1;
+                continue;
+            }
+#endif
             v26 = rdClip_Face3S(v23, aParticleVerticesTmp, 4);
             v27 = v26;
             if ( v26 >= 3 )

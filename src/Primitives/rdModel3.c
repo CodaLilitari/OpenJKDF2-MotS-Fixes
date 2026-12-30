@@ -52,6 +52,7 @@ static int rdModel3_bMeshColored = 0;
 #ifdef SITH_COLORED_ROOMS
 const rdRoomLight* rdModel3_pRoomLight = NULL;
 flex_t rdModel3_opacity = 1.0;
+rdMesh* (*rdModel3_pfGetMesh)(const rdThing* pThing, int mesh, rdMesh* pOwn) = NULL;
 #else
 #define rdModel3_pRoomLight ((const void*)NULL)
 #endif
@@ -1590,7 +1591,12 @@ void rdModel3_DrawHNode(rdHierarchyNode *pNode)
             curGeometryMode = RD_GEOMETRY_SOLID;
         }
 #endif
-        rdModel3_DrawMesh(&rdModel3_pCurGeoset->aMeshes[pNode->meshIdx], &pCurThing->paJointMatrices[pNode->idx]);
+        rdMesh* pMesh = &rdModel3_pCurGeoset->aMeshes[pNode->meshIdx];
+#ifdef SITH_COLORED_ROOMS
+        if (rdModel3_pfGetMesh) // Added: something else in its place, such as another hat
+            pMesh = rdModel3_pfGetMesh(pCurThing, pNode->meshIdx, pMesh);
+#endif
+        rdModel3_DrawMesh(pMesh, &pCurThing->paJointMatrices[pNode->idx]);
 
 #ifdef TARGET_TWL
         curGeometryMode = geoMode;

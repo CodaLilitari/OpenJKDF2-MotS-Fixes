@@ -2282,7 +2282,7 @@ typedef struct SithCogSymbolRef
     int32_t mask;
     int32_t hash;
     char* desc;
-    char value[32];
+    char value[SITHCOG_SYMBOL_REF_TEXT]; // Altered: was 32
 } SithCogSymbolRef;
 
 typedef struct SithCogScript
@@ -2308,7 +2308,7 @@ typedef struct SithCogScript
 #ifdef COG_DYNAMIC_IDK
     SithCogSymbolRef* aSymRefs;
 #else    
-    SithCogSymbolRef aSymRefs[128];
+    SithCogSymbolRef aSymRefs[SITHCOG_MAX_SYMBOL_REFS]; // Altered: was 128
 #endif
     uint32_t numSymbolRefs;
 } SithCogScript;
@@ -3242,7 +3242,8 @@ typedef struct SithThing
 #endif
 #ifdef SITH_COLORED_ROOMS
     rdVector3 ownLight; // Added: red, green and blue that an object of Infernal Machine has on top of its room's light
-    flex_t fading;      // Added: 0 to 1, how see-through Indy is when the camera is too close to him
+    flex_t fading;      // Added: 0 to 1, how see-through an object of Infernal Machine is, such as Indy too close to the camera
+    rdVector3 spriteSize; // Added: width, height and how solid, for a sprite of Infernal Machine that a script changes. All 0 otherwise
 #endif
 } SithThing;
 

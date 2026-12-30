@@ -6,7 +6,11 @@
  * there, down to the numbers of Kyle's and Indy's physics.
  */
 #include "Indy/indyThings.h"
+#include "Indy/indyPoses.h"
+#include "Indy/indyScripts.h"
+#include "Indy/indyWorld.h"
 
+#include "AI/sithAIClass.h"
 #include "Engine/rdKeyframe.h"
 #include "Engine/rdPuppet.h"
 #include "Engine/rdThing.h"
@@ -18,7 +22,9 @@
 #include "General/stdString.h"
 #include "Primitives/rdMatrix.h"
 #include "Primitives/rdVector.h"
+#include "World/sithExplosion.h"
 #include "World/sithModel.h"
+#include "World/sithSoundClass.h"
 #include "World/sithSprite.h"
 #include "World/sithTemplate.h"
 #include "World/sithThing.h"
@@ -28,9 +34,13 @@
 
 extern int sithThing_bInitted2; // the signature of the next object
 
-// Flags that mean the same as in Jedi Knight. The others say what Indy can do with an object, or tell a script about
-// something, and there are none yet.
-#define OJ_INDY_THING_FLAGS (SITH_TF_10 | SITH_TF_STANDABLE | SITH_TF_80 | SITH_TF_DISABLED | SITH_TF_METAL | SITH_TF_EARTH | SITH_TF_WATER)
+// Whoever is slower than his static drag stands still. That goes by what somebody gains in one of the original's frames,
+// and this engine takes several steps in the same time.
+#define OJ_INDY_FRAME_RATE (30.0)
+
+// Flags that mean the same as in Jedi Knight. The others say what Indy can do with an object.
+#define OJ_INDY_THING_FLAGS (SITH_TF_10 | SITH_TF_STANDABLE | SITH_TF_80 | SITH_TF_CAPTURED | SITH_TF_DISABLED | SITH_TF_METAL | SITH_TF_EARTH \
+                             | SITH_TF_WATER | SITH_TF_DROWNS | SITH_TF_WATERCREATURE | SITH_TF_SPLASHES)
 
 // The loaders know names in small letters only.
 typedef struct { char text[64]; } ojIndyThings_Name;
@@ -41,43 +51,52 @@ static char* ojIndyThings_Lower(ojIndyThings_Name* pOut, const char* pName)
     return pOut->text;
 }
 
-static void ojIndyThings_AddKey(rdKeyframe* pKey, const ojIndyObjects* pObjects, const ojIndyKey* pSource, uint32_t node, uint32_t entry, int* pbFailed)
+// Where the parts of the next animation begin, see ojIndy_GetKeyNode.
+typedef struct ojIndyKeyPlace { uint32_t marker, node, entry; } ojIndyKeyPlace;
+
+static int ojIndyThings_AddKey(rdKeyframe* pKey, const ojIndyObjects* pObjects, const ojIndyKey* pSource, ojIndyKeyPlace* pNext)
 {
     pKey->flags = pSource->flags;
     pKey->type = pSource->type;
     pKey->fps = pSource->fps;
     pKey->numFrames = pSource->frames;
-    // Its marks are left out. They have other numbers than Jedi Knight's, and there is no sound yet to be played at them.
+    // They mean the same as in Jedi Knight up to 15, see sithPuppet_DefaultCallback. A few that nobody plays yet have more.
+    const uint32_t most = sizeof(pKey->markers.marker_int) / sizeof(pKey->markers.marker_int[0]);
+    pKey->numMarkers = pSource->markers < most ? pSource->markers : most;
+    for (uint32_t i = 0; i < pKey->numMarkers; i++)
+    {
+        float frame;
+        uint32_t what;
+        ojIndy_GetKeyMarker(pObjects, pNext->marker + i, &frame, &what);
+        pKey->markers.marker_float[i] = frame;
+        pKey->markers.marker_int[i] = (int32_t)what;
+    }
+    pNext->marker += pSource->markers;
+
     pKey->aNodes = (rdJoint*)RDROID_ALLOC(sizeof(rdJoint) * (pSource->joints + 1));
     if (!pKey->aNodes)
-    {
-        *pbFailed = 1;
-        return;
-    }
+        return 0;
     _memset(pKey->aNodes, 0, sizeof(rdJoint) * (pSource->joints + 1));
     pKey->numJoints = pKey->numJoints2 = pSource->joints;
 
     for (uint32_t i = 0; i < pSource->nodes; i++)
     {
         ojIndyKeyNode source;
-        ojIndy_GetKeyNode(pObjects, node + i, &source);
+        ojIndy_GetKeyNode(pObjects, pNext->node++, &source);
         rdJoint* pJoint = &pKey->aNodes[source.joint];
 #ifdef SITH_DEBUG_STRUCT_NAMES
         stdString_SafeStrCopy(pJoint->aMeshName, source.name, sizeof(pJoint->aMeshName));
 #endif
         pJoint->aEntries = (rdAnimEntry*)RDROID_ALLOC(sizeof(rdAnimEntry) * (source.entries + 1)); // one more, as rdKeyframe_LoadEntry
         if (!pJoint->aEntries)
-        {
-            *pbFailed = 1;
-            return;
-        }
+            return 0;
         _memset(pJoint->aEntries, 0, sizeof(rdAnimEntry) * (source.entries + 1));
         pJoint->nodeNum = source.joint;
         pJoint->numEntries = source.entries;
-        for (uint32_t k = 0; k < source.entries; k++, entry++)
+        for (uint32_t k = 0; k < source.entries; k++)
         {
             ojIndyKeyEntry step;
-            ojIndy_GetKeyEntry(pObjects, entry, &step);
+            ojIndy_GetKeyEntry(pObjects, pNext->entry++, &step);
             rdAnimEntry* pEntry = &pJoint->aEntries[k];
             pEntry->frameNum = step.frame;
             pEntry->flags = step.flags;
@@ -87,6 +106,7 @@ static void ojIndyThings_AddKey(rdKeyframe* pKey, const ojIndyObjects* pObjects,
             rdVector_Set3(&pEntry->angularVelocity, step.spin[0], step.spin[1], step.spin[2]);
         }
     }
+    return 1;
 }
 
 static int ojIndyThings_AddKeys(SithWorld* pWorld, const ojIndyObjects* pObjects)
@@ -96,9 +116,8 @@ static int ojIndyThings_AddKeys(SithWorld* pWorld, const ojIndyObjects* pObjects
     if (!sithKeyFrame_New(pWorld, pObjects->keyCount))
         return 0;
 
-    uint32_t node = 0, entry = 0;
-    int bFailed = 0;
-    for (uint32_t i = 0; i < pObjects->keyCount && !bFailed; i++)
+    ojIndyKeyPlace next = {0};
+    for (uint32_t i = 0; i < pObjects->keyCount; i++)
     {
         ojIndyKey source;
         ojIndyThings_Name name;
@@ -110,19 +129,14 @@ static int ojIndyThings_AddKeys(SithWorld* pWorld, const ojIndyObjects* pObjects
         stdString_SafeStrCopy(pKey->name, name.text, sizeof(pKey->name));
 #endif
         pKey->id = i | (pWorld->level_type_maybe & 1 ? 0x8000 : 0);
-        ojIndyThings_AddKey(pKey, pObjects, &source, node, entry, &bFailed);
-        for (uint32_t end = node + source.nodes; node < end; node++)
-        {
-            ojIndyKeyNode row;
-            ojIndy_GetKeyNode(pObjects, node, &row);
-            entry += row.entries;
-        }
+        pWorld->numKeyframes = i + 1; // so that a failure frees this one too
+        if (!ojIndyThings_AddKey(pKey, pObjects, &source, &next))
+            return 0;
 #ifdef SITH_DEBUG_STRUCT_NAMES
         stdHashtbl_Add(sithPuppet_pKeyHashtable, pKey->name, pKey);
 #endif
-        pWorld->numKeyframes = i + 1;
     }
-    return !bFailed;
+    return 1;
 }
 
 // Whatever can't be read stays away, and the rest of the level doesn't depend on it.
@@ -154,8 +168,44 @@ static int ojIndyThings_AddPuppets(SithWorld* pWorld, const ojIndyObjects* pObje
         return 0;
     for (uint32_t i = 0; i < pObjects->puppets.count; i++)
     {
-        if (!sithAnimClass_LoadEntry(ojIndyThings_Lower(&name, ojIndy_GetName(&pObjects->puppets, i))))
+        const SithPuppetClass* pClass = sithAnimClass_LoadEntry(ojIndyThings_Lower(&name, ojIndy_GetName(&pObjects->puppets, i)));
+        if (pClass)
+            ojIndyPoses_Add(pClass, name.text);
+        else
             stdPlatform_Printf("OpenJedaii Indy: cannot read the animation class `%s`.\n", name.text);
+    }
+    return 1;
+}
+
+static int ojIndyThings_AddMinds(SithWorld* pWorld, const ojIndyObjects* pObjects)
+{
+    ojIndyThings_Name name;
+    if (!sithAIClass_AllocWorldAIClasses(pWorld, (int)pObjects->aiClasses.count + 1))
+        return 0;
+    for (uint32_t i = 0; i < pObjects->aiClasses.count; i++)
+    {
+        if (!sithAIClass_Load(ojIndyThings_Lower(&name, ojIndy_GetName(&pObjects->aiClasses, i))))
+            stdPlatform_Printf("OpenJedaii Indy: cannot read how `%s` behaves.\n", name.text);
+    }
+    return 1;
+}
+
+static int ojIndyThings_AddSoundClasses(SithWorld* pWorld, const ojIndyObjects* pObjects)
+{
+    const uint32_t count = pObjects->soundClasses.count;
+    ojIndyThings_Name name;
+    if (!count)
+        return 1;
+    pWorld->aSoundClasses = (sithSoundClass*)SITH_ALLOC(sizeof(sithSoundClass) * count);
+    if (!pWorld->aSoundClasses)
+        return 0;
+    _memset(pWorld->aSoundClasses, 0, sizeof(sithSoundClass) * count);
+    pWorld->sizeSoundClasses = count;
+    pWorld->numSoundClasses = 0;
+    for (uint32_t i = 0; i < count; i++)
+    {
+        if (!sithSoundClass_Load(ojIndyThings_Lower(&name, ojIndy_GetName(&pObjects->soundClasses, i))))
+            stdPlatform_Printf("OpenJedaii Indy: cannot read the list of sounds `%s`.\n", name.text);
     }
     return 1;
 }
@@ -180,7 +230,7 @@ static void ojIndyThings_SetPhysics(SithPhysicsInfo* pPhysics, const ojIndyPhysi
     pPhysics->height = pSource->height;
     pPhysics->airDrag = pSource->airDrag;
     pPhysics->surfDrag = pSource->surfaceDrag;
-    pPhysics->staticDrag = pSource->staticDrag;
+    pPhysics->staticDrag = pSource->staticDrag * OJ_INDY_FRAME_RATE * DELTA_PHYSTICK_FPS;
     pPhysics->maxRotationVelocity = pSource->maxSpin;
     pPhysics->maxVelocity = pSource->maxVelocity;
     pPhysics->orientSpeed = pSource->orientSpeed;
@@ -189,8 +239,16 @@ static void ojIndyThings_SetPhysics(SithPhysicsInfo* pPhysics, const ojIndyPhysi
     rdVector_Set3(&pPhysics->vel, pSource->velocity[0], pSource->velocity[1], pSource->velocity[2]);
 }
 
+static SithThing* ojIndyThings_FindTemplate(const char* pName)
+{
+    ojIndyThings_Name name;
+    return pName[0] ? sithTemplate_GetTemplate(ojIndyThings_Lower(&name, pName)) : NULL;
+}
+
 static void ojIndyThings_SetActor(SithActorInfo* pActor, const ojIndyActor* pSource)
 {
+    pActor->flags = pSource->flags;
+    pActor->pWeaponTemplate = ojIndyThings_FindTemplate(pSource->weapon);
     pActor->health = pSource->health;
     pActor->maxHealth = pSource->maxHealth;
     pActor->maxThrust = pSource->maxThrust;
@@ -199,6 +257,52 @@ static void ojIndyThings_SetActor(SithActorInfo* pActor, const ojIndyActor* pSou
     rdVector_Set3(&pActor->eyeOffset, pSource->eyeOffset[0], pSource->eyeOffset[1], pSource->eyeOffset[2]);
     pActor->minHeadPitch = pSource->minHeadPitch;
     pActor->maxHeadPitch = pSource->maxHeadPitch;
+}
+
+// What only some kinds of objects have.
+static void ojIndyThings_SetDetails(SithThing* pTemplate, const ojIndyThing* pSource)
+{
+    ojIndyThings_Name name;
+    if (pSource->isActor)
+        ojIndyThings_SetActor(&pTemplate->actorParams, &pSource->actor);
+    if (pTemplate->type == SITH_THING_WEAPON)
+    {
+        SithWeaponInfo* pWeapon = &pTemplate->weaponParams;
+        pWeapon->flags = pSource->weapon.flags;
+        pWeapon->damageType = pSource->weapon.damageType;
+        pWeapon->damage = pSource->weapon.damage;
+        pWeapon->minDamage = pSource->weapon.leastDamage;
+        pWeapon->range = pSource->weapon.range;
+        pWeapon->pExplosionTemplate = ojIndyThings_FindTemplate(pSource->weapon.hit);
+    }
+    else if (pTemplate->type == SITH_THING_EXPLOSION)
+    {
+        SithExplosionInfo* pExplosion = &pTemplate->explosionParams;
+        pExplosion->flags = pSource->explosion.flags & (SITHEXPLOSION_FLAG_NO_DAMAGE_TO_SHOOTER | SITHEXPLOSION_FLAG_HAS_BLAST_PHASE);
+        pExplosion->msecBlastTime = pSource->explosion.blastTime;
+        pExplosion->damageType = pSource->explosion.damageType;
+        pExplosion->damage = pSource->explosion.damage;
+        pExplosion->range = pSource->explosion.range;
+        pExplosion->force = pSource->explosion.force;
+    }
+    else if (pTemplate->type == SITH_THING_PARTICLE)
+    {
+        SithParticleInfo* pParticles = &pTemplate->particleParams;
+        pParticles->flags = pSource->particles.flags;
+        pParticles->count = pSource->particles.count;
+        pParticles->material = pSource->particles.material[0] ? ojIndyWorld_FindMaterial(pSource->particles.material, 0, 0) : NULL;
+        pParticles->size = pSource->particles.size;
+        pParticles->growthSpeed = pSource->particles.growth;
+        pParticles->minRadius = pSource->particles.least;
+        pParticles->range = pSource->particles.most;
+        pParticles->pitchRange = pSource->particles.pitch;
+        pParticles->yawRange = pSource->particles.yaw;
+        pParticles->rate = pSource->particles.rate;
+        if (!pParticles->material)
+            pTemplate->type = SITH_THING_GHOST; // nothing to see
+    }
+    if (pTemplate->controlType == SITH_CT_AI)
+        pTemplate->pClass = pSource->aiClass[0] ? sithAIClass_Load(ojIndyThings_Lower(&name, pSource->aiClass)) : NULL;
 }
 
 static int ojIndyThings_SetLook(SithThing* pThing, uint32_t look, const char* pPicture)
@@ -235,25 +339,33 @@ static const char* ojIndyThings_AddTemplates(SithWorld* pWorld, const ojIndyObje
     {
         ojIndyThings_Name name;
         SithThing* pTemplate = &pWorld->aThingTemplates[pWorld->numThingTemplates++];
-        // A template that is based on another one leaves the names of a puppet that it took over from there empty.
-        const SithThing* pBase = sithTemplate_GetTemplate(ojIndyThings_Lower(&name, source.base));
+        // A template that is based on another one leaves the names of a puppet and a script that it took over from there empty.
+        const SithThing* pBase = ojIndyThings_FindTemplate(source.base);
         pTemplate->type = ojIndyThings_Type(source.type);
         pTemplate->flags = source.flags & OJ_INDY_THING_FLAGS;
         pTemplate->moveType = source.move;
+        pTemplate->controlType = source.control;
+        pTemplate->msecLifeLeft = (int32_t)source.lifetime;
+        pTemplate->pCreateThingTemplate = ojIndyThings_FindTemplate(source.created);
         pTemplate->collide = source.collide <= SITH_COLLIDE_FACE ? source.collide : SITH_COLLIDE_NONE;
         pTemplate->moveSize = source.moveSize;
         pTemplate->collideSize = source.collideSize;
+        // This comes on top of how whoever makes one is turned. So a ring on the water lies flat.
+        const rdVector3 turn = {source.turn[0], source.turn[1], source.turn[2]};
+        rdMatrix_BuildRotate34(&pTemplate->orient, &turn);
         rdVector_Set3(&pTemplate->ownLight, source.light[0], source.light[1], source.light[2]);
         if (source.hasPhysics)
             ojIndyThings_SetPhysics(&pTemplate->physicsParams, &source.physics);
-        if (source.isActor)
-            ojIndyThings_SetActor(&pTemplate->actorParams, &source.actor);
+        ojIndyThings_SetDetails(pTemplate, &source);
         if (!ojIndyThings_SetLook(pTemplate, source.look, source.picture))
             return pNoRoom;
         ojIndyThings_Lower(&name, source.puppet);
         pTemplate->pPuppetClass = name.text[0] ? sithAnimClass_LoadEntry(name.text) : pBase ? pBase->pPuppetClass : NULL;
         if (pTemplate->pPuppetClass && !rdPuppet_New(&pTemplate->renderData))
             return pNoRoom;
+        ojIndyThings_Lower(&name, source.soundClass);
+        pTemplate->pSoundClass = name.text[0] ? sithSoundClass_Load(name.text) : pBase ? pBase->pSoundClass : NULL;
+        pTemplate->pCog = source.script[0] ? ojIndyScripts_ForTemplate(source.script) : pBase ? pBase->pCog : NULL;
 #ifdef SITH_DEBUG_STRUCT_NAMES
         ojIndyThings_Lower(&name, source.name);
         stdString_SafeStrCopy(pTemplate->aName, name.text, sizeof(pTemplate->aName));
@@ -279,10 +391,9 @@ static int ojIndyThings_IsBoard(const SithThing* pTemplate)
 static const char* ojIndyThings_AddObjects(SithWorld* pWorld, const ojIndyObjects* pObjects)
 {
     const uint32_t count = pObjects->things.count;
+    const int bScripts = ojIndyScripts_AreReady();
     ojIndyThingReader reader;
     ojIndyThing source;
-    if (!count)
-        return NULL;
     if (count >= SITH_MAX_THINGS)
         return "more objects than this engine can hold";
     pWorld->aThings = (SithThing*)SITH_ALLOC(sizeof(SithThing) * count);
@@ -312,8 +423,12 @@ static const char* ojIndyThings_AddObjects(SithWorld* pWorld, const ojIndyObject
             pThing->pPuppetClass = NULL; // nothing that could move
         pThing->flags = source.flags & OJ_INDY_THING_FLAGS;
         rdVector_Set3(&pThing->ownLight, source.light[0], source.light[1], source.light[2]);
-        if (ojIndyThings_IsBoard(pTemplate))
+        if (!bScripts && ojIndyThings_IsBoard(pTemplate))
             pThing->flags |= SITH_TF_DISABLED;
+        // Without scripts nobody knows yet when an enemy is one.
+        pThing->controlType = bScripts ? source.control : SITH_CT_PLOT;
+        if (pThing->controlType == SITH_CT_AI)
+            pThing->pClass = source.aiClass[0] ? sithAIClass_Load(ojIndyThings_Lower(&name, source.aiClass)) : NULL;
         if (source.frameCount && pThing->moveType == SITH_MT_PATH)
         {
             pThing->trackParams.aFrames = (SithPathFrame*)SITH_ALLOC(sizeof(SithPathFrame) * source.frameCount);
@@ -338,6 +453,20 @@ static const char* ojIndyThings_AddObjects(SithWorld* pWorld, const ojIndyObject
         sithThing_Initialize(pThing);
         pThing->signature = sithThing_bInitted2++;
         pThing->guid = pThing->idx;
+        if (pThing->controlType == SITH_CT_AI && pThing->actor && source.pointCount)
+        {
+            SithAIControlBlock* pMind = pThing->actor;
+            pMind->aFrames = (rdVector3*)SITH_ALLOC(sizeof(rdVector3) * source.pointCount);
+            if (!pMind->aFrames)
+                return "out of memory for the objects";
+            pMind->sizeFrames = pMind->loadedFrames = (int32_t)source.pointCount;
+            for (uint32_t k = 0; k < source.pointCount; k++)
+            {
+                float point[3];
+                ojIndy_GetPoint(&source, k, point);
+                rdVector_Set3(&pMind->aFrames[k], point[0], point[1], point[2]);
+            }
+        }
     }
     sithThing_LoadPostProcess();
     return NULL;
@@ -350,32 +479,34 @@ const char* ojIndyThings_Add(SithWorld* pWorld, const ojIndyObjects* pObjects)
         return "out of memory for the models";
     if (!ojIndyThings_AddKeys(pWorld, pObjects) || !ojIndyThings_AddPuppets(pWorld, pObjects))
         return "out of memory for the animations";
-    const char* pError = ojIndyThings_AddTemplates(pWorld, pObjects);
-    return pError ? pError : ojIndyThings_AddObjects(pWorld, pObjects);
+    if (!ojIndyThings_AddMinds(pWorld, pObjects) || !ojIndyThings_AddSoundClasses(pWorld, pObjects))
+        return "out of memory for what people do and sound like";
+    const char* pError = ojIndyScripts_Add(pWorld, pObjects);
+    if (!pError)
+        pError = ojIndyThings_AddTemplates(pWorld, pObjects);
+    if (pError || !pObjects->things.count)
+        return pError;
+    ojIndyScripts_Check();
+    return ojIndyThings_AddObjects(pWorld, pObjects);
 }
 
-void ojIndyThings_Wear(SithThing* pThing, const char* pMesh, const char* pModel)
+ojIndyRef ojIndyThings_Remember(const SithThing* pThing)
 {
-    ojIndyThings_Name name;
-    rdModel3* pPart = sithModel_Load(ojIndyThings_Lower(&name, pModel), 1);
-    rdModel3* pWhole = pThing->renderData.type == RD_THING_MODEL3 ? pThing->renderData.model3 : NULL;
-    if (!pWhole || !pPart || pWhole == pPart || !pWhole->numGeos || !pPart->numGeos || pPart->aGeos[0].numMeshes != 1)
-        return;
-    for (int i = 0; i < (int)pWhole->numHNodes; i++)
+    ojIndyRef ref = {0};
+    if (pThing)
     {
-        const int mesh = pWhole->aHierarchyNodes[i].meshIdx;
-        if (__strcmpi(pWhole->aHierarchyNodes[i].name, pMesh) || mesh < 0 || mesh >= pWhole->aGeos[0].numMeshes)
-            continue;
-        // They change places, so that each is freed once. A mesh keeps to its number.
-        rdMesh* pOld = &pWhole->aGeos[0].aMeshes[mesh];
-        rdMesh* pNew = &pPart->aGeos[0].aMeshes[0];
-        const rdMesh worn = *pNew;
-        *pNew = *pOld;
-        *pOld = worn;
-        pNew->mesh_num = 0;
-        pOld->mesh_num = mesh;
-        return;
+        ref.place = (int32_t)pThing->idx + 1;
+        ref.signature = (int32_t)pThing->signature;
     }
+    return ref;
+}
+
+SithThing* ojIndyThings_Recall(ojIndyRef ref)
+{
+    if (!ref.place || !sithWorld_g_pCurrentWorld || ref.place > sithWorld_g_pCurrentWorld->numThings + 1)
+        return NULL;
+    SithThing* pThing = &sithWorld_g_pCurrentWorld->aThings[ref.place - 1];
+    return pThing->type && (int32_t)pThing->signature == ref.signature ? pThing : NULL;
 }
 
 void ojIndyThings_Advance(flex_t seconds, const SithThing* pBut)

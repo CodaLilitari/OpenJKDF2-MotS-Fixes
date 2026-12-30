@@ -13,9 +13,9 @@ static int near(float a, float b, float most) { return fabsf(a - b) <= most; }
 
 static float walked(int steps, float right, float forward, int slowly)
 {
-    float velocity[2] = {0}, way[2] = {right, forward}, distance = 0.0f;
+    float velocity[2] = {0}, before[2] = {0}, way[2] = {right, forward}, distance = 0.0f;
     for (int i = 0; i < steps; ++i) {
-        ojIndy_Walk(velocity, way, slowly, STEP);
+        ojIndy_Walk(velocity, before, way, slowly, STEP);
         distance += sqrtf(velocity[0]*velocity[0] + velocity[1]*velocity[1])*STEP;
     }
     return distance;
@@ -34,24 +34,47 @@ int main(void)
     CHECK(near(walked(100, 0.7f, -0.2f, 0), walked(100, 0.0f, 1.0f, 0), 0.00002f));
 
     /* Short steps come to the same, and one long one doesn't throw him about. */
-    float velocity[2] = {0};
+    float velocity[2] = {0}, before[2] = {0};
     const float ahead[2] = {0.0f, 1.0f}, back[2] = {0.0f, -1.0f}, nowhere[2] = {0.0f, 0.0f};
     float distance = 0.0f;
     for (int i = 0; i < 150; ++i) {
-        ojIndy_Walk(velocity, ahead, 0, 1.0f/150.0f);
+        ojIndy_Walk(velocity, before, ahead, 0, 1.0f/150.0f);
         distance += velocity[1]/150.0f;
         CHECK(velocity[0] == 0.0f && velocity[1] > 0.0f && velocity[1] <= OJ_INDY_RUN*1.0001f);
     }
     CHECK(near(distance, walked(29, 0.0f, 1.0f, 0), 0.02f));
-    ojIndy_Walk(velocity, ahead, 0, 5.0f);
+    ojIndy_Walk(velocity, before, ahead, 0, 5.0f);
     CHECK(near(velocity[1], OJ_INDY_RUN, 0.00001f));
-    ojIndy_Walk(velocity, ahead, 1, STEP);
+    ojIndy_Walk(velocity, before, ahead, 1, STEP);
     CHECK(near(velocity[1], OJ_INDY_WALK, 0.00001f));
 
-    /* He turns back without a jerk, and stops at once. */
-    ojIndy_Walk(velocity, back, 0, STEP);
-    CHECK(velocity[1] < OJ_INDY_WALK && velocity[1] > -OJ_INDY_RUN);
-    ojIndy_Walk(velocity, nowhere, 0, STEP);
+    /* From full speed he goes on in another direction as fast as before, even back: 0.10608 in eight steps. */
+    ojIndy_Walk(velocity, before, ahead, 0, 5.0f);
+    distance = 0.0f;
+    for (int i = 0; i < 8; ++i) {
+        ojIndy_Walk(velocity, before, back, 0, STEP);
+        distance -= velocity[1]*STEP;
+    }
+    CHECK(near(distance, 0.106081f, 0.00002f));
+    const float aside[2] = {2.0f, -1.0f};
+    ojIndy_Walk(velocity, before, aside, 0, STEP);
+    CHECK(near(velocity[0]*STEP, 0.011862f, 0.00002f) && near(velocity[1]*STEP, -0.005927f, 0.00002f));
+
+    /* A wall that he runs into at an angle takes the part of his speed that goes into it. Along the wall he gets faster
+     * all the same: 0.0678 from the tenth step to the twentieth. */
+    const float left[2] = {-1.0f, 0.0f}, wall[2] = {0.98f, -0.2f};
+    ojIndy_Walk(velocity, before, left, 0, 5.0f);
+    distance = 0.0f;
+    for (int i = 0; i < 20; ++i) {
+        if (i == 10) distance = 0.0f;
+        ojIndy_Walk(velocity, before, left, 0, STEP);
+        const float into = velocity[0]*wall[0] + velocity[1]*wall[1];
+        for (int k = 0; k < 2; ++k) velocity[k] -= into*wall[k];
+        distance += sqrtf(velocity[0]*velocity[0] + velocity[1]*velocity[1])*STEP;
+    }
+    CHECK(near(distance, 0.0678f, 0.003f));
+
+    ojIndy_Walk(velocity, before, nowhere, 0, STEP);
     CHECK(velocity[0] == 0.0f && velocity[1] == 0.0f);
 
     CHECK(ojIndy_Turn(10.0f, 30.0f, 5.0f) == 15.0f && ojIndy_Turn(10.0f, 12.0f, 5.0f) == 12.0f);
@@ -85,7 +108,7 @@ int main(void)
     float camera = -4.200762f, indy = -4.000762f;
     velocity[0] = velocity[1] = 0.0f;
     for (int i = 0; i < 13; ++i) {
-        ojIndy_Walk(velocity, ahead, 0, STEP);
+        ojIndy_Walk(velocity, before, ahead, 0, STEP);
         indy += velocity[1]*STEP;
         camera += (indy - 0.2f - camera)*ojIndy_CameraFollow(STEP);
         if (i == 6) CHECK(near(camera, -4.179094f, 0.0002f));

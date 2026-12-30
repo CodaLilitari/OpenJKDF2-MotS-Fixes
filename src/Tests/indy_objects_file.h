@@ -30,7 +30,8 @@ static size_t name(const char *s) { const size_t at = room(64); puts4(at,s); ret
 /* Where the parts begin, for breaking them one by one. */
 static struct {
     size_t models, totals, keys, markers, nodes, entries, scripts, cogs, templates, templateCounts, templatePhysics,
-           templateActors, things, thingCounts, frameCounts, frames, minds, pvs;
+           templateActors, weapon, explosion, hint, particles, mind, points, things, thingCounts, frameCounts, frames,
+           thingMind, thingPoints, pvs;
 } at;
 
 /* A template or an object whose every number is its own. */
@@ -76,6 +77,9 @@ static void write(void)
     put(at.keys+92+72,1); putf(at.keys+92+76,30.0f);
     put(at.keys+92+80,1); put(at.keys+92+84,64); put(at.keys+92+88,1);
     at.markers = room(3*8);
+    static const float marks[] = {3.5f,7,0};
+    static const uint32_t what[] = {1,19,2};
+    for (unsigned i = 0; i < 3; ++i) { putf(at.markers+8*i,marks[i]); put(at.markers+8*i+4,what[i]); }
     at.nodes = room(3*72);
     static const uint32_t joints[] = {4,0,63}, steps[] = {3,1,2};
     for (unsigned i = 0; i < 3; ++i) {
@@ -116,7 +120,7 @@ static void write(void)
     puts4(at.templates+568+472,"door.cog");
     put(at.templates+568+212,1);
     at.templateCounts = room(44);
-    static const uint32_t templateCounts[] = {4,1,0,2,1,1,1,1,1,1,0};
+    static const uint32_t templateCounts[] = {4,1,0,2,1,1,1,1,1,1,2}; /* the particles come before the hint here */
     for (unsigned i = 0; i < 11; ++i) put(at.templateCounts+4*i,templateCounts[i]);
     at.templatePhysics = room(4*64);
     for (unsigned i = 0; i < 4; ++i) {
@@ -129,26 +133,55 @@ static void write(void)
         put(at.templateActors+284*i,0x20 + i);
         for (unsigned k = 0; k < 18; ++k) putf(at.templateActors+284*i+68+4*k,(float)(50*i+k));
     }
-    room(92+1152+8+100+4+68);
+    puts4(at.templateActors+4,"shot");
+    at.weapon = room(92);
+    put(at.weapon,0x300);
+    puts4(at.weapon+4,"bang");
+    putf(at.weapon+68,7); putf(at.weapon+72,3); put(at.weapon+80,16); putf(at.weapon+84,2.5f);
+    at.explosion = room(1152);
+    put(at.explosion,0x105); putf(at.explosion+4,20); put(at.explosion+8,4); putf(at.explosion+12,1.5f);
+    putf(at.explosion+16,60); put(at.explosion+20,100);
+    room(8);
+    at.hint = room(4);
+    putf(at.hint,12); /* and after it here */
+    at.particles = room(100);
+    put(at.particles,0x11);
+    static const float cloud[] = {9,0.01f,0.1f,0.008f,15};
+    for (unsigned i = 0; i < 5; ++i) putf(at.particles+4+4*i,cloud[i]);
+    put(at.particles+24,80); putf(at.particles+28,30); putf(at.particles+32,60);
+    puts4(at.particles+36,"foam.mat");
+    at.mind = room(68);
+    puts4(at.mind,"guard.ai");
+    put(at.mind+64,2);
+    at.points = room(2*12);
+    for (unsigned i = 0; i < 6; ++i) putf(at.points+4*i,(float)(70+i));
 
-    level.things = 4;
-    at.things = room(4*568);
+    level.things = 5;
+    at.things = room(5*568);
     thing(at.things,"tent","tent",7,2,0);
     thing(at.things+568,"indy","indy",10,1,1);
     thing(at.things+2*568,"tent","tent",7,2,0);
     memset(file+at.things+3*568,0,568); /* an empty place */
+    thing(at.things+4*568,"_actor","_actor",2,1,2);
+    put(at.things+4*568+156,1);
     put(at.things+156,1);
     put(at.things+568+156,0);
     at.thingCounts = room(44);
-    static const uint32_t thingCounts[] = {1,2,3,1,0,0,0,0,0,0,0};
+    static const uint32_t thingCounts[] = {2,2,3,2,0,0,0,0,0,1,1};
     for (unsigned i = 0; i < 11; ++i) put(at.thingCounts+4*i,thingCounts[i]);
-    const size_t physics = room(64);
+    const size_t physics = room(2*64);
     put(physics,7);
+    put(physics+64,8);
     at.frameCounts = room(8);
     put(at.frameCounts,1); put(at.frameCounts+4,2);
     at.frames = room(3*24);
     for (unsigned i = 0; i < 3*6; ++i) putf(at.frames+4*i,(float)i);
-    room(284);
+    room(2*284);
+    at.thingMind = room(68);
+    puts4(at.thingMind,"GUARD.ai");
+    put(at.thingMind+64,1);
+    at.thingPoints = room(12);
+    for (unsigned i = 0; i < 3; ++i) putf(at.thingPoints+4*i,(float)(80+i));
 
     at.pvs = room(4 + 5);
     put(at.pvs,5);
