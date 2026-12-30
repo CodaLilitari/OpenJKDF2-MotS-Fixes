@@ -1,0 +1,9 @@
+run,game,observer_role,observer_build,mover_build,moving_reports,puppet_updates,reverse_updates,mode_changes,drag_stops,longest_pause_ms
+jk-guest-base-base,jk,guest,base,base,12,109,27,15,11,774
+jk-guest-fixed-fixed,jk,guest,fixed,fixed,13,118,118,0,0,0
+mots-guest-base-base,mots,guest,base,base,13,115,33,17,12,708
+mots-guest-fixed-fixed,mots,guest,fixed,fixed,12,108,108,0,0,0
+jk-guest-fixed-base,jk,guest,fixed,base,12,107,107,0,0,0
+jk-guest-base-fixed,jk,guest,base,fixed,12,108,26,13,11,954
+jk-host-fixed-base,jk,host,fixed,base,12,107,107,0,0,0
+jk-host-base-fixed,jk,host,base,fixed,12,107,27,15,11,725
