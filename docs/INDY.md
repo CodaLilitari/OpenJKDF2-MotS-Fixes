@@ -702,6 +702,7 @@ largest have 524, 705 and 843, and Jedi Knight's loader stops at 512, 768 and 51
 - **Indy.** Climbing, crawling, hanging on ledges, the whip, his weapons, the
   mine cart and floating in the Aetherium. His lists have the animations for all
   of it, and `ojIndyPoses_Play` finds them by what he holds and whether he swims.
+  [What is known about climbing and the whip](INDY_CLIMBING.md).
   He can't be hurt yet: floors that kill him and bites have no effect.
 - **From one level to the next.** `ojIndyGame_EndLevel` ends the program.
 - **Enemies.** Eight instincts have no counterpart here: `AlternateFire`,
