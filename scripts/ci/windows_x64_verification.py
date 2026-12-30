@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Source-based MinGW x64 verification; never publishes or executes game binaries.
 
-Adapted from CodaLilitari/OpenJKDF2-MotS-Fixes windows-x64-retail-fidelity.yml
+Adapted from CodaLilitari/OpenJedaii windows-x64-retail-fidelity.yml
 at 6fa54630a123485d8c7b602c47992613a1f397b5 (andreipemberton/Coda Lilitari).
 """
 import argparse

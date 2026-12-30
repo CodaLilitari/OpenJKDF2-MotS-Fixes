@@ -782,6 +782,8 @@ int jkRoleplay_ParseSlashCommand(const char* input, jkRpSlashParsed* outParsed)
     if (strcmp(v, "time") == 0)             { outParsed->cmdId = JKRP_CMD_TIME; return 1; }
     if (strcmp(v, "spawnprop") == 0)        { outParsed->cmdId = JKRP_CMD_SPAWNPROP; return 1; }
     if (strcmp(v, "delprop") == 0)          { outParsed->cmdId = JKRP_CMD_DELPROP; return 1; }
+    if (strcmp(v, "flourish") == 0)         { outParsed->cmdId = JKRP_CMD_FLOURISH; return 1; }
+    if (strcmp(v, "taunt") == 0)            { outParsed->cmdId = JKRP_CMD_TAUNT; return 1; }
     if (strcmp(v, "rpbinds") == 0)          { outParsed->cmdId = JKRP_CMD_RPBINDS; return 1; }
     if (strcmp(v, "rphelp") == 0 || strcmp(v, "help") == 0)
                                             { outParsed->cmdId = JKRP_CMD_RPHELP; return 1; }

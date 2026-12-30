@@ -4,6 +4,21 @@ When the game starts, it asks GitHub whether this fork has a release that the
 build you're running doesn't have. If there's one, a notice says so in the
 menus, and clicking it opens the release's page.
 
+## Older builds
+
+The repository moved from `CodaLilitari/OpenJKDF2-MotS-Fixes` to
+`CodaLilitari/OpenJedaii`. Older versions can miss release notices after a
+repository rename. In the in-game console, enter these two lines separately.
+
+```text
+net_releaseRepo CodaLilitari/OpenJedaii
+update check
+```
+
+Builds from this source use the new address automatically, even if a profile
+still names the old fork. A custom repository or a disabled check stays as set.
+The check opens a release page only at your request.
+
 ## What it does
 
 1. When the game starts, a background thread asks GitHub's API for the fork's
@@ -14,7 +29,7 @@ menus, and clicking it opens the release's page.
    top left of the menus for ten seconds:
 
    ```
-   A new OpenJKDF2-MotS-Fixes release is out: mots-fixes-2026.12.10.1
+   A new OpenJedaii release is out: mots-fixes-2026.12.10.1
    Click here to open its page on GitHub.
    ```
 
@@ -50,7 +65,7 @@ as `net_disableUpdates 1`. The game keeps them in `openjkdf2_cvars.json`.
 | --- | --- |
 | `net_disableUpdates 1` | Turns the check off. It's upstream OpenJKDF2's switch for its own updater, so a setting you made there still holds. |
 | `net_testUpdate 1` | Shows the notice even when your build is current, to see how it looks. |
-| `net_releaseRepo owner/name` | Checks another GitHub repository's releases. It's `CodaLilitari/OpenJKDF2-MotS-Fixes` unless you change it. |
+| `net_releaseRepo owner/name` | Checks another GitHub repository's releases. It's `CodaLilitari/OpenJedaii` unless you change it. |
 
 ## What it sends
 

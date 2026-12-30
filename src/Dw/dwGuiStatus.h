@@ -52,9 +52,9 @@ void dwGuiStatus_Startup(void);
 //   pMission   = the completed mission record (0xBBC-style context)
 //   itemPct    = POWER gauge fill (was the inventory/item fraction)
 //   healthPct  = DAMAGE gauge fill (player health fraction)
-//   chargeMax  = CLOCK elapsed-seconds seed
+//   missionSecs = the mission time the CLOCK shows, in seconds
 struct dwSegment;
-struct dwSegment* dwGuiStatus_New(dwMission* pMission, float itemPct, float healthPct, int chargeMax);
+struct dwSegment* dwGuiStatus_New(dwMission* pMission, float itemPct, float healthPct, int missionSecs);
 
 #ifdef __cplusplus
 } // extern "C"
@@ -155,11 +155,11 @@ struct dwGuiStatus : dwGuiScreen
     dwWidgetGroup* pGroup;    // 0x128: sub-group for the completion header/preview
     float itemPct;            // 0x12c: POWER gauge fill (ctor arg 2)
     float healthPct;          // 0x130: DAMAGE gauge fill (ctor arg 3)
-    int32_t chargeMax;        // 0x134: CLOCK elapsed-seconds seed (ctor arg 4)
+    int32_t missionSecs;      // 0x134: the mission time the CLOCK shows (ctor arg 4)
 
     // dwGuiStatus_Ctor — dwGuiScreen("Status", NULL); savedRank/
     // altRank seeded from pContext->rank; stat pointers zeroed.
-    dwGuiStatus(dwMission* pContext, float itemPct, float healthPct, int chargeMax);
+    dwGuiStatus(dwMission* pContext, float itemPct, float healthPct, int missionSecs);
 
     // dwGuiStatus_Dtor (scalar-deleting wrapper dwGuiStatus_DtorDelete; segment
     // thunk dwGuiStatus_ScnDtorThunk) — FreeImages, delete pGroup + its children, free the two

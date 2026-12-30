@@ -1,4 +1,5 @@
 #include "jkGUIMultiplayer.h"
+#include "Gameplay/jkRoleplay.h"
 #ifdef PLATFORM_JKZONE
 #include "Platform/Networking/JKZone/stdComm_JKZone.h" // Added: JK Zone, the second connection
 #include "Platform/Networking/JKZone/jkzone_gui.h"
@@ -467,7 +468,7 @@ LABEL_29:
             else if ( v10 == STDCOMM_JKZONE_COOP_VERSION )
                 stdString_SafeWStrCopy(wJKZoneErr, u"Game mode or campaign settings changed. Refresh the list and try again.", 256);
             else if ( v10 == STDCOMM_JKZONE_NEWER )
-                jk_snwprintf(wJKZoneErr, 256, u"This game's host plays a newer JK Zone netcode than this build (%d). Update OpenJKDF2-MotS-Fixes to join it.", STDCOMM_JKZONE_NETCODE);
+                jk_snwprintf(wJKZoneErr, 256, u"This game's host plays a newer JK Zone netcode than this build (%d). Update OpenJedaii to join it.", STDCOMM_JKZONE_NETCODE);
             else if ( v10 == STDCOMM_JKZONE_OLDER )
                 jk_snwprintf(wJKZoneErr, 256, u"This game's host plays an older JK Zone netcode than this build (%d), so it can't be joined from here.", STDCOMM_JKZONE_NETCODE);
             else if ( v10 == STDCOMM_JKZONE_PASSWORD_WAIT )
@@ -767,6 +768,9 @@ void jkGuiMultiplayer_sub_413E50(int idx)
 #endif
         else
             memset(jkGuiMultiplayer_stru_556168.field_200, 0, sizeof(jkGuiMultiplayer_stru_556168.field_200));
+        if ((jkGuiMultiplayer_aEntries[idx].multiModeFlags & JKRP_MULTIMODEFLAG_ROLEPLAY)
+            && _wcslen(jkGuiMultiplayer_stru_556168.field_100) + 14 < 0x80)
+            __wcscat(jkGuiMultiplayer_stru_556168.field_100, u"  Roleplay on");
         if ( (jkGuiMultiplayer_aEntries[idx].sessionFlags & SESSIONFLAG_20) != 0 )
         {
             v5 = jkStrings_GetUniStringWithFallback("GUINET_GAMECLOSED");

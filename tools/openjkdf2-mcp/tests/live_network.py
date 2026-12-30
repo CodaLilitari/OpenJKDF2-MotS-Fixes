@@ -246,13 +246,13 @@ async def exercise(mcp, report):
         check(all(v is True for peer in report["stop"].values() for v in peer.values()), "Unclean pair stop")
 
 
-async def run(config, report):
+async def run(config, report, exercise_fn=exercise):
     process = await asyncio.create_subprocess_exec(
         sys.executable, "-B", str(SERVER), "--config", str(config),
         stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, limit=16 * 1024 * 1024,
     )
     try:
-        await exercise(MCP(process), report)
+        await exercise_fn(MCP(process), report)
     finally:
         process.stdin.close()
         try:

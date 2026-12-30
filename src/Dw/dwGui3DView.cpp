@@ -161,10 +161,14 @@ void dwGui3DView::Draw(dwImageBits* pDestBits, dwRect* pClipRect)
 
 // ---- Added: shared software-render bracket (see the header note) ----------------
 
+static int dwGui3DView_savedRenderer; // the player's choice, which is only for missions
+
 rdCanvas* dwGui3DView_BeginSwRender(int* pSavedAccel)
 {
     rdCanvas* pSwCanvas = rdCamera_g_pCurCamera->pCanvas;
     *pSavedAccel = rdroid_curAcceleration;
+    dwGui3DView_savedRenderer = rdroid_bSoftwareRenderer;
+    rdroid_bSoftwareRenderer = 1;
     stdDisplay_VBufferLock(pSwCanvas->pVBuffer);
 
     if (!(rdGetRenterOptions() & 0x100))
@@ -186,6 +190,7 @@ void dwGui3DView_EndSwRender(rdCanvas* pSwCanvas, int savedAccel)
     rdFinishFrame();
     stdDisplay_VBufferUnlock(pSwCanvas->pVBuffer);
     rdroid_curAcceleration = savedAccel;
+    rdroid_bSoftwareRenderer = dwGui3DView_savedRenderer;
 }
 
 // (Ghidra: dwGui3DView_RebuildLights) — vtbl +0x48 (NEW virtual).

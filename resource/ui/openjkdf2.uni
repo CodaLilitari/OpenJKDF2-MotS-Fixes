@@ -1,4 +1,4 @@
-MSGS 174          # <--- DON'T FORGET TO UPDATE THIS COUNT
+MSGS 178          # <--- DON'T FORGET TO UPDATE THIS COUNT
 
 #  "<key>"     <unused number>   "<string>"
 
@@ -75,7 +75,7 @@ MSGS 174          # <--- DON'T FORGET TO UPDATE THIS COUNT
    "GUIEXT_UPDATE_DOWNLOADING"                0 "Downloading..."
    "GUIEXT_UPDATE_COMPLETE_RESTART"           0 "Update complete, restart to apply."
    "GUIEXT_UPDATE_COMPLETE_SEMIAUTO"          0 "Update downloaded, complete installation and restart."
-   "GUIEXT_RELEASE_IS_OUT"                    0 "A new OpenJKDF2-MotS-Fixes release is out: %S"
+   "GUIEXT_RELEASE_IS_OUT"                    0 "A new OpenJedaii release is out: %S"
    "GUIEXT_RELEASE_CLICK_TO_OPEN"             0 "Click here to open its page on GitHub."
 
 
@@ -87,6 +87,8 @@ MSGS 174          # <--- DON'T FORGET TO UPDATE THIS COUNT
    "GUIEXT_COOP"                    0 "Experimental Co-op"
    "GUIEXT_COOP_HINT"               0 "Launch server with actors enabled."
    "GUIEXT_SERVER_PORT"             0 "Server Port:"
+   "GUIEXT_ROLEPLAY"                0 "Roleplay animations & actions"
+   "GUIEXT_ROLEPLAY_HINT"           0 "Players can sit, emote and use roleplay commands. Type /rphelp."
    "GUIEXT_HIT_RULES"               0 "Hit rules:"
    "GUIEXT_CLASSIC_HITS"            0 "Classic"
    "GUIEXT_CLASSIC_HITS_HINT"       0 "Each game decides the hits on its own player, as the original did."
@@ -237,6 +239,8 @@ MSGS 174          # <--- DON'T FORGET TO UPDATE THIS COUNT
    "GAMERECORD"      0 "Game Record"
    "DEBUG"           0 "Debug"
    "USELASTSELECTED" 0 "Use Selected Skill/Item"
+   "RP_TAUNT"        0 "Taunt (Roleplay)"
+   "RP_FLOURISH"     0 "Flourish (Roleplay)"
 
 
 END

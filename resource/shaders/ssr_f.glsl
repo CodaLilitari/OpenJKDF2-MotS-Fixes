@@ -155,6 +155,17 @@ void main(void)
         curT += stepSize * (1.0 + float(i) * 0.08);
     }
 
+    // Past everything in its way a ray ends in the sky, which has no distance.
+    if (!hit && R.z > 0.05)
+    {
+        vec2 skyUv = ssr_projectToUv(R, tanHalfFov);
+        if (skyUv.x >= 0.0 && skyUv.x <= 1.0 && skyUv.y >= 0.0 && skyUv.y <= 1.0 && ssr_readDepth(skyUv) > 2.0e4)
+        {
+            hitUv = skyUv;
+            hit = true;
+        }
+    }
+
     if (!hit)
     {
         fragColor = baseColor;

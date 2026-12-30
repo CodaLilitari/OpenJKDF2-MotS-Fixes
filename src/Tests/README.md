@@ -31,12 +31,15 @@ The gate preserves the existing tests and their sanitizer settings:
 | Model texture preloads | ASan + UBSan on solid, shared and full-cache cases |
 | Replacement signatures | ASan + UBSan on registration and selection |
 | Packed material rows | ASan + UBSan |
+| Large pictures | ASan + UBSan on the area that each stored size covers |
+| Indy levels | ASan + UBSan; the reader, and [the engine's worlds made from made-up levels](#infernal-machine-levels) |
 | Version overrides | Actual CMake version logic and temporary Git fixtures |
 | Model-workaround tools | Four synthetic Python tool suites |
 | Pixel unpack | Production texture upload and surfaceless EGL byte readback with software GL |
 | Linux agent workspace | ASan + UBSan protocol/session tests; Python staging, client and process-lifecycle tests |
 | Native controls | ASan + UBSan on key capture, presets and restart behavior |
 | Roleplay | ASan + UBSan host behavior and ordinary chat routing |
+| Saber pose | ASan + UBSan; a live cut is posed for every step, at any frame rate |
 
 The complete gate has a 15-minute deadline and a 5-minute limit per outer
 command; individual existing runners retain their shorter internal limits.
@@ -116,6 +119,28 @@ which are separate from this asset-free gate.
 
 The optional [exact floor-query cache](../../docs/FLOOR_MISS_CACHE.md) has a standalone synthetic regression. Run `python3 -B src/Tests/run_floor_miss_cache_test.py` from the source root.
 
+## DroidWorks over OpenGL
+
+`run_droidworks_view_test.py` checks how DroidWorks' 8-bit screen takes pixels from a mission drawn by OpenGL. Text boxes, pointers and copies of the screen need the view in the screen's own palette. Only open pixels of the game's area may change, each to the closest color, also after a palette change. The gate runs it as `droidworks-view`.
+
+## Large pictures
+
+`run_mip_span_test.py` builds the size rule of the hardware renderer (`rdCache.c`, `std3D.c`) with the check that finds repeated copies and the coordinates of sprites and beams (`rdMaterial.c`), and feeds them synthetic pictures of 8, 16 and 32 bits. Every stored size of a picture has to cover the same part of a surface, sizes that repeat the picture keep their own measure, and nothing changes at 256 and below. The gate runs it as `mip-span`.
+
+## Infernal Machine levels
+
+`run_indy_world_test.py` compiles the code that turns an Infernal Machine level into a world of this engine, together with the engine's own types, globals and the functions that make and free a world. Made-up levels check the light of every corner, all three kinds of pictures with every stored size, openings, rooms, sky and fog. Then every allocation fails once, and nothing may stay behind. It also checks both skies in Jedi Knight's and Indy's measure, their coordinates for the renderers that draw whole faces, and the options of `-indy --fly`. The gate runs it as `indy-world`. With `--gob CD1.GOB` it builds every level in an archive of your own as well.
+
+The same runner builds three more programs. `indy_things_test.c` places made-up objects: their animations, physics, looks, rooms, ways, minds and what only some kinds have, with and without scripts, and there too every allocation fails once. `indy_sprite_test.c` draws sprites that turn to the camera, sprites that lie as their object does, and particles. `indy_scene_test.c` runs what scripts set in motion: things that glide, fade and turn, cameras, waiting, voices, hats and holsters, poses, steep floors and animals. In it somebody turns for ten minutes and must still stand upright. The first one also checks the light that a room gives to its objects and the options of `-indy --walk`.
+
+`indy_objects_test.c` reads the part of a level's file that says what stands in it, from a made-up file that is also cut short at every byte and broken at every count. With archives of your own as arguments it reads every level in them. `indy_sounds_test.c` packs sounds as the game does, compares every sample, and breaks the blocks. It takes archives too. `indy_walk_test.c` compares how Indy runs, jumps and turns, and how the camera follows him, with numbers that were measured on the running game. The gate runs them as `indy-objects`, `indy-sounds` and `indy-walk`.
+
+## DroidWorks missions
+
+`run_droidworks_missions_test.py` builds the engine's own functions for five steps of the game with small stand-ins around them. Each mission has to start with the follow camera in its own level, also after one that was given up. A camera that a script points at something starts where the last one stood. Goals count by rank and by what the droid carries. The paint tool has to pick its color from the part under the pointer. The script commands for lasers, ropes and catapults take their arguments in the original order, and a catapult throws along its arm by power and weight. Jedi Knight with `-dwCompat` must not replace the laser commands with its empty stand-ins. The gate runs it as `droidworks-missions`.
+
+`run_droidworks_music_test.py` plays the engine's mixer and the script commands for music against a stand-in for the CD. A mission names four tracks. Any of them can come first, each plays alone, and the next one comes from the same four. Missing tracks are skipped, talks stop the music until the script asks again, and turning the volume up goes on with the group. Ranges of tracks, as in Jedi Knight, play as before. The gate runs it as `droidworks-music`.
+
 ## Menu focus
 
 `run_gui_focus_test.py` builds `jkGUIRend.c`'s focus handling with `SDL2_RENDER` and checks that hiding the focused element lets the focus go, where it used to loop until the stack ran out. The gate runs it as `gui-focus`.
@@ -168,7 +193,11 @@ ctest --test-dir /tmp/openjkdf2-tests --output-on-failure --no-tests=error
   the same process across the JK/MotS cases. It also covers disabled/paused
   scripts, missing handlers, missing files and capacity exhaustion. Client pulse
   cases avoid sending a network message; this is not a remote-peer multiplayer
-  test. Full-game restart or mode-switch behavior is not tested.
+  test. Full-game restart or mode-switch behavior is not tested. On Linux x86-64
+  it also loads two made-up scripts of an Infernal Machine level with the values
+  that the level has for them, more than Jedi Knight's scripts can take. It checks
+  that they stay off if one of them has a command that nobody knows, waits with one
+  of them, and goes back to Jedi Knight.
 
 The resource test uses the existing headless path to bypass GPU uploads. It
 checks bitmap conversion metadata and colorkey behavior, but does not claim

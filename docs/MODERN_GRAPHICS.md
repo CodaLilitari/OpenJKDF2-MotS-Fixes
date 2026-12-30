@@ -42,6 +42,27 @@ The experimental graphics branch supports JK and MotS. Classic OpenGL is the def
                 └─ vk_dispatch.c    : Offscreen frames read back to OpenGL for display
 ```
 
+### Lighting performance
+
+GPU lighting captures the visible faces of the world and its models. The
+engine reuses the default roughness, metallic and displacement values it
+infers for a material name and set of surface flags. It still selects the
+current animation frame, palette and texture replacements for each face.
+This saves CPU work on detailed models even when PBR maps are off.
+
+OpenGL prepares optional post-processing programs the first time you
+select the corresponding effects. The first frame can still pause for
+shader compilation or texture loading. For a useful comparison, stay on
+the same map at the same resolution, point the camera the same way and
+repeat the change. Compare the sustained frame rate separately from the
+first frame. Try the same view with stock models and with your mod.
+
+Vulkan prefers host-cached, coherent memory for readback where available.
+The SDR presenter uploads the completed frame directly to OpenGL. Both
+renderers still synchronize during that transfer, so the cost depends on
+the device, driver and pixel count. Turning ray tracing off leaves the
+transfer in place.
+
 ### Backend limits
 
 Classic remains the default. The newer world renderers follow the Classic alternating triangle split and the sector's stored RGB values. This preserves the gradient between authored corners. The Vulkan atlas can also carry palette emission. Traced lighting clamps stale history when illumination changes without camera motion.
@@ -51,6 +72,24 @@ The game normally presents SDR through OpenGL. Vulkan renders offscreen and uses
 The Windows build can use AMD FSR 3.1 before the HUD and final output. Build with `-DOPENJKDF2_ENABLE_FIDELITYFX=ON -DOPENJKDF2_FIDELITYFX_SDK_DIR=/path/to/Kits/FidelityFX` against the [2.4.0 SDK](https://github.com/GPUOpen-LibrariesAndSDKs/FidelityFX-SDK/tree/v2.4.0/Kits/FidelityFX). Place the signed `amd_fidelityfx_loader_vk.dll` and `amd_fidelityfx_upscaler_vk.dll` from its signedbin folder beside the executable and retain the SDK license. No SDK is needed for the built-in renderer. Only a selected FSR mode requests these DLLs. Failed setup keeps native resolution. A failed dispatch falls back for that frame and returns to native size on the next frame.
 
 The offscreen Vulkan path has no Vulkan swapchain for presentation hooks. DLSS, DLAA, vendor ray reconstruction, frame generation, Reflex, Anti-Lag and HDR10 output remain inactive. Ray queries in compute shaders do not use SER. Stored legacy requests are retained for compatibility. Selecting a fresh preset clears them.
+
+### Skies
+
+A horizon or ceiling sky hangs on the view and not on its face. Classic projects it corner by corner after clipping. The other renderers draw whole faces, so `sithRenderSky_WorldToPicture` gives each corner coordinates with a divisor, and the shaders divide at every pixel. A sky isn't lit, so the divisor travels in the corner's red.
+
+- The picture lies in the same place in Classic, Modern, Ultra and all three Vulkan modes, also with a tilted camera. Tone mapping still changes its colors.
+- A ceiling sky goes on for 1000 units, as in Classic. Below its horizon there is nothing useful to see.
+- Lamps don't light a sky, and it has no ambient occlusion. SSR finds it behind everything else.
+- TAA and the Vulkan smoothing follow the picture and not the face.
+- In a level with fog, Modern and Ultra blend the sky by the profile's `skyFogFactor`. Vulkan leaves it clear.
+
+### DroidWorks
+
+The original game draws in software only, and so do its missions here by default. Tick **OpenGL graphics** in the game's setup screen to draw them with OpenGL. The choice is saved for the whole game, not per player, and `r_softwareRenderer` in the console is the same setting. It works during a mission too. All 15 missions were compared in both and show the same scene.
+
+A graphics option at launch, such as `--gfx-preset=modern`, uses OpenGL for that run and leaves the saved choice alone. Filtering, anti-aliasing and image effects apply. The presets' GPU lighting and Vulkan are not connected there yet, so the view keeps Classic lighting. The droid workshop always draws in software.
+
+OpenGL shows at most 256 texture units of a MAT along each side, see [large MATs](mat-authoring.md#large-mats-with-several-stored-sizes). None of the game's own MATs is larger.
 
 ## 2. Graphics Presets
 
@@ -150,6 +189,13 @@ The table includes legacy requests for profile compatibility. See Backend limits
 ---
 
 ## 4. JKGM PBR `materials.json` / `metadata.json` Specification
+
+For JK and MotS on Vulkan, the engine copies replacement colors and glow
+maps into 128 × 128 RGBA tiles. It keeps the original MAT dimensions for
+texture coordinates. A glow factor scales the light from the map, so
+dark parts of a sign can stay dark. A missing replacement falls back to
+the original material. The atlas limits texture detail and this path
+does not use every optional map listed below.
 
 Existing JKGM material replacement packs (`albedo_map`, `emissive_map`, `displacement_map`, `displacement_factor`, `albedo_factor`, `emissive_factor`) use the original material keys. Phase 2 extends `materials.json` and `metadata.json` with optional PBR maps and scalar factors:
 

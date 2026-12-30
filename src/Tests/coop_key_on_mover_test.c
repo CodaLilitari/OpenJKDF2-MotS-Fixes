@@ -46,6 +46,7 @@ static sithCog g_cog = {.trigId = SITH_MESSAGE_ACTIVATE};
 
 SithThing* sithPlayer_g_pLocalPlayerThing;
 int32_t Main_bMotsCompat;
+int32_t Main_bIndy = 0;
 int sithMessage_g_outputstream = 1, g_debugmodeFlags;
 SithMessage sithComm_netMsgTmp;
 static void* host_alloc(uint32_t n) { return malloc(n); }

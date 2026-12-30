@@ -1,15 +1,20 @@
 # openjkdf2-mcp
 
-Version 1.3.0 provides 16 local stdio tools for `OpenJKDF2-MotS-Fixes` using the Python 3.11+ standard library.
+Version 1.10.0 provides 18 local stdio tools for `OpenJedaii` using the Python 3.11+ standard library.
+
+For a guided level or trigger test, use the [Indy skill](../../skills/openjedaii-indy/SKILL.md).
 
 ## Files
 
-- `server.py` — executable MCP stdio entry point, config loader, and 16-tool registry (`python3 -B tools/openjkdf2-mcp/server.py`)
+- `server.py` — executable MCP stdio entry point, config loader, and tool registry (`python3 -B tools/openjkdf2-mcp/server.py`)
 - `mcp_stdio.py` — zero-dependency JSON-RPC 2.0 stdio transport (NDJSON + `Content-Length:` framing, strict stdout isolation)
-- `paths.py` — strict local path/symlink validation, JK/MotS root inspection, and clean `0700` isolated staging
+- `paths.py` — strict local path/symlink validation, JK, MotS and DroidWorks root inspection, and clean `0700` isolated staging
 - `png_util.py` — pure-stdlib P6 PPM parser, lossless PNG encoder, and PNG IHDR/CRC inspector
 - `engine_ops.py` — `engine_doctor`, `capture_view`, `render_probe`, `run_scenario`, `PUPTRACE`/`RENDERPROBE` parsers, and process-group/Xvfb lifecycle
 - `session_manager.py` — supervised live `-agent` session manager (`session_start`, `session_state`, `session_input`, `session_capture`, `session_logs`, `session_stop`) with watchdog reaper
+- `indy.py` inspects GOB/CND geometry and materials and checks live worlds, camera frames, traces and inputs. See [Indy setup and CLI](../../docs/OPENJKDF2_MCP.md#indiana-jones-and-the-infernal-machine) and `tests/live_indy.py`. [Verify a quicksave](../../docs/OPENJKDF2_MCP.md#verify-an-indy-quicksave) and compare F8 against uninterrupted play and a fresh load on one mission or all 17. Pass [`quickSave.resume`](../../docs/OPENJKDF2_MCP.md#continue-an-indy-run) back to `indy_run` to branch from that save. You can also [test a compiled RED edit](../../docs/OPENJKDF2_MCP.md#test-a-rebuilt-canyonlands-level) by SHA-256.
+  Use [`cog_index`](../../docs/OPENJKDF2_MCP.md#trace-a-placed-cog) on a fresh start to compare the links the game registered with the handlers it actually entered. The Canyonlands test can also require a specific surface entry after movement.
+- [`compare_indy_links.py`](../../docs/OPENJKDF2_MCP.md#compare-a-whole-level-with-red) compares a saved `cog_links` report and RED's paginated graph offline. It matches parameters by index, checks registration separately from event candidacy, and lists read-only Indy placements and unresolved instances separately.
 - `network_sessions.py` manages local co-op and multiplayer pairs, checks both rosters and coordinates input.
 - `scenario_runner.py` — isolated subprocess wrapper invoking `scripts/agent_scenario.py`
 - `example_config.json` — sample JSON config for `--config`
@@ -35,6 +40,17 @@ Version 1.3.0 provides 16 local stdio tools for `OpenJKDF2-MotS-Fixes` using the
      }
    }
    ```
+
+## DroidWorks mission check
+
+Add `droidworks_root` to your private server configuration. Point it to
+your four game archives. Use a matching Linux build with agent hooks.
+[Mission setup and RED/Prism overrides](../../docs/OPENJKDF2_MCP.md#droidworks)
+cover the original game filenames and the limits of this experimental mode.
+
+```sh
+python3 -B tools/openjkdf2-mcp/tests/live_droidworks.py --config /absolute/config.json
+```
 
 ## Local two-player check
 

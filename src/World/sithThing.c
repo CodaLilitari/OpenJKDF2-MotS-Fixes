@@ -41,6 +41,9 @@
 #include "stdPlatform.h"
 #include "Dss/sithDSS.h"
 #include "General/stdMath.h"
+#ifdef OPENJEDAII_INDY_DESKTOP
+#include "Indy/indyGround.h" // Added
+#endif
 #include "jk.h"
 #ifdef PLATFORM_JKZONE
 #include "Platform/Networking/JKZone/stdComm_JKZone.h" // Added: shared starting places
@@ -247,6 +250,10 @@ void sithThing_Update(flex_t secDeltaTime, int msecDeltaTime)
             if ( (pThingIter->flags & (SITH_TF_TIMERSET|SITH_TF_PULSESET)) != 0 )
                 sithCog_UpdateThingTimer(pThingIter);
 
+            // Added: Indy goes his own way, see ojIndyPlayer_Step
+            if ( Main_bIndy && pThingIter->type == SITH_THING_PLAYER )
+                continue;
+
             switch ( pThingIter->controlType )
             {
                 case SITH_CT_AI:
@@ -298,6 +305,11 @@ void sithThing_Update(flex_t secDeltaTime, int msecDeltaTime)
                 if (bCanAlwaysUpdatePhysics || pThingIter->renderFrame >= jkPlayer_currentTickIdx-3 || bCanUpdateOffscreen)
 #endif
                 sithPhysics_UpdateThing(pThingIter, secDeltaTime);
+#ifdef OPENJEDAII_INDY_DESKTOP
+                // Added: people slide down where a floor is too steep
+                if ( Main_bIndy && pThingIter->type == SITH_THING_ACTOR )
+                    ojIndyGround_Slide(pThingIter, secDeltaTime);
+#endif
             }
             else if ( pThingIter->moveType == SITH_MT_PATH )
             {

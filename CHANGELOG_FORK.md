@@ -1,8 +1,179 @@
-# OpenJKDF2-MotS-Fixes fork changelog
+# OpenJedaii changelog
 
 This file records behavior, compatibility, build, and validation changes made
 for this fork.  Upstream history remains available in Git; this log describes
 the fork-specific delta and the evidence used to justify it.
+
+## 2026-12-30 · Lighting performance and replacement textures (`openjedaii-2026.12.30.1`)
+
+- GPU lighting reuses the material properties it infers from a name and
+  surface flags. Detailed models in packs such as JK Enhanced could cause
+  thousands of repeated searches per frame, even with PBR maps turned off.
+  The engine still resolves animation frames and pack overrides as it draws.
+- OpenGL loads optional effects when selected. Turning on GPU lighting
+  alone no longer compiles every post-processing shader. Clearing the HUD
+  and automap also takes less CPU time.
+- Vulkan prefers memory the CPU can read through its cache, skips two
+  copies when displaying SDR frames and builds ray geometry directly from
+  the scene. This also improves Vulkan raster performance with rays off.
+- Vulkan uses JKGM replacement colors and applies glow through the emissive
+  map. A bright sign could turn the whole wall white. These replacements
+  use 128 × 128 tiles. [Graphics details](docs/MODERN_GRAPHICS.md#lighting-performance).
+
+### Other changes since December 27
+
+- Show both of Jedi Knight's and Mysteries of the Sith's skies in the Modern,
+  Ultra and Vulkan pictures as Classic does. They were painted on their faces
+  like wallpaper, in stripes and small tiles. Lamps, ambient occlusion and
+  smoothing over time treat a sky as far away now, water in Ultra mirrors it,
+  and a [level fog](docs/level-fog.md) profile's `skyFogFactor` and
+  `maxOpacity` count in Modern and Ultra. Classic is unchanged.
+- Fly through an Infernal Machine level in this engine with `-indy --fly`, on
+  Windows x64 and Linux x86-64. Rooms, textures, colored light, water, sky and
+  fog match the game module's pictures from the same places.
+  [Keys and options](docs/INDY.md#fly-through-a-level-in-this-engine).
+  Clipping a face has room for 64 corners instead of 32. Jedi Knight,
+  Mysteries of the Sith and DroidWorks draw as before.
+- Walk through an Infernal Machine level as Indy with `-indy --walk`, in this
+  engine and without an extra module, on Windows x64 and Linux x86-64. He runs,
+  jumps, swims, dives and pulls himself out of the water at the game's own pace,
+  with its camera behind him. The level's objects, people and animals are at
+  their places. Climbing, the whip and weapons are still missing, so playing the
+  game still takes the module.
+  [Keys and options](docs/INDY.md#walk-through-a-level-in-this-engine).
+- Run the scripts of Infernal Machine's first level, Canyonlands, in
+  `-indy --walk` and `--fly`: its opening and other scenes with their cameras,
+  voices and music, moving water, snakes, vultures, and treasure that Indy picks up
+  with E. Space skips a scene. The sounds come out of the level files. The other 16
+  levels need commands that this engine doesn't have yet, and say in the log which.
+  [What is there](docs/INDY.md#what-this-mode-shows). Indy keeps his speed when he
+  changes direction, slides along walls and doesn't walk up floors that are too
+  steep. Jedi Knight, Mysteries of the Sith and DroidWorks run as before.
+- Test a lightsaber where its swing is on every game step. The body was posed
+  only once per drawn frame, so below the step rate the blade stood still in
+  between and a quick cut could jump past its target. Between two stock
+  players at 20 frames a second, 15 of 24 cuts landed before and 24 of 24 do
+  now, as they already did at 59 frames a second. A drawn saber still blocks
+  every cut from the front. With two sabers, both blades check their own
+  joints using one body pose per step in JK and MotS. Damage, block chance,
+  the network format and saves are unchanged.
+- Keep a picture over 256 the same size at every distance. A 512 or 1024
+  MAT with ordinary smaller sizes doubled or quadrupled as the player
+  stepped back. Levels that store repeated copies to make up for it, such
+  as the KOTOR Flight School and Naboo Hills ports, look as before.
+  Sprites and lightsaber blades show such a picture once instead of 2x2
+  times. [What to store in a large MAT](docs/mat-authoring.md#large-mats-with-several-stored-sizes).
+- Added [Indy](docs/INDY.md) to the Windows x64 and Linux x86-64 player.
+  Inspect v20 GOBs, v3 CNDs, directional sector connections and shared
+  materials in the player. The optional `openjedaii-indy` build target
+  adds windowed play and headless simulation through a separate Jones3DEX
+  game module. Each of the 17 retail worlds was checked at startup.
+- Play a [RED or Prism edit](docs/INDY.md#playtest-a-red-or-prism-edit)
+  with `-indy --data GAME --file EDIT.cnd`. The header selects the mission.
+  Read the file in place, preserve its resource name, use a separate profile
+  and require confirmation from the game's file reader.
+- Pass the explicit game folder to the first windowed setup check, so
+  a new profile can open the selected level without reinstalling data.
+- Fixed the Canyonlands opening returning to the cinematic camera. Delay
+  the level-start autosave while the master COG finishes its one-millisecond
+  startup yield. Keep the level scripts and normal save behavior intact.
+- Recognize both slash styles in level-start save paths. This restores
+  the scripted handoff to the player camera when loading an autosave
+  by absolute path on Linux.
+- MCP 1.7.0 adds `indy_inspect` and extends `indy_run` with direct map
+  selection, camera and live material checks and gameplay-frame PNGs.
+  [Test a RED or Prism edit](docs/OPENJKDF2_MCP.md#test-a-rebuilt-canyonlands-level)
+  by digest without writing to the installation. Existing Jones3D EX
+  headless configurations retain the opening test.
+- Renamed OpenJKDF2-MotS-Fixes to OpenJedaii on GitHub and GitLab. The
+  original release tags, executable names, profiles and save locations remain.
+- Updated download, build and developer guides. The release check recognizes
+  the former repository address and keeps custom destinations intact.
+- Future Windows, Linux and developer kit archives use the OpenJedaii prefix.
+- DroidWorks missions can use OpenGL. Tick **OpenGL graphics** in the game's
+  setup screen. Software stays the default, and the droid workshop keeps it.
+  All 15 missions show the same scene in both. GPU lighting and Vulkan are
+  not available there yet. [Details](docs/MODERN_GRAPHICS.md#droidworks).
+- MCP 1.5.0 and the Linux workspace can start [DroidWorks missions](docs/OPENJKDF2_MCP.md#droidworks)
+  by name, observe charge and gravity, drive the test droid and capture frames.
+  All 15 missions started and exited cleanly on one retail data set. A RED
+  edit changed live Incline gravity from 4 to 5.25. Campaign completion and
+  workshop progress are untested.
+- DroidWorks missions can be won. Goals were read at the byte positions of
+  the 32-bit program, so a 64-bit build never counted one, and no rank or
+  reward came. Checked on Incline from the map to the saved profile. The
+  status report shows the time the mission took.
+- Starting a DroidWorks mission after giving one up no longer crashes. The
+  follow camera kept a sector of the level that was gone.
+- The paint tool in the droid workshop works. It read the color under the
+  pointer from a picture that was never drawn.
+- DroidWorks shows its ropes and laser beams. Added the script commands
+  `addbeam`, `addlaser`, `getlaserid` and `removelaser`. Missions started
+  by name give the test droid its real size.
+- The catapults of DroidWorks throw. The script command
+  `computecatapultvelocity` was missing. In mission 8 the crate dropped
+  from the ramp and its goals were out of reach. The factory and the mine
+  have catapults too.
+- Calling a crate in mission 8 no longer crashes. The script's camera kept
+  a sector of the drop-off level. As in the original, it now starts where
+  the last camera stood.
+- DroidWorks missions have their music. Each one plays from four of the
+  disc's CD tracks and picks the next when one ends. Talks interrupt it, as
+  in the original. Put your own Ogg files into `MUSIC`, from `Track2.ogg` to
+  `Track13.ogg`. Missing tracks are skipped.
+- Jedi Knight with `-dwCompat` keeps DroidWorks' real laser commands. Empty
+  stand-ins had replaced them.
+- Leaving a DroidWorks mission frees its help and speech boxes the way they
+  were made.
+- Native `-droidworks` accepts a flat four-archive installation. Fixed
+  shutdown ordering, skipped JK autosaves in this mode and kept the header
+  readable in older short-notice RED exports.
+- MCP 1.4.0 adds `indy_run` and a single-call JSON CLI. The separate
+  Jones3D EX headless runtime reached Canyonlands and reproduced the
+  control and movement traces. [Setup and limitations](docs/OPENJKDF2_MCP.md#indiana-jones-and-the-infernal-machine).
+
+## 2026-12-27 · Saves, shared profiles and sound effects
+
+- Restore the movement type saved for each object, including level and
+  script overrides. The save writer and record format are unchanged.
+  [Upstream #334](https://github.com/shinyquagsire23/OpenJKDF2/issues/334)
+- Keep strafe direction when sharing a profile or control preset between
+  JK and MotS. New files record the game. For older files, translate only
+  the exact opposite game's four default keyboard bindings. A deliberately
+  reversed set identical to those defaults is ambiguous.
+  [Upstream #245](https://github.com/shinyquagsire23/OpenJKDF2/issues/245)
+- Apply the sound effects slider once in OpenAL, including queued sounds.
+  A zero setting stays silent. Music volume is unchanged.
+  [Upstream #313](https://github.com/shinyquagsire23/OpenJKDF2/issues/313)
+- Checked save and reload, keyboard strafing, and restart sound levels
+  in both games on native Linux builds. Added profile round trips to the
+  host binding tests.
+
+## 2026-12-26 · Positional audio
+
+- Use the game's distance fade once. Credit to [smsithlord's OpenJKDF2
+  PR #556](https://github.com/shinyquagsire23/OpenJKDF2/pull/556) and
+  co-author Claude Opus 5.5. This removes the extra OpenAL rolloff while
+  retaining source direction and the game's inner and outer radii.
+- Start positioned sounds at their world coordinates and remember Doppler
+  velocity before a source exists. Adapted from [Claude's change in Trist's
+  OpenJKDF2 fork](https://github.com/tristamus/OpenJKDF2/commit/137087fc88fcce9e34121e55db04af08a93105c5).
+  Local sounds continue to use listener-relative panning.
+- Tested JK and MotS on Linux with 48 kHz stereo OpenAL Soft output.
+  In JK level 18, all 50 traced third-person footsteps started at the
+  player's position. With only the distance fix, all 49 control steps
+  started listener-relative at zero. This addresses initial placement.
+  The historical report about changing floor materials remains separate.
+
+## 2026-12-25 · Mono sound placement
+
+- Honor the pan value passed to OpenAL by PlaySoundLocal and the software
+  mixer. Mono sounds now move between the left and right speakers, including
+  when the game sets pan before playback. Stereo recordings and positioned
+  3D sources keep their original handling.
+- Tested in JK and MotS on Linux with a 48 kHz OpenAL Soft stereo output.
+  The same mono cue at pan −0.35 and +0.35 changed from equal channels to
+  about 8.18 dB separation in the requested direction. Center stayed balanced.
 
 ## 2026-12-23 · One level for a co-op host and guest
 

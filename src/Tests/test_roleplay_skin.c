@@ -20,7 +20,8 @@ static SithWorld* sithWorld_g_pLastLoadedWorld = &previous;
 static sithSoundClass original, pilot;
 static rdModel3 model = {"pilot.3do"};
 static SithThing player = {SITH_THING_PLAYER, &model, &original};
-static int s_cvarEnabled = 1, sithNet_isMulti = 1, duel, sends, loads;
+static int roleplayOn = 1, sithNet_isMulti = 1, duel, sends, loads;
+static int jkRoleplay_IsOn(void) { return roleplayOn; }
 static struct {
     int skinsLoaded, numSkins, curSkinIdx;
     char skinModels[JKRP_MAX_SKINS][32], skinSounds[JKRP_MAX_SKINS][32];
@@ -119,9 +120,9 @@ int main(void)
     player.type = 0;
     jkRoleplay_ApplySkinVoice(&player, "pilot.3do");
     player.type = SITH_THING_PLAYER;
-    s_cvarEnabled = 0;
+    roleplayOn = 0;
     jkRoleplay_ApplySkinVoice(&player, "pilot.3do");
-    s_cvarEnabled = 1;
+    roleplayOn = 1;
     sithWorld_g_pCurrentWorld = NULL;
     jkRoleplay_ApplySkinVoice(&player, "pilot.3do");
     assert(loads == 3 && sends == 1 && opens == 1 && player.voice == &pilot);

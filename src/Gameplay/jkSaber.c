@@ -1,4 +1,5 @@
 #include "jkSaber.h"
+#include "Gameplay/jkRoleplay.h"
 
 #include "World/jkPlayer.h"
 #include "Engine/rdroid.h"
@@ -954,7 +955,14 @@ void jkSaber_UpdateCollision(SithThing *player, int joint, int bSecondary)
 
     rdMatrix_Copy34(&matrix, &player->orient);
     rdVector_Copy3(&matrix.scale, &player->position);
-    if ( jkSmack_GetCurrentGuiState() == 6 ) {
+    // Added: pose the body for every step while a swing is live. rdModel3_GetMeshMatrix
+    // rebuilds it only once per drawn frame, so whenever several steps share a frame the
+    // blade stood still for all but the first, and a quick cut jumped past whoever it
+    // should have crossed. UpdateLength checks the primary blade first, so the
+    // secondary can use the same pose to look up its own joint.
+    if ( jkSmack_GetCurrentGuiState() == 6
+      || (!bSecondary
+          && (player->jkFlags & JKFLAG_SABERDAMAGE) && playerInfo->saberCollideInfo.field_1A4) ) {
         rdPuppet_BuildJointMatrices(&player->renderData, &matrix);
     }
 
@@ -985,6 +993,11 @@ void jkSaber_UpdateCollision(SithThing *player, int joint, int bSecondary)
         player->jkFlags &= ~JKFLAG_40;
         playerInfo->saberCollideInfo.numDamagedThings = 0;
         playerInfo->saberCollideInfo.numDamagedSurfaces = 0;
+    }
+    /* A display sends no hits. Don't sweep across the discarded interval. */
+    if (jkRoleplay_IsFlourishTrack(player)) {
+        playerInfo->bHasLastJointMat = 0;
+        return;
     }
     if ( !(player->jkFlags & JKFLAG_SABERDAMAGE) )
         return;

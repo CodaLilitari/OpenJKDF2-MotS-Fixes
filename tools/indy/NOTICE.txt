@@ -1,0 +1,42 @@
+OpenJedaii Indy game module
+Modified 2026-12-28 by the OpenJedaii contributors
+
+This directory contains a separate build of Jones3DEX v0.10.0 based on
+OpenJones3D. The game and the OpenJedaii runtime hooks are distributed under
+the GNU Affero General Public License version 3. Babylon is licensed under
+the Mozilla Public License 2.0. See licenses/ and the upstream README.md
+for the license texts, contributors and other third-party notices.
+
+The integration adapts both entry points, JonesMain, JonesFile, sithGamesave,
+sithGamesaveExtra, sithTime, sithSoundMixer, sithEvent, sithAIAwareness,
+sithCamera, sithWeapon, sithThing, sithPuppet, sithCog, sithCogParse and
+sithCogExec at build time.
+It honors the -1 animation sentinel in FireProjectile even when the compiler
+uses unsigned puppet modes. It reads mixed comma and space separators in
+COG vectors and resolves named components from the live script instance.
+It initializes sound channel environment flags and
+draws a restored save before the first measured-clock update. An explicit
+level file can accompany a save for the same mission. New saves mark
+stock worlds or record the SHA-256 of the active level export so the
+player can catch mismatches before applying saved world indices.
+It honors --data on first launch, fixes save timing and paths, restores
+relative task delays and preserves pending attacks, projectile ownership,
+camera orbit and smoothing, AI perception, shared keyframe rates, the order
+of free thing indices, short effect lifetimes and minecart drag in optional
+J3EX records. The game and HUD share a resumable random sequence. The
+module adds campaign and loose level selection, frame capture, camera,
+player and surface diagnostics. Headless runs can observe reference values
+and link registrations for one or all opening COG instances before their
+loading messages. For one instance they can also count handler entries
+and report the first 32 until world close.
+The OpenJedaii desktop player starts this program as a separate process.
+
+Source and instructions to rebuild this module:
+  https://github.com/seelenkuchen/Jones3DEX/tree/989d5546cf05f5151c3e00855424035fc039ca18
+  https://github.com/CodaLilitari/OpenJedaii
+  See docs/INDY.md, tools/indy/, src/Indy/ and cmake_modules/indy_game.cmake
+  in the matching OpenJedaii source revision. If distributing binaries,
+  make the exact corresponding source and build scripts available too.
+
+No retail game data is included. The player supplies a licensed copy of
+Indiana Jones and the Infernal Machine.

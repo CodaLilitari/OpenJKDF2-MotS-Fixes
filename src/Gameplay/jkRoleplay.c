@@ -6,6 +6,8 @@
 
 #include "Cog/sithCog.h"
 #include "Cog/sithCogExec.h"
+#include "Devices/sithSound.h"
+#include "Devices/sithSoundMixer.h"
 #include "Devices/sithConsole.h"
 #include "Devices/sithControl.h"
 #include "Dss/sithDSSThing.h"
@@ -30,6 +32,7 @@
 #include "Main/Main.h"
 #include "Main/jkDev.h"
 #include "Main/jkHud.h"
+#include "Main/jkQuakeConsole.h"
 #include "Main/sithCommand.h"
 #include "Main/sithCvar.h"
 #include "Primitives/rdMatrix.h"
@@ -89,7 +92,22 @@ typedef struct jkRpSpawnedPropRef {
 } jkRpSpawnedPropRef;
 
 /* Persisted CVAR backing variables (CVARTYPE_STR requires char[SITHCVAR_MAX_STRLEN]!) */
-static int s_cvarEnabled = 1;
+static int s_cvarEnabled = 1; /* Solo only. */
+int jkRoleplay_bHostRoleplay = 0;
+
+int jkRoleplay_IsOn(void)
+{
+    if (!sithNet_isMulti) return s_cvarEnabled;
+    return (sithMulti_multiModeFlags & JKRP_MULTIMODEFLAG_ROLEPLAY) != 0;
+}
+
+int jkRoleplay_HostModeFlags(int flags)
+{
+    /* Never inherit a stale room bit from gameFlags or a previous session. */
+    return jkRoleplay_bHostRoleplay ? (flags | JKRP_MULTIMODEFLAG_ROLEPLAY)
+                                  : (flags & ~JKRP_MULTIMODEFLAG_ROLEPLAY);
+}
+
 static int s_cvarAutoThirdPerson = 1;
 static int s_cvarHudPrompts = 1;
 static int s_cvarCredits = 100;
@@ -103,6 +121,20 @@ static struct {
     int poseTrack;                 /* puppet track index for full-body pose, -1 if none */
     int poseTrackGuid;             /* DSS track GUID */
     int emoteTrack;                /* puppet track index for layered emote, -1 if none */
+    int flourishing, flourishBin, flourishGuid, flourishUsed;
+    rdKeyframe* flourishKey;
+    SithPuppetClass* flourishClass;
+    uint32_t flourishStart, tauntStart;
+    int fanCount, fanStage;
+    int swingCount, nextSwing;
+    struct { int frame, sample; } swing[32];
+    struct { int frame, stage; } fanCue[64];
+    int tauntUsed;
+    int tauntGuid, tauntBin;
+    rdKeyframe* tauntKey;
+    SithPuppetClass* tauntClass;
+    unsigned int tauntIndex;
+    char tauntModel[32];
     int emoteTrackGuid;            /* DSS track GUID */
     uint32_t poseStartMs;
     int seatedArmed;               /* 1 when playing lower-body-only rp_sit_armed.key */
@@ -435,7 +467,7 @@ static void rp_stop_track(SithThing* pThing, int* pTrack, int* pGuid, flex_t fad
     int tr = *pTrack;
     if (tr >= 0 && tr < RDPUPPET_MAX_TRACKS) {
         rdPuppet* pup = pThing->renderData.puppet;
-        if (pup->aTracks[tr].status != 0) {
+        if (pup->aTracks[tr].status != 0 && (!pGuid || *pGuid == pup->aTracks[tr].field_130)) {
             if (fadeSecs <= 0.0f) {
                 rdPuppet_RemoveTrack(pup, tr);
             } else {
@@ -445,6 +477,11 @@ static void rp_stop_track(SithThing* pThing, int* pTrack, int* pGuid, flex_t fad
                 sithDSSThing_StopKey(pThing, *pGuid, fadeSecs, -1, 255);
             }
         }
+    }
+    /* A replacement emote can immediately reuse both the slot and the GUID. */
+    if (pTrack == &s_rp.emoteTrack) {
+        s_rp.tauntKey = NULL;
+        s_rp.tauntClass = NULL;
     }
     *pTrack = -1;
     if (pGuid) *pGuid = 0;
@@ -965,7 +1002,7 @@ static int rp_sit_on_ledge(SithThing* pPlayer, const rdVector3* pHitPos, const r
 
 int jkRoleplay_SitOnThing(SithThing* pPlayer, SithThing* pTarget, const rdVector3* pWorldHitPos)
 {
-    if (!s_cvarEnabled) return 0;
+    if (!jkRoleplay_IsOn()) return 0;
     if (!pPlayer || !pTarget || !rp_is_player_alive(pPlayer) || rp_is_in_duel(pPlayer)) return 0;
 
     jkRpFurnitureClass fclass = rp_classify_thing(pTarget);
@@ -1165,7 +1202,7 @@ int jkRoleplay_StandUp(SithThing* pPlayer)
 
 int jkRoleplay_GetPose(SithThing* pThing)
 {
-    if (!s_cvarEnabled) return JKRP_POSE_NONE;
+    if (!jkRoleplay_IsOn()) return JKRP_POSE_NONE;
     if (!pThing || pThing == rp_get_local_player())
         return s_rp.pose;
     return JKRP_POSE_NONE;
@@ -1173,7 +1210,7 @@ int jkRoleplay_GetPose(SithThing* pThing)
 
 int jkRoleplay_SetPose(SithThing* pThing, int poseId)
 {
-    if (!s_cvarEnabled) return 0;
+    if (!jkRoleplay_IsOn()) return 0;
     if (!pThing) pThing = rp_get_local_player();
     if (!pThing) return 0;
 
@@ -1191,7 +1228,7 @@ int jkRoleplay_SetPose(SithThing* pThing, int poseId)
 
 int jkRoleplay_PlayEmote(SithThing* pThing, int emoteId)
 {
-    if (!s_cvarEnabled) return 0;
+    if (!jkRoleplay_IsOn()) return 0;
     if (!pThing) pThing = rp_get_local_player();
     if (!pThing || !rp_is_player_alive(pThing) || rp_is_in_duel(pThing)) return 0;
 
@@ -1411,7 +1448,7 @@ static void rp_probe_look_target(SithThing* pPlayer, jkRpProbeResult* outResult)
 
 int jkRoleplay_PreActivate(SithThing* pPlayer)
 {
-    if (!s_cvarEnabled || !pPlayer) return 0;
+    if (!jkRoleplay_IsOn() || !pPlayer) return 0;
     if (pPlayer == rp_get_local_player() && jkRoleplay_IsLockedPoseId(s_rp.pose)) {
         jkRoleplay_StandUp(pPlayer);
         return 1;
@@ -1421,7 +1458,7 @@ int jkRoleplay_PreActivate(SithThing* pPlayer)
 
 int jkRoleplay_IsDoorLocked(SithThing* pThing)
 {
-    if (!s_cvarEnabled || !pThing) return 0;
+    if (!jkRoleplay_IsOn() || !pThing) return 0;
     if (jkRoleplay_LockTableIsLocked(&s_rp.doorLocks, (int)pThing->idx, pThing->signature)) {
         rp_notify_local("Door is locked.");
         return 1;
@@ -1431,7 +1468,7 @@ int jkRoleplay_IsDoorLocked(SithThing* pThing)
 
 int jkRoleplay_ShouldInterceptCapturedThing(SithThing* pThing)
 {
-    if (!s_cvarEnabled || !pThing) return 0;
+    if (!jkRoleplay_IsOn() || !pThing) return 0;
     /* Only toilet2.3do / soundpot / toilet / shitter intercepts SITH_TF_CAPTURED on Activate;
      * every other captured thing (Drazen secret bed #79, doors, switches, wardrobes, casinos) runs untouched! */
     return rp_classify_thing(pThing) == JKRP_FURN_TOILET;
@@ -1448,7 +1485,7 @@ int jkRoleplay_TryActivateFallback(
     SithSector* pEyeSector
 )
 {
-    if (!s_cvarEnabled || !pPlayer || pPlayer != rp_get_local_player() ||
+    if (!jkRoleplay_IsOn() || !pPlayer || pPlayer != rp_get_local_player() ||
         !rp_is_player_alive(pPlayer) || rp_is_in_duel(pPlayer))
         return 0;
 
@@ -1494,7 +1531,7 @@ int jkRoleplay_TryActivateFallback(
 
 int jkRoleplay_ShouldSuppressLocomotion(SithThing* pThing)
 {
-    if (!s_cvarEnabled || !pThing) return 0;
+    if (!jkRoleplay_IsOn() || !pThing) return 0;
     if (pThing == rp_get_local_player() && jkRoleplay_IsLockedPoseId(s_rp.pose))
         return 1;
     return 0;
@@ -1502,7 +1539,7 @@ int jkRoleplay_ShouldSuppressLocomotion(SithThing* pThing)
 
 int jkRoleplay_ShouldLockTorsoPitch(SithThing* pThing)
 {
-    if (!s_cvarEnabled || !pThing) return 0;
+    if (!jkRoleplay_IsOn() || !pThing) return 0;
     if (pThing == rp_get_local_player() && s_rp.pose == JKRP_POSE_SLEEP)
         return 1;
     return 0;
@@ -1510,7 +1547,7 @@ int jkRoleplay_ShouldLockTorsoPitch(SithThing* pThing)
 
 int jkRoleplay_IsSeatedSwivelAllowed(SithThing* pThing)
 {
-    if (!s_cvarEnabled || !pThing) return 0;
+    if (!jkRoleplay_IsOn() || !pThing) return 0;
     if (pThing == rp_get_local_player() &&
         (s_rp.pose == JKRP_POSE_SIT || s_rp.pose == JKRP_POSE_SITGROUND))
         return 1;
@@ -1519,7 +1556,7 @@ int jkRoleplay_IsSeatedSwivelAllowed(SithThing* pThing)
 
 int jkRoleplay_ShouldBlockWeaponFire(SithThing* pPlayer)
 {
-    if (!s_cvarEnabled || !pPlayer) return 0;
+    if (!jkRoleplay_IsOn() || !pPlayer) return 0;
     if (jkRoleplay_IsHolstered(pPlayer)) return 1;
     if (pPlayer == rp_get_local_player()) {
         if (s_rp.pose == JKRP_POSE_SLEEP ||
@@ -1537,14 +1574,14 @@ int jkRoleplay_ShouldBlockWeaponFire(SithThing* pPlayer)
 
 int jkRoleplay_IsLocalWalking(void)
 {
-    if (!s_cvarEnabled || !s_rp.walkMode) return 0;
+    if (!jkRoleplay_IsOn() || !s_rp.walkMode) return 0;
     if (rp_is_in_duel(rp_get_local_player())) return 0;
     return 1;
 }
 
 void jkRoleplay_SetWalking(SithThing* pPlayer, int enabled)
 {
-    if (!s_cvarEnabled && enabled) return;
+    if (!jkRoleplay_IsOn() && enabled) return;
     if (pPlayer && pPlayer != rp_get_local_player()) return;
     s_rp.walkMode = enabled ? 1 : 0;
     rp_notify_local(s_rp.walkMode ? "RP Walk mode ON." : "RP Walk mode OFF.");
@@ -1552,7 +1589,7 @@ void jkRoleplay_SetWalking(SithThing* pPlayer, int enabled)
 
 int jkRoleplay_IsLocalHolstered(void)
 {
-    return s_cvarEnabled && s_rp.holstered;
+    return jkRoleplay_IsOn() && s_rp.holstered;
 }
 
 int jkRoleplay_IsHolstered(SithThing* pPlayer)
@@ -1563,7 +1600,7 @@ int jkRoleplay_IsHolstered(SithThing* pPlayer)
 
 void jkRoleplay_SetHolster(SithThing* pPlayer, int enabled)
 {
-    if (!s_cvarEnabled && enabled) return;
+    if (!jkRoleplay_IsOn() && enabled) return;
     if (!pPlayer) pPlayer = rp_get_local_player();
     if (!pPlayer || pPlayer != rp_get_local_player()) return;
     if (enabled && rp_is_in_duel(pPlayer)) return;
@@ -1607,12 +1644,12 @@ void jkRoleplay_SetHolster(SithThing* pPlayer, int enabled)
 
 int jkRoleplay_IsPeaceMode(void)
 {
-    return s_cvarEnabled && s_rp.peaceMode && (!sithNet_isMulti || sithNet_isServer);
+    return jkRoleplay_IsOn() && s_rp.peaceMode && (!sithNet_isMulti || sithNet_isServer);
 }
 
 void jkRoleplay_SetPeaceMode(int enabled)
 {
-    if (!s_cvarEnabled || (sithNet_isMulti && !sithNet_isServer)) return;
+    if (!jkRoleplay_IsOn() || (sithNet_isMulti && !sithNet_isServer)) return;
     s_rp.peaceMode = enabled ? 1 : 0;
     rp_notify(s_rp.peaceMode ? "RP Peace Mode ON (combat damage disabled)." : "RP Peace Mode OFF.", 0);
 }
@@ -1634,17 +1671,17 @@ int jkRoleplay_ShouldBlockDamage(SithThing* pActor, SithThing* pAttackerOrWeapon
 
 int jkRoleplay_IsOrbitCamActive(void)
 {
-    return s_cvarEnabled && s_rp.orbitCam;
+    return jkRoleplay_IsOn() && s_rp.orbitCam;
 }
 
 int jkRoleplay_IsPhotoMode(void)
 {
-    return s_cvarEnabled && s_rp.photoMode;
+    return jkRoleplay_IsOn() && s_rp.photoMode;
 }
 
 int jkRoleplay_HandleOrbitZoom(int delta)
 {
-    if (!s_cvarEnabled || !s_rp.orbitCam) return 0;
+    if (!jkRoleplay_IsOn() || !s_rp.orbitCam) return 0;
     s_rp.orbitDist = stdMath_Clamp(s_rp.orbitDist - (flex_t)delta * 0.03f, 0.10f, 0.70f);
     return 1;
 }
@@ -1695,7 +1732,7 @@ static void rp_set_photo_mode(int enabled)
 
 int jkRoleplay_UpdateOrbitCamera(SithCamera* pCamera, SithThing* pFocusThing)
 {
-    if (!s_cvarEnabled || !s_rp.orbitCam || !pCamera || !pFocusThing)
+    if (!jkRoleplay_IsOn() || !s_rp.orbitCam || !pCamera || !pFocusThing)
         return 0;
     if (pFocusThing != rp_get_local_player())
         return 0;
@@ -1724,10 +1761,24 @@ int jkRoleplay_UpdateOrbitCamera(SithCamera* pCamera, SithThing* pFocusThing)
     return 1;
 }
 
+/* Use the rising edge, even when a held key spans several cooldowns.
+ * Route through the slash handler for the same host and spectator checks. */
+static void rp_performance_controls(void)
+{
+    int taunt = 0, flourish = 0;
+    sithControl_GetKey(INPUT_FUNC_RP_TAUNT, &taunt);
+    sithControl_GetKey(INPUT_FUNC_RP_FLOURISH, &flourish);
+    if (jkHud_bChatOpen || jkQuakeConsole_bOpen) return;
+    if (taunt > 0) jkRoleplay_TrySlashChat("/taunt");
+    else if (flourish > 0) jkRoleplay_TrySlashChat("/flourish");
+}
+
 int jkRoleplay_HandlePlayerControls(SithThing* pPlayer, flex_t deltaSecs)
 {
-    if (!s_cvarEnabled || !pPlayer || pPlayer != rp_get_local_player())
+    if (!jkRoleplay_IsOn() || !pPlayer || pPlayer != rp_get_local_player())
         return 0;
+
+    rp_performance_controls();
 
     /* Orbit camera mouse/turn control */
     if (s_rp.orbitCam) {
@@ -1920,7 +1971,7 @@ static int rp_apply_time_preset(const jkRpTimePreset* preset)
 
 int jkRoleplay_SetTimeOfDayFloat(float hour)
 {
-    if (!s_cvarEnabled) return 0;
+    if (!jkRoleplay_IsOn()) return 0;
     jkRpTimePreset preset;
     if (hour < 0.0f) {
         memset(&preset, 0, sizeof(preset));
@@ -2058,7 +2109,7 @@ static void rp_load_skins_list(void)
 
 void jkRoleplay_ApplySkinVoice(SithThing* pPlayer, const char* modelName)
 {
-    if (!s_cvarEnabled || !pPlayer || pPlayer->type != SITH_THING_PLAYER ||
+    if (!jkRoleplay_IsOn() || !pPlayer || pPlayer->type != SITH_THING_PLAYER ||
         !modelName || !sithWorld_g_pCurrentWorld)
         return;
 
@@ -2289,7 +2340,7 @@ int jkRoleplay_GetCredits(SithThing* pPlayer)
 
 int jkRoleplay_AddCredits(SithThing* pPlayer, int delta)
 {
-    if (!s_cvarEnabled) return jkRoleplay_GetCredits(pPlayer);
+    if (!jkRoleplay_IsOn()) return jkRoleplay_GetCredits(pPlayer);
     int isLocal = 0;
     jkRpCreditAccount* wallet = rp_get_wallet_for_player(pPlayer, &isLocal);
     if (!wallet) return 0;
@@ -2365,8 +2416,392 @@ static void rp_apply_default_binds(void)
     rp_notify_local("RP binds set: N=sit B=sleep M=walk H=holster P=cam J=bow I=meditate L=dance U=wave");
 }
 
+/* Optional mod-authored RP performances. Filenames are local lookups into
+ * already loaded static assets. Never allocate a multiplayer ID on demand.
+ * misc/flourish.dat: inventory-bin puppet.pup (or *) animation.key
+ * misc/taunts.dat:   player.3do first.wav second.wav third.wav
+ */
+/* An illuminated SBX saber can have contact enabled even when standing
+ * still. A purely decorative animation must never extend that contact.
+ * Match the actual replicated KEY on either peer, including during fade.
+ * Cache only pointers from the already-loaded static world. */
+static rdKeyframe* rp_displayKeys[128];
+static int rp_displayCount = -1;
+
+int jkRoleplay_IsFlourishTrack(SithThing* actor)
+{
+    if (!actor || actor->type != SITH_THING_PLAYER || !jkRoleplay_IsOn() ||
+        !actor->renderData.puppet || !sithPuppet_pKeyHashtable) return 0;
+    if (rp_displayCount < 0) {
+        rp_displayCount = 0;
+        if (stdConffile_Open("misc\\flourish.dat")) {
+            for (int i = 0; i < 128 && stdConffile_ReadLine(); ++i) {
+                char cls[32], name[32], rest;
+                int bin;
+                if (sscanf(stdConffile_g_aLine,"%6d %31s %31s %c",&bin,cls,name,&rest) != 3) continue;
+                rdKeyframe* k = (rdKeyframe*)stdHashtbl_Find(sithPuppet_pKeyHashtable,name);
+                if (!k || !(k->id & 0x8000) || k->id == (uint32_t)-1 ||
+                    sithKeyFrame_GetByIdx(k->id) != k) continue;
+                int j = 0;
+                while (j < rp_displayCount && rp_displayKeys[j] != k) ++j;
+                if (j == rp_displayCount) rp_displayKeys[rp_displayCount++] = k;
+            }
+            stdConffile_Close();
+        }
+    }
+    for (int i = 0; i < RDPUPPET_MAX_TRACKS; ++i) {
+        rdPuppetTrack* tr = &actor->renderData.puppet->aTracks[i];
+        if (!tr->status || !tr->keyframe) continue;
+        for (int j = 0; j < rp_displayCount; ++j)
+            if (tr->keyframe == rp_displayKeys[j]) return 1;
+    }
+    return 0;
+}
+
+
+static int rp_performance_busy(SithThing* actor)
+{
+    const rdVector3* v = &actor->physicsParams.vel;
+    return s_rp.holstered || (actor->jkFlags & (JKFLAG_SABEREXTEND | JKFLAG_SABERRETRACT))
+        || sithWeapon_GetCurWeaponMode() >= 0
+        || v->x*v->x + v->y*v->y + v->z*v->z > 0.0025f;
+}
+
+static int rp_flourish_active(SithThing* actor)
+{
+    int slot = s_rp.emoteTrack;
+    rdPuppet* pup = actor ? actor->renderData.puppet : NULL;
+    return s_rp.flourishing && s_rp.emoteTrackGuid == s_rp.flourishGuid
+        && pup && slot >= 0 && slot < RDPUPPET_MAX_TRACKS
+        && pup->aTracks[slot].status && pup->aTracks[slot].field_130 == s_rp.emoteTrackGuid
+        && pup->aTracks[slot].keyframe == s_rp.flourishKey;
+}
+
+/* Optional local RP display cues, independent of the combat marker handlers.
+ * misc/flourishfx.dat: static KEY name, frame, operation, stage. Only an
+ * unambiguous schedule for this exact loaded KEY can enable the effect.
+ * The controller owns trail preferences and the visual model swaps. */
+static void rp_flourish_fx_load(rdKeyframe* key)
+{
+    s_rp.fanCount = s_rp.fanStage = 0;
+    if (!key || !sithPuppet_pKeyHashtable || !stdConffile_Open("misc\\flourishfx.dat")) return;
+    int n = 0, rows = 0, valid = 1;
+    while (stdConffile_ReadLine()) {
+        char name[32], rest;
+        int frame, op, stage;
+        if (++rows > 512 ||
+            sscanf(stdConffile_g_aLine, "%31s %6d %2d %2d %c", name, &frame, &op, &stage, &rest) != 4) {
+            valid = 0;
+            break;
+        }
+        if (stdHashtbl_Find(sithPuppet_pKeyHashtable, name) != key) continue;
+        if (n >= 64 || frame < 0 || (uint32_t)frame >= key->numFrames ||
+            (n && frame <= s_rp.fanCue[n - 1].frame) ||
+            stage < 0 || stage > 2 || op != (stage ? 3 + stage : 6)) {
+            valid = 0;
+            break;
+        }
+        s_rp.fanCue[n].frame = frame;
+        s_rp.fanCue[n++].stage = stage;
+    }
+    stdConffile_Close();
+    if (valid && n >= 3 && !s_rp.fanCue[0].stage && !s_rp.fanCue[n - 1].stage)
+        s_rp.fanCount = n;
+}
+
+/* The original inventory bin may no longer be selected when we send off.
+ * Never forward a nonlocal trigger, even on a multiplayer guest. */
+static void rp_flourish_fx_stage(SithThing* actor, int stage)
+{
+    if (stage == s_rp.fanStage) return;
+    s_rp.fanStage = stage;
+    if (!actor || s_rp.flourishBin <= 0 || s_rp.flourishBin >= SITHBIN_NUMBINS) return;
+    SithInventoryType* item = sithInventory_GetType(s_rp.flourishBin);
+    sithCog* ctrl = item ? item->cog : NULL;
+    if (!ctrl || !ctrl->pScript || !(ctrl->flags & SITH_COG_LOCAL)) return;
+    sithCog_SendMessageEx(ctrl, SITH_MESSAGE_TRIGGER, SENDERTYPE_THING, actor->idx,
+        SENDERTYPE_THING, actor->idx, 1414, stage ? 3 + stage : 6, stage, 1414, actor->idx);
+}
+
+/* Frame-scheduled motion sounds, independent of the fan preference and damage.
+ * The selected local COG owns its own bank and uses normal sound replication. */
+static void rp_flourish_swing_load(rdKeyframe* key)
+{
+    s_rp.swingCount = s_rp.nextSwing = 0;
+    if (!key || !sithPuppet_pKeyHashtable || !stdConffile_Open("misc\\flourishsnd.dat")) return;
+    int n = 0, rows = 0, ok = 1;
+    while (stdConffile_ReadLine()) {
+        char name[32], rest;
+        int frame, sample;
+        if (++rows > 512 || sscanf(stdConffile_g_aLine, "%31s %6d %2d %c",
+                                   name, &frame, &sample, &rest) != 3) { ok = 0; break; }
+        if (stdHashtbl_Find(sithPuppet_pKeyHashtable, name) != key) continue;
+        if (n >= 32 || frame < 0 || (uint32_t)frame >= key->numFrames ||
+            (n && frame < s_rp.swing[n-1].frame + 18) || sample < 0 || sample > 3) { ok = 0; break; }
+        s_rp.swing[n].frame = frame;
+        s_rp.swing[n++].sample = sample;
+    }
+    stdConffile_Close();
+    if (ok) s_rp.swingCount = n;
+}
+
+static void rp_flourish_swing_tick(SithThing* actor, flex_t frame)
+{
+    /* Consume missed cues just once. Never replay an old swing after a stall. */
+    int sample = -1;
+    while (s_rp.nextSwing < s_rp.swingCount && frame >= s_rp.swing[s_rp.nextSwing].frame) {
+        int i = s_rp.nextSwing++;
+        if (frame < s_rp.swing[i].frame + 6) sample = s_rp.swing[i].sample;
+    }
+    if (sample < 0 || !(actor->jkFlags & JKFLAG_SABERON) ||
+        s_rp.flourishBin <= 0 || s_rp.flourishBin >= SITHBIN_NUMBINS) return;
+    SithInventoryType* item = sithInventory_GetType(s_rp.flourishBin);
+    sithCog* ctrl = item ? item->cog : NULL;
+    if (!ctrl || !ctrl->pScript || !(ctrl->flags & SITH_COG_LOCAL)) return;
+    sithCog_SendMessageEx(ctrl, SITH_MESSAGE_TRIGGER, SENDERTYPE_THING, actor->idx,
+        SENDERTYPE_THING, actor->idx, 1414, 7, sample, 1414, actor->idx);
+}
+
+static void rp_flourish_fx_tick(SithThing* actor)
+{
+    if (s_rp.nextSwing < s_rp.swingCount)
+        rp_flourish_swing_tick(actor, actor->renderData.puppet->aTracks[s_rp.emoteTrack].field_120);
+    if (!s_rp.fanCount) return;
+    int stage = 0;
+    if (actor->jkFlags & JKFLAG_SABERON) {
+        /* Sample the live track once. A skipped frame must not replay an
+         * expired fan, and a stalled track must not advance its cues. */
+        flex_t frame = actor->renderData.puppet->aTracks[s_rp.emoteTrack].field_120;
+        for (int i = 0; i < s_rp.fanCount && frame >= s_rp.fanCue[i].frame; ++i)
+            stage = s_rp.fanCue[i].stage;
+    }
+    rp_flourish_fx_stage(actor, stage);
+}
+
+static void rp_update_flourish(SithThing* actor, int forceStop)
+{
+    if (!s_rp.flourishing) return;
+    if (rp_flourish_active(actor)) {
+        if (!forceStop && rp_is_player_alive(actor) && !rp_is_in_duel(actor)
+            && !rp_performance_busy(actor) && actor->pPuppetClass == s_rp.flourishClass
+            && sithInventory_GetCurrentWeapon(actor) == s_rp.flourishBin) {
+            rp_flourish_fx_tick(actor);
+            return;
+        }
+        rp_stop_track(actor, &s_rp.emoteTrack, &s_rp.emoteTrackGuid, 0.08f);
+    } else if (s_rp.emoteTrackGuid == s_rp.flourishGuid) {
+        /* A locomotion or combat track may already have taken this slot. */
+        s_rp.emoteTrack = -1;
+        s_rp.emoteTrackGuid = 0;
+    }
+    if (s_rp.pose == JKRP_POSE_EMOTE && s_rp.emoteTrack < 0) {
+        s_rp.pose = JKRP_POSE_NONE;
+        s_rp.activeEmoteId = JKRP_EMOTE_NONE;
+    }
+    rp_flourish_fx_stage(actor, 0);
+    s_rp.fanCount = 0;
+    s_rp.swingCount = s_rp.nextSwing = 0;
+    s_rp.flourishing = 0;
+    s_rp.flourishKey = NULL;
+    s_rp.flourishClass = NULL;
+}
+
+static rdKeyframe* rp_flourish_key(SithThing* actor, int bin)
+{
+    if (!sithPuppet_pKeyHashtable || !actor->pPuppetClass ||
+        !stdConffile_Open("misc\\flourish.dat")) return NULL;
+    rdKeyframe* result = NULL;
+    int best = 0;
+    for (int i = 0; i < 128 && stdConffile_ReadLine(); ++i) {
+        char pup[32], key[32], rest;
+        int match = -1;
+        if (sscanf(stdConffile_g_aLine, "%6d %31s %31s %c", &match, pup, key, &rest) != 3
+            || bin != match) continue;
+        int any = !strcmp(pup, "*");
+        /* An explicit model row is more specific than a shared puppet.
+         * This is data-driven and only selects preloaded static animations. */
+        int named = pup[0] == '@';
+        if (named && (!pup[1] || __strcmpi(pup + 1, rp_get_model_name(actor)))) continue;
+        if (!named && !any && (!sithPuppet_pClassHashtable ||
+            stdHashtbl_Find(sithPuppet_pClassHashtable, pup) != actor->pPuppetClass)) continue;
+        rdKeyframe* k = (rdKeyframe*)stdHashtbl_Find(sithPuppet_pKeyHashtable, key);
+        if (!k || !(k->id & 0x8000) || k->id == (uint32_t)-1 ||
+            sithKeyFrame_GetByIdx(k->id) != k) continue;
+        // A mod may list defaults first. Prefer a specific model over
+        // its puppet, and the puppet over a wildcard, in any row order.
+        int rank = named ? 3 : any ? 1 : 2;
+        if (rank <= best) continue;
+        best = rank;
+        result = k;
+        if (named) break;
+    }
+    stdConffile_Close();
+    return result;
+}
+
+static void rp_cmd_flourish(SithThing* actor)
+{
+    if (!rp_is_player_alive(actor) || rp_is_in_duel(actor) || !actor->renderData.puppet) return;
+    if (rp_flourish_active(actor)) {
+        rp_update_flourish(actor, 1);
+        return;
+    }
+    if (s_rp.pose != JKRP_POSE_NONE || rp_performance_busy(actor)) {
+        rp_notify_local("Stand still with your saber ready to flourish.");
+        return;
+    }
+    /* Don't evict an active combat, idle or locomotion track. */
+    int slot;
+    for (slot = 0; slot < RDPUPPET_MAX_TRACKS; ++slot)
+        if (!actor->renderData.puppet->aTracks[slot].status) break;
+    if (slot == RDPUPPET_MAX_TRACKS) {
+        rp_notify_local("Finish the current move first.");
+        return;
+    }
+    int bin = sithInventory_GetCurrentWeapon(actor);
+    rdKeyframe* key = rp_flourish_key(actor, bin);
+    if (!key) {
+        rp_notify_local("This equipment has no flourish in the current mod.");
+        return;
+    }
+    if (s_rp.flourishUsed && (uint32_t)(sithTime_g_msecGameTime - s_rp.flourishStart) < 1250u) return;
+    int guid = 0;
+    int track = rp_play_keyframe_on_thing(actor, key, 6, 8, 0x28, -1, &guid);
+    if (track < 0 || track >= RDPUPPET_MAX_TRACKS) return;
+    s_rp.emoteTrack = track;
+    s_rp.emoteTrackGuid = s_rp.flourishGuid = guid;
+    s_rp.flourishing = s_rp.flourishUsed = 1;
+    s_rp.flourishStart = sithTime_g_msecGameTime;
+    s_rp.flourishBin = bin;
+    s_rp.flourishKey = key;
+    s_rp.flourishClass = actor->pPuppetClass;
+    rp_flourish_fx_load(key);
+    rp_flourish_swing_load(key);
+    s_rp.pose = JKRP_POSE_EMOTE;
+    s_rp.poseStartMs = sithTime_g_msecGameTime;
+    s_rp.activeEmoteId = JKRP_EMOTE_NONE;
+    rp_notify_local("Flourish started. Move or use /flourish again to cancel.");
+}
+
+/* A separate grip mesh can share a skin's voice and rotation. Only follow
+ * one explicit alias, never infer identity from similar model filenames. */
+static int rp_taunt_clips(char model[32], char clips[3][32])
+{
+    if (!*model) return 0;
+    for (int pass = 0; pass < 2; ++pass) {
+        if (!stdConffile_Open("misc\\taunts.dat")) return 0;
+        int found = 0, alias = 0;
+        for (int i = 0; i < 256 && stdConffile_ReadLine(); ++i) {
+            char actor[32], rest;
+            int fields = sscanf(stdConffile_g_aLine, "%31s %31s %31s %31s %c",
+                                actor, clips[0], clips[1], clips[2], &rest);
+            if (fields == 4 && !__strcmpi(model, actor)) {
+                found = 1;
+                break;
+            }
+            if (!pass && fields == 2 && actor[0] == '@' && !__strcmpi(model, actor + 1)) {
+                strcpy(model, clips[0]);
+                alias = 1;
+                break;
+            }
+        }
+        stdConffile_Close();
+        if (!alias) return found;
+    }
+    return 0;
+}
+
+static sithSound* rp_taunt_voice(const char* clip)
+{
+    if (!clip || !*clip || !sithSound_hashtable) return NULL;
+    sithSound* sound = (sithSound*)stdHashtbl_Find(sithSound_hashtable, clip);
+    if (!sound || sound->id == (uint32_t)-1 || !(sound->id & 0x8000)
+        || sithSound_GetFromIdx(sound->id) != sound) return NULL;
+    return sound;
+}
+
+static const char* const rp_tauntKeys[3] = {
+    "rp_taunt1.key", "rp_taunt2.key", "rp_taunt3.key"
+};
+
+/* The gesture owns only its emote track. Movement and combat always win.
+ * Do not cancel a replacement track, even if the puppet reused the slot. */
+static void rp_update_taunt(SithThing* actor, int forceStop)
+{
+    if (!s_rp.tauntKey) return;
+    int slot = s_rp.emoteTrack;
+    rdPuppet* pup = actor ? actor->renderData.puppet : NULL;
+    if (s_rp.emoteTrackGuid == s_rp.tauntGuid) {
+        if (pup && slot >= 0 && slot < RDPUPPET_MAX_TRACKS && pup->aTracks[slot].status
+            && pup->aTracks[slot].keyframe == s_rp.tauntKey
+            && pup->aTracks[slot].field_130 == s_rp.tauntGuid) {
+            if (!forceStop && rp_is_player_alive(actor) && !rp_is_in_duel(actor)
+                && !rp_performance_busy(actor) && actor->pPuppetClass == s_rp.tauntClass
+                && sithInventory_GetCurrentWeapon(actor) == s_rp.tauntBin) return;
+            rp_stop_track(actor, &s_rp.emoteTrack, &s_rp.emoteTrackGuid, 0.08f);
+        }
+        s_rp.emoteTrack = -1;
+        s_rp.emoteTrackGuid = 0;
+        if (s_rp.pose == JKRP_POSE_EMOTE) s_rp.pose = JKRP_POSE_NONE;
+    }
+    s_rp.tauntKey = NULL;
+    s_rp.tauntClass = NULL;
+}
+
+static void rp_cmd_taunt(SithThing* actor)
+{
+    if (!rp_is_player_alive(actor) || rp_is_in_duel(actor)) return;
+    uint32_t now = sithTime_g_msecGameTime;
+    if (s_rp.tauntUsed && now - s_rp.tauntStart < 2500u) return;
+    if (s_rp.pose != JKRP_POSE_NONE || rp_performance_busy(actor)) return;
+    const char* name = rp_get_model_name(actor);
+    if (!name || strlen(name) >= sizeof(s_rp.tauntModel)) return;
+    char model[32], clips[3][32];
+    strcpy(model, name);
+    int voiced = rp_taunt_clips(model, clips);
+    unsigned int index = __strcmpi(model, s_rp.tauntModel) ? 0 : s_rp.tauntIndex;
+    rdKeyframe* key = sithPuppet_pKeyHashtable
+        ? (rdKeyframe*)stdHashtbl_Find(sithPuppet_pKeyHashtable, rp_tauntKeys[index]) : NULL;
+    /* A taunt is optional. Never evict a combat, stance or locomotion track. */
+    rdPuppet* pup = actor->renderData.puppet;
+    int track = -1;
+    if (pup && key && key->id != (uint32_t)-1 && (key->id & 0x8000)
+        && sithKeyFrame_GetByIdx(key->id) == key) {
+        for (int i = 0; i < RDPUPPET_MAX_TRACKS; ++i) {
+            if (pup->aTracks[i].status) continue;
+            int guid = 0;
+            track = rp_play_keyframe_on_thing(actor, key, 6, 8, 0x28, -1, &guid);
+            if (track >= 0) {
+                s_rp.emoteTrack = track;
+                s_rp.emoteTrackGuid = s_rp.tauntGuid = guid;
+                s_rp.tauntKey = key;
+                s_rp.tauntBin = sithInventory_GetCurrentWeapon(actor);
+                s_rp.tauntClass = actor->pPuppetClass;
+                s_rp.pose = JKRP_POSE_EMOTE;
+                s_rp.poseStartMs = now;
+                s_rp.activeEmoteId = JKRP_EMOTE_NONE;
+            }
+            break;
+        }
+    }
+    sithSound* voice = voiced ? rp_taunt_voice(clips[index]) : NULL;
+    if (voice) {
+        int flags = SITHSOUNDFLAG_FOLLOWSTHING;
+        sithPlayingSound* playing = sithSoundMixer_PlaySoundThing(voice, actor, 1.0f, 0.5f, 2.5f, flags);
+        if (sithMessage_g_outputstream)
+            sithDSSThing_PlaySound(actor, &actor->position, voice, 0.5f, 2.5f,
+                flags, playing ? playing->refid : -1, -1, 255);
+    }
+    if (!voice && track < 0) return;
+    snprintf(s_rp.tauntModel, sizeof(s_rp.tauntModel), "%.31s", model);
+    s_rp.tauntIndex = (index + 1u) % 3u;
+    s_rp.tauntStart = now;
+    s_rp.tauntUsed = 1;
+}
+
 static void rp_print_help(void)
 {
+    rp_notify_local("/taunt challenges. /flourish performs a saber display. Move to stop either.");
     rp_notify_local("RP Poses: /sit /sitground /sleep /stand /bow /wave /salute /drink /smoke /cheer /clap /dance /meditate /kneel /lean /surrender");
     rp_notify_local("RP Chat/Utility: /me /ooc /say /w /shout /pa /roll [NdM] /rpname /rptitle /walk /holster /peace /cam /photo /lock /unlock /knock /skin /credits /pay /time /spawnprop /delprop /rpbinds");
 }
@@ -2385,6 +2820,14 @@ static int rp_execute_parsed(const jkRpSlashParsed* p)
     rp_get_display_name(nameBuf, sizeof(nameBuf));
 
     switch (p->cmdId) {
+        case JKRP_CMD_TAUNT:
+            if (!p->args[0]) rp_cmd_taunt(pPlayer);
+            return 1;
+        case JKRP_CMD_FLOURISH:
+            if (p->args[0]) rp_notify_local("Use /flourish without arguments.");
+            else rp_cmd_flourish(pPlayer);
+            return 1;
+
         case JKRP_CMD_SIT:
             if (!pPlayer) return 1;
             if (s_rp.pose == JKRP_POSE_SIT || s_rp.pose == JKRP_POSE_SITGROUND) {
@@ -2651,17 +3094,26 @@ int jkRoleplay_TrySlashChat(const char* pText)
     jkRpSlashParsed parsed;
     if (!jkRoleplay_ParseSlashCommand(pText, &parsed))
         return 0;
-    if (!s_cvarEnabled
+    if (!jkRoleplay_IsOn()
 #ifdef PLATFORM_WSRELAY
         || stdComm_WSRelay_bViewer
 #endif
     ) {
+        if (parsed.cmdId == JKRP_CMD_TAUNT) return 1;
+        if (parsed.cmdId == JKRP_CMD_FLOURISH) {
+            rp_notify_local("This action requires an active roleplay session.");
+            return 1;
+        }
         // A private command must never fall through to the ordinary room chat.
         if (parsed.cmdId == JKRP_CMD_WHISPER) {
             rp_notify_local("Whisper was not sent. It requires roleplay in an active game.");
             return 1;
         }
-        return 0;
+        if (parsed.cmdId == JKRP_CMD_UNKNOWN) return 0;
+        rp_notify_local(sithNet_isMulti
+            ? "This room requires roleplay in Host > Advanced."
+            : "Roleplay is off. Enable rp_enabled for single player.");
+        return 1;
     }
     return rp_execute_parsed(&parsed);
 }
@@ -2745,7 +3197,7 @@ static void rpCog_SitOnThing(sithCog* ctx)
 static void rpCog_StandUp(sithCog* ctx)
 {
     SithThing* pPlayer = sithCogExec_PopThing(ctx);
-    sithCogExec_PushInt(ctx, s_cvarEnabled && jkRoleplay_StandUp(pPlayer));
+    sithCogExec_PushInt(ctx, jkRoleplay_IsOn() && jkRoleplay_StandUp(pPlayer));
 }
 
 static void rpCog_IsHolstered(sithCog* ctx)
@@ -2859,6 +3311,13 @@ void jkRoleplay_PreloadStaticKeyframes(void)
         sithWorld_g_pStaticWorld->numKeyframes < sithWorld_g_pStaticWorld->sizeKeyframes) {
         sithKeyFrame_LoadEntry(JKRP_KEY_SIT_ARMED);
     }
+    /* Append after the existing 16 keys so their network IDs stay stable.
+     * All three are embedded, including when a mod supplies no voice table. */
+    for (int i = 0; i < 3; ++i) {
+        if (sithWorld_g_pStaticWorld->numKeyframes >= sithWorld_g_pStaticWorld->sizeKeyframes) break;
+        if (!sithPuppet_pKeyHashtable || !stdHashtbl_Find(sithPuppet_pKeyHashtable, rp_tauntKeys[i]))
+            sithKeyFrame_LoadEntry(rp_tauntKeys[i]);
+    }
     sithWorld_g_pLastLoadedWorld = prevLast;
 }
 
@@ -2918,7 +3377,7 @@ void jkRoleplay_StartupCommands(void)
         "rp_lock", "rp_unlock", "rp_knock",
         "rp_skin", "rp_credits", "rp_pay", "rp_givecredits",
         "rp_time", "rp_spawnprop", "rp_delprop",
-        "rp_binds", "rp_help"
+        "rp_binds", "rp_help", "rp_flourish", "rp_taunt"
     };
     for (size_t i = 0; i < sizeof(kConsoleCmds) / sizeof(kConsoleCmds[0]); ++i) {
         sithConsole_RegisterCommand(rp_console_cmd_handler, kConsoleCmds[i], 0);
@@ -2954,12 +3413,15 @@ void jkRoleplay_OnLevelReset(void)
 
 void jkRoleplay_OnStaticWorldFree(void)
 {
+    rp_displayCount = -1;
     rp_free_standalone_keys();
 }
 
 void jkRoleplay_OnPlayerDeath(SithThing* pPlayer)
 {
     if (!pPlayer || pPlayer != rp_get_local_player()) return;
+    rp_update_flourish(pPlayer, 1);
+    rp_update_taunt(pPlayer, 1);
     rp_stop_track(pPlayer, &s_rp.emoteTrack, &s_rp.emoteTrackGuid, 0.0f);
     rp_stop_track(pPlayer, &s_rp.poseTrack, &s_rp.poseTrackGuid, 0.0f);
 
@@ -2995,6 +3457,8 @@ void jkRoleplay_OnPlayerRespawn(SithThing* pPlayer)
 
 static void rp_release_overrides(void)
 {
+    rp_update_flourish(rp_get_local_player(), 1);
+    rp_update_taunt(rp_get_local_player(), 1);
     // The pose owns real physics, camera and render state until released.
     SithThing* player = rp_get_local_player();
     if (player) {
@@ -3014,11 +3478,13 @@ static void rp_release_overrides(void)
 void jkRoleplay_Tick(flex_t deltaSecs)
 {
     (void)deltaSecs;
-    if (!s_cvarEnabled) {
+    if (!jkRoleplay_IsOn()) {
         rp_release_overrides();
         return;
     }
 
+    rp_update_flourish(rp_get_local_player(), 0);
+    rp_update_taunt(rp_get_local_player(), 0);
     /* Keep credits synced with loaded global CVAR */
     if (s_rp.credits.balance != s_cvarCredits && s_cvarCredits >= 0) {
         s_rp.credits.balance = s_cvarCredits;
@@ -3192,7 +3658,7 @@ static void rp_build_stance_badge(char* outBuf, size_t outSize)
 
 void jkRoleplay_DrawHudGPU(void)
 {
-    if (!s_cvarEnabled || !s_cvarHudPrompts || s_rp.photoMode || Main_bNoHUD)
+    if (!jkRoleplay_IsOn() || !s_cvarHudPrompts || s_rp.photoMode || Main_bNoHUD)
         return;
     if (!jkHud_pMsgFontSft) return;
 
@@ -3222,7 +3688,7 @@ void jkRoleplay_DrawHudGPU(void)
 
 void jkRoleplay_DrawHudSoftware(void)
 {
-    if (!s_cvarEnabled || !s_cvarHudPrompts || s_rp.photoMode || Main_bNoHUD)
+    if (!jkRoleplay_IsOn() || !s_cvarHudPrompts || s_rp.photoMode || Main_bNoHUD)
         return;
     if (!jkHud_pMsgFontSft || !Video_pMenuBuffer) return;
 

@@ -15,5 +15,9 @@ void sithRenderSky_Close();
 MATH_FUNC void sithRenderSky_Update();
 MATH_FUNC void sithRenderSky_HorizonFaceToPlane(rdProcEntry *pProcEntry, sithSurfaceInfo *pSurfaceInfo, uint32_t num_vertices);
 MATH_FUNC void sithRenderSky_CeilingFaceToPlane(rdProcEntry *pProcEntry, sithSurfaceInfo *pSurfaceInfo, rdVector3 *pUntransformedVerts, uint32_t num_vertices);
+// Added:
+void sithRenderSky_WorldToPicture(rdVector3* pOut, const SithSurface* pSurface, const rdVector3* pPos);
+void sithRenderSky_WorldToLastWorld(rdVector3* pOut, const SithSurface* pSurface, const rdVector3* pPos);
+void sithRenderSky_KeepView();
 
 #endif // _SITHRENDERSKY_H

@@ -229,9 +229,12 @@ int jkPlayer_aMotsFpBins[74] =
 // Added: cvars
 void jkPlayer_StartupVars()
 {
-    sithCvar_RegisterInt("r_fov",                       90,                         &jkPlayer_fov,                      CVARFLAG_LOCAL);
-    sithCvar_RegisterBool("r_fovIsVertical",            1,                          &jkPlayer_fovIsVertical,            CVARFLAG_LOCAL);
-    sithCvar_RegisterBool("r_enableTextureFilter",      0,                          &jkPlayer_enableTextureFilter,      CVARFLAG_LOCAL);
+    // Added: Infernal Machine levels have no player profile, so these are kept for the whole game there.
+    // The defaults are the original's look, 74 degrees across at 4:3.
+    const int viewFlags = Main_bIndy ? CVARFLAG_GLOBAL : CVARFLAG_LOCAL;
+    sithCvar_RegisterInt("r_fov",                       Main_bIndy ? 59 : 90,       &jkPlayer_fov,                      viewFlags);
+    sithCvar_RegisterBool("r_fovIsVertical",            1,                          &jkPlayer_fovIsVertical,            viewFlags);
+    sithCvar_RegisterBool("r_enableTextureFilter",      Main_bIndy,                 &jkPlayer_enableTextureFilter,      viewFlags);
     sithCvar_RegisterBool("r_enableOrigAspect",         0,                          &jkPlayer_enableOrigAspect,         CVARFLAG_LOCAL);
     sithCvar_RegisterBool("r_enableBloom",              0,                          &jkPlayer_enableBloom,              CVARFLAG_LOCAL);
     sithCvar_RegisterBool("r_enableSSAO",               0,                          &jkPlayer_enableSSAO,               CVARFLAG_LOCAL);
@@ -263,7 +266,11 @@ void jkPlayer_StartupVars()
     sithCvar_RegisterBool("r_hidpi",                     0,                         &Window_isHiDpi_tmp,                CVARFLAG_LOCAL|CVARFLAG_READONLY);
     sithCvar_RegisterBool("r_fullscreen",                0,                         &Window_isFullscreen_tmp,           CVARFLAG_LOCAL|CVARFLAG_READONLY);
 #ifdef RDRASTER_SOFTWARE_RENDERER
-    sithCvar_RegisterBool("r_softwareRenderer",          0,                         &rdroid_bSoftwareRenderer,          CVARFLAG_LOCAL);
+    // DroidWorks was made for software. It has no JK player profile, so the choice is kept for the whole game.
+    if (Main_bDroidWorks)
+        sithCvar_RegisterBool("r_softwareRenderer",      1,                         &rdroid_bSoftwareRenderer,          CVARFLAG_GLOBAL);
+    else
+        sithCvar_RegisterBool("r_softwareRenderer",      0,                         &rdroid_bSoftwareRenderer,          CVARFLAG_LOCAL);
 #endif
 
     // TODO: port to SDL

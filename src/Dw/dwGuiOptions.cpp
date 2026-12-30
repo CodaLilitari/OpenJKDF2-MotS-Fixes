@@ -23,6 +23,7 @@
 #include "Dw/dwGuiTextEntry.h" // PLAYERNAME control
 #include "Dw/dwGuiWidgets.h"   // scroll box/bar/buttons
 #include "Dw/dwWidgetGroup.h"
+#include "Dw/dwWorkshopCtrl.h" // checkbox state
 
 #include "stdPlatform.h"
 
@@ -36,6 +37,9 @@ extern "C" {
 #include "Win95/stdDisplay.h"        // stdDisplay_GetPalette
 #include "Gameplay/sithInventory.h"  // sithInventory_GetInventory
 #include "Devices/sithSoundMixer.h"  // sithSoundMixer_UpdateMusicVolume
+#include "Engine/rdroid.h"           // Added: rdroid_bSoftwareRenderer
+#include "Main/sithCvar.h"           // Added: sithCvar_SaveGlobals
+#include "Platform/std3D.h"          // Added: STD3D_CAN_KEEP_VIEW
 }
 
 // dw-core globals owned by the P7 boot flow (dwMain.c placeholders /
@@ -79,6 +83,8 @@ extern "C" dwImage* stdBitmapRle2_Instantiate(int16_t width, int16_t height, int
 // ---------------------------------------------------------------------------
 // Module data
 // ---------------------------------------------------------------------------
+
+#define DWGUIOPTIONS_SETUP 5
 
 // (referenced as dwGuiOpening_vtbl+0x20 by Ghidra): the six
 // sub-screen script names, indexed by dwGuiOptions::screenIndex.
@@ -998,10 +1004,38 @@ int dwGuiOptions::Activate()
 {
     // (binary: AssignCStr from the shared empty-string BSS byte)
     this->selectedName.AssignCStr("");
+    bool bNewControls = this->controls.children.pSentinel->pNext == this->controls.children.pSentinel;
     int ret = dwGuiScreen::Activate();
+    if (bNewControls && this->screenIndex == DWGUIOPTIONS_SETUP)
+        AddOpenGLToggle();
     if (this->pNameEntry != NULL)
         this->pNameEntry->BeginEdit();
     return ret;
+}
+
+void dwGuiOptions::AddOpenGLToggle()
+{
+#ifdef STD3D_CAN_KEEP_VIEW
+    // The same lines as in the game's own .ifc files
+    static const char* const aLines[] = {
+        "TOGGLE 250 303 266 319 6031 OBoxEmpty.RLE CXButton.WAV OBoxChecked.RLE CXButton.WAV",
+        "TEXT BLN 270 303 430 321 Times_New_Roman14BA 94 \"OpenGL graphics\"",
+    };
+    dwWidget* aControls[2];
+    for (int i = 0; i < 2; i++)
+    {
+        dwConfFile conf;
+        _strncpy(conf.aLine, aLines[i], sizeof(conf.aLine) - 1);
+        conf.aLine[sizeof(conf.aLine) - 1] = 0;
+        conf.pCursor = conf.aLine;
+        char* pKeyword = dwConfFile_NextToken(&conf);
+        aControls[i] = CreateControl(pKeyword, &conf);
+        if (aControls[i] != NULL)
+            this->controls.children.InsertAfter(this->controls.children.pSentinel->pPrev, aControls[i]); // append
+    }
+    if (aControls[0] != NULL)
+        ((dwWorkshopCtrl*)aControls[0])->bHot = !rdroid_bSoftwareRenderer;
+#endif
 }
 
 // scn vtbl +0x04 dwGuiOptions_OnDeactivate
@@ -1207,6 +1241,10 @@ int dwGuiOptions::OnMessage(dwWidgetMsg* pMsg)
         break;
     case 0x18:
         dw_viewSizePct = (uint32_t)(intptr_t)pMsg->pSender;
+        break;
+    case 0x1f: // Added: OpenGL or software for the missions
+        rdroid_bSoftwareRenderer = !rdroid_bSoftwareRenderer;
+        sithCvar_SaveGlobals();
         break;
     case 0x19: // delete the selected profile
     {

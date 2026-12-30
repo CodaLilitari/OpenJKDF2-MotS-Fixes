@@ -8,7 +8,7 @@ These changes were combined before native validation; the two capture modes
 remain mutually exclusive.
 
 The same merge is publicly preserved at
-[`f696084bc94f9d969184ed4e282ce3dbf0915f0e`](https://github.com/CodaLilitari/OpenJKDF2-MotS-Fixes/commit/f696084bc94f9d969184ed4e282ce3dbf0915f0e), with parents
+[`f696084bc94f9d969184ed4e282ce3dbf0915f0e`](https://github.com/CodaLilitari/OpenJedaii/commit/f696084bc94f9d969184ed4e282ce3dbf0915f0e), with parents
 `28ec799f1dab3f3954b4d395d19711c2204c43b1` (latest capture/MAT work) and
 `b2a31c7ee5cf9b9e12a32ee402af0c5ae7484c1a` (PR #4). Startup declarations and
 CI branch targets were corrected in

@@ -1,15 +1,15 @@
 # JK Zone Online Co-op Wire Protocol Specification
 
-**Status:** Draft v1 for experimental campaign co-op in `OpenJKDF2-MotS-Fixes`<br>
+**Status:** Draft v1 for experimental campaign co-op in `OpenJedaii`<br>
 **Audience:** Coordination note for Trist (`jediknight.zone` / `tristamus/OpenJKDF2`) and self-hosted Co-op relay operators<br>
-**License:** 0BSD (matches `OpenJKDF2` and `OpenJKDF2-MotS-Fixes`)<br>
+**License:** 0BSD for this specification. See the [engine license](../LICENSE.md) for the code.<br>
 **Authors:** Richard Andrei Pemberton (`CodaLilitari`) & Vespera (Antigravity, Google DeepMind)
 
 ---
 
 ## 1. Purpose & Design Goals
 
-`OpenJKDF2-MotS-Fixes` adds first-class online Single-Player Campaign Co-op for both **Jedi Knight: Dark Forces II (JK1)** and **Mysteries of the Sith (MotS)** — including custom Massassi SP `.gob`/`.goo` episodes — over two transports:
+`OpenJedaii` adds first-class online Single-Player Campaign Co-op for both **Jedi Knight: Dark Forces II (JK1)** and **Mysteries of the Sith (MotS)** — including custom Massassi SP `.gob`/`.goo` episodes — over two transports:
 
 1. **Valve GameNetworkingSockets (GNS)** — Direct IP over the Internet, LAN or VPN (`stdComm_GNS.cpp`).
 2. **JK Zone WebRTC + Relay** (`stdComm_JKZone.cpp` / `jkzone_net.cpp` / `jkzone_rtc.cpp` / `jkzone_xfer.cpp`) — online play through a compatible lobby, including a self-hosted relay (`jkzoneCoopLobby` registry key / `OPENJKDF2_COOP_RELAY` env var).

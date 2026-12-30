@@ -350,6 +350,9 @@ void vk_backend_build_hdr_metadata(vk_hdr_mode_t mode, float paperWhiteNits, flo
 /* Offscreen target & readback */
 int  vk_backend_create_offscreen_targets(vk_context_t* ctx, uint32_t width, uint32_t height);
 void vk_backend_destroy_offscreen_targets(vk_context_t* ctx);
+/* Borrowed top-down pixels. Consume immediately on the rendering thread, before
+ * any other readback, target resize or shutdown. Never free the returned pointer. */
+const uint8_t* vk_backend_borrow_rgba8(vk_context_t* ctx, uint32_t* outW, uint32_t* outH);
 int  vk_backend_readback_rgba8(vk_context_t* ctx, uint8_t* outRgba, size_t outBytes,
                                uint32_t* outW, uint32_t* outH);
 int  vk_backend_readback_rgba16f(vk_context_t* ctx, uint16_t* outRgba, size_t outBytes,
