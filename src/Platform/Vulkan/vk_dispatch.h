@@ -93,6 +93,9 @@ int  vk_dispatch_upload_ui_rgba(const uint8_t* rgba, uint32_t width, uint32_t he
 void vk_dispatch_clear_ui(void);
 
 /* Readback / export helpers for GL blit bridge, render probes, and automated visual QA */
+/* Borrowed top-down pixels. Consume immediately on the rendering thread, before
+ * any other readback, target resize or shutdown. Never free the returned pointer. */
+const uint8_t* vk_dispatch_borrow_rgba8(uint32_t* outW, uint32_t* outH);
 int  vk_dispatch_readback_rgba8(uint8_t* outRgba, size_t outBytes, uint32_t* outW, uint32_t* outH);
 int  vk_dispatch_readback_rgba16f(uint16_t* outRgba, size_t outBytes, uint32_t* outW, uint32_t* outH);
 int  vk_dispatch_readback_rgb8(uint8_t* outRgb, size_t outBytes, int flipVertical, uint32_t* outW, uint32_t* outH);

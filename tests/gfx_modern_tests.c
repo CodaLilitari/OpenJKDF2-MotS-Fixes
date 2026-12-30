@@ -1381,6 +1381,16 @@ static void test_phase3_vulkan_headless_and_upscalers(void)
     CHECK(vk.caps.apiVersion >= VK_MAKE_API_VERSION(0, 1, 3, 0), "Vulkan device API >= 1.3");
     CHECK(vk.caps.hasAccelStruct && vk.caps.hasRayQuery, "Lavapipe/GPU supports AS + ray query");
 
+    // Added: constrain the reported types to test the no-cache fallback on Lavapipe too.
+    VkPhysicalDeviceMemoryProperties saved = vk.memProps;
+    for (uint32_t i = 0; i < vk.memProps.memoryTypeCount; ++i)
+        vk.memProps.memoryTypes[i].propertyFlags &= ~VK_MEMORY_PROPERTY_HOST_CACHED_BIT;
+    CHECK(vk_backend_create_offscreen_targets(&vk, params.width, params.height) &&
+          vk.readbackStaging.mapped, "Readback works without a host-cached memory type");
+    vk.memProps = saved;
+    CHECK(vk_backend_create_offscreen_targets(&vk, params.width, params.height) &&
+          vk.readbackStaging.mapped, "Readback staging survives target recreation");
+
     PFN_vkMapMemory realMap = vk.fn.MapMemory;
     vk.fn.MapMemory = fail_test_map;
     vk_buffer_t failedBuffer = {0};
@@ -1522,6 +1532,13 @@ static void test_phase3_vulkan_headless_and_upscalers(void)
         int rbOk = vk_backend_readback_rgba8(&vk, rgba, (size_t)(params.width * params.height * 4u), &outW, &outH);
         CHECK(rbOk != 0 && outW == params.width && outH == params.height,
               "Vulkan offscreen RGBA8 readback succeeded with exact dimensions");
+        // Added: presentation borrows the same pixels that public readback copies.
+        uint32_t bw = 0, bh = 0;
+        const uint8_t* view = vk_backend_borrow_rgba8(&vk, &bw, &bh);
+        CHECK(rbOk && view && view == vk.readbackStaging.mapped &&
+              bw == params.width && bh == params.height &&
+              memcmp(view, rgba, (size_t)bw * bh * 4u) == 0,
+              "Borrowed display pixels match owned readback in every rendering mode");
 
         uint32_t nonBlack = 0;
         uint32_t distinctRuns = 0;
@@ -1852,8 +1869,12 @@ static void test_phase3_vulkan_headless_and_upscalers(void)
     CHECK(vk_dispatch_get_telemetry(&tel) == 1 && tel.initialized == 1 && tel.framesRendered >= 1u &&
           tel.renderWidth == 129 && tel.renderHeight == 73 && !tel.lastRtFallback,
           "vk_dispatch_get_telemetry reports active initialized backend");
+    uint32_t viewWidth = 0, viewHeight = 0;
+    CHECK(vk_dispatch_borrow_rgba8(&viewWidth, &viewHeight) && viewWidth == 129 && viewHeight == 73,
+          "Borrowed pixels follow the resized Vulkan target");
     vk_dispatch_shutdown();
     CHECK(vk_dispatch_is_active() == 0, "vk_dispatch_shutdown deactivates cleanly");
+    CHECK(!vk_dispatch_borrow_rgba8(NULL, NULL), "No stale view after Vulkan shutdown");
 
     std3D_sceneShutdown(&scene);
     if (g_checksFailed == failedBefore)

@@ -257,14 +257,14 @@ static rdColormap* std3D_aTexExpandedColormap[STD3D_MAX_TEXTURES] = {0};
 static int std3D_lastModernFiltering8bit = 0;
 static size_t std3D_expandedTextureCount = 0;
 extern int jkGuiBuildMulti_bRendering;
-void std3D_DrawSimpleTex(std3DSimpleTexStage* pStage, std3DIntermediateFbo* pFbo, GLuint texId, GLuint texId2, GLuint texId3, flex_t param1, flex_t param2, flex_t param3, int gen_mips);
+static void std3D_DrawSimpleTexOriented(std3DSimpleTexStage* pStage, std3DIntermediateFbo* pFbo,
+                                         GLuint texId, GLuint texId2, GLuint texId3,
+                                         flex_t param1, flex_t param2, flex_t param3,
+                                         int gen_mips, int topDown);
 #if defined(OPENJKDF2_VULKAN_BACKEND) && OPENJKDF2_VULKAN_BACKEND
 static GLuint   std3D_vkBlitTex = 0;
 static int      std3D_vkBlitW = 0;
 static int      std3D_vkBlitH = 0;
-static uint8_t* std3D_vkBlitRaw = NULL;
-static uint8_t* std3D_vkBlitFlip = NULL;
-static size_t   std3D_vkBlitCap = 0;
 static int      std3D_vkFallbackWarned = 0;
 
 static int std3D_TryPresentVulkanScene(const std3D_sceneFrame_t* sceneFrame,
@@ -292,33 +292,12 @@ static int std3D_TryPresentVulkanScene(const std3D_sceneFrame_t* sceneFrame,
     if (!vk_dispatch_render_frame(sceneFrame, mcfg))
         return 0;
 
-    size_t needed = (size_t)w * (size_t)h * 4u;
-    if (needed > std3D_vkBlitCap)
-    {
-        uint8_t* r = (uint8_t*)realloc(std3D_vkBlitRaw, needed);
-        uint8_t* f = (uint8_t*)realloc(std3D_vkBlitFlip, needed);
-        if (!r || !f) {
-            if (r) std3D_vkBlitRaw = r;
-            if (f) std3D_vkBlitFlip = f;
-            return 0;
-        }
-        std3D_vkBlitRaw = r;
-        std3D_vkBlitFlip = f;
-        std3D_vkBlitCap = needed;
-    }
-
+    // Altered: upload the mapped Vulkan result directly. The GL client-memory
+    // upload consumes it before another readback can reuse the staging buffer.
     uint32_t rw = 0, rh = 0;
-    if (!vk_dispatch_readback_rgba8(std3D_vkBlitRaw, needed, &rw, &rh) || rw == 0 || rh == 0)
+    const uint8_t* pixels = vk_dispatch_borrow_rgba8(&rw, &rh);
+    if (!pixels || !rw || !rh)
         return 0;
-
-    /* Vulkan image rows are top-down; flip vertically for OpenGL FBO quad convention (tv=1 top). */
-    size_t rowBytes = (size_t)rw * 4u;
-    for (uint32_t y = 0; y < rh; ++y)
-    {
-        memcpy(std3D_vkBlitFlip + (size_t)(rh - 1u - y) * rowBytes,
-               std3D_vkBlitRaw + (size_t)y * rowBytes,
-               rowBytes);
-    }
 
     if (!std3D_vkBlitTex || std3D_vkBlitW != (int)rw || std3D_vkBlitH != (int)rh)
     {
@@ -330,7 +309,7 @@ static int std3D_TryPresentVulkanScene(const std3D_sceneFrame_t* sceneFrame,
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, (GLsizei)rw, (GLsizei)rh, 0, GL_RGBA, GL_UNSIGNED_BYTE, std3D_vkBlitFlip);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, (GLsizei)rw, (GLsizei)rh, 0, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
         std3D_vkBlitW = (int)rw;
         std3D_vkBlitH = (int)rh;
     }
@@ -338,7 +317,7 @@ static int std3D_TryPresentVulkanScene(const std3D_sceneFrame_t* sceneFrame,
     {
         glActiveTexture(GL_TEXTURE0);
         glBindTexture(GL_TEXTURE_2D, std3D_vkBlitTex);
-        glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, (GLsizei)rw, (GLsizei)rh, GL_RGBA, GL_UNSIGNED_BYTE, std3D_vkBlitFlip);
+        glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, (GLsizei)rw, (GLsizei)rh, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
     }
 
     glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
@@ -353,7 +332,8 @@ static int std3D_TryPresentVulkanScene(const std3D_sceneFrame_t* sceneFrame,
         if ((loc = glGetUniformLocation(std3D_texFboStage.program, "aoMixEnabled"))  >= 0) glUniform1i(loc, 0);
         if ((loc = glGetUniformLocation(std3D_texFboStage.program, "inputIsLinear")) >= 0) glUniform1i(loc, 0);
     }
-    std3D_DrawSimpleTex(&std3D_texFboStage, &std3D_pFb->window, std3D_vkBlitTex, 0, 0, 1.0, 1.0, 1.0, 0);
+    std3D_DrawSimpleTexOriented(&std3D_texFboStage, &std3D_pFb->window,
+                                 std3D_vkBlitTex, 0, 0, 1.0, 1.0, 1.0, 0, 1);
     return 1;
 }
 #endif
@@ -1199,9 +1179,6 @@ void std3D_FreeResources()
         std3D_vkBlitTex = 0;
     }
     std3D_vkBlitW = std3D_vkBlitH = 0;
-    free(std3D_vkBlitRaw);  std3D_vkBlitRaw = NULL;
-    free(std3D_vkBlitFlip); std3D_vkBlitFlip = NULL;
-    std3D_vkBlitCap = 0;
 #if STD_HDR_DISPLAY
     stdHdrCompose_Free();
 #endif
@@ -3217,22 +3194,32 @@ void std3D_DrawUIRenderList()
 
 void std3D_DrawSimpleTex(std3DSimpleTexStage* pStage, std3DIntermediateFbo* pFbo, GLuint texId, GLuint texId2, GLuint texId3, flex_t param1, flex_t param2, flex_t param3, int gen_mips)
 {
+    std3D_DrawSimpleTexOriented(pStage, pFbo, texId, texId2, texId3, param1, param2, param3, gen_mips, 0);
+}
+
+static void std3D_DrawSimpleTexOriented(std3DSimpleTexStage* pStage, std3DIntermediateFbo* pFbo,
+                                         GLuint texId, GLuint texId2, GLuint texId3,
+                                         flex_t param1, flex_t param2, flex_t param3,
+                                         int gen_mips, int topDown)
+{
     glBindFramebuffer(GL_FRAMEBUFFER, pFbo->fbo);
     glDepthFunc(GL_ALWAYS);
     glUseProgram(pStage->program);
     
-    float menu_w, menu_h, menu_u, menu_v, menu_x;
+    float menu_w, menu_h, menu_u, menu_x;
     menu_w = (double)pFbo->w;
     menu_h = (double)pFbo->h;
     menu_u = 1.0;
-    menu_v = 1.0;
+    // Added: Vulkan rows start at the top. Reverse only their quad UVs.
+    const float topV = topDown ? 0.0f : 1.0f;
+    const float bottomV = topDown ? 1.0f : 0.0f;
     menu_x = 0.0;
 
     GL_tmpVertices[0].x = menu_x;
     GL_tmpVertices[0].y = 0.0;
     GL_tmpVertices[0].z = 0.0;
     GL_tmpVertices[0].tu = 0.0;
-    GL_tmpVertices[0].tv = menu_v;
+    GL_tmpVertices[0].tv = topV;
     *(uint32_t*)&GL_tmpVertices[0].nx = 0;
     GL_tmpVertices[0].color = 0xFFFFFFFF;
     *(uint32_t*)&GL_tmpVertices[0].nz = 0;
@@ -3241,7 +3228,7 @@ void std3D_DrawSimpleTex(std3DSimpleTexStage* pStage, std3DIntermediateFbo* pFbo
     GL_tmpVertices[1].y = menu_h;
     GL_tmpVertices[1].z = 0.0;
     GL_tmpVertices[1].tu = 0.0;
-    GL_tmpVertices[1].tv = 0.0;
+    GL_tmpVertices[1].tv = bottomV;
     *(uint32_t*)&GL_tmpVertices[1].nx = 0;
     GL_tmpVertices[1].color = 0xFFFFFFFF;
     *(uint32_t*)&GL_tmpVertices[1].nz = 0;
@@ -3250,7 +3237,7 @@ void std3D_DrawSimpleTex(std3DSimpleTexStage* pStage, std3DIntermediateFbo* pFbo
     GL_tmpVertices[2].y = menu_h;
     GL_tmpVertices[2].z = 0.0;
     GL_tmpVertices[2].tu = menu_u;
-    GL_tmpVertices[2].tv = 0.0;
+    GL_tmpVertices[2].tv = bottomV;
     *(uint32_t*)&GL_tmpVertices[2].nx = 0;
     GL_tmpVertices[2].color = 0xFFFFFFFF;
     *(uint32_t*)&GL_tmpVertices[2].nz = 0;
@@ -3259,7 +3246,7 @@ void std3D_DrawSimpleTex(std3DSimpleTexStage* pStage, std3DIntermediateFbo* pFbo
     GL_tmpVertices[3].y = 0.0;
     GL_tmpVertices[3].z = 0.0;
     GL_tmpVertices[3].tu = menu_u;
-    GL_tmpVertices[3].tv = menu_v;
+    GL_tmpVertices[3].tv = topV;
     *(uint32_t*)&GL_tmpVertices[3].nx = 0;
     GL_tmpVertices[3].color = 0xFFFFFFFF;
     *(uint32_t*)&GL_tmpVertices[3].nz = 0;
