@@ -71,6 +71,11 @@ static uint32_t joinHost(odp_context* peer, const jkMultiEntry* host)
             status = odp_join_poll(peer, &id);
             CHECK(status >= 0);
         }
+        else
+        {
+            odp_event e;
+            CHECK(odp_poll(peer, &e) == ODP_IDLE);
+        }
         if (added && status == ODP_OK)
         {
             CHECK(id == added && id != (uint32_t)stdComm_dplayIdSelf);
@@ -300,13 +305,35 @@ static void joinGame(void)
     CHECK((uint32_t)jkGuiMultiplayer_checksumSeed == game.user[0]);
     DirectPlay_EnumPlayers(0);
     CHECK(DirectPlay_numPlayers == 2);
+    // Three occupied slots have the same name. The first has left with
+    // a negative score. The second is us. The game can hear about a third
+    // before DirectPlay does. Neither name nor absence from the current
+    // player list identifies a previous incarnation of our own player.
+    uint8_t roster[117] = {
+        32,0,0x43,0x21, [12]=4,0, 6,0,0,0, 0,0,0,0, 'P','e','e','r',
+        [38]=2, 0,0,1,0,1,0,0xff,0xff, 7,0,0,0, 0,0,0,0, 'P','e','e','r',
+        [71]=3, 2,0,0,0,0,0,2,0, 7,0,0,0, 0x7f,0,0,0x80, 'P','e','e','r',
+        [104]=2, 1,0,0,0,0,0,1,0, 2,0,0,0
+    };
+    uint8_t decoded[120] = {
+        32,0,0x43,0x21, [12]=4,0, 6,0,0,0, 0,0,0,0, 'P','e','e','r',
+        [38]=0,0,1,0,1,0, 2,0,0xff,0xff, 7,0,0,0, 0,0,0,0, 'P','e','e','r',
+        [72]=2,0,0,0,0,0, 3,0,2,0, 7,0,0,0, 0x7f,0,0,0x80, 'P','e','e','r',
+        [106]=1,0,0,0,0,0, 2,0,1,0, 2,0,0,0
+    };
+    memcpy(roster + 8, &id, 4);
+    memcpy(decoded + 8, &id, 4);
+    memcpy(roster + 51, &stdComm_dplayIdSelf, 4);
+    memcpy(decoded + 52, &stdComm_dplayIdSelf, 4);
+    exchange(peer, id, roster, sizeof(roster), decoded, sizeof(decoded));
+
     // Nonzero base radius adds the two texture names to this saber update.
     const uint8_t saber[118] = {49,0,1,0, [26]=0x80,0x3f, [48]='S', [80]='T', [112]=1,0,2,0,0xfe,0xff};
     const uint8_t wide[124] = {49,0,1,0, [26]=0x80,0x3f, [48]='S', [80]='T', [112]=1,0,0,0,2,0,0,0,0xfe,0xff,0xff,0xff};
     exchange(peer, id, saber, sizeof(saber), wide, sizeof(wide));
     stdComm_Close();
     odp_close(peer);
-    puts("Passed reverse join, checksum seed and extended saber update.");
+    puts("Passed reverse join, checksum seed, same-name score slots and extended saber update.");
 }
 
 int main(int argc, char** argv)
