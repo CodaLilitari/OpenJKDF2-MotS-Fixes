@@ -257,6 +257,7 @@ static rdColormap* std3D_aTexExpandedColormap[STD3D_MAX_TEXTURES] = {0};
 static int std3D_lastModernFiltering8bit = 0;
 static size_t std3D_expandedTextureCount = 0;
 extern int jkGuiBuildMulti_bRendering;
+void std3D_DrawSimpleTex(std3DSimpleTexStage* pStage, std3DIntermediateFbo* pFbo, GLuint texId, GLuint texId2, GLuint texId3, flex_t param1, flex_t param2, flex_t param3, int gen_mips);
 static void std3D_DrawSimpleTexOriented(std3DSimpleTexStage* pStage, std3DIntermediateFbo* pFbo,
                                          GLuint texId, GLuint texId2, GLuint texId3,
                                          flex_t param1, flex_t param2, flex_t param3,
