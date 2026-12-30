@@ -33,6 +33,7 @@
 #include "Platform/std3D_modern.h"
 #include "Platform/SDL2/jkGraphicsOptions.h"
 #include "Platform/std3D_scene.h"
+#include "Platform/GL/jkgm_atlas.h"
 
 #ifdef GFX_TEST_ENABLE_EGL
 #define GL_GLEXT_PROTOTYPES
@@ -835,6 +836,33 @@ static void test_captured_pbr_defaults(void)
     std3D_sceneApplyPbrDefaults(NULL, &uncached, STD3D_SURF_FLAG_SKY);
     CHECK(uncached.roughnessFactor == 1.0f && uncached.metallicFactor == 0.0f,
           "Material inference also works without scene storage");
+}
+
+// Added: exercise the real JKGM-to-atlas conversion independently of GL.
+static void test_jkgm_atlas(void)
+{
+    const unsigned n = STD3D_SCENE_ATLAS_TILE;
+    const uint8_t rgb[] = { 231, 12, 8, 16, 89, 202 };
+    uint8_t* t = jkgm_atlas_tile(rgb, 1, 2, 0);
+    CHECK(t && t[0] == 231 && t[1] == 12 && t[2] == 8 && t[3] == 255 &&
+          !memcmp(t + 4u * (n * n - 1u), rgb + 3, 3),
+          "JKGM RGB retains channel order, orientation and opaque alpha");
+    free(t);
+    uint8_t wide[STD3D_SCENE_ATLAS_TILE * 2 * 4];
+    for (unsigned i = 0; i < n * 2; ++i) {
+        wide[i * 4] = (i & 1u) ? 200 : 0;
+        wide[i * 4 + 1] = 13;
+        wide[i * 4 + 2] = 42;
+        wide[i * 4 + 3] = (i & 1u) ? 0 : 255;
+    }
+    t = jkgm_atlas_tile(wide, n * 2, 1, 1);
+    memset(wide, 0, sizeof(wide));
+    CHECK(t && t[0] == 100 && t[1] == 13 && t[2] == 42 && t[3] == 128 &&
+          !memcmp(t, t + 4u * (n * n - 1u), 4),
+          "JKGM RGBA tile owns its downsampled color and alpha");
+    free(t);
+    CHECK(!jkgm_atlas_tile(NULL, 1, 1, 0) && !jkgm_atlas_tile(rgb, 0, 1, 0) &&
+          !jkgm_atlas_tile(rgb, 1, -1, 1), "Unpopulated JKGM maps are skipped");
 }
 
 static void test_phase2_pbr_heuristics_and_jkgm_materials_json(void)
@@ -1720,6 +1748,45 @@ static void test_phase3_vulkan_headless_and_upscalers(void)
         CHECK(marks >= 16 && maxLoss <= 3 && maxBleed <= 3,
               "SVGF preserves bright console marks and dark surroundings");
 
+        // Added: a pack's emissive_factor only lights marked texels. Exercise
+        // the same 1.8 multiplier with and without the optional atlas tile.
+        static uint8_t unlit[64 * 64 * 4], glow[64 * 64 * 4];
+        for (unsigned i = 0; i < 64 * 64; ++i) {
+            memset(unlit + i * 4u, 18, 3);
+            unlit[i * 4u + 3] = glow[i * 4u + 3] = 255;
+            glow[i * 4u] = (i % 64u < 32u) ? 195 : 0;
+        }
+        std3D_sceneMaterial_t savedMatte = matte;
+        matte.cpuAlbedoRgba = unlit;
+        matte.flags |= STD3D_MAT_FLAG_JKGM_ATLAS;
+        for (int m = 0; m < 3; ++m) {
+            detail.rtMode = modes[m];
+            for (int test = 0; test < 4; ++test) {
+                float factor = (test == 1 || test == 2) ? 1.8f : 0.0f;
+                matte.emissiveFactor[0] = matte.emissiveFactor[1] = matte.emissiveFactor[2] = factor;
+                matte.cpuEmissiveRgba = test >= 2 ? glow : NULL;
+                CHECK(vk_rt_update_scene(&rt, &vk, &panel, &detail) &&
+                      vk_pathtrace_render_frame(&pt, &vk, &rt, NULL, &panel, &detail) &&
+                      pt.stats.lastEffectiveRtMode == modes[m] &&
+                      vk_backend_readback_rgba8(&vk, test ? rgba : reference, frameBytes, NULL, NULL),
+                      "Render panel with a masked JKGM light");
+                if (test == 1)
+                    CHECK(!memcmp(reference, rgba, frameBytes), "A missing JKGM map cannot light the whole panel");
+                if (test >= 2) {
+                    int red = 0, dark = 0, white = 0;
+                    for (size_t j = 0; j < frameBytes; j += 4) {
+                        red += rgba[j] > 120 && rgba[j + 1] < 50 && rgba[j + 2] < 50;
+                        dark += rgba[j] < 45 && reference[j] > 2 && reference[j] < 45;
+                        white += rgba[j] > 150 && rgba[j + 1] > 150 && rgba[j + 2] > 150;
+                    }
+                    CHECK(red > 100 && dark > 100 && white == 0,
+                          "JKGM glow keeps black texels dark and the red mask bright");
+                }
+            }
+        }
+        matte = savedMatte;
+        detail.rtMode = modes[1];
+
         /* A sky's coordinates are homogeneous with their divisor in red. The
          * bands of its picture have to lie where the division puts them. */
         static uint8_t bands[64 * 64 * 4];
@@ -1925,6 +1992,7 @@ int main(int argc, char** argv)
     test_phase1_hdr_dither_and_8bit_expansion_math();
     test_phase2_scene_camera_and_motion_vectors();
     test_captured_pbr_defaults();
+    test_jkgm_atlas();
     test_phase2_pbr_heuristics_and_jkgm_materials_json();
 
 #ifdef GFX_TEST_ENABLE_EGL
