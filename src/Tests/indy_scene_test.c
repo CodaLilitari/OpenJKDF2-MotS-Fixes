@@ -145,7 +145,7 @@ static HostServices services;
 static void* test_alloc(uint32_t size) { return calloc(1, size); }
 static stdFile_t test_open(const char* pPath, const char* pMode) { return !strcmp(pPath, "misc\\pup\\indy.pup") ? (stdFile_t)&pText : 0; }
 static int test_close(stdFile_t file) { return 0; }
-static char* test_line(stdFile_t file, char* pOut, size_t size)
+static const char* test_line(stdFile_t file, char* pOut, size_t size)
 {
     if (!*pText) return NULL;
     size_t length = strcspn(pText, "\n") + 1;
