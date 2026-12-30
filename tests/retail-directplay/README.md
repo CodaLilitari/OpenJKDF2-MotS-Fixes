@@ -9,7 +9,7 @@ The [game integration in PR #586](https://github.com/shinyquagsire23/OpenJKDF2/p
 
 ## Run on Linux or macOS
 
-Use an OpenJKDF2 source checkout with its normal dependencies and submodules. Install OpenDPlay as in [BUILDING.md](https://github.com/CodaLilitari/OpenJedaii/blob/c470776360284141d1b15eec714d8f45a92a4ed0/BUILDING.md). From the OpenJKDF2 source directory, set `test_dir` to the absolute path containing this file. The test can live outside the checkout.
+Use an OpenJKDF2 source checkout with its normal dependencies and submodules. Install OpenDPlay as in [BUILDING.md](https://github.com/CodaLilitari/OpenJedaii/blob/8c12d55cf6c9a5d906cdba72463097735d4a662a/BUILDING.md). From the OpenJKDF2 source directory, set `test_dir` to the absolute path containing this file. The test can live outside the checkout.
 
 ```sh
 test_dir="$PWD/tests/retail-directplay"
@@ -23,6 +23,6 @@ export DYLD_LIBRARY_PATH="$build/GameNetworkingSockets/bin:$build/GameNetworking
 ctest --test-dir "$build" --no-tests=error -R '^directplay_test$' -V --repeat until-fail:5
 ```
 
-The test requires the standard DirectPlay ports to be available. It addresses only `127.0.0.1` but the library also listens on local network interfaces while hosting. Run on a trusted or isolated machine. No retail files, recorded network traffic, Wine, game display or privileged listener is required. Each side in this automated test uses OpenDPlay. The [separate native game procedure](https://github.com/CodaLilitari/OpenDPlay/blob/3f5c8bd8d01af35384d9fb6d76056d10e7b1a2ad/docs/JEDI_KNIGHT.md) checks the independent Microsoft implementation and real scores.
+The test requires the standard DirectPlay ports to be available. It addresses only `127.0.0.1` but the library also listens on local network interfaces while hosting. Run on a trusted or isolated machine. No retail files, recorded network traffic, Wine, game display or privileged listener is required. Each side in this automated test uses OpenDPlay. The [separate native game procedure](https://github.com/CodaLilitari/OpenDPlay/blob/49c74fe7d2f16958e0a235d40e6a31cef29db21f/docs/JEDI_KNIGHT.md) checks the independent Microsoft implementation and real scores.
 
-The verification workflow checks out the test and game separately and pins both production revisions. The game branch does not acquire a CI workflow or a test dependency. The [CD restart procedure](https://github.com/CodaLilitari/OpenDPlay/blob/3f5c8bd8d01af35384d9fb6d76056d10e7b1a2ad/docs/CD_RECOVERY.md) checks a returning guest against a retail host that still includes its previous ID.
+The verification workflow checks out the test and game separately and pins both production revisions. The game branch does not acquire a CI workflow or a test dependency. The [CD restart procedure](https://github.com/CodaLilitari/OpenDPlay/blob/49c74fe7d2f16958e0a235d40e6a31cef29db21f/docs/CD_RECOVERY.md) checks both Linux guests while a retail host still marks the superseded ID as active. The separate [library test](https://github.com/CodaLilitari/OpenDPlay/blob/49c74fe7d2f16958e0a235d40e6a31cef29db21f/tests/recovery.c) covers the introduction that lets the connected guest recognize a replacement.
