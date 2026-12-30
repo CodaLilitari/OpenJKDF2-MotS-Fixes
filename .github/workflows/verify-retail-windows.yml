@@ -12,7 +12,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: CodaLilitari/OpenDPlay
-          ref: 24ae9fd39ca0c2466001c3d56d13adb69030f71f
+          ref: 3f5c8bd8d01af35384d9fb6d76056d10e7b1a2ad
           persist-credentials: false
       - name: Build the 32-bit Microsoft API peer from the public C example
         run: |
@@ -39,7 +39,7 @@ jobs:
         uses: actions/checkout@v4
         with:
           repository: CodaLilitari/OpenDPlay
-          ref: 24ae9fd39ca0c2466001c3d56d13adb69030f71f
+          ref: 3f5c8bd8d01af35384d9fb6d76056d10e7b1a2ad
           persist-credentials: false
       - name: Check for the legacy Windows component on the disposable runner
         id: legacy
