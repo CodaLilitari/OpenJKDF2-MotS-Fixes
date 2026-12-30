@@ -20,6 +20,9 @@
 #include "Dss/sithMulti.h"
 #include "Gameplay/jkCoop.h"
 #include "Gameplay/jkCoopVerbs.h"
+#ifdef OPENJEDAII_INDY_DESKTOP
+#include "Indy/indyMinds.h" // Added
+#endif
 #include "jk.h"
 
 static int sithAICmd_IsPlayerSlotAlive(const SithPlayer *playerInfo)
@@ -367,6 +370,10 @@ void sithAICmd_OnDamagedByPlayer(SithAIControlBlock *actor, SithThing *pAttacker
 
 void sithAICmd_Startup()
 {
+#ifdef OPENJEDAII_INDY_DESKTOP
+    if ( Main_bIndy )
+        ojIndyMinds_Register(); // Added: the first of a name counts
+#endif
     sithAI_RegisterInstinct("listen", (sithAICommandFunc_t)sithAICmd_Listen, 
         0, // allowed flags...?
         0, // disallowed flags

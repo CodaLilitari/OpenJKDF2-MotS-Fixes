@@ -101,6 +101,16 @@ def main() -> int:
         conf = (ROOT / "src/General/stdConffile.c").read_text(encoding="utf-8")
         first = controls.index("static const char *sithControl_aFunctionStrs[")
         definitions = [controls[first:controls.index("\n};", first) + 3]]
+        definitions.append(extract_functions({
+            "Devices/sithControl.c": ["sithControl_RegisterKeyFunction"],
+            "Gameplay/sithInventory.c": ["sithInventory_KeybindInit"],
+        }))
+        # ReadConf calls this helper only in the QOL build.
+        definitions.extend((
+            "#ifdef QOL_IMPROVEMENTS",
+            extract_functions({"Devices/sithControl.c": ["sithControl_RestoreStrafeDirection"]}),
+            "#endif",
+        ))
         for code, names in (
             (conf, ("stdConffile_ReadArgsFromStr", "stdConffile_ReadArgs")),
             (controls, ("sithControl_RegisterControlFunctions", "sithControl_BindControl",

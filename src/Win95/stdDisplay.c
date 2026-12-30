@@ -427,6 +427,23 @@ int stdDisplay_VBufferCopy(tVBuffer *vbuf, tVBuffer *vbuf2, unsigned int blit_x,
 int stdDisplay_VBufferFill(tVBuffer *vbuf, int fillColor, rdRect *rect)
 {
     STD_ASSERTREL(vbuf != NULL); // Added
+    // Added: the HUD and automap clear whole indexed surfaces every frame.
+    // Write contiguous rows and leave SDL pitch padding untouched.
+    if (!rect && vbuf->format.format.bpp == 8 &&
+        vbuf->format.width > 0 && vbuf->format.height > 0 &&
+        vbuf->format.rowSize >= (uint32_t)vbuf->format.width)
+    {
+        uint8_t* pixels = (uint8_t*)vbuf->sdlSurface->pixels;
+        size_t width = (size_t)vbuf->format.width;
+        size_t pitch = vbuf->format.rowSize;
+        if (pitch == width)
+            memset(pixels, fillColor, pitch * (size_t)vbuf->format.height);
+        else
+            for (int y = 0; y < vbuf->format.height; ++y)
+                memset(pixels + y * pitch, fillColor, width);
+        return 1;
+    }
+
     rdRect fallback = {0,0,vbuf->format.width, vbuf->format.height};
     if (!rect)
     {

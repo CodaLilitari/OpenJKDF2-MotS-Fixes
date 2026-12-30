@@ -106,6 +106,25 @@ class ScenarioTests(unittest.TestCase):
             os.kill(runtime["pid"], 0)
         return result, runtime
 
+    def test_droidworks_example_and_offscreen_cli(self):
+        from unittest.mock import patch
+        import contextlib
+        import io
+        example = Path(__file__).resolve().parents[2] / "examples/agent/droidworks-smoke.json"
+        valid = self.tool.validate_scenario(json.loads(example.read_text()))
+        self.assertEqual(valid['launch'], {'game': 'droidworks', 'map': 'Incline.jkl'})
+        for command in ("rp_cmd sit", "text hello"):
+            with self.subTest(command=command), self.assertRaises(self.tool.AgentError):
+                self.tool.validate_scenario({**valid, "steps": [{"op": "command", "value": command}]})
+        valid["launch"]["episode"] = "jk1"
+        with self.assertRaises(self.tool.AgentError):
+            self.tool.validate_scenario(valid)
+        with patch.object(self.tool, "run_scenario", return_value={"status": "passed"}) as runner:
+            with contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(self.tool.main(["--scenario", str(example), "--backend", "sdl-offscreen",
+                    "--binary", "test", "--data-root", "assets", "--session", "out"]), 0)
+            self.assertEqual(runner.call_args.args[0].backend, "sdl-offscreen")
+
     def test_validation_rejects_execution_and_unbounded_or_mistyped_steps(self):
         invalid = [
             {"op": "shell", "value": "echo unintended"},

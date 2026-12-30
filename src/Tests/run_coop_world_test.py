@@ -58,6 +58,7 @@ SUITES = {
         ("Main/sithMain.c", "void sithOpenPostProcess("),
     ]),
     "coop_movers_test": (("src/World/sithTrackThing.c", *MATH), "movers.inc", [
+        ("stdPlatform.c", "void stdPlatform_Memset32("),
         ("Dss/sithDSSThing.c", "static void sithDSSThing_RemoveTwins("),
         ("Dss/sithDSSThing.c", "static void sithDSSThing_BringAttached("),
         ("World/sithThing.c", "SithThing* sithThing_GetGuidThing("),
@@ -76,6 +77,7 @@ SUITES = {
         ("Dss/sithDSS.c", "void sithDSS_PuppetStatus("),
         ("Dss/sithDSS.c", "int sithDSS_ProcessPuppetStatus("),
         ("Cog/sithCogFunctionThing.c", "void sithCogFunctionThing_PlayKey("),
+        ("Engine/sithPuppet.c", "static flex_t sithPuppet_FramesPerUnit("),
         ("Engine/sithPuppet.c", "void sithPuppet_UpdatePuppet("),
     ]),
     # What changes in any game's level while somebody is being sent it.
@@ -89,6 +91,7 @@ SUITES = {
         ("Dss/sithMulti.c", "static void sithMulti_CompleteJoin("),
     ]),
     "join_sync_test": (MATH, "join-sync.inc", [
+        ("stdPlatform.c", "void stdPlatform_Memset32("),
         ("Dss/sithDSSThing.c", "static void sithDSSThing_ExtractSentAngles("),
         ("Dss/sithDSSThing.c", "static void sithDSSThing_PutOn("),
         ("Dss/sithDSSThing.c", "static void sithDSSThing_RemoveTwins("),

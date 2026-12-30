@@ -306,7 +306,7 @@ void sithPlayer_SetScreenTint(flex_t tintR, flex_t tintG, flex_t tintB)
     flex_d_t v8; // st7
 
     focusThing = sithWorld_g_pCurrentWorld->pCameraFocusThing;
-    if ( (focusThing->type & 0xA) != 0 ) // ???
+    if ( focusThing && (focusThing->type & 0xA) != 0 ) // ??? Added: nullptr check, Infernal Machine levels have no player yet
     {
         pPalEffects = stdPalEffects_GetEffectPointer(focusThing->actorParams.pPlayer->palEffectsIdx2);
 

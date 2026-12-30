@@ -204,8 +204,13 @@ int stdSound_Startup()
 	alListener3f(AL_POSITION, 0, 0, 1.0f);
     alListener3f(AL_VELOCITY, 0, 0, 0);
 	alListenerfv(AL_ORIENTATION, stdSound_listenerOri);
-    alListenerf(AL_ROLLOFF_FACTOR, 0.0f);
-    alListenerf(AL_REFERENCE_DISTANCE, 5.0f);
+    // Altered: retail turns DirectSound3D's distance attenuation off (JK.EXE stdSound_Startup,
+    // 0x004370BB: IDirectSound3DListener::SetRolloffFactor(0)) and applies only its own falloff
+    // (sithSoundMixer's minrad/maxrad volume). In DS3D the rolloff factor is a listener property;
+    // in OpenAL it is per source, so alListenerf(AL_ROLLOFF_FACTOR / AL_REFERENCE_DISTANCE) was
+    // rejected and every positional sound also got OpenAL's default inverse-distance rolloff.
+    // No distance model means no attenuation; direction-based panning is kept.
+    alDistanceModel(AL_NONE);
     alListenerf(AL_MAX_GAIN, 1.0f);
     alListenerf(AL_MIN_GAIN, 0.0f);
 
@@ -397,6 +402,13 @@ int stdSound_BufferUnlock(stdSound_buffer_t* sound, void* buffer, int bufferRead
     return 1;
 }
 
+// Added: keep the requested volume on the buffer. Apply the current
+// SFX level once, including when a cached sound gets a new source.
+static void stdSound_ApplyGain(stdSound_buffer_t* sound)
+{
+    alSourcef(sound->source, AL_GAIN, sound->vol * stdSound_fMenuVolume);
+}
+
 int stdSound_BufferPlay(stdSound_buffer_t* buf, int loop)
 {
     ALint source_type;
@@ -423,15 +435,13 @@ int stdSound_BufferPlay(stdSound_buffer_t* buf, int loop)
         }
 	    
 	    //printf("%u %u\n", buf->source, buf->buffer);
-
-        stdSound_BufferSetVolume(buf, buf->vol);
 	}
 
+    stdSound_ApplyGain(buf);
     alGetSourcei(buf->source, AL_SOURCE_TYPE, &source_type);
     if (source_type != AL_STREAMING) {
         alSourcei(buf->source, AL_BUFFER, buf->buffer);
         alSourcei(buf->source, AL_LOOPING, loop ? AL_TRUE : AL_FALSE);
-        alSourcef(buf->source, AL_GAIN, buf->vol);
     }
     else {
         alSourcei(buf->source, AL_BUFFER, 0);
@@ -465,10 +475,9 @@ int stdSound_BufferQueueAfterAnother(stdSound_buffer_t* bufPrev, stdSound_buffer
             if (bufPrev->pan != 0.0f)
                 stdSound_ApplyPan(bufPrev);
         }
-        
-        stdSound_BufferSetVolume(bufPrev, bufPrev->vol);
     }
 
+    stdSound_ApplyGain(bufPrev);
     alGetSourcei(bufPrev->source, AL_SOURCE_TYPE, &source_type);
     if (source_type == AL_STATIC)
     {
@@ -672,11 +681,11 @@ void stdSound_BufferSetVolume(stdSound_buffer_t* sound, flex_t vol)
     if ((Main_bHeadless || stdCapture_IsActive())) return;
     if (!sound) return;
     
-    sound->vol = vol * stdSound_fMenuVolume;
+    sound->vol = vol;
     if (!sound->source)
         return;
 
-    alSourcef(sound->source, AL_GAIN, sound->vol);
+    stdSound_ApplyGain(sound);
     
     if (vol == 0.0)
     {
@@ -719,6 +728,8 @@ void stdSound_SetPosition(stdSound_buffer_t* pSoundBuf, rdVector3 *pos)
     if (!pSoundBuf || !pos) return;
 
     stdSound_DS3DToAL(pSoundBuf->pos, pos);
+    // BufferPlay needs the world position even when the source is created later.
+    pSoundBuf->bHasPos = 1;
 
     if (!pSoundBuf->source)
         return;
@@ -727,7 +738,6 @@ void stdSound_SetPosition(stdSound_buffer_t* pSoundBuf, rdVector3 *pos)
 
     alSourcei(pSoundBuf->source, AL_SOURCE_RELATIVE, AL_FALSE);
     alSourcefv(pSoundBuf->source, AL_POSITION, pSoundBuf->pos);
-    pSoundBuf->bHasPos = 1;
 }
 
 void stdSound_SetVelocity(stdSound_buffer_t* pSoundBuf, rdVector3 *vel)
@@ -735,6 +745,7 @@ void stdSound_SetVelocity(stdSound_buffer_t* pSoundBuf, rdVector3 *vel)
     if (!pSoundBuf || !vel) return;
 
     stdSound_DS3DToAL(pSoundBuf->vel, vel);
+    pSoundBuf->bHasVel = 1;
 
     if (!pSoundBuf->source)
         return;
@@ -743,7 +754,6 @@ void stdSound_SetVelocity(stdSound_buffer_t* pSoundBuf, rdVector3 *vel)
 
     alSourcei(pSoundBuf->source, AL_SOURCE_RELATIVE, AL_FALSE);
     alSourcefv(pSoundBuf->source, AL_VELOCITY, pSoundBuf->vel); // FLEXTODO
-    pSoundBuf->bHasVel = 1;
 }
 
 int stdSound_IsPlaying(stdSound_buffer_t* pSoundBuf, rdVector3 *pos)
@@ -757,8 +767,8 @@ int stdSound_IsPlaying(stdSound_buffer_t* pSoundBuf, rdVector3 *pos)
     if (!pSoundBuf->source)
         return 0;
     
-    // Added
-    if (pSoundBuf->vol == 0.0)
+    // Altered: the stored volume no longer includes the SFX slider.
+    if (pSoundBuf->vol == 0.0 || stdSound_fMenuVolume == 0.0)
         return 0;
 
     if ((Main_bHeadless || stdCapture_IsActive())) return 0;

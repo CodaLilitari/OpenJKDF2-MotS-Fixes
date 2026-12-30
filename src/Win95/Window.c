@@ -1367,7 +1367,7 @@ void Window_SdlUpdate()
     }
     stdControl_bControllerEscapeKey_last = stdControl_bControllerEscapeKey;
     
-    if (Window_resized)
+    if (Window_resized && !Main_bIndy) // Altered: Infernal Machine levels have no menu to resize, see ojIndyGame_Advance
     {
         jkMain_FixRes();
         if (!jkGui_SetModeMenu(0))
@@ -2085,6 +2085,7 @@ int Window_Main_Linux(int argc, char** argv)
     Main_Shutdown();
 #ifdef OPENJKDF2_AGENT_HOOKS
     stdAgent_Shutdown();
+    if (stdAgent_DroidMissionFailed()) return 6;
 #endif
     if (Window_bRenderProbe) {
         if (Window_probeCapture == 3) return 0;

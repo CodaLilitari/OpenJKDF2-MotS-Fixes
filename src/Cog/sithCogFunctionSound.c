@@ -21,6 +21,17 @@ void sithCogFunctionSound_PlaySong(sithCog *pCog)
     jkCoopShow_Song(pCog, trackFrom, trackTo, trackNum); // Added
 }
 
+#ifdef PLATFORM_DROIDWORKS
+// Added: DroidWorks soundtrack COGs pass four CD tracks in stack order (0x46F2C0).
+static void sithCogFunctionSound_ShuffleTracks(sithCog* pCog)
+{
+    int tracks[4];
+    for (int i = 0; i < 4; i++)
+        tracks[i] = sithCogExec_PopInt(pCog);
+    sithSoundMixer_ShuffleTracks(tracks);
+}
+#endif
+
 void sithCogFunctionSound_PlaySoundThing(sithCog *pCog)
 {
     flex_d_t maxDist_act; // st7
@@ -598,6 +609,10 @@ void sithCogFunctionSound_PlaySoundThingAndWait(sithCog *pCog)
 void sithCogFunctionSound_Startup(SithCogSymbolTable* pCog)
 {
     sithCog_RegisterFunction(pCog, sithCogFunctionSound_PlaySong, "playsong");
+#ifdef PLATFORM_DROIDWORKS
+    if (Main_bDroidWorks)
+        sithCog_RegisterFunction(pCog, sithCogFunctionSound_ShuffleTracks, "shuffletracks");
+#endif
     sithCog_RegisterFunction(pCog, sithCogFunctionSound_PlaySoundThing, "playsoundthing");
     if (Main_bMotsCompat) {
         sithCog_RegisterFunction(pCog, sithCogFunctionSound_PlaySoundThingLocal, "playsoundthinglocal");

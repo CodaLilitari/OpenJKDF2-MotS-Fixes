@@ -52,6 +52,7 @@
 #include "Dw/dwList.h"
 #include "Dw/dwConfFile.h"
 #include "Dw/dwMission.h"
+#include "Main/stdAgent.h"
 #include "stdPlatform.h"
 #include "globals.h" // pHS, g_should_exit
 
@@ -858,10 +859,43 @@ static bool dw_Startup(void)
     // into a mission (debug repro under ASAN — the mission code path is where the heap overflow
     // lives). Defaults to profile "ME" when the value is empty. No gameplay effect off-flag.
     const char* pAutoMission = getenv("DW_AUTO_MISSION");
+#ifdef OPENJKDF2_AGENT_HOOKS
+    if (const char* requested = stdAgent_DroidMission()) {
+        // Use the mission's own parsed MIS entry. Never silently start the
+        // first mission when the requested level does not exist.
+        dwList* missions = (dwList*)&dwCore_pMissionList;
+        dwMission* match = NULL;
+        for (dwListNode* n = missions->pSentinel->pNext; n != missions->pSentinel; n = n->pNext) {
+            dwMission* candidate = (dwMission*)n->pData;
+            if (candidate && dwString_Equals(candidate->name.pBuffer, requested)) {
+                match = candidate;
+                break;
+            }
+        }
+        if (!match) {
+            fprintf(stderr, "agent: unknown DroidWorks mission %s\n", requested);
+            stdAgent_FailDroidMission();
+            return false;
+        }
+        dwCore_pCurrentMission = match;
+        pAutoMission = "Agent";
+    }
+#endif
     if (pAutoMission != NULL)
     {
         const char* pProfile = (*pAutoMission != '\0') ? pAutoMission : "ME";
         dwPlayer_LoadPlr(pProfile); // restores dwCore_pWorkspaceNodes (the built droid)
+        // The mission measures the droid by its joints. The workshop would have drawn it by now, but here it has not
+        // been drawn yet, and joints of the current frame count as up to date. So begin a new frame.
+        rdroid_frameTrue++;
+#ifdef OPENJKDF2_AGENT_HOOKS
+        if (stdAgent_DroidMission() && (!dwCore_pWorkspaceNodes ||
+            dwCore_pWorkspaceNodes->pNext == dwCore_pWorkspaceNodes)) {
+            fprintf(stderr, "agent: no droid in the staged Agent profile\n");
+            stdAgent_FailDroidMission();
+            return false;
+        }
+#endif
         if (dwCore_pCurrentMission != NULL)
         {
             dwSegment* pMission = dwGuiInGame_New(dwCore_pCurrentMission);
@@ -1081,12 +1115,15 @@ extern "C" void dwMain_Shutdown()
         return;
 
     stdPlatform_Printf("OpenJKDF2: %s\n", __func__);
+    // A live mission still owns the current world and references the mission
+    // list, sounds, and workshop. Destroy screens before any of those owners.
+    dwSegment_Shutdown();
     if (dwMain_bBooted && dw_bStarted)
         dw_Shutdown(); // mirrors dwApp_Destroy -> dw_Shutdown
 
-    dwSegment_Shutdown();
     dwSegment_FreePlaylist(); // header rule: before the next dwSegment_Startup
     dwFont_Shutdown();
+    dwDisplay_Shutdown();
     dwMain_FreeErrorStrings();
     inits_Shutdown();
     dwMain_bInitted = 0;

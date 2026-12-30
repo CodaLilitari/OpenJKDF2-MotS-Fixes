@@ -105,6 +105,10 @@
 #define SITHCOG_SYMBOL_LIMIT (2048) // JK was 512, MoTS/DW are 1024
 #define SITHCOG_LINKED_SYMBOL_LIMIT (2048)
 #define SITHCOG_MAX_LINKS (2048)
+// Added: how many values a level can hand to one script, and how long a value's text can be. Jedi Knight's games
+// stop at 128 and 32 as before. Scripts of Infernal Machine have up to 174 and names of up to 39 letters.
+#define SITHCOG_MAX_SYMBOL_REFS (256)
+#define SITHCOG_SYMBOL_REF_TEXT (64)
 #define SITHCOG_NODE_STACKDEPTH (0x800) // JK was 0x200, MoTS is 0x400
 #elif defined(TARGET_RETRO_HOMEBREW)
 
@@ -112,6 +116,8 @@
 #define SITHCOG_SYMBOL_LIMIT (1024) // JK was 512, MoTS/DW are 1024
 #define SITHCOG_LINKED_SYMBOL_LIMIT (256)
 #define SITHCOG_MAX_LINKS (512)
+#define SITHCOG_MAX_SYMBOL_REFS (128)
+#define SITHCOG_SYMBOL_REF_TEXT (32)
 #define SITHCOG_NODE_STACKDEPTH (0x400) // JK was 0x200, MoTS is 0x400
 
 #else // !QOL_IMPROVEMENTS
@@ -119,11 +125,38 @@
 #define SITHCOG_SYMBOL_LIMIT (1024) // JK was 512, MoTS/DW are 1024
 #define SITHCOG_LINKED_SYMBOL_LIMIT (256)
 #define SITHCOG_MAX_LINKS (512)
+#define SITHCOG_MAX_SYMBOL_REFS (128)
+#define SITHCOG_SYMBOL_REF_TEXT (32)
 #define SITHCOG_NODE_STACKDEPTH (0x400) // JK was 0x200, MoTS is 0x400
 #endif // QOL_IMPROVEMENTS
 
+// Added: a script's own symbols are numbered from 0, and the verbs and messages that all scripts share follow after them
+// from here on. Jedi Knight's games leave room for 256. A script of Infernal Machine can have more.
+#define SITHCOG_FIRST_GLOBAL_SYMBOL (Main_bIndy ? SITHCOG_LINKED_SYMBOL_LIMIT : 0x100)
+
 // Weapon-related limits
 #define MAX_DEFLECTION_BOUNCES (6)
+
+// Added: room for one face's corners while it is clipped. A face of Jedi Knight has up to 24 corners,
+// one of Infernal Machine up to 42, and every plane that cuts it can add one.
+#if defined(NO_JK_MMAP) && !defined(TARGET_RETRO_HOMEBREW)
+#define RDCLIP_WORK_VERTICES (64)
+#else
+#define RDCLIP_WORK_VERTICES (32)
+#endif
+
+// Added: Infernal Machine's rooms light the objects in them in a color
+#if defined(NO_JK_MMAP) && !defined(TARGET_RETRO_HOMEBREW)
+#define SITH_COLORED_ROOMS
+#endif
+
+// Added: the most corners, texture corners and faces of one part of an Infernal Machine model. The original has
+// up to 524, 705 and 843. Jedi Knight's loader keeps its own limits.
+#if defined(NO_JK_MMAP) && !defined(TARGET_RETRO_HOMEBREW)
+#define RDMODEL3_MAX_VERTICES (1024)
+#else
+#define RDMODEL3_MAX_VERTICES (512)
+#endif
 
 #if defined(TARGET_RETRO_HOMEBREW)
 #define RDCACHE_MAX_TRIS (0x80) // theoretical max 0x800?
@@ -218,9 +251,11 @@
 #define NUM_JKPLAYER_THINGS (16)
 #endif
 
-// Keep storage large enough for MotS in every build; mode-specific scans and
-// serialized versions still select the exact JK/MotS usable slot counts.
+// Altered: both games expose ACTIVATE0 through ACTIVATE31 to items.dat.
+// Keep the spare storage entry out of the local input and registration loops.
+// The save and DSS widths still come from the serialized version.
 #define SITHINVENTORY_NUM_POWERKEYBINDS (SITHINVENTORY_POWERKEYBIND_COUNT_MOTS+1)
+#define SITHINVENTORY_NUM_HOTKEYS (SITHINVENTORY_NUM_POWERKEYBINDS - 1)
 
 #define SITHBIN_NUMBINS (200)
 

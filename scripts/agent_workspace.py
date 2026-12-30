@@ -175,48 +175,140 @@ def _asset_tree(source, prefix):
     return files
 
 
-def prepare_session(data_root, session, *, game="jk", startup=None, episode_files=()):
+DROID_ARCHIVES = ("dwCD.GOB", "dwHD.GOB", "dwMin.GOB", "dwStream.GOB")
+DROID_MISSION = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_-]{0,26}\.[Jj][Kk][Ll]")
+DROID_SKIN = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_ -]{0,62}\.(?:mat|cmp)", re.ASCII | re.I)
+DROID_ENV = ("DW_AUTO_MISSION", "DW_AUTO_WORKSHOP", "OPENDROIDWORKS_ROOT",
+             "OPENJKDF2_DW_INSTALL_PATH", "OPENJKDF2_DW_SOURCE_PATH")
+
+
+def droid_archives(root):
+    """Resolve one flat GOB v20 set. A doctor check reads only the four headers."""
+    files = []
+    for name in DROID_ARCHIVES:
+        source = _child_named(root, name)
+        if not source or source.is_symlink() or not source.is_file():
+            raise AgentError(f"DroidWorks requires a regular, unlinked {name}")
+        with source.open("rb") as stream:
+            header = stream.read(16)
+            if len(header) != 16 or header[:12] != struct.pack("<4sII", b"GOB ", 20, 12):
+                raise AgentError(f"Invalid DroidWorks GOB v20 header in {name}")
+            count, = struct.unpack_from("<I", header, 12)
+            if not count or 16 + count * 136 > os.fstat(stream.fileno()).st_size:
+                raise AgentError(f"Missing or truncated DroidWorks GOB directory in {name}")
+        files.append((source, Path(name)))
+    return files
+
+
+def droid_overlays(root, session):
+    """DroidWorks reads loose mission/<map>.jkl and flat MAT/CMP before its archives."""
+    if root.is_symlink() or not root.is_dir() or session.resolve().is_relative_to(root.resolve()):
+        raise AgentError("Use a separate, unlinked directory for DroidWorks overrides")
+    accepted = []
+    for source, path in _asset_tree(root, ""):
+        if DROID_MISSION.fullmatch(path.name) and path.parent.as_posix().lower() in (".", "mission"):
+            destination = Path("mission") / path.name
+        elif path.parent == Path(".") and DROID_SKIN.fullmatch(path.name):
+            destination = path
+        else:
+            raise AgentError("DroidWorks startup accepts only mission/*.jkl, *.jkl, *.mat and *.cmp")
+        accepted.append((source, destination))
+    if not accepted:
+        raise AgentError("The selected DroidWorks startup directory is empty")
+    return accepted
+
+
+def _droid_profile():
+    # A fresh wheeled test droid. Only part identifiers are read from the game,
+    # never another player's profile or campaign progress.
+    parts = ("4wheel01", "1ptors01", "2phed01")
+    colors = " ".join(f"{slot} {slot}" for slot in range(9))
+    return "\n".join((
+        "NAME Agent", "SHOW_TEXT", "PARTS", *parts, "END", "MISSIONS", "END",
+        "WORKSPACE", "VERSION 1", "NAME Agent", "PARTS 3",
+        *(f"{name} {charge} 0.000000 0.000000 0.000000" for name, charge in zip(parts, (7000, 5000, 0))),
+        "COLORS", colors, colors, colors, "PARENTS", "0 0", "1 1", "2 3", "END", "",
+    )).encode("ascii")
+
+
+def droid_command(binary, mission, episode=None):
+    if (episode is not None and episode != "droidworks") or not isinstance(mission, str) or not DROID_MISSION.fullmatch(mission):
+        raise AgentError("DroidWorks needs a simple mission name such as Incline.jkl and no JK episode")
+    return [str(binary), "-agent", "-droidworks", "-map", mission, "-windowGUI"]
+
+
+def check_droid_overrides(mission, staged_paths):
+    # A generic export name like edited.jkl would leave the original mission
+    # in play. A shared static bank and material-only overrides are independent.
+    maps = {Path(path).name.lower() for path in staged_paths if str(path).lower().endswith(".jkl")}
+    maps.discard("static.jkl")
+    if maps and mission.lower() not in maps:
+        raise AgentError(f"No override for {mission}. Use the original mission filename for the edited JKL")
+
+
+def droid_ready(state, mission):
+    if not state.get("levelActive") or state.get("player") is None:
+        return False
+    meta = state.get("droidworks")
+    if (not isinstance(meta, dict) or str(meta.get("mission")).lower() != mission[:-4].lower()
+            or str(state.get("world")).lower() != mission.lower() or state.get("multiplayer")):
+        raise AgentError("Engine did not enter the requested single-player DroidWorks mission")
+    return True
+
+
+def prepare_session(data_root, session, *, game="jk", startup=None, episode_files=(), droid_mission=None):
     """Copy explicit asset trees into a new session; never import a profile."""
+    if game == "droidworks" and Path(data_root).is_symlink():
+        raise AgentError("Use a real DroidWorks installation directory")
     data_root = Path(data_root).resolve(strict=True)
     session = Path(session).absolute()
     if session.exists() or session.is_symlink():
         raise AgentError("Session already exists; choose a new directory")
     if session.resolve().is_relative_to(data_root):
         raise AgentError("Session must be outside the source installation")
-    if game not in {"jk", "mots"}:
-        raise AgentError("Game must be jk or mots")
-    files = []
-    for name in ("resource", "episode", "music", "video"):
-        source = _child_named(data_root, name)
-        if source:
-            files.extend(_asset_tree(source, name))
-    names = {str(dst).lower() for _, dst in files}
-    if game == "jk":
-        required = {"resource/res2.gob", "episode/jk1.gob"}
-        sound = {"resource/res1hi.gob", "resource/res1low.gob"}
+    if game == "droidworks":
+        if episode_files:
+            raise AgentError("DroidWorks does not accept JK episodes")
+        files = droid_archives(data_root)
+        if startup is not None:
+            files.extend(droid_overlays(Path(startup), session))
+            if droid_mission is not None:
+                check_droid_overrides(droid_mission, (path for _, path in files))
+    elif game in {"jk", "mots"}:
+        files = []
+        for name in ("resource", "episode", "music", "video"):
+            source = _child_named(data_root, name)
+            if source:
+                files.extend(_asset_tree(source, name))
+        names = {str(dst).lower() for _, dst in files}
+        if game == "jk":
+            required = {"resource/res2.gob", "episode/jk1.gob"}
+            sound = {"resource/res1hi.gob", "resource/res1low.gob"}
+        else:
+            required = {"resource/jkmres.goo", "episode/jkm.goo"}
+            sound = {"resource/jkmsndhi.goo", "resource/jkmsndlo.goo"}
+        if not required.issubset(names) or not names.intersection(sound):
+            raise AgentError(f"Source is missing required {game} resource/episode containers")
+        marker_sources = [src for src, dst in files if str(dst).lower() == "resource/jk_.cd"]
+        valid_magic = ({0x69973284, 0x699232C4, 0x69923384, 0x69923284}
+                       if game == "jk" else {0x3B426929})
+        marker_bytes = struct.pack("<I", 0x699232C4 if game == "jk" else 0x3B426929)
+        if marker_sources:
+            if marker_sources[0].stat().st_size != 4:
+                raise AgentError("Install marker must contain exactly four bytes")
+            marker_bytes = marker_sources[0].read_bytes()
+            if struct.unpack("<I", marker_bytes)[0] not in valid_magic:
+                raise AgentError("Install marker does not match the selected game")
+        files = [(src, dst) for src, dst in files if str(dst).lower() != "resource/jk_.cd"]
+        if startup is not None:
+            files.extend(_asset_tree(Path(startup).resolve(strict=True), "startup"))
+        for source in episode_files:
+            source = Path(source).resolve(strict=True)
+            if not source.is_file() or source.suffix.lower() not in {".gob", ".goo"}:
+                raise AgentError("Additional episodes must be local GOB/GOO files")
+            files.append((source, Path("episode") / source.name))
     else:
-        required = {"resource/jkmres.goo", "episode/jkm.goo"}
-        sound = {"resource/jkmsndhi.goo", "resource/jkmsndlo.goo"}
-    if not required.issubset(names) or not names.intersection(sound):
-        raise AgentError(f"Source is missing required {game} resource/episode containers")
-    marker_sources = [src for src, dst in files if str(dst).lower() == "resource/jk_.cd"]
-    valid_magic = ({0x69973284, 0x699232C4, 0x69923384, 0x69923284}
-                   if game == "jk" else {0x3B426929})
-    marker_bytes = struct.pack("<I", 0x699232C4 if game == "jk" else 0x3B426929)
-    if marker_sources:
-        if marker_sources[0].stat().st_size != 4:
-            raise AgentError("Install marker must contain exactly four bytes")
-        marker_bytes = marker_sources[0].read_bytes()
-        if struct.unpack("<I", marker_bytes)[0] not in valid_magic:
-            raise AgentError("Install marker does not match the selected game")
-    files = [(src, dst) for src, dst in files if str(dst).lower() != "resource/jk_.cd"]
-    if startup is not None:
-        files.extend(_asset_tree(Path(startup).resolve(strict=True), "startup"))
-    for source in episode_files:
-        source = Path(source).resolve(strict=True)
-        if not source.is_file() or source.suffix.lower() not in {".gob", ".goo"}:
-            raise AgentError("Additional episodes must be local GOB/GOO files")
-        files.append((source, Path("episode") / source.name))
+        raise AgentError("Game must be jk, mots or droidworks")
     destinations = [str(dst).lower() for _, dst in files]
     if len(destinations) != len(set(destinations)):
         raise AgentError("Asset destinations collide (case-insensitive)")
@@ -237,10 +329,18 @@ def prepare_session(data_root, session, *, game="jk", startup=None, episode_file
             shutil.copyfile(source, target)
             manifest["files"].append({"path": relative.as_posix(), "size": target.stat().st_size,
                                       "sha256": digest(target)})
-        # Same local-install marker written by InstallHelper; not a game asset.
-        (session / "resource/jk_.cd").write_bytes(marker_bytes)
-        manifest["generatedInstallMarker"] = not bool(marker_sources)
-        manifest["installMarkerSha256"] = hashlib.sha256(marker_bytes).hexdigest()
+        if game == "droidworks":
+            profile = session / "Player/Agent/Agent.plr"
+            profile.parent.mkdir(parents=True, mode=0o700)
+            profile.write_bytes(_droid_profile())
+            profile.chmod(0o600)
+            manifest.update(generatedInstallMarker=False, installMarkerSha256=None,
+                            generatedProfileSha256=digest(profile))
+        else:
+            # Same local-install marker written by InstallHelper.
+            (session / "resource/jk_.cd").write_bytes(marker_bytes)
+            manifest["generatedInstallMarker"] = not bool(marker_sources)
+            manifest["installMarkerSha256"] = hashlib.sha256(marker_bytes).hexdigest()
         (session / MARKER).write_text("openjkdf2-agent-session-v1\n", encoding="ascii")
         (session / MARKER).chmod(0o600)
         atomic_json(session / "session.json", manifest)
@@ -579,14 +679,27 @@ def run_session(args, *, controller=None):
         raise AgentError("Run duration must be 1..3600 seconds")
     if not 640 <= args.width <= 4096 or not 480 <= args.height <= 2160:
         raise AgentError("Display must be 640..4096 by 480..2160")
-    for value in (args.episode, args.map):
-        if not re.fullmatch(r"[A-Za-z0-9_.-]{1,100}", value):
-            raise AgentError("Episode/map must be a simple engine name, not a path")
     manifest = read_json(session / "session.json")
     if manifest is None:
         raise AgentError("Missing prepared session manifest")
+    droid = manifest.get("game") == "droidworks"
+    if droid:
+        command = droid_command(binary, args.map, args.episode)
+        check_droid_overrides(args.map, (item["path"] for item in manifest["files"]))
+    else:
+        episode = args.episode if args.episode is not None else "jk1"
+        mission = args.map if args.map is not None else "01narshadda.jkl"
+        for value in (episode, mission):
+            if not re.fullmatch(r"[A-Za-z0-9_.-]{1,100}", value):
+                raise AgentError("Episode/map must be a simple engine name, not a path")
+        command = [str(binary), "-agent", "-autostart", "-sp", "-episode", episode,
+                   "-map", mission, "-windowGUI", "-debug", "log", "-verbose", "2"]
+        if manifest["game"] == "mots":
+            command.append("-motsCompat")
+        if (session / "startup").is_dir():
+            command.extend(["-path", "startup"])
     environment = os.environ.copy()
-    for var in ("OPENJKDF2_CAPTURE_REQUEST", "OPENJKDF2_AGENT_BACKEND",
+    for var in (*DROID_ENV, "OPENJKDF2_AGENT_NETWORK", "OPENJKDF2_CAPTURE_REQUEST", "OPENJKDF2_AGENT_BACKEND",
                 "OPENJKDF2_AGENT_COG_PREFIXES", "OPENJKDF2_AGENT_WIDTH",
                 "OPENJKDF2_AGENT_HEIGHT", "OPENJKDF2_PUPPET_TRACE"):
         environment.pop(var, None)
@@ -600,12 +713,6 @@ def run_session(args, *, controller=None):
     # Exclusive marker also excludes two simultaneous launchers.
     with (session / "run.json").open("x", encoding="utf-8") as stream:
         stream.write("{}\n")
-    command = [str(binary), "-agent", "-autostart", "-sp", "-episode", args.episode,
-               "-map", args.map, "-windowGUI", "-debug", "log", "-verbose", "2"]
-    if manifest["game"] == "mots":
-        command.append("-motsCompat")
-    if (session / "startup").is_dir():
-        command.extend(["-path", "startup"])
     environment["OPENJKDF2_AGENT_DIR"] = str(session / "agent")
     environment["OPENJKDF2_AGENT_BACKEND"] = backend
     if cog_prefixes is not None:
@@ -672,9 +779,13 @@ def run_session(args, *, controller=None):
                 raise AgentTimeout("Engine did not acknowledge agent mode during startup")
             try:
                 client.request("ping")
-                break
+                state = client.request("state")["result"] if droid else None
             except AgentError:
                 time.sleep(.1)
+                continue
+            if not droid or droid_ready(state, args.map):
+                break
+            time.sleep(.1)
         record.update(status="ready", readyAt=utc_now())
         atomic_json(session / "run.json", record)
         print(json.dumps({"event": "ready", "session": str(session), "pid": child.pid}), flush=True)
@@ -746,14 +857,14 @@ def main(argv=None):
     prepare = sub.add_parser("prepare", help="copy assets into a new isolated session")
     prepare.add_argument("--data-root", required=True)
     prepare.add_argument("--session", required=True)
-    prepare.add_argument("--game", choices=("jk", "mots"), default="jk")
+    prepare.add_argument("--game", choices=("jk", "mots", "droidworks"), default="jk")
     prepare.add_argument("--startup")
     prepare.add_argument("--episode-file", action="append", default=[])
     run = sub.add_parser("run", help="supervise the engine and an optional private display")
     run.add_argument("--binary", required=True)
     run.add_argument("--session", required=True)
-    run.add_argument("--episode", default="jk1")
-    run.add_argument("--map", default="01narshadda.jkl")
+    run.add_argument("--episode", help="JK/MotS episode (default jk1). Omit for DroidWorks.")
+    run.add_argument("--map", help="Level name (default 01narshadda.jkl). Required for DroidWorks.")
     run.add_argument("--seconds", type=float, default=120)
     run.add_argument("--backend", choices=BACKENDS, default=None,
                      help="graphics backend (native, xvfb, or sdl-offscreen; default uses DISPLAY or auto-Xvfb)")

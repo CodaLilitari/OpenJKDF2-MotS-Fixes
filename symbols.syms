@@ -14,7 +14,7 @@ rdModel3_aLocalLightPos 0x0073A698 rdVector3[64] NO_REINIT
 rdModel3_aLocalLightDir 0x0 rdVector3[64] NO_REINIT
 meshFrustumCull 0x0073A998 int
 curTextureMode 0x0073A99C int
-aView 0x0073A9A0 rdVector3[512] NO_REINIT
+aView 0x0073A9A0 rdVector3[RDMODEL3_MAX_VERTICES] NO_REINIT
 pCurMesh 0x0073C1A0 rdMesh*
 thingFrustumCull 0x0073C1A4 int
 vertexSrc 0x0073C1A8 rdMeshinfo
@@ -73,8 +73,8 @@ sithRender_aThingLights 0x0082F668 rdLight[32]
 sithRender_aVisibleSectors 0x0082F110 SithSector*[SITH_MAX_VISIBLE_SECTORS]
 sithRender_aSectorFrustrums 0x0082FEF0 rdClipFrustum[SITH_MAX_VISIBLE_SECTORS]
 sithRender_aThingSectors 0x0082FC68 SithSector*[SITH_MAX_VISIBLE_SECTORS_2+2]
-sithRender_aClipVertices 0x0082F310 rdVector3[32] NO_REINIT
-sithRender_aTransformedClipVertices 0x0082F4C0 rdVector3[32] NO_REINIT
+sithRender_aClipVertices 0x0082F310 rdVector3[RDCLIP_WORK_VERTICES] NO_REINIT
+sithRender_aTransformedClipVertices 0x0082F4C0 rdVector3[RDCLIP_WORK_VERTICES] NO_REINIT
 sithRender_aAlphaAdjoins 0x008318F8 SithSurface*[SITH_MAX_VISIBLE_ALPHA_SURFACES]
 sithRender_lastRenderTick 0x008EE678 int
 aSithSurfaces 0x00847E98 SithSurface*[SITH_MAX_VISIBLE_ALPHA_SURFACES]
@@ -159,11 +159,11 @@ sithEvent_bOpen 0x855008 int
 
 rdClip_g_faceStatus 0x0082EE5C int
 rdClip_pSourceVert 0x0082EC50 rdVector3*
-rdClip_workIVerts 0x0082EC58 flex_t[32] NO_REINIT
-rdClip_aWorkVerts 0x0082ECD8 rdVector3[32] NO_REINIT
+rdClip_workIVerts 0x0082EC58 flex_t[RDCLIP_WORK_VERTICES] NO_REINIT
+rdClip_aWorkVerts 0x0082ECD8 rdVector3[RDCLIP_WORK_VERTICES] NO_REINIT
 rdClip_pDestVert 0x0082EB44 rdVector3*
 rdClip_pDestIVert 0x0082EB48 flex_t*
-rdClip_aWorkTVerts 0x0082EB50 rdVector2[32] NO_REINIT
+rdClip_aWorkTVerts 0x0082EB50 rdVector2[RDCLIP_WORK_VERTICES] NO_REINIT
 rdClip_pSourceIVert 0x0082EB38 flex_t*
 rdClip_pSourceTVert 0x0082EB3C rdVector2*
 rdClip_pDestTVert 0x0082EB40 rdVector2*

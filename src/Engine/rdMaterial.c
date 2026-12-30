@@ -28,6 +28,105 @@ static void rdMaterial_WordSafeStrCopy(char* pDst, const char* pSrc, int len)
     stdPlatform_Memcpy32(pDst, tmp, _strlen(tmp) + 1);
 }
 
+#if defined(QOL_IMPROVEMENTS) && !defined(TARGET_RETRO_HOMEBREW)
+// Added: whether a locked mip holds the same picture `copies` times, side by side or (bDown) one below the other.
+static int rdMaterial_HoldsCopies(const tVBuffer* pMip, uint32_t copies, int bDown)
+{
+    const uint8_t* pPixels = (const uint8_t*)pMip->surface_lock_alloc;
+    const uint32_t width = pMip->format.width, height = pMip->format.height;
+    const size_t rowSize = pMip->format.rowSize, pixelSize = pMip->format.format.bpp / 8;
+    const uint32_t size = bDown ? height : width;
+    const uint32_t part = size / copies;
+
+    if (!pPixels || !part || part * copies != size) return 0;
+
+    if (bDown)
+    {
+        for (uint32_t y = part; y < height; y++)
+        {
+            if (memcmp(pPixels + y * rowSize, pPixels + (y - part) * rowSize, width * pixelSize)) return 0;
+        }
+        return 1;
+    }
+
+    for (uint32_t y = 0; y < height; y++)
+    {
+        const uint8_t* pRow = pPixels + y * rowSize;
+        if (memcmp(pRow + part * pixelSize, pRow, (width - part) * pixelSize)) return 0;
+    }
+    return 1;
+}
+
+// Added: note the mips of a large picture that hold it several times.
+//
+// std3D_GetValidDimension caps a size at 256, so a 512 picture covers 256 units. A mip that is measured by
+// itself comes out too large, because the smaller mips aren't capped: mip 1 of that picture is 256 wide and
+// counts double, 512 units. Some levels make up for it and store 2x2 copies of the picture in mip 1. Those
+// need the measure they were made for. rdCache_GetTextureSpan gives all others the one of the whole picture.
+static void rdMaterial_FindTiledMips(rdTexture* pTexture)
+{
+    pTexture->tiledMipsU = 0;
+    pTexture->tiledMipsV = 0;
+
+    tVBuffer* pWhole = pTexture->texture_struct[0];
+    if (!pWhole || pTexture->num_mipmaps < 2) return;
+
+    const unsigned int wholeWidth = pWhole->format.width, wholeHeight = pWhole->format.height;
+    unsigned int width, height;
+    std3D_GetValidDimension(wholeWidth, wholeHeight, &width, &height);
+    if (width == wholeWidth && height == wholeHeight) return;
+
+    // A picture that repeats itself does so in its ordinary mips as well.
+    uint32_t ownU = 1, ownV = 1;
+    stdDisplay_VBufferLock(pWhole);
+    while (rdMaterial_HoldsCopies(pWhole, ownU * 2, 0)) ownU *= 2;
+    while (rdMaterial_HoldsCopies(pWhole, ownV * 2, 1)) ownV *= 2;
+    stdDisplay_VBufferUnlock(pWhole);
+
+    for (uint32_t i = 1; i < pTexture->num_mipmaps; i++)
+    {
+        tVBuffer* pMip = pTexture->texture_struct[i];
+        if (!pMip) continue;
+
+        unsigned int mipWidth, mipHeight;
+        std3D_GetValidDimension(pMip->format.width, pMip->format.height, &mipWidth, &mipHeight);
+        mipWidth <<= i;
+        mipHeight <<= i;
+
+        stdDisplay_VBufferLock(pMip);
+        if (mipWidth > width && !(mipWidth % width) && rdMaterial_HoldsCopies(pMip, mipWidth / width * ownU, 0))
+            pTexture->tiledMipsU |= 1u << i;
+        if (mipHeight > height && !(mipHeight % height) && rdMaterial_HoldsCopies(pMip, mipHeight / height * ownV, 1))
+            pTexture->tiledMipsV |= 1u << i;
+        stdDisplay_VBufferUnlock(pMip);
+    }
+}
+
+// Added: sprites and beams show a whole picture, so their texture coordinates run over all its texels. A picture
+// over 256 covers only 256 units when the graphics card draws it, and they showed it 2x2 or 4x4 times. Returns the
+// coordinates to draw with: paTexVertices, or paScaled once that had to be filled.
+rdVector2* rdMaterial_FitWholePicture(const rdMaterial* pMaterial, rdVector2* paTexVertices, rdVector2* paScaled, int numVertices)
+{
+    if (rdroid_curAcceleration <= 0 || !paTexVertices) return paTexVertices; // The software renderer has no cap
+    if (Main_bIndy) return paTexVertices; // They count whole pictures already
+    if (!pMaterial || !pMaterial->num_texinfo || !pMaterial->texinfos[0] || !pMaterial->texinfos[0]->texture_ptr)
+        return paTexVertices;
+
+    const rdTexture* pTexture = pMaterial->texinfos[0]->texture_ptr;
+    const unsigned int wholeWidth = pTexture->width_minus_1 + 1, wholeHeight = pTexture->height_minus_1 + 1;
+    unsigned int width, height;
+    std3D_GetValidDimension(wholeWidth, wholeHeight, &width, &height);
+    if (width == wholeWidth && height == wholeHeight) return paTexVertices;
+
+    for (int i = 0; i < numVertices; i++)
+    {
+        paScaled[i].x = paTexVertices[i].x * (flex_t)width / (flex_t)wholeWidth;
+        paScaled[i].y = paTexVertices[i].y * (flex_t)height / (flex_t)wholeHeight;
+    }
+    return paScaled;
+}
+#endif
+
 #if defined(RDMATERIAL_LRU_LOAD_UNLOAD)
 
 rdMaterial* rdMaterial_pFirstMatCache = NULL;
@@ -414,6 +513,9 @@ no_loading:
               format.width = (unsigned int)format.width >> 1;
               format.height = (unsigned int)format.height >> 1;
           }
+#if defined(QOL_IMPROVEMENTS) && !defined(TARGET_RETRO_HOMEBREW)
+          rdMaterial_FindTiledMips(texture); // Added
+#endif
           goto LABEL_21;
         }
       }

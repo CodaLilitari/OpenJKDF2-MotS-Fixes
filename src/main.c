@@ -12,6 +12,10 @@
 #include "General/stdMath.h"
 #include "Main/stdCapture.h"
 #include "Main/stdAgent.h"
+#ifdef OPENJEDAII_INDY_DESKTOP
+#include "Indy/indyDesktop.h"
+#include "Indy/indyGame.h"
+#endif
 
 #ifndef NO_JK_MMAP
 #include "Cog/sithCog.h"
@@ -369,6 +373,11 @@ static void clear_restart_options(int argc, char** argv, int mode)
 
 int main(int argc, char** argv)
 {
+#ifdef OPENJEDAII_INDY_DESKTOP
+    // Added: keep Indy data, startup and configuration separate from JK preferences.
+    int indyResult = ojIndy_TryMain(argc, argv);
+    if (indyResult >= 0) return indyResult;
+#endif
 #ifdef TARGET_DREAMCAST
     // Added: on-screen CPU fault reporter (KOS default only prints to serial)
     dcFault_Install();
@@ -650,6 +659,9 @@ int main(int argc, char** argv)
 #endif // TARGET_DREAMCAST
 #ifdef WIN64_STANDALONE
     int skipConsoleWindow = stdCapture_PreserveConsoleStreams(argc, argv);
+#ifdef OPENJEDAII_INDY_DESKTOP
+    skipConsoleWindow |= ojIndyGame_IsPicture(); // Added: what it prints is for whoever started it
+#endif
     if ((SDL_GetHintBoolean("SteamClientLaunch", 0) || SDL_GetHintBoolean("SteamOS", 0) || SDL_GetHintBoolean("SteamDeck", 0)) && SDL_GetHintBoolean("SteamGamepadUI", 0)) {
         skipConsoleWindow = 1;
     }
@@ -834,6 +846,10 @@ int main(int argc, char** argv)
     // An acknowledged agent quit has followed the ordinary window/engine and
     // PHYSFS cleanup above. Preserve the historical exit code for other modes.
     if (stdAgent_IsQuitRequested()) return 0;
+#endif
+#ifdef OPENJEDAII_INDY_DESKTOP
+    // Added: Infernal Machine levels say whether they opened.
+    if (ojIndyGame_ExitCode() >= 0) return ojIndyGame_ExitCode();
 #endif
     return Window_bRenderProbe ? windowResult : 1;
 }

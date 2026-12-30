@@ -1,7 +1,7 @@
-# OpenJKDF2-MotS-Fixes retail-fidelity Windows x64 fork and evaluation build
+# OpenJedaii retail-fidelity Windows x64 fork and evaluation build
 
 The current public bugfix fork is
-[CodaLilitari/OpenJKDF2-MotS-Fixes](https://github.com/CodaLilitari/OpenJKDF2-MotS-Fixes),
+[CodaLilitari/OpenJedaii](https://github.com/CodaLilitari/OpenJedaii),
 with `main` as its publishing branch. It preserves the upstream history of
 `shinyquagsire23/OpenJKDF2` and the original Andrei-hosted fork.
 

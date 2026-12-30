@@ -32,7 +32,7 @@ PATHS = ('src/Engine/sithRender.c', 'src/Raster/rdCache.c',
          'src/types.h', 'src/types_enums.h', 'src/Engine/rdLight.c',
          'src/Primitives/rdModel3.c', 'src/World/sithThing.c',
          'src/General/stdConffile.c', 'src/Engine/sithRenderArchLighting.h',
-         'src/World/sithSurface.h', 'src/Engine/sithRender.h')
+         'src/World/sithSurface.h', 'src/Engine/sithRender.h', 'src/engine_config.h')
 
 
 def between(text, start, end):
@@ -73,6 +73,8 @@ def prepare(work):
     # earlier decision: MotS render flag 0x80 alone, without a JK level's rows.
     stored = extract_block(render, r'^static int sithRender_WorldDrawsStoredRGB\(', 'stored-color predicate')
     write('actual_stored_rgb.inc', stored)
+    write('actual_face_rgb.inc', extract_block(render,
+          r'^static int sithRender_FaceStoresRGB\(', 'four-channel face rule'))
     write('actual_world_dynamic.inc', extract_block(render,
           r'^static void sithRender_BindWorldDynamicLight\(', 'world dynamic RGB bindings'))
     level_term = ' || sithRender_bLevelSurfaceRGB'
@@ -200,6 +202,11 @@ def prepare(work):
         if len(matches) != 1:
             raise RuntimeError('Constant changed: ' + name)
         constants.append('enum { ' + name + ' = ' + matches[0] + ' };')
+    # The desktop builds' room for a face's corners. The other value belongs to the consoles and the old program's memory.
+    room = re.findall(r'^#define RDCLIP_WORK_VERTICES \((\d+)\)', src[PATHS[13]], re.M)
+    if len(room) != 2:
+        raise RuntimeError('Clip buffer size changed')
+    constants.append('enum { RDCLIP_WORK_VERTICES = ' + room[0] + ' };')
     write('actual_constants.inc', '\n'.join(constants))
     shutil.copyfile(Path(__file__).with_name('mots_lighting_test.c'), work / 'mots_lighting_test.c')
     shutil.copyfile(Path(__file__).with_name('mots_scalar_lighting_test.c'), work / 'mots_scalar_lighting_test.c')

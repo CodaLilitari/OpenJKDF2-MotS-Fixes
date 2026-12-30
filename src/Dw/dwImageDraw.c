@@ -15,10 +15,14 @@
 
 #include "Dw/dwImageDraw.h"
 
+#include "Dw/dwDisplay.h" // Added: dwDisplay_FillOpenPixels
 #include "Dw/dwImage.h"
 #include "Dw/dwRect.h"
 #include "Engine/rdColormap.h"
+#include "General/stdColor.h"
 #include "globals.h" // rdColormap_pCurMap
+
+#include <string.h>
 
 // ------------------------------------------------------------------
 // Per-bpp solid-fill run helpers + function tables
@@ -193,6 +197,46 @@ void dwImageDraw_FillRect(dwImageBits* pBits, dwRect* pRect, int color, dwRect* 
     }
 }
 
+// Added: puts an RGB picture into the pixels of color 0.
+void dwImageDraw_FillOpenPixels(dwImageBits* pBits, const dwRect* pRect, const uint8_t* pRgb, const uint8_t* pPalette)
+{
+    // Each color is looked up once, as long as the palette stays. 5 bits a channel are plenty for 256 colors.
+    static uint8_t aNearest[32 * 32 * 32];
+    static uint8_t aNearestPalette[256 * 3];
+
+    if (pBits->pDesc->bpp != 1 || !pBits->pPixels)
+        return;
+    if (memcmp(aNearestPalette, pPalette, sizeof(aNearestPalette)))
+    {
+        memcpy(aNearestPalette, pPalette, sizeof(aNearestPalette));
+        memset(aNearest, 0, sizeof(aNearest));
+    }
+
+    dwRect rect = *pRect;
+    dwRect bounds;
+    bounds.left = 0;
+    bounds.top = 0;
+    bounds.right = (int16_t)pBits->pDesc->width;
+    bounds.bottom = (int16_t)pBits->pDesc->height;
+    dwRect_Clip(&rect, &bounds);
+
+    for (int y = rect.top; y < rect.bottom; y++)
+    {
+        uint8_t* pRow = (uint8_t*)pBits->pPixels + y * pBits->stride;
+        const uint8_t* pSrc = pRgb + (y * bounds.right + rect.left) * 3;
+        for (int x = rect.left; x < rect.right; x++, pSrc += 3)
+        {
+            if (pRow[x] != 0 || (pSrc[0] | pSrc[1] | pSrc[2]) == 0)
+                continue;
+
+            uint8_t* pNearest = &aNearest[(pSrc[0] >> 3) << 10 | (pSrc[1] >> 3) << 5 | pSrc[2] >> 3];
+            if (*pNearest == 0)
+                *pNearest = stdColor_FindClosest((rdColor24*)pPalette + 1, 255, pSrc[0], pSrc[1], pSrc[2]) + 1;
+            pRow[x] = *pNearest;
+        }
+    }
+}
+
 // translucent overlay, 8bpp only.
 void dwImageDraw_BlendRect(dwImageBits* pBits, dwRect* pRect, int color, dwRect* pClip)
 {
@@ -207,6 +251,7 @@ void dwImageDraw_BlendRect(dwImageBits* pBits, dwRect* pRect, int color, dwRect*
     if (width == 0)
         return;
 
+    dwDisplay_FillOpenPixels(pBits, &rect); // Added
     uint8_t* pRow = (uint8_t*)pBits->pPixels + rect.top * pBits->stride + rect.left;
     for (int16_t y = rect.top; y < rect.bottom; y++)
     {
@@ -290,6 +335,7 @@ void dwImageDraw_ShadeRect(dwImageBits* pBits, dwRect* pRect, int pct)
     if (width == 0)
         return;
 
+    dwDisplay_FillOpenPixels(pBits, pRect); // Added
     int stride = pBits->stride;
     uint8_t* pRow = (uint8_t*)pBits->pPixels + pRect->top * stride + pRect->left;
     for (int16_t y = pRect->top; y < pRect->bottom; y++)
@@ -614,6 +660,9 @@ void dwImageDraw_BlendColumn(dwImageBits* pBits, int16_t x, int16_t yTop, int16_
         yBottom = pClip->bottom;
     if (yTop >= yBottom)
         return;
+
+    dwRect column = {x, yTop, (int16_t)(x + 1), yBottom};
+    dwDisplay_FillOpenPixels(pBits, &column); // Added
 
     uint8_t* p = (uint8_t*)pBits->pPixels + yTop * pBits->stride + x;
     if ((int16_t)(yBottom - yTop) > 0)

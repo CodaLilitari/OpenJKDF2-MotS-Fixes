@@ -5,6 +5,7 @@
 typedef struct stdAgentSession { int directoryFd, lastId, lockFd; } stdAgentSession;
 
 int stdAgent_OpenSession(stdAgentSession* session, const char* path);
+int stdAgent_OpenDroidSession(stdAgentSession* session, const char* path);
 int stdAgent_StartupPathValid(const char* name);
 void stdAgent_CloseSession(stdAgentSession* session);
 /* 0: empty mailbox; 1: valid new command; -1: rejected; -2: unsafe mailbox. */

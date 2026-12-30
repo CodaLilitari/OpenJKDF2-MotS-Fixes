@@ -99,7 +99,8 @@ int sithCamera_Open(rdCanvas *pCanvas, flex_t aspect)
         rdCamera_SetCanvas(&sithCamera_g_aCameras[7].rdCamera, pCanvas);
     }
 #endif // DW_CAMERA
-    sithCamera_Update(sithCamera_g_pCurCamera);
+    if (sithCamera_g_pCurCamera) // Added: Infernal Machine levels have no player to follow yet
+        sithCamera_Update(sithCamera_g_pCurCamera);
     sithCamera_bOpen = 1;
     return 1;
 }
@@ -167,9 +168,11 @@ void sithCamera_ResetAllCameras()
     sithCamera_SetCameraFocus(&sithCamera_g_aCameras[7], v0, v0);
 #endif
 
-    // TODO: DroidWorks does this? Verify if needed.
+    // Altered: clear the current camera before selecting the DroidWorks follow camera (0x44B267).
+    // After giving up a mission it can still be selected, which would skip dwCamera_Reset.
     if (Main_bDroidWorks) {
         sithCamera_g_bCurCameraSet = 0;
+        sithCamera_g_pCurCamera = NULL;
         sithCamera_SetCurrentCamera(sithCamera_g_aCameras + 7);
         sithCamera_g_curCycleCamNum = 0;
         return;
@@ -648,6 +651,15 @@ int sithCamera_SetCurrentCamera(SithCamera *pCamera)
     // Added: DroidWorks follow camera snap-on-switch
     if ( pCamera->type == 0x100 )
         dwCamera_Reset(pPrevCamera, pCamera);
+    // Added: DroidWorks' scripted camera starts where the previous one stood (0x44B564). Without a secondary
+    // focus it stays there, so it needs that camera's sector too.
+    if (Main_bDwCompat && pCamera->type == 0x8 && pPrevCamera)
+    {
+        rdVector_Copy3(&pCamera->orient.rvec, &pPrevCamera->orient.rvec);
+        rdVector_Copy3(&pCamera->lookPos, &pPrevCamera->lookPos);
+        rdVector_Copy3(&pCamera->lookPYR, &pPrevCamera->lookPYR);
+        pCamera->sector = pPrevCamera->sector;
+    }
 #endif
     sithCamera_Update(sithCamera_g_pCurCamera);
     return 1;

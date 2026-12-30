@@ -141,7 +141,7 @@ void dwLaser_DrawQuad(rdVector3* aQuad, rdMaterial* pMaterial)
     pProc->lightingMode = RD_LIGHTMODE_FULLYLIT;
     pProc->textureMode = RD_TEXTUREMODE_AFFINE;
     pProc->wallCel = 0;
-    pProc->type = 0;
+    pProc->type = RD_FF_DOUBLE_SIDED; // Added: was 0. OpenGL leaves out the back of any other face.
     pProc->extralight = 1.0;
     uvOffset.x = 0.0; // Note: left uninitialized in the binary; unused for solid geometry
     uvOffset.y = 0.0;

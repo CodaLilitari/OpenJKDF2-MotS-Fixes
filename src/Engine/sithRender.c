@@ -43,6 +43,10 @@
 #include "Platform/std3D.h"
 #include "Platform/std3D_modern.h"
 #include "Platform/std3D_scene.h"
+#if defined(SDL2_RENDER) && defined(TARGET_CAN_JKGM) && defined(OPENJKDF2_VULKAN_BACKEND) && OPENJKDF2_VULKAN_BACKEND
+#include "Platform/GL/jkgm.h"
+#define SITHRENDER_JKGM_ATLAS 1
+#endif
 #include "Primitives/rdMath.h"
 #include "stdPlatform.h"
 
@@ -80,6 +84,46 @@ static int sithRender_bColoredLights = 0;
 static int sithRender_bColoredWorld = 0;
 static flex_t* sithRender_aVertDynamicRGB = NULL; // red, green and blue blocks of numVertices each
 static int sithRender_numVertDynamicRGB = 0;
+
+#ifdef SITH_COLORED_ROOMS
+// Added: Infernal Machine sorts its sprites, its particles and whatever fades with the see-through surfaces. Foam below a
+// waterfall covers the water behind it that way, and shines through the water in front of it.
+#define SITHRENDER_MAX_SORTED_THINGS (256)
+static struct { SithThing* pThing; flex_t ambientLight; rdRoomLight roomLight; } sithRender_aSortedThings[SITHRENDER_MAX_SORTED_THINGS];
+static int sithRender_numSortedThings = 0;
+
+// Keep an object for the see-through surfaces. More of them than the list holds are drawn like in the other games.
+static int sithRender_SortThing(SithThing* pThing, const rdRoomLight* pRoomLight)
+{
+    const int bPicture = pThing->renderData.type == RD_THING_SPRITE3 || pThing->renderData.type == RD_THING_PARTICLE;
+    if ((!bPicture && pThing->fading <= 0.0) || sithRender_numSortedThings >= SITHRENDER_MAX_SORTED_THINGS)
+        return 0;
+    sithRender_aSortedThings[sithRender_numSortedThings].pThing = pThing;
+    sithRender_aSortedThings[sithRender_numSortedThings].roomLight = *pRoomLight;
+    sithRender_aSortedThings[sithRender_numSortedThings++].ambientLight = rdCamera_g_pCurCamera->ambientLight;
+    return 1;
+}
+
+static void sithRender_AddSortedThings(void)
+{
+    if (!sithRender_numSortedThings)
+        return;
+    rdSetVertexColorMode(0);
+    for (int i = 0; i < sithRender_numSortedThings; i++)
+    {
+        SithThing* pThing = sithRender_aSortedThings[i].pThing;
+        rdColormap_SetCurrent(pThing->sector->colormap);
+        rdCamera_SetAmbientLight(rdCamera_g_pCurCamera, sithRender_aSortedThings[i].ambientLight);
+        rdModel3_pRoomLight = &sithRender_aSortedThings[i].roomLight;
+        rdModel3_opacity = 1.0 - pThing->fading;
+        if (sithRender_RenderThing(pThing))
+            ++sithRender_nongeoThingsDrawn;
+    }
+    rdModel3_pRoomLight = NULL;
+    rdModel3_opacity = 1.0;
+    sithRender_numSortedThings = 0;
+}
+#endif
 
 // Preserve the scalar light's perceived brightness while tinting it towards the emitter.
 #define SITHRENDER_EMISSION_TINT (0.6)
@@ -530,6 +574,8 @@ static int sithRender_bLevelSurfaceRGB = 0;
 // levels store one value per corner. MotS draws its stored color through render flag 0x80.
 static int sithRender_LevelStoresSurfaceRGB(const SithWorld* pWorld)
 {
+    if (Main_bIndy) // Added: always, and the flag means something else there
+        return 1;
     if (Main_bMotsCompat || !pWorld || !pWorld->surfaces)
         return 0;
 
@@ -541,6 +587,12 @@ static int sithRender_LevelStoresSurfaceRGB(const SithWorld* pWorld)
     return 0;
 }
 #endif
+
+// Added: whether a face's rows of red, green and blue light follow the one of plain brightness.
+static int sithRender_FaceStoresRGB(const SithSurface* pSurface)
+{
+    return Main_bIndy || (pSurface->flags & SITH_SURFACE_1000000) != 0;
+}
 
 // Added: whether accelerated world surfaces are drawn from their stored red, green and blue
 // light: always for MotS (render flag 0x80), and for a JK-mode level that stores its own
@@ -730,6 +782,7 @@ void sithRender_SetPalette(const void *palette)
 
 typedef struct sithRender_cpuAlbedoEntry_t
 {
+    const void* packKey; // Added: stable JKGM metadata entry for this level
     const void* vbufKey;
     const void* palKey;
     int         alphaEn;
@@ -751,6 +804,7 @@ static void sithRender_FreeCpuAlbedoCache(void)
         }
         free(sithRender_cpuAlbedoCache[i].emission);
         sithRender_cpuAlbedoCache[i].emission = NULL;
+        sithRender_cpuAlbedoCache[i].packKey = NULL;
         sithRender_cpuAlbedoCache[i].vbufKey = NULL;
         sithRender_cpuAlbedoCache[i].palKey = NULL;
         sithRender_cpuAlbedoCache[i].width = 0;
@@ -791,7 +845,7 @@ static const uint8_t* sithRender_GetCpuAlbedoRgba(tVBuffer* vbuf,
 
     for (uint32_t probe = 0; probe < SITHRENDER_CPU_ALBEDO_CACHE_CAP; ++probe) {
         sithRender_cpuAlbedoEntry_t* e = &sithRender_cpuAlbedoCache[(slot + probe) & mask];
-        if (!e->vbufKey) {
+        if (!e->vbufKey && !e->packKey) {
             if (!stdDisplay_VBufferLock(vbuf))
                 return NULL;
             const uint8_t* srcBase = (const uint8_t*)vbuf->surface_lock_alloc;
@@ -917,6 +971,34 @@ static const uint8_t* sithRender_GetCpuAlbedoRgba(tVBuffer* vbuf,
     return NULL;
 }
 
+#ifdef SITHRENDER_JKGM_ATLAS
+// Added: the atlas keys its tiles by pixel address. Keep those addresses
+// stable until the level changes even if GL evicts or reuses a surface.
+static int sithRender_UsePackTiles(const rdDDrawSurface* dds, std3D_sceneMaterial_t* sm)
+{
+    const void* key = dds->cache_entry;
+    if (!key || !dds->texture_loaded || !dds->texture_id) return 0;
+    uintptr_t h = (uintptr_t)key;
+    uint32_t mask = SITHRENDER_CPU_ALBEDO_CACHE_CAP - 1u;
+    uint32_t slot = (uint32_t)((h ^ (h >> 11) ^ (h >> 23)) & mask);
+    for (uint32_t probe = 0; probe < SITHRENDER_CPU_ALBEDO_CACHE_CAP; ++probe) {
+        sithRender_cpuAlbedoEntry_t* e = &sithRender_cpuAlbedoCache[(slot + probe) & mask];
+        if (!e->vbufKey && !e->packKey) {
+            if (!jkgm_make_atlas_tiles(dds, &e->rgba, &e->emission)) return 0;
+            e->packKey = key;
+        }
+        if (e->packKey == key && !!e->emission == !!dds->emissive_texture_id) {
+            sm->cpuAlbedoRgba = e->rgba;
+            sm->cpuEmissiveRgba = e->emission;
+            sm->cpuAlbedoW = sm->cpuAlbedoH = STD3D_SCENE_ATLAS_TILE;
+            sm->flags |= STD3D_MAT_FLAG_JKGM_ATLAS;
+            return 1;
+        }
+    }
+    return 0;
+}
+#endif
+
 static uint32_t sithRender_CaptureMaterialToScene(std3D_sceneFrame_t* scene,
                                                   rdMaterial* mat,
                                                   int wallCel,
@@ -995,16 +1077,6 @@ static uint32_t sithRender_CaptureMaterialToScene(std3D_sceneFrame_t* scene,
                         texW = (float)w0;
                         texH = (float)h0;
                     }
-                    /* Decode CPU RGBA8 texels on demand for Phase 3 Vulkan texture atlas */
-                    if (mcfg && mcfg->rendererBackend == STD3D_BACKEND_VULKAN) {
-                        sm.cpuAlbedoRgba = sithRender_GetCpuAlbedoRgba(
-                            tex->texture_struct[0], pal,
-                            pSectorColormap ? (const uint8_t*)pSectorColormap->lightlevel :
-                                (sithWorld_g_pCurrentWorld && sithWorld_g_pCurrentWorld->colormaps ?
-                                 (const uint8_t*)sithWorld_g_pCurrentWorld->colormaps->lightlevel : NULL),
-                            &sm.cpuEmissiveRgba, alphaEn, tex->color_transparent,
-                            &sm.cpuAlbedoW, &sm.cpuAlbedoH);
-                    }
                 }
 
                 /* Pick the highest-resolution uploaded surface (preferring mip 0, matching alpha_en) */
@@ -1077,6 +1149,28 @@ static uint32_t sithRender_CaptureMaterialToScene(std3D_sceneFrame_t* scene,
                     sm.displacementFactor = (float)dds->displacement_factor;
 #endif
                 }
+
+                // Altered: resolve the uploaded replacement before choosing
+                // CPU texels. Keep MAT dimensions above for JKL/3DO UVs.
+                if (mcfg && mcfg->rendererBackend == STD3D_BACKEND_VULKAN) {
+#ifdef SITHRENDER_JKGM_ATLAS
+                    if (dds && tex->has_jkgm_override && !sithRender_UsePackTiles(dds, &sm)) {
+                        // Preserve stock palette glow on fallback. A discarded
+                        // map's multiplier must never become uniform light.
+                        memset(sm.emissiveFactor, 0, sizeof(sm.emissiveFactor));
+                        for (int c = 0; c < 4; ++c) sm.albedoFactor[c] = 1.0f;
+                    }
+#endif
+                    if (!sm.cpuAlbedoRgba && tex->texture_struct[0]) {
+                        sm.cpuAlbedoRgba = sithRender_GetCpuAlbedoRgba(
+                            tex->texture_struct[0], pal,
+                            pSectorColormap ? (const uint8_t*)pSectorColormap->lightlevel :
+                                (sithWorld_g_pCurrentWorld && sithWorld_g_pCurrentWorld->colormaps ?
+                                 (const uint8_t*)sithWorld_g_pCurrentWorld->colormaps->lightlevel : NULL),
+                            &sm.cpuEmissiveRgba, alphaEn, tex->color_transparent,
+                            &sm.cpuAlbedoW, &sm.cpuAlbedoH);
+                    }
+                }
             }
         }
     }
@@ -1087,12 +1181,8 @@ static uint32_t sithRender_CaptureMaterialToScene(std3D_sceneFrame_t* scene,
     if (surfFlags & STD3D_SURF_FLAG_WATER)       sm.flags |= STD3D_MAT_FLAG_WATER;
     if (surfFlags & STD3D_SURF_FLAG_FULLBRIGHT)  sm.flags |= STD3D_MAT_FLAG_FULLBRIGHT;
 
-    float inferredDisp = 0.0f;
-    std3D_sceneInferPbrDefaults(sm.matName, surfFlags, &sm.roughnessFactor, &sm.metallicFactor, &inferredDisp);
-    if (sm.displacementFactor <= 0.0f) {
-        sm.displacementFactor = inferredDisp;
-    }
-    sm.flags |= STD3D_MAT_FLAG_PBR_INFERRED;
+    // Altered: share the stock PBR classification between faces and frames.
+    std3D_sceneApplyPbrDefaults(scene, &sm, surfFlags);
 
     /* rdCache measures a picture through std3D_GetValidDimension, which caps it at 256, so a larger
      * MAT still covers one 256-unit tile. The captured scene has to use the same measure, or its
@@ -1407,6 +1497,8 @@ static void sithRender_BeginModernSceneFrame(void)
     const std3D_modernConfig_t* mcfg = std3D_modernGetActiveConfig();
     if (!std3D_modernNeedsSceneCapture(mcfg))
         return;
+    if (Main_bIndy) // Added: this path has no place for the level's own fog and sky yet, so classic lighting stays
+        return;
     if (!rdCamera_g_pCurCamera || !rdCamera_g_pCurCamera->pClipFrustum)
         return;
 
@@ -1466,6 +1558,8 @@ static void sithRender_BeginModernSceneFrame(void)
             scene->fogStart       = fp.start;
             scene->fogEnd         = fp.end;
             scene->fogDensity     = fp.density;
+            scene->fogMaxOpacity  = fp.maxOpacity;
+            scene->fogSky         = fp.skyFogFactor;
         }
     }
 #endif
@@ -1656,6 +1750,23 @@ static void sithRender_CaptureModernSceneGeometryAndLights(void)
                     polyVerts[vi].colorRGBA[1] = g;
                     polyVerts[vi].colorRGBA[2] = b;
                     polyVerts[vi].colorRGBA[3] = (sFlags & STD3D_SURF_FLAG_TRANSLUCENT) ? 0.55f : 1.0f;
+
+                    if (sFlags & STD3D_SURF_FLAG_SKY) {
+                        /* The picture hangs on the view and not on the face. A sky isn't lit,
+                         * so red carries the divisor of its coordinates. */
+                        rdVector3 place;
+                        sithRenderSky_WorldToPicture(&place, s, &world->aVertices[vIdx]);
+                        polyVerts[vi].uv[0] = (float)place.x * invW;
+                        polyVerts[vi].uv[1] = (float)place.y * invH;
+                        polyVerts[vi].colorRGBA[0] = (float)place.z;
+
+                        if (scene->camera.hasPrevViewProj) {
+                            sithRenderSky_WorldToLastWorld(&place, s, &world->aVertices[vIdx]);
+                            polyVerts[vi].prevPos[0] = (float)place.x;
+                            polyVerts[vi].prevPos[1] = (float)place.y;
+                            polyVerts[vi].prevPos[2] = (float)place.z;
+                        }
+                    }
                 }
 
                 if (!validPoly) continue;
@@ -1803,6 +1914,7 @@ static void sithRender_CaptureModernSceneGeometryAndLights(void)
         scene->skyColorRGB[1] = scene->ambientRGB[1] * 0.20f;
         scene->skyColorRGB[2] = scene->ambientRGB[2] * 0.25f;
     }
+    sithRenderSky_KeepView();
 }
 
 void sithRender_Draw()
@@ -1879,7 +1991,7 @@ void sithRender_Draw()
     sithPlayer_SetScreenTint(sithCamera_g_pCurCamera->sector->tint.x, sithCamera_g_pCurCamera->sector->tint.y, sithCamera_g_pCurCamera->sector->tint.z);
 #ifdef JK_HAS_LEVEL_FOG
     sithFog_UpdateFrame(sithCamera_g_pCurCamera->sector, &sithCamera_g_pCurCamera->lookPos, sithTime_g_frameTimeFlex);
-    sithRender_fogActive = sithFog_IsActive();
+    sithRender_fogActive = sithFog_IsActive() || Main_bIndy; // Altered: Infernal Machine levels bring fog along
 #endif
 
     // TODO: Verify this is expensive
@@ -1890,7 +2002,8 @@ void sithRender_Draw()
         flex_t aspect = sithCamera_g_pCurCamera->aspectRatio;
 
 #ifdef QOL_IMPROVEMENTS
-        fov = jkPlayer_fov;
+        if (!Main_bIndy) // Altered: a scene of Infernal Machine chooses its own
+            fov = jkPlayer_fov;
         aspect = sithMain_lastAspect;
 #endif
         stdMath_SinCos(sithTime_g_secGameTime * 70.0, &a3, &a4);
@@ -2133,7 +2246,11 @@ void sithRender_Draw()
 #endif
 
     // TWL: 0ms
-    if ( sithRender_numAlphaAdjoins )
+    if ( sithRender_numAlphaAdjoins
+#ifdef SITH_COLORED_ROOMS
+      || sithRender_numSortedThings // Added
+#endif
+    )
         sithRender_RenderAlphaAdjoins();
 
     sithRender_CaptureModernSceneGeometryAndLights();
@@ -3510,7 +3627,7 @@ void sithRender_RenderSectors()
                 }
                 else 
                 {
-                    if ((v65->flags & SITH_SURFACE_1000000) == 0) {
+                    if (!sithRender_FaceStoresRGB(v65)) {
                         sithRender_faceView.paRedIntensities = (v65->surfaceInfo).intensities;
                         sithRender_faceView.paGreenIntensities = sithRender_faceView.paRedIntensities;
                         sithRender_faceView.paBlueIntensities = sithRender_faceView.paRedIntensities;
@@ -3765,7 +3882,7 @@ void sithRender_RenderSectors()
                     else {
                         
 
-                        if ((v65->flags & SITH_SURFACE_1000000) == 0) 
+                        if (!sithRender_FaceStoresRGB(v65))
                         {
                             v80[0] = v65->surfaceInfo.intensities[v19];
                             v80[1] = v65->surfaceInfo.intensities[v71];
@@ -4497,6 +4614,20 @@ void sithRender_RenderThings()
                         continue;
                     }
 
+#ifdef SITH_COLORED_ROOMS
+                    // Added: an object of Infernal Machine has its own light on top of the room's, and Indy fades away
+                    // when the camera gets too close to him
+                    rdRoomLight roomLight;
+                    if (Main_bIndy)
+                    {
+                        roomLight = v1->roomLight;
+                        rdVector_Add3Acc(&roomLight.everywhere, &thingIter->ownLight);
+                        if (thingIter->fading >= 1.0 || sithRender_SortThing(thingIter, &roomLight))
+                            continue;
+                        rdModel3_pRoomLight = &roomLight;
+                        rdModel3_opacity = 1.0 - thingIter->fading;
+                    }
+#endif
 #ifdef JKM_LIGHTING
                     // Added: in a JK level, a static world model drawn in this pass that the level gave
                     // its own ARCHLIGHTING record (a JO/JA import drawn as an ordinary Thing) uses that light.
@@ -4508,6 +4639,10 @@ void sithRender_RenderThings()
 #endif
                     if (sithRender_RenderThing(thingIter) ) // MOTS added: flag check
                         ++sithRender_nongeoThingsDrawn;
+#ifdef SITH_COLORED_ROOMS
+                    rdModel3_pRoomLight = NULL;
+                    rdModel3_opacity = 1.0;
+#endif
                 }
             }
         }
@@ -4762,9 +4897,9 @@ void sithRender_RenderAlphaAdjoins()
         if (rdGetVertexColorMode() == 1) {
             flex_t* mono = v0->surfaceInfo.intensities;
             uint32_t count = sithRender_faceView.numVertices;
-            sithRender_faceView.paRedIntensities = (v0->flags & SITH_SURFACE_1000000) ? mono + count : mono;
-            sithRender_faceView.paGreenIntensities = (v0->flags & SITH_SURFACE_1000000) ? mono + count * 2 : mono;
-            sithRender_faceView.paBlueIntensities = (v0->flags & SITH_SURFACE_1000000) ? mono + count * 3 : mono;
+            sithRender_faceView.paRedIntensities = sithRender_FaceStoresRGB(v0) ? mono + count : mono;
+            sithRender_faceView.paGreenIntensities = sithRender_FaceStoresRGB(v0) ? mono + count * 2 : mono;
+            sithRender_faceView.paBlueIntensities = sithRender_FaceStoresRGB(v0) ? mono + count * 3 : mono;
             meshinfo_out.paRedIntensities = v9->paRedIntensities;
             meshinfo_out.paGreenIntensities = v9->paGreenIntensities;
             meshinfo_out.paBlueIntensities = v9->paBlueIntensities;
@@ -4897,6 +5032,10 @@ void sithRender_RenderAlphaAdjoins()
         rdSetProcFaceUserData(surfaceSector->id);
         rdCache_AddProcFace(0, meshinfo_out.numVertices, v23);
     }
+
+#ifdef SITH_COLORED_ROOMS
+    sithRender_AddSortedThings(); // Added
+#endif
 
     // DSi doesn't really have Z buffer options, so just batch everything
 //#ifndef TARGET_TWL

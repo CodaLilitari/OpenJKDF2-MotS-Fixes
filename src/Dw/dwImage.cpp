@@ -21,6 +21,7 @@
 // in dwImage_Blit/dwImage_BlitColorMap).
 
 #include "Dw/dwImage.h"
+#include "Dw/dwDisplay.h" // Added: dwDisplay_FillOpenPixels
 #include "Dw/stdBitmapRle2.h" // stdBitmapRle2_LoadFile8 / stdBitmapRle2_LoadFile16 (P8)
 
 #include "stdPlatform.h"
@@ -313,6 +314,10 @@ void dwImage::BlitColorMap(dwImageBits* pDestBits, int x, int y, dwRect* pClipRe
     srcBits.pPixels = NULL;
     srcBits.stride = 0;
     this->Lock(&srcBits.pPixels, &srcBits.stride);
+    dwRect destRect; // Added
+    dwRect_Set(&destRect, (int16_t)x, (int16_t)y, (int16_t)(x + this->desc.width), (int16_t)(y + this->desc.height));
+    dwRect_Clip(&destRect, &clipRect);
+    dwDisplay_FillOpenPixels(pDestBits, &destRect);
     dwImage_BlitRowsColorMap(&srcBits, pDestBits, x, y, &clipRect);
     this->Unlock();
 }

@@ -121,6 +121,15 @@ SithPuppetClass* sithAnimClass_LoadEntry(char *a1)
     return result;
 }
 
+// Added: a mode's place in a class, or -1 if there is none. Infernal Machine has 24 modes: eight for what Indy
+// holds, on land, then in the water, then crawling. He holds nothing here yet, so only the first two of nothing count.
+static int sithAnimClass_GetModeSlot(int mode)
+{
+    if (Main_bIndy)
+        return mode == 0 ? 0 : mode == 8 ? 3 : -1;
+    return mode >= 0 && mode < (int)(sizeof(((SithPuppetClass*)0)->modes) / sizeof(sithAnimclassMode)) ? mode : -1;
+}
+
 int sithAnimClass_LoadPupEntry(SithPuppetClass *pPuppetClass, char *fpath)
 {
     int mode; // ebx
@@ -148,9 +157,13 @@ int sithAnimClass_LoadPupEntry(SithPuppetClass *pPuppetClass, char *fpath)
             continue;
         if ( !_strcmp(stdConffile_g_entry.aArgs[0].key, "mode") )
         {
-            mode = _atoi(stdConffile_g_entry.aArgs[0].value);
-            if ( stdConffile_g_entry.numArgs > 1u && !_strcmp(stdConffile_g_entry.aArgs[1].key, "basedon") )
-                stdPlatform_Memcpy32(&pPuppetClass->modes[mode], &pPuppetClass->modes[_atoi(stdConffile_g_entry.aArgs[1].value)], sizeof(pPuppetClass->modes[mode])); // Added: word-safe
+            mode = sithAnimClass_GetModeSlot(_atoi(stdConffile_g_entry.aArgs[0].value)); // Altered: checked
+            if ( mode >= 0 && stdConffile_g_entry.numArgs > 1u && !_strcmp(stdConffile_g_entry.aArgs[1].key, "basedon") )
+            {
+                const int base = sithAnimClass_GetModeSlot(_atoi(stdConffile_g_entry.aArgs[1].value));
+                if ( base >= 0 && base != mode )
+                    stdPlatform_Memcpy32(&pPuppetClass->modes[mode], &pPuppetClass->modes[base], sizeof(pPuppetClass->modes[mode])); // Added: word-safe
+            }
         }
         else if ( !_strcmp(stdConffile_g_entry.aArgs[0].value, "joints") )
         {
@@ -164,7 +177,7 @@ int sithAnimClass_LoadPupEntry(SithPuppetClass *pPuppetClass, char *fpath)
                     pPuppetClass->aJoints[bodypart_idx] = joint_idx;
             }
         }
-        else if ( stdConffile_g_entry.numArgs > 1u )
+        else if ( mode >= 0 && stdConffile_g_entry.numArgs > 1u )
         {
             animNameIdx = (intptr_t)stdHashtbl_Find(sithPuppet_pHashtblSubmodes, stdConffile_g_entry.aArgs[0].value);
             if ( animNameIdx )
@@ -228,6 +241,22 @@ LABEL_39:
         }
     }
     stdConffile_Close();
+
+    // Added: his hands are empty in every mode, and there is only one way to fall
+    if ( Main_bIndy )
+    {
+        for ( mode = 0; mode < 6; mode += 3 )
+        {
+            SithPuppetClassSubmode *pPoses = pPuppetClass->modes[mode].keyframe;
+            if ( !pPoses[SITH_ANIM_DROP].keyframe )
+                pPoses[SITH_ANIM_DROP] = pPoses[SITH_ANIM_FALL];
+        }
+        for ( mode = 0; mode < 6; mode++ )
+        {
+            if ( mode % 3 )
+                pPuppetClass->modes[mode] = pPuppetClass->modes[mode - mode % 3];
+        }
+    }
     return 1;
 }
 

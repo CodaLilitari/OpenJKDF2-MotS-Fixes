@@ -31,6 +31,9 @@
 #include "Gameplay/jkCoop.h"
 #include "Gameplay/jkCoopFoes.h"
 #include "Gameplay/jkCoopVerbs.h"
+#ifdef OPENJEDAII_INDY_DESKTOP
+#include "Indy/indyMinds.h" // Added
+#endif
 #include "jk.h"
 
 // Added: Turbo Mode cheat state.
@@ -480,7 +483,15 @@ void sithAI_EmitEvent(SithAIControlBlock *pLocal, int event, intptr_t pObject)
             pLocal->flags &= ~SITHAI_MODE_SLEEPING;
         }
 
-        if ( event == SITHAI_MODE_UNK100 )
+        // Added: scripts of Infernal Machine want to know what has happened, the mode now and the one before it. Some want
+        // to hear of everything.
+        if ( Main_bIndy )
+        {
+            if ( event == SITHAI_MODE_UNK100 || (pLocal->flags & SITHAI_MODE_WANTALLEVENTS) )
+                sithCog_ThingSendMessageEx(pLocal->thing, 0, SITH_MESSAGE_AIEVENT, (flex_t)event, (flex_t)pLocal->flags,
+                                           (flex_t)(event == SITHAI_MODE_UNK100 ? (int)pObject : pLocal->flags), 0.0);
+        }
+        else if ( event == SITHAI_MODE_UNK100 )
             sithCog_ThingSendMessageEx(pLocal->thing, 0, SITH_MESSAGE_AIEVENT, Main_bMotsCompat ? (flex_t)pLocal->flags : (flex_t)SITHAI_EVENTMODECHANGED, 0.0, 0.0, 0.0); // FLEXTODO
 
         v7 = 0;
@@ -750,6 +761,10 @@ void sithAI_Tick(SithThing *thing, flex_t deltaSeconds)
             sithAI_sub_4EA630(thing->actor, deltaSeconds);
         if (thing->actor->flags & SITHAI_MODE_MOVING)
             sithAI_idk_msgarrived_target(thing->actor, deltaSeconds);
+#ifdef OPENJEDAII_INDY_DESKTOP
+        else if ( Main_bIndy )
+            ojIndyMinds_Glide(thing->actor, deltaSeconds); // Added
+#endif
     }
 }
 
@@ -848,6 +863,10 @@ void sithAI_idk_msgarrived_target(SithAIControlBlock *actor, flex_t deltaSeconds
         v9 = rdVector_Normalize3Acc(&actor->moveDirection);
         rdVector_Scale3(&tmp, &actor->moveDirection, actorb);
         actor->moveDistance = v9;
+        int bNeverStill = 0;
+#ifdef OPENJEDAII_INDY_DESKTOP
+        bNeverStill = Main_bIndy && ojIndyMinds_Turn(actor, &tmp); // Added
+#endif
         if ( (v3->sector->flags & SITH_SECTOR_UNDERWATER) == 0 && (v3->physicsParams.flags & SITH_PF_FLY) == 0 )
             tmp.z = 0.0;
         rdVector_Add3Acc(&tmp, &v3->physicsParams.vel);
@@ -877,7 +896,8 @@ LABEL_15:
 LABEL_22:
                 if ( actor->moveDistance <= (flex_d_t)v3->moveSize )
                 {
-                    rdVector_Zero3(&v3->physicsParams.vel);
+                    if ( !bNeverStill ) // Added
+                        rdVector_Zero3(&v3->physicsParams.vel);
                     actor->flags &= ~SITHAI_MODE_MOVING;
                     sithSoundClass_StopMode(v3, SITH_SC_MOVING);
                     sithCog_ThingSendMessage(v3, 0, SITH_MESSAGE_ARRIVED);
@@ -947,6 +967,8 @@ void sithAI_SetMoveThing(SithAIControlBlock *actor, rdVector3 *movePos, flex_t m
         rdVector_Copy3(&actor->movePos, movePos);
         sithSoundClass_PlayModeFirst(actor->thing, SITH_SC_MOVING);
         actor->flags |= SITHAI_MODE_MOVING;
+        if ( Main_bIndy ) // Added
+            sithAI_EmitEvent(actor, SITHAI_EVENT_MOVE_TARGET_CHANGED, 0);
     }
 }
 
@@ -1544,6 +1566,8 @@ LABEL_12:
     v16 = sithWeapon_WeaponFire(v9, v8, &v1, &actor->blindAimError, 0, v20, v21, v15, 0.0);
     if ( v16 )
         sithCog_ThingSendMessage(v9, v16, SITH_MESSAGE_FIRE);
+    if ( Main_bIndy ) // Added
+        sithAI_EmitEvent(actor, SITHAI_EVENTFIRE, 0);
     return 1;
 }
 

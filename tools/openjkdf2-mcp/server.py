@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
-"""Local stdio MCP server for OpenJKDF2-MotS-Fixes (Python 3.11+ stdlib only)."""
+"""Local stdio MCP server for OpenJedaii (Python 3.11+ stdlib only)."""
 from __future__ import annotations
 
 import argparse
 import atexit
+import json
 import os
 from pathlib import Path
 import signal
@@ -34,18 +35,23 @@ from paths import (
 )
 from session_manager import SessionManager
 from network_sessions import network_specs
+from indy import indy_doctor, indy_inspect_spec, indy_spec
 
-VERSION = "1.3.0"
+VERSION = "1.10.0"
 SERVER_NAME = "openjkdf2-mcp"
 SERVER_INSTRUCTIONS = (
-    "OpenJKDF2-MotS-Fixes single-player and paired multiplayer MCP server. GNS is local. Live JK Zone campaign tests require explicit opt-in. "
+    "OpenJedaii single-player and paired multiplayer MCP server. GNS is local. Live JK Zone campaign tests require explicit opt-in. "
     "Unifies -capture (sed-engine-capture-v1 / sdl-offscreen), -renderprobe, -agent live sessions, "
     "OPENJKDF2_PUPPET_TRACE=1, and agent_scenario/agent_report workflows. "
     "For two players use network_start followed by network_state, network_input, network_capture or network_graphics_run, and network_stop. "
-    "Never mutates source JK/MotS installations; all sessions run in private 0700 isolated staging directories."
+    "Use session_start or run_scenario for DroidWorks missions with --droidworks-root. "
+    "Use indy_inspect for maps and materials, indy_run for isolated play with licensed data. "
+    "Continue an Indy quicksave with its quickSave.resume, same level and any original level_sha256. "
+    "Never mutates source JK/MotS/DroidWorks installations; all sessions run in private 0700 isolated staging directories."
 )
 
-CONFIG_ALLOWED_KEYS = {"binary", "jk_root", "mots_root", "sessions_dir", "allow_native"}
+CONFIG_ALLOWED_KEYS = {"binary", "jk_root", "mots_root", "droidworks_root", "sessions_dir", "allow_native", "indy_binary", "indy_root",
+                       "indy_test_level"}
 
 
 def _default_sessions_dir() -> Path:
@@ -53,7 +59,17 @@ def _default_sessions_dir() -> Path:
 
 
 def load_config(argv: list[str] | None = None) -> ServerConfig:
-    parser = argparse.ArgumentParser(description=__doc__)
+    return _parse_options(argv)[0]
+
+
+def _parse_options(argv: list[str] | None) -> tuple[ServerConfig, argparse.Namespace]:
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
+    parser.add_argument("--call", choices=("engine_doctor", "indy_inspect", "indy_run"), help="Run a standalone tool once and print JSON")
+    parser.add_argument("--args", help="JSON object for --call (default {})")
+    parser.add_argument("--indy-binary", help="Use the same path as --binary for integrated Indy or pin legacy Jones3D-headless")
+    parser.add_argument("--droidworks-root", help="Flat DroidWorks GOB set (OPENJKDF2_MCP_DROIDWORKS_ROOT)")
+    parser.add_argument("--indy-test-level", help="Optional operator-selected campaign CND for verified tests")
+    parser.add_argument("--indy-root", help="Indy install or Resource directory (OPENJKDF2_MCP_INDY_ROOT)")
     parser.add_argument("--config", help="Optional JSON config file for engine, game paths, sessions and display policy")
     parser.add_argument("--binary", help="Pinned path to openjkdf2 binary (env: OPENJKDF2_MCP_BINARY)")
     parser.add_argument("--jk-root", help="Pinned JK1 data root containing resource/ and episode/ (env: OPENJKDF2_MCP_JK_ROOT)")
@@ -64,6 +80,8 @@ def load_config(argv: list[str] | None = None) -> ServerConfig:
     )
     parser.add_argument("--allow-native", action="store_true", help="Permit explicit requests to use the desktop display")
     args = parser.parse_args(argv)
+    if args.args is not None and not args.call:
+        parser.error("--args requires --call")
 
     file_cfg: dict[str, Any] = {}
     if args.config:
@@ -107,8 +125,22 @@ def load_config(argv: list[str] | None = None) -> ServerConfig:
         if mots_raw
         else None
     )
+    def optional_path(key: str) -> Path | None:
+        value = pick(getattr(args, key), key, "OPENJKDF2_MCP_" + key.upper())
+        return (validate_absolute_path(value, label=key, must_exist=False, reject_ancestor_symlinks=True)
+                if value is not None else None)
+
+    indy_binary = optional_path("indy_binary")
+    indy_root = optional_path("indy_root")
+    indy_test_level = optional_path("indy_test_level")
+    droid_root = optional_path("droidworks_root")
+    sessions = validate_absolute_path(sessions_raw or str(_default_sessions_dir()), label="sessions_dir",
+                                      must_exist=False, reject_ancestor_symlinks=True)
+    for name, root in (("indy_root", indy_root), ("droidworks_root", droid_root)):
+        if root and (sessions.is_relative_to(root) or root.is_relative_to(sessions)):
+            raise PathValidationError(f"Use separate trees for sessions_dir and {name}")
     sessions_dir = ensure_private_dir(
-        Path(sessions_raw) if sessions_raw else _default_sessions_dir(),
+        sessions,
         label="sessions_dir",
     )
 
@@ -118,7 +150,21 @@ def load_config(argv: list[str] | None = None) -> ServerConfig:
         mots_root=mots_path,
         sessions_dir=sessions_dir,
         allow_native=args.allow_native or allow_native,
-    )
+        indy_binary=indy_binary,
+        indy_root=indy_root,
+        indy_test_level=indy_test_level,
+        droidworks_root=droid_root,
+    ), args
+
+
+def doctor(args, config, registry, manager):
+    report = engine_doctor(args, config, registry, manager.list_sessions())
+    if config.indy_binary is not None or config.indy_root is not None or config.indy_test_level is not None:
+        check = indy_doctor(config)
+        report["gameRoots"]["indy"] = check
+        if not check["valid"]:
+            report["warnings"].append(f"indy configuration invalid: {check['error']}")
+    return report
 
 
 def build_tool_specs(
@@ -204,7 +250,7 @@ def build_tool_specs(
             name="engine_doctor",
             description=(
                 "Check OpenJKDF2 binary executable/SHA-256 and whether -DOPENJKDF2_AGENT_HOOKS=ON is compiled in, "
-                "inspect Xvfb and EGL/Mesa readiness, validate configured JK and MotS data roots, and list active managed sessions."
+                "inspect Xvfb and EGL/Mesa readiness, validate configured game data roots, and list active managed sessions."
             ),
             input_schema={
                 "type": "object",
@@ -213,9 +259,10 @@ def build_tool_specs(
                     "binary": binary_schema,
                     "jk_root": root_schema,
                     "mots_root": root_schema,
+                    "droidworks_root": root_schema,
                 },
             },
-            handler=lambda a: engine_doctor(a, config, registry, manager.list_sessions()),
+            handler=lambda a: doctor(a, config, registry, manager),
         ),
         ToolSpec(
             name="capture_view",
@@ -304,15 +351,18 @@ def build_tool_specs(
             name="session_start",
             description=(
                 "Stage an isolated single-player -agent session via agent_workspace.prepare_session, launch supervised OpenJKDF2 "
-                "(default backend sdl-offscreen), wait for agent ping, and return session_id and initial state."
+                "(default backend sdl-offscreen), wait for agent ping, and return session_id and initial state. "
+                "For game=droidworks, supply a mission such as Incline.jkl and omit episode. "
+                "Optional startup can contain a RED JKL and loose Prism MAT/CMP overrides. "
+                "The droid and mission must be active before the session is returned."
             ),
             input_schema={
                 "type": "object",
                 "additionalProperties": False,
-                "required": ["game", "episode", "map"],
+                "required": ["game", "map"],
                 "properties": {
-                    "game": {"type": "string", "enum": ["jk", "mots"]},
-                    "episode": {"type": "string"},
+                    "game": {"type": "string", "enum": ["jk", "mots", "droidworks"]},
+                    "episode": {"type": "string", "description": "Required for JK and MotS only."},
                     "map": {"type": "string"},
                     "binary": binary_schema,
                     "data_root": root_schema,
@@ -456,7 +506,7 @@ def build_tool_specs(
                 "properties": {
                     "scenario": {"type": "object", "description": "Inline scenario JSON object (schemaVersion 1)."},
                     "scenario_path": {"type": "string", "description": "Absolute local path to scenario JSON file."},
-                    "game": {"type": "string", "enum": ["jk", "mots"], "description": "Optional override for scenario.launch.game."},
+                    "game": {"type": "string", "enum": ["jk", "mots", "droidworks"], "description": "Optional override for scenario.launch.game."},
                     "binary": binary_schema,
                     "data_root": root_schema,
                     **shared_options,
@@ -471,6 +521,8 @@ def build_tool_specs(
             },
             handler=lambda a: run_scenario_tool(a, config, registry),
         ),
+        indy_inspect_spec(config, registry),
+        indy_spec(config, registry),
         *network_specs(manager, input_step_schema, shared_options),
     ]
 
@@ -505,7 +557,7 @@ def create_mcp_server(
 
 def main(argv: list[str] | None = None) -> int:
     try:
-        config = load_config(argv)
+        config, options = _parse_options(argv)
     except (PathValidationError, OSError, ValueError) as exc:
         print(f"[openjkdf2-mcp] configuration error: {exc}", file=sys.stderr, flush=True)
         return 2
@@ -531,6 +583,24 @@ def main(argv: list[str] | None = None) -> int:
 
     signal.signal(signal.SIGINT, _on_signal)
     signal.signal(signal.SIGTERM, _on_signal)
+
+    if options.call:
+        try:
+            args = json.loads(options.args if options.args is not None else "{}")
+            if not isinstance(args, dict):
+                raise ValueError("--args must be a JSON object")
+            response = server.handle_message({"jsonrpc": "2.0", "id": 1, "method": "tools/call",
+                                              "params": {"name": options.call, "arguments": args}})
+            if response is None or "result" not in response:
+                raise ValueError("Tool call rejected")
+            result = response["result"]
+            print(result["content"][0]["text"])
+            return 1 if result.get("isError") else 0
+        except ValueError as exc:
+            print(json.dumps({"ok": False, "error": str(exc)}))
+            return 2
+        finally:
+            cleanup_all()
 
     # Dedicate original fd 1 exclusively to JSON-RPC protocol output and redirect
     # fd 1 + sys.stdout to stderr so no stray print() can ever corrupt the MCP wire.

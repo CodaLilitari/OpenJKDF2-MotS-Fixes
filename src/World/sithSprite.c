@@ -119,9 +119,9 @@ rdSprite* sithSprite_Load(char *pName)
                 if ( stdConffile_ReadArgs() && stdConffile_g_entry.numArgs >= 0xBu )
                 {
                     rdVector3 off;
-                    char mat[32];
+                    char mat[128]; // Altered: was 32, Infernal Machine has longer names
 
-                    stdString_SafeStrCopy(mat, stdConffile_g_entry.aArgs[0].value, 0x20);
+                    stdString_SafeStrCopy(mat, stdConffile_g_entry.aArgs[0].value, sizeof(mat));
                     uint32_t type_id = _atoi(stdConffile_g_entry.aArgs[1].value);
                     flex32_t width = _atof(stdConffile_g_entry.aArgs[2].value);
                     flex32_t height = _atof(stdConffile_g_entry.aArgs[3].value);
@@ -129,15 +129,21 @@ rdSprite* sithSprite_Load(char *pName)
                     int lightMode = _atoi(stdConffile_g_entry.aArgs[5].value);
                     int textureMode = _atoi(stdConffile_g_entry.aArgs[6].value);
                     flex32_t extralight = _atof(stdConffile_g_entry.aArgs[7].value);
-                    off.x = _atof(stdConffile_g_entry.aArgs[8].value);
-                    off.y = _atof(stdConffile_g_entry.aArgs[9].value);
-                    off.z = _atof(stdConffile_g_entry.aArgs[10].value);
+                    // Added: Infernal Machine's extra light is red, green, blue and how solid the picture is. A few say 0.
+                    const int bIndy = Main_bIndy && stdConffile_g_entry.numArgs >= 14;
+                    const flex32_t opacity = bIndy ? _atof(stdConffile_g_entry.aArgs[10].value) : 1.0f;
+                    const int o = bIndy ? 11 : 8;
+                    off.x = _atof(stdConffile_g_entry.aArgs[o].value);
+                    off.y = _atof(stdConffile_g_entry.aArgs[o + 1].value);
+                    off.z = _atof(stdConffile_g_entry.aArgs[o + 2].value);
                     stdConffile_Close();
                     if ( type_id <= 2 && width > 0.0 && height > 0.0 )
                     {
                         
                         if ( rdSprite_NewEntry(sprite, pName, type_id, mat, width, height, geometryMode, lightMode, textureMode, extralight, &off) )
                         {
+                            if (opacity > 0.0f && opacity < 1.0f) // Added
+                                sprite->opacity = opacity;
                             stdHashtbl_Add(sithSprite_pHashtable, sprite->path, sprite);
                             ++world->numSprites;
                             return sprite;

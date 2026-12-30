@@ -18,7 +18,7 @@ extern "C" {
 #endif
 
 #define VK_RT_ATLAS_SIZE      4096u
-#define VK_RT_ATLAS_TILE      128u
+#define VK_RT_ATLAS_TILE      STD3D_SCENE_ATLAS_TILE
 #define VK_RT_ATLAS_GRID      32u
 #define VK_RT_ATLAS_MAX_TILES 1024u
 #define VK_RT_ATLAS_INVALID   0xFFFFFFFFu

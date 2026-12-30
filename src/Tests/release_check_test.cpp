@@ -37,13 +37,13 @@ static int checks;
 
 #define CHECK(cond) do { if (!(cond)) { fprintf(stderr, "release check: failed at line %d: %s\n", __LINE__, #cond); return 1; } checks++; } while (0)
 
-static const char* kRepo = "CodaLilitari/OpenJKDF2-MotS-Fixes";
-static const char* kPage = "https://github.com/CodaLilitari/OpenJKDF2-MotS-Fixes/releases/tag/mots-fixes-2026.12.09.1";
+static const char* kRepo = "CodaLilitari/OpenJedaii";
+static const char* kPage = "https://github.com/CodaLilitari/OpenJedaii/releases/tag/mots-fixes-2026.12.09.1";
 
 // A releases/latest answer, as GitHub gives it, with the fields the check reads.
 static std::string Latest(const std::string& tag, const std::string& page, const char* extra = "")
 {
-    return std::string("{\"url\":\"https://api.github.com/repos/CodaLilitari/OpenJKDF2-MotS-Fixes/releases/475282481\",")
+    return std::string("{\"url\":\"https://api.github.com/repos/CodaLilitari/OpenJedaii/releases/475282481\",")
          + "\"html_url\":\"" + page + "\",\"id\":475282481,\"tag_name\":\"" + tag + "\","
          + "\"target_commitish\":\"release/mots-fixes-2026.12.09.1\",\"name\":\"OpenJKDF2 MotS Fixes \\u00b7 JK Zone multiplayer\","
          + "\"draft\":false,\"prerelease\":false" + extra + ",\"assets\":[],\"body\":\"Notes\"}";
@@ -53,6 +53,12 @@ static int Rules()
 {
     // Repositories: owner/name as GitHub spells them, and nothing that would
     // change the URL the check builds from one.
+    CHECK(std::string(STDRELEASECHECK_DEFAULT_REPO) == kRepo);
+    CHECK(stdReleaseCheck_ResolveRepo("CodaLilitari/OpenJKDF2-MotS-Fixes") == kRepo);
+    CHECK(stdReleaseCheck_ResolveRepo("codalilitari/openjkdf2-mots-fixes") == kRepo);
+    CHECK(stdReleaseCheck_ResolveRepo(kRepo) == kRepo);
+    CHECK(stdReleaseCheck_ResolveRepo("someone/OpenJKDF2-MotS-Fixes") == "someone/OpenJKDF2-MotS-Fixes");
+    CHECK(stdReleaseCheck_ResolveRepo("CodaLilitari/OpenJKDF2-MotS-Fixes2") == "CodaLilitari/OpenJKDF2-MotS-Fixes2");
     CHECK(stdReleaseCheck_ValidRepo(kRepo));
     CHECK(stdReleaseCheck_ValidRepo("a/b"));
     CHECK(stdReleaseCheck_ValidRepo("some-owner/repo.name_2"));
@@ -80,9 +86,9 @@ static int Rules()
 
     // The two questions, and the comparison's second page, which leaves the
     // changed files out.
-    CHECK(stdReleaseCheck_LatestUrl(kRepo) == "https://api.github.com/repos/CodaLilitari/OpenJKDF2-MotS-Fixes/releases/latest");
+    CHECK(stdReleaseCheck_LatestUrl(kRepo) == "https://api.github.com/repos/CodaLilitari/OpenJedaii/releases/latest");
     CHECK(stdReleaseCheck_CompareUrl(kRepo, "63a2cd49e5a7d3c3f9b4f2d7e1a0b9c8d7e6f5a4", "mots-fixes-2026.12.09.1")
-          == "https://api.github.com/repos/CodaLilitari/OpenJKDF2-MotS-Fixes/compare/"
+          == "https://api.github.com/repos/CodaLilitari/OpenJedaii/compare/"
              "63a2cd49e5a7d3c3f9b4f2d7e1a0b9c8d7e6f5a4...mots-fixes-2026.12.09.1?per_page=1&page=2");
     return 0;
 }
@@ -97,7 +103,7 @@ static int LatestRelease()
 
     // GitHub spells the repository its own way; net_releaseRepo needn't.
     r = stdReleaseCheck_Release();
-    CHECK(stdReleaseCheck_ReadLatest(Latest("mots-fixes-2026.12.09.1", kPage), "codalilitari/openjkdf2-mots-fixes", r, err));
+    CHECK(stdReleaseCheck_ReadLatest(Latest("mots-fixes-2026.12.09.1", kPage), "codalilitari/openjedaii", r, err));
     CHECK(r.url == kPage);
 
     // What isn't a published release, a tag the check can use, or a page on
@@ -107,15 +113,16 @@ static int LatestRelease()
         {Latest("mots-fixes-2026.12.09.1", kPage, ",\"prerelease\":true"), "prerelease"},
         {Latest("a/b", kPage), "tag"},
         {Latest("", kPage), "tag"},
-        {"{\"html_url\":\"https://github.com/CodaLilitari/OpenJKDF2-MotS-Fixes/releases/tag/x\"}", "tag"},
-        {"{\"tag_name\":7,\"html_url\":\"https://github.com/CodaLilitari/OpenJKDF2-MotS-Fixes/releases/tag/x\"}", "tag"},
-        {Latest("x", "https://evil.example/CodaLilitari/OpenJKDF2-MotS-Fixes/releases/tag/x"), "page"},
-        {Latest("x", "http://github.com/CodaLilitari/OpenJKDF2-MotS-Fixes/releases/tag/x"), "page"},
+        {"{\"html_url\":\"https://github.com/CodaLilitari/OpenJedaii/releases/tag/x\"}", "tag"},
+        {"{\"tag_name\":7,\"html_url\":\"https://github.com/CodaLilitari/OpenJedaii/releases/tag/x\"}", "tag"},
+        {Latest("x", "https://github.com/CodaLilitari/OpenJKDF2-MotS-Fixes/releases/tag/x"), "page"},
+        {Latest("x", "https://evil.example/CodaLilitari/OpenJedaii/releases/tag/x"), "page"},
+        {Latest("x", "http://github.com/CodaLilitari/OpenJedaii/releases/tag/x"), "page"},
         {Latest("x", "https://github.com/someone/else/releases/tag/x"), "page"},
-        {Latest("x", "https://github.com/CodaLilitari/OpenJKDF2-MotS-Fixes/releases/"), "page"},
-        {Latest("x", "https://github.com/CodaLilitari/OpenJKDF2-MotS-Fixes/releases/tag/x y"), "page"},
-        {Latest("x", "https://github.com/CodaLilitari/OpenJKDF2-MotS-Fixes/releases/tag/x<script>"), "page"},
-        {Latest("x", "https://github.com/CodaLilitari/OpenJKDF2-MotS-Fixes/releases/tag/" + std::string(300, 'x')), "page"},
+        {Latest("x", "https://github.com/CodaLilitari/OpenJedaii/releases/"), "page"},
+        {Latest("x", "https://github.com/CodaLilitari/OpenJedaii/releases/tag/x y"), "page"},
+        {Latest("x", "https://github.com/CodaLilitari/OpenJedaii/releases/tag/x<script>"), "page"},
+        {Latest("x", "https://github.com/CodaLilitari/OpenJedaii/releases/tag/" + std::string(300, 'x')), "page"},
         {"{\"tag_name\":\"x\"}", "page"},
         {"not json", "JSON"},
         {"[{\"tag_name\":\"x\"}]", "JSON"},
@@ -174,9 +181,9 @@ static int Comparison()
 static int Live(const char* pRepo, const char* pCommit)
 {
     std::shared_ptr<stdReleaseCheck_Job> pJob = std::make_shared<stdReleaseCheck_Job>();
-    pJob->repo = pRepo;
+    pJob->repo = stdReleaseCheck_ResolveRepo(pRepo);
     pJob->commit = pCommit;
-    pJob->userAgent = "OpenJKDF2-MotS-Fixes/test (release check test)";
+    pJob->userAgent = "OpenJedaii/test (release check test)";
     stdReleaseCheck_Worker(pJob);
     static const char* aStates[] = {"off", "checking", "current", "newer", "unknown"};
     int state = pJob->state.load();

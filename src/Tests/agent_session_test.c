@@ -79,6 +79,34 @@ int main(void)
     stdAgent_CloseSession(&session);
     assert(stdAgent_OpenSession(&competing, channel));
     stdAgent_CloseSession(&competing);
+    /* Full DroidWorks has its own archive layout. A Jedi Knight marker must
+       neither enable a partial DroidWorks session nor be needed for a complete one. */
+    const char* archives[] = {"dwCD.GOB", "dwHD.GOB", "dwMin.GOB", "dwStream.GOB"};
+    for (int i = 0; i < 4; ++i) {
+        assert(!stdAgent_OpenDroidSession(&session, channel));
+        write_file(archives[i], "GOB ");
+    }
+    assert(!unlink("resource/jk_.cd"));
+    assert(!stdAgent_OpenSession(&session, channel));
+    assert(!stdAgent_OpenDroidSession(&session, channel)); // No mission profile.
+    assert(!mkdir("Player", 0700)); assert(!mkdir("Player/Agent", 0700));
+    write_file("Player/Agent/Agent.plr", "NAME Agent\n");
+    assert(!rename("Player", "original"));
+    assert(!symlink("original", "Player"));
+    assert(!stdAgent_OpenDroidSession(&session, channel));
+    assert(!unlink("Player")); assert(!rename("original", "Player"));
+    assert(stdAgent_OpenDroidSession(&session, channel));
+    assert(!stdAgent_OpenDroidSession(&competing, channel));
+    stdAgent_CloseSession(&session);
+    assert(!unlink(archives[3]));
+    assert(!symlink(archives[0], archives[3]));
+    assert(!stdAgent_OpenDroidSession(&session, channel));
+    assert(!unlink(archives[3]));
+    assert(!mkfifo(archives[3], 0600));
+    assert(!stdAgent_OpenDroidSession(&session, channel));
+    for (int i = 0; i < 4; ++i) assert(!unlink(archives[i]));
+    assert(!unlink("Player/Agent/Agent.plr")); assert(!rmdir("Player/Agent")); assert(!rmdir("Player"));
+    write_file("resource/jk_.cd", "test");
     assert(!chmod("channel", 0755)); assert(!stdAgent_OpenSession(&session, channel));
     assert(!chmod("channel", 0700)); assert(!unlink(".openjkdf2-agent-session"));
     assert(!stdAgent_OpenSession(&session, channel));

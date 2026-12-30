@@ -136,12 +136,13 @@ int dwSith_Startup(HostServices* pHS)
 // teardown mirror (binary sithMain_FUN_00458550 = sithCloseStatic).
 void dwSith_Shutdown()
 {
+    // A partially activated screen can still have a live world. The static
+    // world's free path clears the current-world pointer as well.
+    sithClose();
     sithCloseStatic();
     dw_FreeInventoryIcons();
     sithConsole_Close();
     sithConsole_Shutdown();
-    sithClose();
     sithControl_Shutdown();
-    sithCamera_Shutdown();
-    sithShutdown();
+    sithShutdown(); // Video_Shutdown owns sithCamera, just as Video_Startup does.
 }

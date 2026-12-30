@@ -25,7 +25,34 @@ int stdAgent_StartupPathValid(const char* name)
     return valid;
 }
 
-int stdAgent_OpenSession(stdAgentSession* session, const char* path)
+static int regular_asset(const char* name, int noLinks)
+{
+    int fd = open(name, O_RDONLY | O_NONBLOCK | O_CLOEXEC | (noLinks ? O_NOFOLLOW : 0));
+    if (fd < 0) return 0;
+    struct stat info;
+    int valid = !fstat(fd, &info) && S_ISREG(info.st_mode);
+    close(fd);
+    return valid;
+}
+
+static int private_droid_profile(void)
+{
+    const int flags = O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC;
+    int players = open("Player", flags);
+    if (players < 0) return 0;
+    int directory = openat(players, "Agent", flags);
+    close(players);
+    if (directory < 0) return 0;
+    int fd = openat(directory, "Agent.plr", O_RDONLY | O_NONBLOCK | O_NOFOLLOW | O_CLOEXEC);
+    close(directory);
+    if (fd < 0) return 0;
+    struct stat info;
+    int valid = !fstat(fd, &info) && private_regular(&info) && info.st_size > 0;
+    close(fd);
+    return valid;
+}
+
+static int open_session(stdAgentSession* session, const char* path, int droidWorks)
 {
     session->directoryFd = -1; session->lastId = 0; session->lockFd = -1;
     if (!path || path[0] != '/' || strlen(path) > 4095) return 0;
@@ -36,11 +63,12 @@ int stdAgent_OpenSession(stdAgentSession* session, const char* path)
     int valid = !fstat(marker, &info) && private_regular(&info);
     close(marker);
     if (!valid) return 0;
-    int assets = open("resource/jk_.cd", O_RDONLY | O_NONBLOCK | O_CLOEXEC);
-    if (assets < 0) return 0;
-    valid = !fstat(assets, &info) && S_ISREG(info.st_mode);
-    close(assets);
-    if (!valid) return 0;
+    if (droidWorks) {
+        if (!private_droid_profile()) return 0;
+        const char* archives[] = {"dwCD.GOB", "dwHD.GOB", "dwMin.GOB", "dwStream.GOB"};
+        for (size_t i = 0; i < sizeof(archives)/sizeof(archives[0]); ++i)
+            if (!regular_asset(archives[i], 1)) return 0;
+    } else if (!regular_asset("resource/jk_.cd", 0)) return 0;
     int fd = open(path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
     if (fd < 0) return 0;
     if (fstat(fd, &info) || !S_ISDIR(info.st_mode) || info.st_uid != geteuid() || (info.st_mode & 0077)) {
@@ -55,6 +83,17 @@ int stdAgent_OpenSession(stdAgentSession* session, const char* path)
     session->lockFd = lock;
     return 1;
 }
+
+int stdAgent_OpenSession(stdAgentSession* session, const char* path)
+{
+    return open_session(session, path, 0);
+}
+
+int stdAgent_OpenDroidSession(stdAgentSession* session, const char* path)
+{
+    return open_session(session, path, 1);
+}
+
 void stdAgent_CloseSession(stdAgentSession* session)
 {
     if (session->lockFd >= 0) close(session->lockFd);
