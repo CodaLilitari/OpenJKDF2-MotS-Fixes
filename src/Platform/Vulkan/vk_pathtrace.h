@@ -36,7 +36,7 @@ typedef struct vk_scene_ubo_s {
 
     uint32_t counts[4];          /* x = triCount, y = staticTriCount, z = lightCount, w = materialCount */
     uint32_t rtParams[4];        /* x = rtMode, y = rtBounces, z = rtSpp, w = frameIndex */
-    uint32_t flags[4];           /* x = width, y = height, z = hasPrevViewProj, w = hasRayQuery */
+    uint32_t flags[4];           /* x = width, y = height, z = hasPrevViewProj, w = canRt(1)|external(2)|hasGlowOnly(4) */
     float    postParams[4];      /* x = tonemapMode, y = hdrDisplay, z = paperWhiteNits, w = peakNits */
     float    postParams2[4];     /* x = casSharpness, y = ditherOutput, z = gamma, w = hasUiOverlay */
 } vk_scene_ubo_t;
