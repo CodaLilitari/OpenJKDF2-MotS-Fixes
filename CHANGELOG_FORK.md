@@ -13,6 +13,11 @@ the fork-specific delta and the evidence used to justify it.
 - Show the weapon in a player's hand in the same pictures. A lightsaber had a
   blade but no hilt and no hand, and guns were missing altogether. The weapon
   is a model of its own and was never captured. Reported by Wushu Jedi.
+- Keep old menus from flickering through the character screen. Drawing the
+  preview swapped the window once before the menu was drawn into it. With a
+  driver that exchanges buffers, the screen then switched between the new
+  picture and old ones, such as the character list opened before it. This also
+  comes from upstream. Reported by Wushu Jedi.
 
 ## 2026-12-30 · Lighting performance and replacement textures (`openjedaii-2026.12.30.1`)
 
