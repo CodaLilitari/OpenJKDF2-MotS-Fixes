@@ -180,6 +180,31 @@ int main(void)
         checkPixel("blank picture in fog", 0, 0, 1, 0);
         scene.fogEnabled = scene.fogMode = 0;
     }
+    /* The reported first-person flash is in the POV bucket. Exercise the
+     * real lit path as well as unlit compositing, and verify that screen tint
+     * is applied once to the background rather than twice on the empty card. */
+    for (int lit = 0; lit < 2; ++lit) {
+        cfg.gpuLighting = lit;
+        cfg.pbrMaterials = lit;
+        draw.colorAdd[1] = 0.25f;
+        scene.triCount = 1;
+        REQUIRE(glModernPbr_RenderScene(&scene, &cfg, &draw));
+        float background[4];
+        glReadBuffer(GL_COLOR_ATTACHMENT0);
+        glReadPixels(8, 8, 1, 1, GL_RGBA, GL_FLOAT, background);
+        REQUIRE(glGetError() == GL_NO_ERROR && background[1] > 0.01f);
+        scene.triCount = 2;
+        tri[1].surfaceFlags = STD3D_SURF_FLAG_POV_MODEL | STD3D_SURF_FLAG_ALPHA_TEST;
+        tri[1].matId = blankId;
+        REQUIRE(glModernPbr_RenderScene(&scene, &cfg, &draw));
+        checkPixel("empty first-person picture with tint", 0, background[0], background[1], background[2]);
+        tri[1].matId = flashId;
+        REQUIRE(glModernPbr_RenderScene(&scene, &cfg, &draw));
+        checkPixel("first-person glow with tint", 0, background[0], background[1], background[2] + 0.85f);
+        checkPixel("first-person emissive glow", 1, 0, 0, 1);
+    }
+    draw.colorAdd[1] = 0;
+    cfg.pbrMaterials = cfg.gpuLighting = 0;
     std3D_sceneShutdown(&made);
     glDeleteTextures(2, only);
     memset(&scene.fogColorRGB, 0, sizeof scene.fogColorRGB);
