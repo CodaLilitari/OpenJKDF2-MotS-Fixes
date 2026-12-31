@@ -4,7 +4,7 @@ This file records behavior, compatibility, build, and validation changes made
 for this fork.  Upstream history remains available in Git; this log describes
 the fork-specific delta and the evidence used to justify it.
 
-## Unreleased
+## 2026-12-31 · Explosions with GPU lighting, and games with the original Jedi Knight (`openjedaii-2026.12.31.1`)
 
 - Show explosions, smoke, sparks, Force effects and everything else that is a
   sprite or a particle cloud with GPU lighting, the Modern and Ultra presets
