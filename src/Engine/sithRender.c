@@ -1217,6 +1217,114 @@ static void sithRender_TransformDir34f(const rdMatrix34* m, const float in[3], f
     out[2] = (float)m->rvec.z * x + (float)m->lvec.z * y + (float)m->uvec.z * z;
 }
 
+/* Added: explosions, smoke, sparks and the like are flat pictures which turn to the camera. The captured scene
+ * is all that the Modern and Vulkan pictures draw, so without this they had none of them.
+ * paCorners: across and up from the middle, in the order of rdSprite_Draw. */
+static void sithRender_CapturePictureToScene(std3D_sceneFrame_t* scene, rdMaterial* mat, int cel, const rdColormap* cmp,
+                                             const float center[3], const float paCorners[4][2], const rdVector2* paUVs,
+                                             uint32_t surfFlags, float light, float alpha,
+                                             int32_t objectId, int32_t sectorId)
+{
+    float invW = 1.0f, invH = 1.0f;
+    rdMaterial_EnsureDataForced(mat);
+    uint32_t matId = sithRender_CaptureMaterialToScene(scene, mat, cel, cmp, surfFlags, &invW, &invH);
+    if (matId < scene->materialCount && (scene->materials[matId].flags & STD3D_MAT_FLAG_ALPHA_TEST))
+        surfFlags |= STD3D_SURF_FLAG_ALPHA_TEST;
+    // An explosion's own light sits in the middle of its picture. The classic picture is not lit by it either.
+    surfFlags |= STD3D_SURF_FLAG_LIGHT_VERTEX;
+
+    std3D_sceneVertex_t corner[4];
+    memset(corner, 0, sizeof(corner));
+    for (int i = 0; i < 4; ++i) {
+        for (int c = 0; c < 3; ++c) {
+            corner[i].pos[c] = center[c] + paCorners[i][0] * scene->camera.camRight[c]
+                                         + paCorners[i][1] * scene->camera.camUp[c];
+            corner[i].prevPos[c] = corner[i].pos[c];
+            corner[i].normal[c] = -scene->camera.camForward[c];
+            corner[i].colorRGBA[c] = light;
+        }
+        corner[i].colorRGBA[3] = alpha;
+        corner[i].uv[0] = (float)paUVs[i].x * invW;
+        corner[i].uv[1] = (float)paUVs[i].y * invH;
+    }
+    for (int k = 1; k < 3; ++k) {
+        std3D_sceneTri_t tri;
+        tri.v[0] = corner[0];
+        tri.v[1] = corner[k];
+        tri.v[2] = corner[k + 1];
+        tri.matId = matId;
+        tri.surfaceFlags = surfFlags;
+        tri.sectorId = sectorId;
+        tri.objectId = objectId;
+        std3D_sceneAddTriangle(scene, &tri);
+    }
+}
+
+static void sithRender_CaptureSpriteOrParticlesToScene(SithThing* pThing, int32_t sectorId, float ambient)
+{
+    std3D_sceneFrame_t* scene = std3D_sceneGetCurrentFrame();
+    rdThing* pRdThing = &pThing->renderData;
+    const rdColormap* cmp = sithWorld_g_pCurrentWorld->aSectors[sectorId].colormap;
+    int lightMode = sithRender_lightMode;
+    if (pRdThing->curLightMode < lightMode) lightMode = pRdThing->curLightMode;
+
+    if (pRdThing->type == RD_THING_SPRITE3 && pRdThing->sprite3) {
+        rdSprite* sprite = pRdThing->sprite3;
+        if (!sprite->face.material || !sprite->aTexVerticies || sprite->face.geometryMode <= RD_GEOMETRY_NONE)
+            return;
+        rdVector2* paUVs = sprite->aTexVerticies;
+#if defined(QOL_IMPROVEMENTS) && !defined(TARGET_RETRO_HOMEBREW)
+        rdVector2 aFitted[4];
+        paUVs = rdMaterial_FitWholePicture(sprite->face.material, paUVs, aFitted, 4);
+#endif
+        float center[3] = { (float)pThing->position.x, (float)pThing->position.y, (float)pThing->position.z };
+        for (int c = 0; c < 3; ++c)
+            center[c] += (float)sprite->offset.x * scene->camera.camRight[c]
+                       + (float)sprite->offset.y * scene->camera.camForward[c]
+                       + (float)sprite->offset.z * scene->camera.camUp[c];
+        const float w = (float)sprite->widthHalf, h = (float)sprite->heightHalf;
+        const float aCorners[4][2] = { {-w, -h}, {w, -h}, {w, h}, {-w, h} };
+
+        if (sprite->face.lightingMode < lightMode) lightMode = sprite->face.lightingMode;
+        uint32_t flags = STD3D_SURF_FLAG_NONE;
+        float light = (float)sprite->face.extraLight;
+        if (light < ambient) light = ambient;
+        if (light > 1.0f) light = 1.0f;
+        if (lightMode == RD_LIGHTMODE_FULLYLIT || ambient >= 1.0f) {
+            light = 1.0f;
+            flags |= STD3D_SURF_FLAG_FULLBRIGHT;
+        }
+        float alpha = (float)sprite->opacity;
+        if (sprite->face.type & RD_FF_TEX_TRANSLUCENT) alpha *= 0.5f;
+        if (alpha < 1.0f) flags |= STD3D_SURF_FLAG_TRANSLUCENT;
+        sithRender_CapturePictureToScene(scene, sprite->face.material, pRdThing->wallCel, cmp, center, aCorners, paUVs,
+                                         flags, light, alpha, (int32_t)pThing->idx, sectorId);
+    }
+    else if (pRdThing->type == RD_THING_PARTICLE && pRdThing->particlecloud) {
+        rdParticle* cloud = pRdThing->particlecloud;
+        if (!cloud->material || !cloud->aVertices)
+            return;
+        // Every particle is a square of one color.
+        const rdVector2 aUVs[4] = { {0.5, 0.5}, {0.5, 0.5}, {0.5, 0.5}, {0.5, 0.5} };
+        const float r = (float)cloud->radius;
+        const float aCorners[4][2] = { {-r, -r}, {r, -r}, {r, r}, {-r, r} };
+
+        if ((int)cloud->lightingMode < lightMode) lightMode = cloud->lightingMode;
+        int bFullyLit = lightMode == RD_LIGHTMODE_FULLYLIT || ambient >= 1.0f;
+        rdMatrix34 place = pThing->orient;
+        place.scale = pThing->position;
+        for (uint32_t i = 0; i < cloud->numVertices; ++i) {
+            const float local[3] = { (float)cloud->aVertices[i].x, (float)cloud->aVertices[i].y, (float)cloud->aVertices[i].z };
+            float center[3];
+            sithRender_TransformPoint34f(&place, local, center);
+            sithRender_CapturePictureToScene(scene, cloud->material, cloud->aVertMatCelNums ? cloud->aVertMatCelNums[i] : 0,
+                                             cmp, center, aCorners, aUVs,
+                                             bFullyLit ? STD3D_SURF_FLAG_FULLBRIGHT : STD3D_SURF_FLAG_NONE,
+                                             bFullyLit ? 1.0f : ambient, 1.0f, (int32_t)pThing->idx, sectorId);
+        }
+    }
+}
+
 static float sithRender_GetModernWorldFlash(void)
 {
 #ifdef JKM_LIGHTING
@@ -1815,7 +1923,7 @@ static void sithRender_CaptureModernSceneGeometryAndLights(void)
         }
     }
 
-    /* 2. Capture visible non-LEVELGEO dynamic 3DO models (actors, droids, ships, doors, items) */
+    /* 2. Capture visible things: 3DO models (actors, droids, ships, doors, items), sprites and particles */
     for (int si = 0; si < sithRender_numThingSectors; ++si) {
         SithSector* sec = sithRender_aThingSectors[si];
         if (!sec) continue;
@@ -1833,14 +1941,18 @@ static void sithRender_CaptureModernSceneGeometryAndLights(void)
                 th == sithCamera_g_pCurCamera->pPrimaryFocusThing) {
                 continue;
             }
-            if (th->renderData.type == RD_THING_MODEL3 && th->renderData.model3 &&
-                th->renderData.curGeoMode > RD_GEOMETRY_NONE) {
-                float thingFloor = secAmb;
-                if ((th->flags & SITH_TF_EMITLIGHT) && th->light > 0.0) {
-                    float tl = (float)th->light;
-                    if (tl > 1.0f) tl = 1.0f;
-                    if (tl > thingFloor) thingFloor = tl;
-                }
+            if (th->renderData.curGeoMode <= RD_GEOMETRY_NONE)
+                continue;
+            float thingFloor = secAmb;
+            if ((th->flags & SITH_TF_EMITLIGHT) && th->light > 0.0) {
+                float tl = (float)th->light;
+                if (tl > 1.0f) tl = 1.0f;
+                if (tl > thingFloor) thingFloor = tl;
+            }
+            if (th->renderData.type == RD_THING_SPRITE3 || th->renderData.type == RD_THING_PARTICLE) {
+                sithRender_CaptureSpriteOrParticlesToScene(th, (int32_t)sec->id, thingFloor);
+            }
+            else if (th->renderData.type == RD_THING_MODEL3 && th->renderData.model3) {
                 rdMatrix34 worldOrient = th->orient;
                 worldOrient.scale = th->position;
                 sithRender_CaptureModel3ToSceneInternal(&th->renderData, th, &worldOrient,
