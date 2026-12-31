@@ -66,6 +66,7 @@ GROUPS = (
     ("release-check", "The fork's release check reading GitHub's answers", ["address", "undefined"]),
     ("coop-menu", "Co-op lobby checks and campaign story choices", []),
     ("coop-core", "Online SP Co-op core metadata, rules, scaling, scoring, respawn, vote and DSS fixes", ["address", "undefined"]),
+    ("collision-stack", "Bounded collision search stack depth and recursion guards", ["address", "undefined"]),
 )
 SOURCE_RECORDS = (
     "SOURCE_COMMIT.txt", "SOURCE_STATUS_BEFORE_BUILD.txt", "SUBMODULES.txt",
@@ -186,6 +187,7 @@ def command_plan(work, cc, cxx):
         ("jkzone-lobby-title", "jkzone_lobby_title", ["--sanitize"]),
         ("coop-menu", "coop_menu", []),
         ("coop-core", "coop", ["--sanitize"]),
+        ("collision-stack", "collision_stack", ["--sanitize"]),
     ):
         commands[group] = [python + [f"src/Tests/run_{stem}_test.py", "--cc", cc, *extra]]
     commands["coop-menu"].append(python + ["src/Tests/run_shared_lobby_test.py", "--cxx", cxx])
