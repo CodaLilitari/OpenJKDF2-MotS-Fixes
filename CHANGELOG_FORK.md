@@ -9,7 +9,10 @@ the fork-specific delta and the evidence used to justify it.
 - Show explosions, smoke, sparks, Force effects and everything else that is a
   sprite or a particle cloud with GPU lighting, the Modern and Ultra presets
   and Vulkan. These pictures are drawn from a captured scene, which held the
-  level, its 3DO models and lightsabers only. Reported by Wushu Jedi.
+  level, its 3DO models and lightsaber blades only. Reported by Wushu Jedi.
+- Show the weapon in a player's hand in the same pictures. A lightsaber had a
+  blade but no hilt and no hand, and guns were missing altogether. The weapon
+  is a model of its own and was never captured. Reported by Wushu Jedi.
 
 ## 2026-12-30 · Lighting performance and replacement textures (`openjedaii-2026.12.30.1`)
 
