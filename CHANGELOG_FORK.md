@@ -4,7 +4,7 @@ This file records behavior, compatibility, build, and validation changes made
 for this fork.  Upstream history remains available in Git; this log describes
 the fork-specific delta and the evidence used to justify it.
 
-## Unreleased
+## 2026-12-31 · Glow-only pack materials (OpenGL & Vulkan) and RBots/COG safety (`openjedaii-2026.12.31.2`)
 
 - Draw JkGfxMod pictures that only glow without a black square across OpenGL
   GPU lighting (Modern and Ultra presets) and all three Vulkan modes (Raster,
