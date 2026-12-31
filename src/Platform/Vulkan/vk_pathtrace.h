@@ -100,6 +100,7 @@ typedef struct vk_pathtrace_s {
     VkDescriptorSet       gbufferDescSet;
     VkPipelineLayout      gbufferPipeLayout;
     VkPipeline            gbufferPipeline;
+    VkPipeline            glowOverlayPipeline;
 
     /* 2. RT Hybrid Compute Pipeline */
     VkDescriptorSetLayout rtHybridSetLayout;

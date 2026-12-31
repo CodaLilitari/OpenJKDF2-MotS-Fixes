@@ -414,6 +414,10 @@ void main(void)
         }
     }
 
+    // A material pack can give a picture that only glows, such as a muzzle flash or a bolt: its
+    // albedo factor has no alpha. It covers nothing, and its glow is added to what is behind it.
+    bool glowOnly = (u_albedoFactor.a == 0.0);
+    float glowAlpha = sampledAlbedo.a * ((u_blendMode == 6) ? v_color.a : 1.0);
     sampledAlbedo *= u_albedoFactor;
     float alpha = sampledAlbedo.a * ((u_blendMode == 6) ? v_color.a : 1.0);
     if (alpha < 0.01 && (mapMask & 8) == 0)
@@ -563,6 +567,8 @@ void main(void)
     else
     {
         // Self-illuminate genuine row-0 fullbright console/neon texels & JKGM emissives in direct color too
+        if (glowOnly)
+            Lo = vec3(0.0);
         Lo += emissiveLin * 0.85;
     }
 
@@ -594,13 +600,13 @@ void main(void)
             }
             fogFactor = min(fogFactor, u_fogParams.z);
         }
-        vec3 fogLin = pow(max(u_fogColor.rgb, vec3(0.0)), vec3(2.2));
+        vec3 fogLin = glowOnly ? vec3(0.0) : pow(max(u_fogColor.rgb, vec3(0.0)), vec3(2.2));
         colorOut = mix(colorOut, fogLin * u_colorTint.rgb, fogFactor);
         emissiveLin *= (1.0 - fogFactor);
     }
 
     // Classic adds flashes to display RGB after fog, including signed offsets.
-    if (any(notEqual(u_colorAdd.rgb, vec3(0.0))))
+    if (!glowOnly && any(notEqual(u_colorAdd.rgb, vec3(0.0))))
     {
         vec3 displayRgb = pow(max(colorOut, vec3(0.0)), vec3(1.0 / 2.2));
         colorOut = pow(max(displayRgb + u_colorAdd.rgb, vec3(0.0)), vec3(2.2));
@@ -610,8 +616,8 @@ void main(void)
     // (analytic saber output is already premultiplied: opaque white core + additive colored corona)
     if (u_blendMode == 6 && u_saberRgbEnabled == 0)
     {
-        colorOut *= alpha;
-        emissiveLin *= alpha;
+        colorOut *= glowOnly ? glowAlpha : alpha;
+        emissiveLin *= glowOnly ? glowAlpha : alpha;
     }
 
     fragColor = vec4(max(colorOut, vec3(0.0)), alpha);
