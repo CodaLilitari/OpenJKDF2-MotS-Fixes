@@ -11,6 +11,9 @@ the fork-specific delta and the evidence used to justify it.
   flashes, bolts and explosions an albedo factor of all zeros. The captured
   scene took that for "not set", so the empty flash was a dark box around the
   muzzle and every shot left a black square on the wall. Reported by Wushu Jedi.
+  Vulkan raster (rays off) now composites zero-coverage emission with a
+  depth-tested additive HDR pass rather than overwriting the G-buffer.
+  RT hybrid and path tracing retain their existing visibility implementation.
 
 ## 2026-12-31 · Explosions with GPU lighting, and games with the original Jedi Knight (`openjedaii-2026.12.31.1`)
 

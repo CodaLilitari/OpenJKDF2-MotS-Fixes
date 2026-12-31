@@ -1669,6 +1669,76 @@ static void test_phase3_vulkan_headless_and_upscalers(void)
               "Vulkan fallback stays unjittered with raster AA off");
         scene.camera = originalCamera;
 
+        /* A JKGM glow-only card must not replace the wall in the raster G-buffer.
+         * Use the corridor's existing panel, with independent material/triangle copies. */
+        {
+            std3D_sceneFrame_t effect = scene;
+            std3D_sceneMaterial_t effectMaterials[3] = {scene.materials[0], scene.materials[1], {0}};
+            std3D_sceneTri_t effectFaces[6];
+            memcpy(effectFaces, scene.tris, sizeof effectFaces);
+            static const uint8_t emptyTex[4] = {0,0,0,255};
+            static const uint8_t glowTex[4] = {255,0,0,255};
+            effectMaterials[2].flags = STD3D_MAT_FLAG_JKGM_ATLAS;
+            effectMaterials[2].roughnessFactor = 1.0f;
+            effectMaterials[2].cpuAlbedoRgba = emptyTex;
+            effectMaterials[2].cpuAlbedoW = effectMaterials[2].cpuAlbedoH = 1;
+            effectMaterials[2].emissiveFactor[0] = 1.0f;
+            effect.materials = effectMaterials;
+            effect.materialCount = 3;
+            effect.tris = effectFaces;
+            effect.lightCount = 0;
+            std3D_modernConfig_t glowCfg = ptCfg;
+            glowCfg.rtMode = STD3D_RT_OFF;
+            glowCfg.aaMode = STD3D_AA_OFF;
+            glowCfg.casSharpness = 0;
+            glowCfg.ditherOutput = 0;
+            effect.triCount = 4;
+            vk_pathtrace_reset_history(&pt);
+            CHECK(vk_rt_update_scene(&rt, &vk, &effect, &glowCfg) &&
+                  vk_pathtrace_render_frame(&pt, &vk, &rt, NULL, &effect, &glowCfg) &&
+                  vk_backend_readback_rgba8(&vk, reference, frameBytes, NULL, NULL),
+                  "Read raster background without effect");
+            effect.triCount = 6;
+            const uint32_t cutFlags[] = {0, STD3D_SURF_FLAG_ALPHA_TEST, STD3D_SURF_FLAG_TRANSLUCENT};
+            for (unsigned k = 0; k < 3; ++k) {
+                effectFaces[4].matId = effectFaces[5].matId = 2;
+                effectFaces[4].surfaceFlags = effectFaces[5].surfaceFlags = STD3D_SURF_FLAG_DYNAMIC_3DO | cutFlags[k];
+                effectMaterials[2].cpuEmissiveRgba = emptyTex;
+                vk_pathtrace_reset_history(&pt);
+                CHECK(vk_rt_update_scene(&rt, &vk, &effect, &glowCfg) &&
+                      vk_pathtrace_render_frame(&pt, &vk, &rt, NULL, &effect, &glowCfg) &&
+                      vk_backend_readback_rgba8(&vk, rgba, frameBytes, NULL, NULL) &&
+                      !memcmp(reference, rgba, frameBytes),
+                      "Vulkan blank glow card preserves background");
+                effectMaterials[2].cpuEmissiveRgba = glowTex;
+                vk_pathtrace_reset_history(&pt);
+                CHECK(vk_rt_update_scene(&rt, &vk, &effect, &glowCfg) &&
+                      vk_pathtrace_render_frame(&pt, &vk, &rt, NULL, &effect, &glowCfg) &&
+                      vk_backend_readback_rgba8(&vk, rgba, frameBytes, NULL, NULL),
+                      "Render Vulkan active glow card");
+                int brighter = 0, darkened = 0;
+                for (size_t j = 0; j < frameBytes; j += 4) {
+                    brighter += rgba[j] > reference[j] + 5;
+                    darkened += rgba[j] + 2 < reference[j] || rgba[j+1] + 2 < reference[j+1] ||
+                                rgba[j+2] + 2 < reference[j+2];
+                }
+                printf("[INFO] Glow card flags %u: brighter=%d darkened=%d\n", cutFlags[k], brighter, darkened);
+                CHECK(brighter > 100 && darkened == 0, "Vulkan glow adds light without darkening background");
+                // Move the same active card behind the opaque back wall. It
+                // must not bleed through or change any underlying pixels.
+                for (int f = 4; f < 6; ++f)
+                    for (int v = 0; v < 3; ++v)
+                        effectFaces[f].v[v].pos[1] = effectFaces[f].v[v].prevPos[1] = 3.5f;
+                vk_pathtrace_reset_history(&pt);
+                CHECK(vk_rt_update_scene(&rt, &vk, &effect, &glowCfg) &&
+                      vk_pathtrace_render_frame(&pt, &vk, &rt, NULL, &effect, &glowCfg) &&
+                      vk_backend_readback_rgba8(&vk, rgba, frameBytes, NULL, NULL) &&
+                      !memcmp(reference, rgba, frameBytes),
+                      "Opaque wall occludes active Vulkan glow");
+                effectFaces[4] = scene.tris[4];
+                effectFaces[5] = scene.tris[5];
+            }
+        }
         /* An alpha-zero panel should be indistinguishable from no panel for primary,
          * shadow and AO rays, even with OMM requested. Keep the frame seed fixed. */
         scene.lightCount = 2;
