@@ -266,6 +266,9 @@ LABEL_1:
                     jkGuiMultiplayer_dword_5564E8 = stdPlatform_GetTimeMsec() - 5001u;
 #if defined(PLATFORM_DIRECTPLAY) && defined(QOL_IMPROVEMENTS)
                     // Added: keep the last retail IPv4 address separate from GNS.
+#ifdef PLATFORM_JKZONE
+                    if ( !stdComm_JKZone_bActive ) // it holds the lobby then
+#endif
                     wuRegistry_GetWString(stdComm_bDirectPlay ? "lastDirectPlayHost" : "lastConnectedHost",
                         jkGuiMultiplayer_ipText, 0x100, u"127.0.0.1");
 #endif

@@ -1306,6 +1306,10 @@ int stdComm_OpenConnection(void* a)
         if ((intptr_t)a != expected || stdComm_GNS_bForceStubs) return 0x80004005;
     }
 #endif
+#ifdef PLATFORM_DIRECTPLAY
+    // Added: leave the retail provider before any other one takes over.
+    if (stdComm_bDirectPlay) stdComm_DP_Select(0);
+#endif
 #ifdef PLATFORM_JKZONE
     // Added: the second connection is JK Zone's.
     stdComm_JKZone_bActive = ((intptr_t)a == STDCOMM_JKZONE_CONNECTION);

@@ -618,10 +618,9 @@ int jkGuiNetHost_Show(jkMultiEntry3 *pMultiEntry)
     jk_snwprintf(jkGuiNetHost_portText, 0x20u, u"%d", jkGuiNetHost_portNum);
     jkGuiNetHost_pElements[NETHOST_PORT_TEXTBOX].wstr = jkGuiNetHost_portText;
 #ifdef PLATFORM_DIRECTPLAY
-    // Added: retail uses DirectPlay ports and multiplayer episodes.
+    // Added: retail uses DirectPlay's own ports.
     jkGuiNetHost_pElements[NETHOST_PORT_LABEL].bIsVisible = !stdComm_bDirectPlay;
     jkGuiNetHost_pElements[NETHOST_PORT_TEXTBOX].bIsVisible = !stdComm_bDirectPlay;
-    jkGuiNetHost_aSettingsElements[5].bIsVisible = !stdComm_bDirectPlay;
 #endif
     jkGuiNetHost_pElements[NETHOST_PORT_TEXTBOX].selectedTextEntry = 31;
 #endif
