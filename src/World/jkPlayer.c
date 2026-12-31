@@ -1705,21 +1705,27 @@ void jkPlayer_SetMpcInfo(char16_t *name, char *model, char *pSoundClass, char *s
     jkPlayer_mpcInfoSet = 1;
     
     // TODO macro these
-    _strncpy(jkPlayer_model, model, 0x1Fu);
+    if (model && jkPlayer_model != model)
+        _strncpy(jkPlayer_model, model, 0x1Fu);
     jkPlayer_model[31] = 0;
-    _strncpy(jkPlayer_soundClass, pSoundClass, 0x1Fu);
+    if (pSoundClass && jkPlayer_soundClass != pSoundClass)
+        _strncpy(jkPlayer_soundClass, pSoundClass, 0x1Fu);
     jkPlayer_soundClass[31] = 0;
-    _strncpy(jkPlayer_sideMat, sidemat, 0x1Fu);
+    if (sidemat && jkPlayer_sideMat != sidemat)
+        _strncpy(jkPlayer_sideMat, sidemat, 0x1Fu);
     jkPlayer_sideMat[31] = 0;
-    _strncpy(jkPlayer_tipMat, tipmat, 0x1Fu);
+    if (tipmat && jkPlayer_tipMat != tipmat)
+        _strncpy(jkPlayer_tipMat, tipmat, 0x1Fu);
     jkPlayer_tipMat[31] = 0;
-    _wcsncpy(jkPlayer_name, name, 0x1Fu);
+    if (name && jkPlayer_name != name)
+        _wcsncpy(jkPlayer_name, name, 0x1Fu);
     jkPlayer_name[31] = 0;
 }
 
 void jkPlayer_SetPlayerName(char16_t *name)
 {
-    _wcsncpy(jkPlayer_name, name, 0x1Fu);
+    if (name && jkPlayer_name != name)
+        _wcsncpy(jkPlayer_name, name, 0x1Fu);
     jkPlayer_name[31] = 0;
 }
 

@@ -6,14 +6,33 @@ the fork-specific delta and the evidence used to justify it.
 
 ## Unreleased
 
-- Draw JkGfxMod pictures that only glow without a black square with GPU
-  lighting and the Modern and Ultra presets. EMJK and JK Remastered give muzzle
-  flashes, bolts and explosions an albedo factor of all zeros. The captured
-  scene took that for "not set", so the empty flash was a dark box around the
-  muzzle and every shot left a black square on the wall. Reported by Wushu Jedi.
-  Vulkan raster (rays off) now composites zero-coverage emission with a
-  depth-tested additive HDR pass rather than overwriting the G-buffer.
-  RT hybrid and path tracing retain their existing visibility implementation.
+- Draw JkGfxMod pictures that only glow without a black square across OpenGL
+  GPU lighting (Modern and Ultra presets) and all three Vulkan modes (Raster,
+  RT Hybrid, and Path-Traced GI). EMJK and JK Remastered give muzzle flashes,
+  bolts and explosions an albedo factor of all zeros. The captured scene took
+  that for "not set", so the empty flash was a dark box around the muzzle and
+  every shot left a black square on the wall. Reported by Wushu Jedi.
+  OpenGL composites zero-coverage emission additively with the translucent
+  pass; Vulkan Raster excludes glow-only cards from the opaque G-buffer and
+  composites them via a depth-tested additive HDR pass; Vulkan RT Hybrid and
+  Path-Traced GI exclude them from opaque visibility, shadows, AO, GI, and
+  Opacity Micromaps while additively accumulating fog-attenuated world and
+  unfogged POV emission along primary rays before albedo demodulation.
+- Guard COG `SetThingModel`, particle lifecycle, `jkSetWeaponMesh`, and
+  `jkPlayer_SetMpcInfo` against union type confusion, dangling player info
+  allocations, and overlapping self-copies found under AddressSanitizer with
+  modded/bot scripts (such as RBots):
+  - `SetThingModel` and `sithThing_SetThingModel` now require a valid
+    `RD_THING_MODEL3` non-particle thing (and skip `sithDSSThing_SetModel`
+    sync when no model changed).
+  - `sithParticle_Update`, `sithParticle_Initalize`,
+    `sithParticle_DestroyParticle`, and `sithParticle_Free` validate
+    `renderData.type == RD_THING_PARTICLE && renderData.particlecloud` and
+    reset `renderData.type = RD_THING_NONE` on free.
+  - `jkCog_SetWeaponMesh` only allocates a `jkPlayerInfo` slot when the target
+    is an actor or player.
+  - `jkPlayer_SetMpcInfo` and `jkPlayer_SetPlayerName` skip overlapping
+    self-copies to avoid C99 `strncpy`/`wcsncpy` undefined behavior.
 
 ## 2026-12-31 · Explosions with GPU lighting, and games with the original Jedi Knight (`openjedaii-2026.12.31.1`)
 
