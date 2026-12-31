@@ -132,6 +132,8 @@ or test co-op and multiplayer with a host and client on the same machine.
 These tools require a separate opt-in Linux build. Player builds keep the
 agent hooks off.
 
+To play with people who use the original Jedi Knight, pick **DirectPlay TCP/IP (retail JK)** when you join or host. [How it works](docs/BINARY_RELEASES.md#play-with-the-original-jedi-knight)
+
 For competitive multiplayer, the JK Zone connection lets desktop players join and host [jediknight.zone](https://jediknight.zone) games, playing alongside the browser players there. It brings the site's lobby and room chat into the game, gets each host's level and mod, and makes direct WebRTC links. It also supports the browser build's optional hit rules, Hit what you see. [JK Zone guide](docs/JKZONE.md) · [Joining step by step](docs/JKZONE_JOINING.md)
 
 ## Original fork fixes and credit

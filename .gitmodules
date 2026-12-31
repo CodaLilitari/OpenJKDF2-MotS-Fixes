@@ -58,3 +58,8 @@
 	url = https://github.com/Mbed-TLS/mbedtls.git
 	branch = v3.6.8
 	shallow = true
+[submodule "OpenDPlay"]
+	path = lib/OpenDPlay
+	url = https://github.com/CodaLilitari/OpenDPlay.git
+	branch = main
+	shallow = true
