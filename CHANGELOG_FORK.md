@@ -4,6 +4,13 @@ This file records behavior, compatibility, build, and validation changes made
 for this fork.  Upstream history remains available in Git; this log describes
 the fork-specific delta and the evidence used to justify it.
 
+## Unreleased
+
+- Show explosions, smoke, sparks, Force effects and everything else that is a
+  sprite or a particle cloud with GPU lighting, the Modern and Ultra presets
+  and Vulkan. These pictures are drawn from a captured scene, which held the
+  level, its 3DO models and lightsabers only. Reported by Wushu Jedi.
+
 ## 2026-12-30 · Lighting performance and replacement textures (`openjedaii-2026.12.30.1`)
 
 - GPU lighting reuses the material properties it infers from a name and
