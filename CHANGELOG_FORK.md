@@ -4,6 +4,25 @@ This file records behavior, compatibility, build, and validation changes made
 for this fork.  Upstream history remains available in Git; this log describes
 the fork-specific delta and the evidence used to justify it.
 
+## 2026-12-31 · Bounded collision search stack (`openjedaii-2026.12.31.3`)
+
+- Bound the static collision search stack in `src/Engine/sithCollision.c` and
+  raise standalone depth from `4` to `16` via `SITHCOLLISION_MAX_STACK`
+  (`src/engine_config.h`, `symbols.syms`) while preserving 4-slot layout and
+  RAM footprints on legacy retail mmap and retro-homebrew targets:
+  - Prevents `global-buffer-overflow` on `sithCollision_aNumStackCollisions`
+    and its three companion stack arrays when synchronous collision chains
+    (such as point-blank saber-deflection `FireProjectile` ping-pong or
+    explosion/COG recursion) nest 4+ levels deep.
+  - Guards all 13 stack-operating routines against overflow and underflow;
+    `sithCollision_MoveThing` returns `0.0` at the stack ceiling to halt
+    unbounded synchronous deflection recursion without wall-tunneling, and
+    `sithCollision_HasLOS` / `sithCollision_CheckPathClear` fail closed
+    (`return 0`) on overflow.
+  - Adds the asset-free ASan/UBSan `collision-stack` host regression test
+    (`src/Tests/collision_stack_test.c`, `src/Tests/run_collision_stack_test.py`)
+    wired into `src/Tests/run_host_regressions.py` (50/50 groups passing).
+
 ## 2026-12-31 · Glow-only pack materials (OpenGL & Vulkan) and RBots/COG safety (`openjedaii-2026.12.31.2`)
 
 - Draw JkGfxMod pictures that only glow without a black square across OpenGL
