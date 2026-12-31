@@ -18,6 +18,12 @@ the fork-specific delta and the evidence used to justify it.
   driver that exchanges buffers, the screen then switched between the new
   picture and old ones, such as the character list opened before it. This also
   comes from upstream. Reported by Wushu Jedi.
+- Play with people who use the original Jedi Knight. **DirectPlay TCP/IP (retail
+  JK)** is a third connection beside Valve GNS and JK Zone, for joining and for
+  hosting, on Linux, macOS and Windows x64. It comes from
+  [upstream pull request 586](https://github.com/shinyquagsire23/OpenJKDF2/pull/586)
+  and [OpenDPlay](https://github.com/CodaLilitari/OpenDPlay), now a submodule.
+  [How to use it](docs/BINARY_RELEASES.md#play-with-the-original-jedi-knight)
 
 ## 2026-12-30 · Lighting performance and replacement textures (`openjedaii-2026.12.30.1`)
 
