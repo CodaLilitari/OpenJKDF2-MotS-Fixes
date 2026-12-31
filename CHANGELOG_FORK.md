@@ -4,6 +4,14 @@ This file records behavior, compatibility, build, and validation changes made
 for this fork.  Upstream history remains available in Git; this log describes
 the fork-specific delta and the evidence used to justify it.
 
+## Unreleased
+
+- Draw JkGfxMod pictures that only glow without a black square with GPU
+  lighting and the Modern and Ultra presets. EMJK and JK Remastered give muzzle
+  flashes, bolts and explosions an albedo factor of all zeros. The captured
+  scene took that for "not set", so the empty flash was a dark box around the
+  muzzle and every shot left a black square on the wall. Reported by Wushu Jedi.
+
 ## 2026-12-31 · Explosions with GPU lighting, and games with the original Jedi Knight (`openjedaii-2026.12.31.1`)
 
 - Show explosions, smoke, sparks, Force effects and everything else that is a

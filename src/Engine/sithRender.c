@@ -1135,8 +1135,9 @@ static uint32_t sithRender_CaptureMaterialToScene(std3D_sceneFrame_t* scene,
                     if (dds->displacement_texture_id != 0) {
                         sm.flags |= STD3D_MAT_FLAG_HAS_DISPLACEMENT;
                     }
-                    if (dds->albedo_factor[0] > 0.0f || dds->albedo_factor[1] > 0.0f ||
-                        dds->albedo_factor[2] > 0.0f || dds->albedo_factor[3] > 0.0f) {
+                    // Altered: all zeros is a real setting. JkGfxMod packs use it for a picture
+                    // that only glows, or shows nothing, like a muzzle flash at rest.
+                    if (dds->texture_loaded) {
                         sm.albedoFactor[0] = (float)dds->albedo_factor[0];
                         sm.albedoFactor[1] = (float)dds->albedo_factor[1];
                         sm.albedoFactor[2] = (float)dds->albedo_factor[2];
