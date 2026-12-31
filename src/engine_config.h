@@ -158,6 +158,16 @@
 #define RDMODEL3_MAX_VERTICES (512)
 #endif
 
+// Added: collision search stack depth. Retail JK.EXE maps these arrays to
+// fixed 4-slot addresses; standalone desktop/WASM/mobile builds raise the cap
+// to absorb deep synchronous COG/deflection chains while preserving legacy
+// mmap layout and retro-homebrew RAM footprints.
+#if defined(NO_JK_MMAP) && !defined(TARGET_RETRO_HOMEBREW)
+#define SITHCOLLISION_MAX_STACK (16)
+#else
+#define SITHCOLLISION_MAX_STACK (4)
+#endif
+
 #if defined(TARGET_RETRO_HOMEBREW)
 #define RDCACHE_MAX_TRIS (0x80) // theoretical max 0x800?
 #define RDCACHE_MAX_VERTICES (0x180) // theoretical max 0x1800?
