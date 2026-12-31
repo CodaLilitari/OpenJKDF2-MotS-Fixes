@@ -137,6 +137,57 @@ int main(void)
     REQUIRE(glModernPbr_RenderScene(&scene, &cfg, &draw));
     checkPixel("blackout suppresses bloom", 1, 0, 0, 0);
 
+    /* A JkGfxMod picture with an albedo factor of all zeros only glows. The
+     * blank frame of a muzzle flash shows nothing at all, and the glow of an
+     * explosion is added to the wall, whichever way the face is cut out. */
+    draw.colorFade = 1;
+    for (int k=0; k<3; k++) tri[1].v[k].emissiveRGB[1] = 0;
+    static const unsigned char black[] = {0,0,0,255}, white[] = {255,255,255,255};
+    GLuint only[2];
+    glGenTextures(2, only);
+    for (int i=0; i<2; i++) {
+        glBindTexture(GL_TEXTURE_2D, only[i]);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, 1, 1, 0, GL_RGBA, GL_UNSIGNED_BYTE, i ? white : black);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    }
+    std3D_sceneMaterial_t wall = {.albedoFactor={1,1,1,1}, .roughnessFactor=1};
+    std3D_sceneMaterial_t blank = {.albedoTexId=only[0], .roughnessFactor=1, .matName="blank"};
+    std3D_sceneMaterial_t flash = {.albedoTexId=only[0], .emissiveTexId=only[1], .emissiveFactor={0,0,1},
+                                   .roughnessFactor=1, .matName="flash"};
+    std3D_sceneFrame_t made;
+    std3D_sceneInit(&made);
+    std3D_sceneBeginFrame(&made, 0);
+    tri[0].matId = std3D_sceneRegisterMaterial(&made, &wall);
+    const uint32_t blankId = std3D_sceneRegisterMaterial(&made, &blank);
+    const uint32_t flashId = std3D_sceneRegisterMaterial(&made, &flash);
+    scene.materials = made.materials;
+    scene.materialCount = made.materialCount;
+    const uint32_t cuts[] = {STD3D_SURF_FLAG_TRANSLUCENT, STD3D_SURF_FLAG_ALPHA_TEST, 0};
+    for (int i=0; i<3; i++) {
+        tri[1].surfaceFlags = cuts[i];
+        for (int k=0; k<3; k++) tri[1].v[k].colorRGBA[3] = i==0 ? 0.5f : 1;
+        tri[1].matId = blankId;
+        REQUIRE(glModernPbr_RenderScene(&scene, &cfg, &draw));
+        checkPixel("blank picture", 0, 1, 0, 0);
+        checkPixel("blank picture's glow", 1, 0, 0, 0);
+        tri[1].matId = flashId;
+        REQUIRE(glModernPbr_RenderScene(&scene, &cfg, &draw));
+        checkPixel("glow over the wall", 0, 1, 0, i==0 ? 0.425f : 0.85f);
+        scene.fogEnabled = scene.fogMode = 1; scene.fogEnd = 0.001f;
+        scene.fogMaxOpacity = 1; scene.fogColorRGB[1] = 1;
+        tri[1].matId = blankId;
+        REQUIRE(glModernPbr_RenderScene(&scene, &cfg, &draw));
+        checkPixel("blank picture in fog", 0, 0, 1, 0);
+        scene.fogEnabled = scene.fogMode = 0;
+    }
+    std3D_sceneShutdown(&made);
+    glDeleteTextures(2, only);
+    memset(&scene.fogColorRGB, 0, sizeof scene.fogColorRGB);
+    scene.fogEnd = scene.fogMaxOpacity = 0;
+    scene.materials = NULL;
+    scene.materialCount = 0;
+    tri[0].matId = tri[1].matId = 0;
+
     /* Two coincident light sources, with an occluder between them and the
      * receiver. Only the green source casts shadows, independent of order. */
     draw.colorFade = 1;
