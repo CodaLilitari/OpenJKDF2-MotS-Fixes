@@ -206,7 +206,7 @@ void jkCog_SetWeaponMesh(sithCog *ctx)
     if ( actorThing )
     {
         // MOTS added:
-        if (!actorThing->playerInfo) {
+        if (!actorThing->playerInfo && (actorThing->type == SITH_THING_ACTOR || actorThing->type == SITH_THING_PLAYER)) {
             jkPlayer_FUN_00404fe0(actorThing);
         }
         v4 = actorThing->playerInfo;

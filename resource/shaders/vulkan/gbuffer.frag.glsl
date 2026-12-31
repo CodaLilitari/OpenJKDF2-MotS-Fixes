@@ -138,11 +138,11 @@ void main()
         metallic = 0.0;
     }
 
-    // A zero-coverage card is not geometry. In raster mode, draw the
-    // opaque scene first and then depth-test only these additive cards.
-    // Ray modes retain their existing visibility path.
+    // A zero-coverage card is not opaque geometry. Exclude it from the opaque
+    // G-buffer in both raster and RT hybrid passes; raster composites it via the
+    // specialized glowPass=1 additive pass, while RT hybrid traces it in compute.
     bool glowOnly = matAlbedo.a == 0.0 && (sFlags & SURF_SABER_BLADE) == 0u;
-    if (ubo.rtParams.x == 0u && ((glowPass != 0u) != glowOnly))
+    if ((glowPass != 0u) != glowOnly)
         discard;
 
     bool hasTex = (atlasTile != ATLAS_INVALID);
@@ -151,7 +151,7 @@ void main()
     uint emitTile = emissionTile(matFlags);
     vec3 glow = emitTile == ATLAS_INVALID ? vec3(0.0) : sampleAtlas(emitTile, faceUv).rgb;
     matEmissive = materialEmission(matFlags, matEmissive, glow);
-    if (ubo.rtParams.x == 0u && glowOnly) {
+    if (glowOnly) {
         vec3 emission = matEmissive * 0.85 * texSample.a * inColor.a;
         if ((sFlags & (1u << 7)) == 0u)
             emission = applySceneFog(emission, inLinearDepth) -

@@ -21,9 +21,22 @@ static VkDeviceAddress vk_align_up(VkDeviceAddress addr, VkDeviceSize align)
     return (addr + (align - 1)) & ~(align - 1);
 }
 
+static int vk_tri_is_non_opaque(const std3D_sceneFrame_t* scene, const std3D_sceneTri_t* tri)
+{
+    if (!tri) return 0;
+    if ((tri->surfaceFlags & STD3D_SURF_FLAG_ALPHA_TEST) != 0u) return 1;
+    if ((tri->surfaceFlags & STD3D_SURF_FLAG_SABER_BLADE) == 0u &&
+        scene && scene->materials && tri->matId < scene->materialCount &&
+        scene->materials[tri->matId].albedoFactor[3] == 0.0f) {
+        return 1;
+    }
+    return 0;
+}
+
 /* Hash every position in BLAS order, directly from CPU memory. Avoid reading
  * the mapped upload buffer, which can be write-combined on discrete GPUs. */
-static uint64_t vk_hash_triangle(uint64_t h, const std3D_sceneTri_t* tri, int useOmm)
+static uint64_t vk_hash_triangle(uint64_t h, const std3D_sceneFrame_t* scene,
+                                 const std3D_sceneTri_t* tri, int useOmm)
 {
     for (int v = 0; v < 3; ++v) {
         uint32_t pos[3];
@@ -32,7 +45,7 @@ static uint64_t vk_hash_triangle(uint64_t h, const std3D_sceneTri_t* tri, int us
             h = (h ^ pos[i]) * 1099511628211ull;
     }
     if (useOmm)
-        h = (h ^ (tri->surfaceFlags & STD3D_SURF_FLAG_ALPHA_TEST)) * 1099511628211ull;
+        h = (h ^ (uint64_t)(vk_tri_is_non_opaque(scene, tri) ? 1u : 0u)) * 1099511628211ull;
     return h;
 }
 
@@ -167,9 +180,9 @@ static int vk_build_static_omm(vk_rt_scene_t* rt, vk_context_t* ctx,
     uint32_t alphaIdx = 0;
     uint32_t staticIdx = 0;
     for (uint32_t i = 0; i < scene->triCount; ++i) {
-        uint32_t sFlags = scene->tris[i].surfaceFlags;
-        if (vk_triangle_group(sFlags) != VK_TRI_STATIC) continue;
-        if ((sFlags & STD3D_SURF_FLAG_ALPHA_TEST) != 0u && alphaIdx < alphaTestCount) {
+        const std3D_sceneTri_t* tri = &scene->tris[i];
+        if (vk_triangle_group(tri->surfaceFlags) != VK_TRI_STATIC) continue;
+        if (vk_tri_is_non_opaque(scene, tri) && alphaIdx < alphaTestCount) {
             bits[alphaIdx] = 3u; /* 0b11 = unknown opaque */
             ommTris[alphaIdx].dataOffset = alphaIdx;
             ommTris[alphaIdx].subdivisionLevel = 0;
@@ -913,15 +926,15 @@ int vk_rt_update_scene(vk_rt_scene_t* rt, vk_context_t* ctx,
     uint32_t povCount = 0;
     uint32_t staticAlphaCount = 0;
     for (uint32_t i = 0; i < triCount; ++i) {
-        uint32_t sf = scene->tris[i].surfaceFlags;
-        vk_tri_group_t group = vk_triangle_group(sf);
+        const std3D_sceneTri_t* t = &scene->tris[i];
+        vk_tri_group_t group = vk_triangle_group(t->surfaceFlags);
         if (group == VK_TRI_POV) {
             povCount++;
         } else if (group == VK_TRI_DYNAMIC) {
             dynWorldCount++;
         } else {
             staticCount++;
-            if ((sf & STD3D_SURF_FLAG_ALPHA_TEST) != 0u) {
+            if (vk_tri_is_non_opaque(scene, t)) {
                 staticAlphaCount++;
             }
         }
@@ -955,7 +968,7 @@ int vk_rt_update_scene(vk_rt_scene_t* rt, vk_context_t* ctx,
             vk_tri_group_t group = vk_triangle_group(t->surfaceFlags);
             uint32_t dstIdx = group == VK_TRI_POV ? pIdx++ : (group == VK_TRI_DYNAMIC ? dIdx++ : sIdx++);
             if (buildRt && dstIdx < staticCount)
-                staticHash = vk_hash_triangle(staticHash, t, useOmm);
+                staticHash = vk_hash_triangle(staticHash, scene, t, useOmm);
             vk_pack_gpu_tri(t, &gpuTris[dstIdx]);
             vk_pack_raster_verts(t, &rasterVerts[dstIdx * 3u]);
         }
