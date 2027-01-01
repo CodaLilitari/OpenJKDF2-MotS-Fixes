@@ -416,6 +416,20 @@ people.
   pass. In a Linux build, a level script that asked about a doorway and a
   wall got 12 and -1. The build before the change crashed at the wall.
 
+## 2026-12-23 · Level fog in the modern world pass (`fix/modern-pass-reads-fog-file`)
+
+- The Modern and Ultra presets now use the whole [fog profile](docs/level-fog.md).
+  They keep the opacity and sky settings from the sky rendering update,
+  respect `radial` and `emissiveAttenuation`, and apply `skyMaterials` and
+  `excludeMaterials` to walls, models, sprites and particles. The first-person
+  model stays clear even if `start` is below zero. The blend stays in linear
+  light, so partial fog still looks paler on a bright wall than in Classic.
+- A new host regression draws a synthetic scene with the production pass
+  and shaders on software OpenGL and reads 76 amounts of fog and glow
+  back. A second one runs the hand-off from `sithRender.c` with the
+  production fog module. Both are in the host gate. The change was not
+  run in the game.
+
 ## 2026-12-20 · Co-op door respawns (`mots-fixes-2026.12.20.2`)
 
 - When respawning beside a teammate, check for solid doors and crates

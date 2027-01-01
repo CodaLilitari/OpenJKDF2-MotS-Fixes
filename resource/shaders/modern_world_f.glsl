@@ -17,6 +17,7 @@ layout(std140) uniform ModernCameraUBO
     vec4 u_colorAdd;          // xyz = colorEffects add, w = hdrEmissiveBoost
     vec4 u_fogColor;          // xyz = fog RGB, w = fogMode
     vec4 u_fogParams;         // (start, invRangeOrDensity, maxOpacity, skyFogFactor)
+    vec4 u_fogParams2;        // x = radial (1 = distance from the eye, 0 = depth along the view), y = emissiveAttenuation
     mat4 u_shadowViewProj[2]; // [0] = primary dynamic light shadow, [1] = directional sky shadow
     vec4 u_shadowParams;      // (invShadowMapSize, bias, pcssLightRadius, numShadowMaps)
 };
@@ -60,7 +61,8 @@ uniform sampler2D u_shadowMap1;
 uniform int u_texMode;        // 0 = untextured, 1 = paletted R8, 2 = 16bpp BGR, 3 = RGBA expanded/JKGM
 uniform int u_blendMode;      // 2 = opaque, 5 = srcalpha cutout, 6 = translucent invsrcalpha
 uniform float u_pointShare;
-uniform int u_surfaceClass;   // 0 = normal, 1 = sky, 2 = fog exempt
+uniform int u_surfaceClass;   // 0 = normal, 1 = sky
+uniform int u_fogClass;       // 0 = fogged by distance, 1 = sky (takes skyFogFactor), 2 = exempt
 uniform int u_saberRgbEnabled;
 uniform vec3 u_saberRgbColor;
 uniform vec4 u_albedoFactor;
@@ -581,16 +583,16 @@ void main(void)
 
     // Per-pixel depth fog (linear or exp2)
     int fogMode = int(u_fogColor.w + 0.5);
-    if (fogMode != 0 && u_surfaceClass != 2)
+    if (fogMode != 0 && u_fogClass != 2)
     {
         float fogFactor = 0.0;
-        if (isSky)
+        if (u_fogClass == 1)
         {
             fogFactor = u_fogParams.w;
         }
         else
         {
-            float dist = length(v_viewPos);
+            float dist = (u_fogParams2.x > 0.5) ? length(v_viewPos) : abs(v_viewPos.z);
             if (fogMode == 1)
                 fogFactor = clamp((dist - u_fogParams.x) * u_fogParams.y, 0.0, 1.0);
             else
@@ -602,7 +604,7 @@ void main(void)
         }
         vec3 fogLin = glowOnly ? vec3(0.0) : pow(max(u_fogColor.rgb, vec3(0.0)), vec3(2.2));
         colorOut = mix(colorOut, fogLin * u_colorTint.rgb, fogFactor);
-        emissiveLin *= (1.0 - fogFactor);
+        emissiveLin *= (1.0 - fogFactor * u_fogParams2.y);
     }
 
     // Classic adds flashes to display RGB after fog, including signed offsets.
