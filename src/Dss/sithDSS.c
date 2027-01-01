@@ -644,6 +644,14 @@ int sithDSS_ProcessAnimStatus(SithMessage *pMsg)
     else
     {
         rdsurface = sithSurface_GetByIdx(idx);
+        // Added: A co-op host rebuilds things before reading saved animations.
+        // A temporary effect in this slot would otherwise leave its parent on
+        // a restored wall, stopping the wall as soon as that thing disappears.
+        if (rdsurface && sithMulti_IsCoop())
+        {
+            memset(rdsurface, 0, sizeof(*rdsurface));
+            rdsurface->index = idx;
+        }
     }
     if (!rdsurface) {
         rdsurface = sithSurface_Alloc();

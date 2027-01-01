@@ -567,6 +567,28 @@ static void test_saved_game(void)
     puts("PASS a guest gets the level of a host who goes on from a saved game, single player's too");
 }
 
+// Added: On a saved start, rebuilding things can occupy an animation slot
+// before the saved wall that used it is read back (MotS Rebel Base).
+static void test_saved_wall_replaces_thing_light(void)
+{
+    g_who = "a saved wall over a temporary thing light";
+    sithNet_isMulti = sithNet_isServer = g_campaign = 1;
+    playerThingIdx = HOST_SLOT;
+    new_level();
+    sithTime_g_msecGameTime = 0;
+    begin_cels(WATERFALL, 0);
+    sithDSS_AnimStatus(&sithSurface_aSurfaces[0], 0, 4);
+    CHECK(g_numSent == 1);
+
+    forget_anims();
+    CHECK(sithSurface_SetThingLight(&g_things[SPARE], 1, 1, 1) == &sithSurface_aSurfaces[0]);
+    CHECK(sithDSS_ProcessAnimStatus(&g_sent[0]) == 1);
+    ++g_things[SPARE].signature;
+    run_for(3);
+    CHECK(anims_of(WATERFALL, HOST_SLOT) == 1);
+    CHECK(g_surfaces[WATERFALL].surfaceInfo.face.wallCel == 1);
+}
+
 // In every other game a level's start is what the scripts make of it, and leaves no marks.
 static void test_other_games(void)
 {
@@ -802,6 +824,7 @@ int main(void)
     g_scene = -1;
     test_guest();
     test_saved_game();
+    test_saved_wall_replaces_thing_light();
     test_other_games();
     test_scene();
     test_marks();
