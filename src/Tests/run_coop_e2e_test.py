@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Live two-instance headless Valve GNS loopback E2E verification for Online SP Co-op.
+"""Live two-instance headless Valve GNS loopback checks for JKCP v2 campaigns.
 
 Compiles a lightweight headless driver against the built sith_engine object files
 from openjkdf2-coop-build (testing the exact production engine without modifying
@@ -12,13 +12,14 @@ processes (Host + Client 2) communicating over real Valve GNS UDP loopback
                           AI alive & synced (SITH_TF_INVULN on client),
                           friendly fire off, enemy-kill scoreboard, checkpoint/respawn.
     2. 07yun.jkl        - Single-walkplayer boss map: both players spawn cleanly,
-                          Yun boss HP scaled, Yun targets/damages Client 2,
+                          Yun takes reduced damage at unchanged maximum health,
+                          targets and damages Client 2,
                           killing Yun with Host dead triggers level end cleanly.
     3. 08escape88.jkl   - Respawn near living teammate instead of entrance softlock.
 
   MotS:
     4. s1l1_rebelbase.jkl - Kyle hero, friendly Rebels do not attack Client 2,
-                            shared objectives/keys sync, enemy scaling & scoreboard.
+                            shared objectives/keys sync, AI wake-up & scoreboard.
     5. Resume a freshly saved Rebel Base host, then join and check shared inventory.
     6. s2l1_palace.jkl    - Mara (marawalkplayer), Campaign Default Mara + custom skin,
                             SP weapons/ammo/Force preserved across Co-op spawn.
@@ -71,6 +72,7 @@ E2E_DRIVER_C = r'''
 #include "Main/jkAI.h"
 #include "Main/sithMain.h"
 #include "Gameplay/jkCoop.h"
+#include "Gameplay/jkCoopLook.h"
 #include "Gameplay/sithPlayer.h"
 #include "Gameplay/sithInventory.h"
 #include "Gameplay/sithTime.h"
@@ -339,13 +341,18 @@ static int run_host(const char* scenario, int port, int isMots, const char* epis
         }
     }
 
+    // Added: V2 keeps the boss's scripted health when another player joins.
+    SithThing* soloYun = !strcmp(scenario, "jk1_07yun") ? find_actor_matching(1, 0) : NULL;
+    flex_t soloMaxHp = soloYun ? soloYun->actorParams.maxHealth : 0.0f;
     int invuln0 = 0;
     int actors0 = count_living_actors(&invuln0);
     char buf[1024];
     snprintf(buf, sizeof(buf),
-        "\"role\":\"host\",\"scenario\":\"%s\",\"map\":\"%s\",\"diff\":%d,\"coop\":%d,\"numThings\":%d,\"livingActors\":%d,\"maxPlayers\":%d",
+        "\"role\":\"host\",\"scenario\":\"%s\",\"map\":\"%s\",\"diff\":%d,\"coop\":%d,\"numThings\":%d,\"livingActors\":%d,\"maxPlayers\":%d,"
+        "\"protocol\":%u,\"rules\":%u,\"metaFlags\":%u",
         scenario, sithWorld_g_pCurrentWorld->map_jkl_fname, jkPlayer_setDiff,
-        sithMulti_IsCoop(), sithWorld_g_pCurrentWorld->numThingsLoaded, actors0, jkPlayer_maxPlayers);
+        sithMulti_IsCoop(), sithWorld_g_pCurrentWorld->numThingsLoaded, actors0, jkPlayer_maxPlayers,
+        (unsigned)cfg.protocolVersion, (unsigned)cfg.rules, (unsigned)cfg.metaFlags);
     emit_json("host_ready", buf);
     const char* readyFile = getenv("OPENJKDF2_TEST_HOST_READY");
     if (readyFile) {
@@ -378,6 +385,8 @@ static int run_host(const char* scenario, int port, int isMots, const char* epis
     int connectedPeak = count_connected_players();
     int peerSlot = find_player_slot(pPeer);
     int hostSlot = find_player_slot(sithPlayer_g_pLocalPlayerThing);
+    jkCoopLook story;
+    jkCoopLook_GetStory(jkMain_aLevelJklFname, &story);
 
     if (strcmp(scenario, "jk1_01narshadda") == 0)
     {
@@ -461,7 +470,6 @@ static int run_host(const char* scenario, int port, int isMots, const char* epis
             pYun = find_actor_matching(-1, 0); // fallback to first hostile actor in 07yun
         int yunIsBoss = pYun ? jkCoop_IsBossActor(pYun) : 0;
         flex_t yunMaxHp = pYun ? pYun->actorParams.maxHealth : 0.0f;
-        flex_t expectedScale = jkCoop_ComputeEnemyHealthScale(count_connected_players(), 1);
 
         // Position Peer near Yun and verify Yun targets/damages Peer via AI + jkAI_SpecialAttack.
         int yunTargetedPeer = 0;
@@ -469,13 +477,24 @@ static int run_host(const char* scenario, int port, int isMots, const char* epis
         flex_t peerHpStart = pPeer->actorParams.health;
         if (pYun && pYun->actor && pYun->sector)
         {
+            // Added: Compare identical hits in one tick so Yun's own damage modifier
+            // applies to both. Only the second has two-player toughness.
+            uint32_t savedRules = jkCoop_GetRules();
+            flex_t beforeHit = pYun->actorParams.health;
+            jkCoop_SetRules(savedRules & ~JK_COOP_RULE_ENEMY_SCALING);
+            sithThing_DamageThing(pYun, pPeer, 14.0f, SITH_DAMAGE_ENERGY);
+            jkCoop_SetRules(savedRules);
+            flex_t baseDamage = beforeHit - pYun->actorParams.health;
+            beforeHit = pYun->actorParams.health;
+            sithThing_DamageThing(pYun, pPeer, 14.0f, SITH_DAMAGE_ENERGY);
+            flex_t damageTaken = beforeHit - pYun->actorParams.health;
+
             rdVector3 nearYun = pYun->position;
             nearYun.x += 0.25f;
             rdVector_Copy3(&pPeer->position, &nearYun);
             sithThing_SetSector(pPeer, pYun->sector, 0);
 
-            // Kill host BEFORE Yun attack check & Yun death so Yun must target Peer and
-            // 07_yun.cog's GetThingHealth(player)<=0 check exercises the living-teammate fallback!
+            // The guest must be the only living player when Yun attacks and dies.
             sithPlayer_g_pLocalPlayerThing->actorParams.health = 0.0f;
             sithPlayer_g_pLocalPlayerThing->flags |= SITH_TF_DEAD;
 
@@ -506,8 +525,8 @@ static int run_host(const char* scenario, int port, int isMots, const char* epis
                 yunDamagedPeer = 1;
             pump_ticks(25, 20);
 
-            // Verify living-teammate health fallback while host is dead.
-            flex_t fallbackHp = jkCoop_GetPartyAliveHealthFallback(sithPlayer_g_pLocalPlayerThing);
+            int peerAlone = hostSlot >= 0 && !jkCoop_IsPlayerAlive(hostSlot) && jkCoop_IsPlayerAlive(peerSlot)
+                && jkCoop_GetAnyLivingPlayerThing() == pPeer;
 
             // Now Peer kills Yun while Host is dead -> 07_yun.cog should trigger jkEndLevel(1)!
             sithMain_bEndLevel = 0;
@@ -529,13 +548,13 @@ static int run_host(const char* scenario, int port, int isMots, const char* epis
             int reportedConn = (connectedPeak > curConn) ? connectedPeak : curConn;
             snprintf(buf, sizeof(buf),
                 "\"role\":\"host\",\"scenario\":\"%s\",\"connected\":%d,\"yunFound\":1,"
-                "\"yunIsBoss\":%d,\"yunMaxHp\":%.2f,\"expectedScale\":%.3f,"
+                "\"yunIsBoss\":%d,\"yunMaxHp\":%.2f,\"soloMaxHp\":%.2f,\"baseDamage\":%.3f,\"damageTaken\":%.3f,"
                 "\"yunTargetedPeer\":%d,\"yunDamagedPeer\":%d,\"peerHpStart\":%.2f,"
-                "\"fallbackHp\":%.2f,\"endTriggered\":%d,\"endPath\":%d",
+                "\"peerAlone\":%d,\"endTriggered\":%d,\"endPath\":%d",
                 scenario, reportedConn, yunIsBoss,
-                (double)yunMaxHp, (double)expectedScale,
+                (double)yunMaxHp, (double)soloMaxHp, (double)baseDamage, (double)damageTaken,
                 yunTargetedPeer, yunDamagedPeer, (double)peerHpStart,
-                (double)fallbackHp, endTriggered, jkCoop_GetPendingEndLevelPath());
+                peerAlone, endTriggered, jkCoop_GetPendingEndLevelPath());
             emit_json("host_done", buf);
         }
         else
@@ -649,23 +668,23 @@ static int run_host(const char* scenario, int port, int isMots, const char* epis
             "\"damageWakeArmed\":%d,"
             "\"hostileDelta\":%d,\"friendlyDelta\":%d,\"scoreStart\":%d,\"scoreAfterHostile\":%d",
             scenario, count_connected_players(),
-            jkCoop_GetCampaignHeroModel() ? jkCoop_GetCampaignHeroModel() : "",
+            story.aModel,
             pRebel ? 1 : 0, rebelAttackedPeer, pHostile ? 1 : 0,
             damageWakeArmed, hostileDelta, friendlyDelta, scoreStart, scoreAfterHostile);
         emit_json("host_done", buf);
     }
     else if (strcmp(scenario, "mots_s2l1_palace") == 0)
     {
-        const char* heroModel = jkCoop_GetCampaignHeroModel();
-        jkCoop_SetUseCampaignDefaultSkin(1);
-        const char* defaultEff = jkCoop_GetEffectivePlayerModel();
-        jkCoop_SetUseCampaignDefaultSkin(0);
-        jkCoop_SetSelectedSkinModel("ky.3do", "ky.snd");
-        const char* customEff = jkCoop_GetEffectivePlayerModel();
-        jkCoop_SetUseCampaignDefaultSkin(1);
+        // Altered: Exercise both the story look and a selectable MotS override.
+        jkCoopLook useStory = {0}, kyle = {.aModel = "kk.3do", .aSoundClass = "ky.snd"};
+        jkCoopLook defaultLook, customLook;
+        jkCoopLook_GetFor(jkMain_aLevelJklFname, &defaultLook);
+        jkCoopLook_SetOwn(&kyle);
+        jkCoopLook_GetFor(jkMain_aLevelJklFname, &customLook);
+        jkCoopLook_SetOwn(&useStory);
 
         // Check SP weapons/ammo/Force bins preserved (e.g. player has SP loadout, not wiped).
-        flex_t saberBin = get_bin_amt(sithPlayer_g_pLocalPlayerThing, SITHBIN_LIGHTSABER);
+        flex_t saberBin = get_bin_amt(sithPlayer_g_pLocalPlayerThing, SITHBIN_MOTS_LIGHTSABER);
         flex_t energyBin = get_bin_amt(sithPlayer_g_pLocalPlayerThing, SITHBIN_ENERGY);
         flex_t manaBin = get_bin_amt(sithPlayer_g_pLocalPlayerThing, SITHBIN_FORCEMANA);
         int forceUnlocked = !jkCoop_IsForceAlignmentLocked();
@@ -676,7 +695,7 @@ static int run_host(const char* scenario, int port, int isMots, const char* epis
             "\"heroModel\":\"%s\",\"defaultEff\":\"%s\",\"customEff\":\"%s\","
             "\"saberBin\":%.2f,\"energyBin\":%.2f,\"manaBin\":%.2f,\"forceUnlocked\":%d",
             scenario, count_connected_players(),
-            heroModel ? heroModel : "", defaultEff ? defaultEff : "", customEff ? customEff : "",
+            story.aModel, defaultLook.aModel, customLook.aModel,
             (double)saberBin, (double)energyBin, (double)manaBin, forceUnlocked);
         emit_json("host_done", buf);
     }
@@ -689,11 +708,10 @@ static int run_host(const char* scenario, int port, int isMots, const char* epis
         snprintf(buf, sizeof(buf),
             "\"role\":\"host\",\"scenario\":\"%s\",\"connected\":%d,\"livingActors\":%d,\"heroModel\":\"%s\"",
             scenario, stillConnected, living,
-            jkCoop_GetCampaignHeroModel() ? jkCoop_GetCampaignHeroModel() : "");
+            story.aModel);
         emit_json("host_done", buf);
     }
 
-    (void)peerSlot;
     if (doneFile && doneFile[0])
     {
         FILE* fp = fopen(doneFile, "w");
@@ -766,6 +784,14 @@ static int run_client(const char* scenario, int port, int isMots, int expectedDi
     }
     int diffSyncedBeforeLoad = jkPlayer_setDiff;
     int coopCfgDiffBeforeLoad = jkCoop_GetDifficulty();
+    // Added: Inspect the transport welcome before the mission can sync again.
+    jkCoopSessionConfig welcome;
+    if (!stdComm_GNS_GetLastCoopMeta(&welcome))
+    {
+        fprintf(stderr, "Missing JKCP metadata from the GNS welcome\n");
+        shutdown_engine_headless();
+        return 4;
+    }
 
     sithMulti_InitTick(entry.tickRateMs ? entry.tickRateMs : 33);
     if (!jkMain_loadFile2(entry.episodeGobName, entry.mapJklFname))
@@ -820,22 +846,27 @@ static int run_client(const char* scenario, int port, int isMots, int expectedDi
     int goal0Flags = (int)get_bin_amt(sithPlayer_g_pLocalPlayerThing, SITHBIN_GOAL00);
     int hostScoreSeen = jkPlayer_playerInfos[0].score;
     int peerScoreSeen = (playerThingIdx >= 0 && playerThingIdx < 32) ? jkPlayer_playerInfos[playerThingIdx].score : 0;
+    jkCoopLook story;
+    jkCoopLook_GetStory(jkMain_aLevelJklFname, &story);
 
     char buf[1024];
     snprintf(buf, sizeof(buf),
         "\"role\":\"client\",\"scenario\":\"%s\",\"entryIsCoop\":%d,"
+        "\"protocol\":%u,\"rules\":%u,\"metaFlags\":%u,\"reserved\":%u,\"welcomeDiff\":%u,"
         "\"diffBeforeLoad\":%d,\"coopCfgDiff\":%d,\"diffAfterLoad\":%d,"
         "\"numThings\":%d,\"connected\":%d,\"livingActors\":%d,\"invulnActors\":%d,"
         "\"minHealthSeen\":%.2f,"
         "\"sharedKey43\":%.2f,\"goal0Flags\":%d,\"hostScoreSeen\":%d,\"peerScoreSeen\":%d,"
         "\"endLevelSeen\":%d,\"heroModel\":\"%s\"",
         scenario, entryIsCoop,
+        (unsigned)welcome.protocolVersion, (unsigned)welcome.rules, (unsigned)welcome.metaFlags,
+        (unsigned)welcome.reserved, (unsigned)welcome.difficulty,
         diffSyncedBeforeLoad, coopCfgDiffBeforeLoad, jkPlayer_setDiff,
         sithWorld_g_pCurrentWorld->numThingsLoaded, connected, livingActors, invulnActors,
         (double)minHealthSeen,
         (double)sharedKey43, goal0Flags, hostScoreSeen, peerScoreSeen,
         (sithMain_bEndLevel || jkSmack_nextGuiState == JK_GAMEMODE_ENDLEVEL || sithMulti_quitGameState != 0) ? 1 : 0,
-        jkCoop_GetCampaignHeroModel() ? jkCoop_GetCampaignHeroModel() : "");
+        story.aModel);
     emit_json("client_done", buf);
 
     shutdown_engine_headless();
@@ -1118,10 +1149,14 @@ def verify_scenario(name: str, host_ev: dict, client_ev: dict) -> list[str]:
         return errors
 
     check(cd.get("entryIsCoop") == 1, f"Client entry missing MULTIMODEFLAG_COOP: {cd}")
+    check(hr.get("protocol") == cd.get("protocol") == 2 and cd.get("reserved") == 0,
+          f"Expected a JKCP v2 welcome: {cd}")
+    check(hr.get("rules") == cd.get("rules") and hr.get("metaFlags") == cd.get("metaFlags"),
+          f"Welcome does not match host rules or campaign flags: host={hr} client={cd}")
     check(hd.get("connected", 0) >= 2, f"Host expected >=2 connected players: {hd}")
     check(cd.get("connected", 0) >= 2, f"Client expected >=2 connected players: {cd}")
     check(
-        hr.get("diff") == cd.get("diffBeforeLoad") == cd.get("coopCfgDiff") == cd.get("diffAfterLoad"),
+        hr.get("diff") == cd.get("welcomeDiff") == cd.get("diffBeforeLoad") == cd.get("coopCfgDiff") == cd.get("diffAfterLoad"),
         f"Difficulty mismatch across JKCP sync: host={hr.get('diff')} client_before={cd.get('diffBeforeLoad')} client_after={cd.get('diffAfterLoad')}",
     )
 
@@ -1148,13 +1183,17 @@ def verify_scenario(name: str, host_ev: dict, client_ev: dict) -> list[str]:
     elif name == "jk1_07yun":
         check(hd.get("yunFound") == 1, f"Yun boss actor not found: {hd}")
         check(hd.get("yunIsBoss") == 1, f"Yun not classified as boss actor: {hd}")
-        check(hd.get("expectedScale", 1.0) >= 1.49, f"Expected >=1.5x boss HP scale for 2 players: {hd}")
-        check(hd.get("yunMaxHp", 0.0) >= 150.0, f"Yun maxHealth does not appear scaled: {hd}")
+        check(hd.get("yunMaxHp") == hd.get("soloMaxHp") and hd.get("soloMaxHp", 0) > 0,
+              f"Joining changed Yun's scripted maximum health: {hd}")
+        check(hd.get("damageTaken", 0) > 0 and abs(hd["damageTaken"] * 1.75 - hd.get("baseDamage", 0)) < 0.01,
+              f"Expected 1.75x boss toughness with two players: {hd}")
         check(hd.get("yunTargetedPeer") == 1, f"Yun did not target Client 2: {hd}")
         check(hd.get("yunDamagedPeer") == 1 and cd.get("minHealthSeen", 100.0) < 100.0,
               f"Yun jkAI_SpecialAttack did not damage Client 2 over UDP: host={hd} client={cd}")
-        check(hd.get("fallbackHp", 0.0) > 0.0, f"Party living-teammate health fallback failed while Host dead: {hd}")
-        check(hd.get("endTriggered") == 1, f"Killing Yun while Host dead did not trigger jkEndLevel: {hd}")
+        check(hd.get("peerAlone") == 1, f"Guest was not the only living player when Yun died: {hd}")
+        check(hd.get("endTriggered") == 1 and hd.get("endPath") == 1,
+              f"Killing Yun while Host dead did not trigger jkEndLevel(1): {hd}")
+        check(cd.get("endLevelSeen") == 1, f"Guest missed the end of the Yun fight: {cd}")
 
     elif name == "jk1_08escape88":
         check(hd.get("foundRespawn") == 1, f"No safe respawn spot found in 08escape88: {hd}")
@@ -1162,6 +1201,7 @@ def verify_scenario(name: str, host_ev: dict, client_ev: dict) -> list[str]:
               f"Respawn spot closer to entrance than living teammate: {hd}")
 
     elif name == "mots_s1l1_rebelbase":
+        check(hd.get("heroModel") == cd.get("heroModel") == "kk.3do", f"Expected Kyle at Rebel Base: {hd} {cd}")
         check(hd.get("rebelFound") == 1, f"No friendly Rebel found in s1l1_rebelbase: {hd}")
         check(hd.get("damageWakeArmed") == 1, f"Stormtrooper lacks a firing animation after peer damage: {hd}")
         check(hd.get("rebelAttackedPeer") == 0, f"Friendly Rebel attacked Client 2: {hd}")
@@ -1175,15 +1215,16 @@ def verify_scenario(name: str, host_ev: dict, client_ev: dict) -> list[str]:
     elif name == "mots_resume":
         state = host_ev.get("restored", {})
         check(state.get("health") == 53 and state.get("key") == 1, f"Lost saved host state: {state}")
-        check(state.get("meta") == 1, f"Lost advertised save metadata: {state}")
+        check(state.get("meta") == 1 and state.get("rules") == hr.get("rules"),
+              f"Restore lost save metadata or changed lobby rules: {state}")
         check(cd.get("sharedKey43", 0) >= 1, f"Client missed restored quest key: {cd}")
 
     elif name == "mots_s2l1_palace":
-        hero = hd.get("heroModel", "").lower()
-        def_eff = hd.get("defaultEff", "").lower()
-        check("mj" in hero or "ma" in hero, f"Expected Mara campaign hero model in s2l1_palace: {hd}")
-        check("mj" in def_eff or "ma" in def_eff, f"Campaign Default skin did not resolve to Mara: {hd}")
-        check(hd.get("customEff", "").lower() == "ky.3do", f"Custom selectable skin override failed: {hd}")
+        check(hd.get("heroModel") == cd.get("heroModel") == hd.get("defaultEff") == "mj.3do",
+              f"Expected Mara by default at the palace: {hd} {cd}")
+        check(hd.get("customEff") == "kk.3do", f"Custom Kyle skin override failed: {hd}")
+        check(hd.get("saberBin") == 1 and hd.get("energyBin", 0) > 0 and hd.get("manaBin", 0) > 0,
+              f"Lost Mara's starting saber, energy or Force mana: {hd}")
         check(hd.get("forceUnlocked") == 1, f"Force power alignment lock must be off in Co-op: {hd}")
 
     elif name == "mots_s5l4_lowersith":
