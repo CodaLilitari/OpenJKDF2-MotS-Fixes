@@ -415,7 +415,11 @@ def together(party: Party, level: str) -> tuple[str, list[str]]:
 
 
 def saved(party: Party, level: str) -> tuple[str, list[str]]:
+    def starts(world):
+        return {guid: t["template"] for guid, t in world.items() if t["type"] == 10}
+
     out, said = [], []
+    fresh, restored = {}, {}
     for coop in (0, 1):
         host = party.start("Host")
         if coop:
@@ -432,6 +436,8 @@ def saved(party: Party, level: str) -> tuple[str, list[str]]:
             time.sleep(0.3)
         time.sleep(party.options.wait)
         before = things(host), host.ask("walls"), host.ask("rooms")
+        if coop:
+            fresh = starts(before[0])
         host.do("save world.jks")
         host.do("menu")
         host.until("in the menu", lambda s: s["menu"])
@@ -443,11 +449,18 @@ def saved(party: Party, level: str) -> tuple[str, list[str]]:
         after_scene(host, guest)
         what, differ = compare(host, guest)
         whose = "Co-op's" if coop else "single player's"
-        said.append(f"{whose} save: {what}, {len(lost)} walls and rooms unlike before it")
+        restored[whose] = starts(after[0])
+        said.append(f"{whose} save: {what}, {len(restored[whose])} player starts, {len(lost)} walls and rooms unlike before it")
         out += [f"{whose} save: {line}" for line in differ]
         guest.close()
         host.close()
         party.games.clear()
+    # Both peers can agree after the host has deleted every extra player
+    # start. Compare both restores with the fresh co-op world as well.
+    for whose, places in restored.items():
+        if places != fresh:
+            changed = sorted(g for g in places.keys() | fresh.keys() if places.get(g) != fresh.get(g))
+            out.append(f"{whose} save: player starts differ from fresh co-op at {changed}")
     return "; ".join(said), out
 
 
