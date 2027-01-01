@@ -19,6 +19,7 @@
 #include "Gameplay/sithTime.h"
 #include "Gameplay/jkRoleplay.h"
 #include "Gameplay/jkCoop.h"
+#include "Gameplay/jkCoopVerbs.h"
 #include "Engine/sithAnimClass.h"
 #include "General/sithStrTable.h"
 #include "General/stdPalEffects.h"
@@ -434,6 +435,9 @@ skip_dss:
         // Preserve the advertised rules and difficulty across saved DSS config.
         jkCoop_ApplySessionConfig(&hostConfig);
         sithMulti_SetCoopMode(1);
+        // Added: A single-player save overwrites the local script flags and player
+        // references set at startup. Keep cameras and other personal effects local.
+        jkCoopVerbs_ShareOut();
         jkCoop_SettleRestoredLevel();
         sithMulti_ReconcileRestoredThings();
         jkCoop_SyncAllSharedStateTo(-1);
