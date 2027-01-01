@@ -85,6 +85,25 @@ $env:OPENJKMOTS_ROOT = 'C:\Games\Mysteries of the Sith'
 
 On Linux, it's `./openjkdf2 -motsCompat`.
 
+## Play with the original Jedi Knight
+
+Players with the original game, from the CD or patched to 1.01, can share a
+Jedi Knight multiplayer game with you over TCP/IP. They need no changes.
+
+- **Join them:** choose **Multiplayer → Join Game → DirectPlay TCP/IP (retail
+  JK)** and enter the host's IPv4 address without a port.
+- **Host for them:** choose **Multiplayer → Host Game → DirectPlay TCP/IP (retail
+  JK)**. They pick TCP/IP in their game and enter your address.
+
+Everyone needs the same multiplayer level and must reach everyone else directly,
+as on a LAN or a shared VPN. The ports are UDP 47624 for finding the game, and
+usually TCP 2300–2349 and UDP 2350–2400. Use a throwaway password, because
+DirectPlay sends it in clear text.
+
+This connection doesn't cover Mysteries of the Sith or co-op, and it doesn't mix
+with Valve GNS or JK Zone in one game. After a disconnect, a full retail host may
+keep your slot until it times out.
+
 ## Experimental campaign co-op
 
 Vespera's co-op mode is included for both

@@ -186,6 +186,10 @@ bool candidateVisible(uint ti, vec2 b)
     if (ti >= ubo.counts.x) return false;
     GpuTri tri = tris[ti];
     uint sf = floatBitsToUint(tri.n1.w);
+    uint mid = floatBitsToUint(tri.n0.w);
+    if ((ubo.flags.w & 4u) != 0u && (sf & SURF_SABER_BLADE) == 0u &&
+        mid < ubo.counts.w && materials[mid].albedoFactor.a == 0.0)
+        return false;
     if ((sf & (SURF_ALPHA_TEST | SURF_SABER_BLADE)) == 0u) return true;
 
     float b0 = 1.0 - b.x - b.y;
@@ -200,13 +204,79 @@ bool candidateVisible(uint ti, vec2 b)
                           tri.v0.xyz * b0 + tri.v1.xyz * b.x + tri.v2.xyz * b.y);
 
     float a = tri.c0.a * b0 + tri.c1.a * b.x + tri.c2.a * b.y;
-    uint mid = floatBitsToUint(tri.n0.w);
     if (mid < ubo.counts.w) {
         a *= materials[mid].albedoFactor.a;
         uint tile = floatBitsToUint(materials[mid].metalFlags.w);
         if (tile != ATLAS_INVALID) a *= sampleAtlas(tile, uv).a;
     }
     return a >= 0.5;
+}
+
+float traceClosestOpaqueT(vec3 origin, vec3 dir, uint cullMask, float tMax)
+{
+    if (tMax <= 0.001) return tMax;
+    rayQueryEXT rq;
+    rayQueryInitializeEXT(rq, topLevelAS, gl_RayFlagsNoneEXT, cullMask, origin, 0.001, dir, tMax);
+    while (rayQueryProceedEXT(rq)) {
+        if (rayQueryGetIntersectionTypeEXT(rq, false) == gl_RayQueryCandidateIntersectionTriangleEXT) {
+            uint ti = uint(rayQueryGetIntersectionInstanceCustomIndexEXT(rq, false)) +
+                      uint(rayQueryGetIntersectionPrimitiveIndexEXT(rq, false));
+            if (candidateVisible(ti, rayQueryGetIntersectionBarycentricsEXT(rq, false)))
+                rayQueryConfirmIntersectionEXT(rq);
+        }
+    }
+    if (rayQueryGetIntersectionTypeEXT(rq, true) == gl_RayQueryCommittedIntersectionTriangleEXT)
+        return rayQueryGetIntersectionTEXT(rq, true);
+    return tMax;
+}
+
+/* Additively accumulate zero-coverage glow-only cards along a primary ray up to tMax. */
+vec3 traceGlowOverlay(vec3 origin, vec3 dir, uint cullMask, float tMax)
+{
+    if ((ubo.flags.w & 4u) == 0u || tMax <= 0.001) return vec3(0.0);
+    rayQueryEXT rq;
+    rayQueryInitializeEXT(rq, topLevelAS, gl_RayFlagsNoneEXT, cullMask, origin, 0.001, dir, tMax);
+    vec3 accum = vec3(0.0);
+    while (rayQueryProceedEXT(rq)) {
+        if (rayQueryGetIntersectionTypeEXT(rq, false) == gl_RayQueryCandidateIntersectionTriangleEXT) {
+            uint ti = uint(rayQueryGetIntersectionInstanceCustomIndexEXT(rq, false)) +
+                      uint(rayQueryGetIntersectionPrimitiveIndexEXT(rq, false));
+            if (ti >= ubo.counts.x) continue;
+            GpuTri tri = tris[ti];
+            uint sf = floatBitsToUint(tri.n1.w);
+            if ((sf & SURF_SABER_BLADE) != 0u) continue;
+            uint mid = floatBitsToUint(tri.n0.w);
+            if (mid >= ubo.counts.w) continue;
+            GpuMaterial m = materials[mid];
+            if (m.albedoFactor.a != 0.0) continue;
+
+            vec2 b = rayQueryGetIntersectionBarycentricsEXT(rq, false);
+            float b0 = 1.0 - b.x - b.y;
+            vec2 uv = vec2(tri.v0.w, tri.pv0.w) * b0 +
+                      vec2(tri.v1.w, tri.pv1.w) * b.x +
+                      vec2(tri.v2.w, tri.pv2.w) * b.y;
+            vec4 vcol = tri.c0 * b0 + tri.c1 * b.x + tri.c2 * b.y;
+            if ((sf & SURF_SKY) != 0u) {
+                vec3 hitP = tri.v0.xyz * b0 + tri.v1.xyz * b.x + tri.v2.xyz * b.y;
+                uv = skyPictureUv(uv, vcol.r, hitP);
+            }
+
+            uint atlasTile = floatBitsToUint(m.metalFlags.w);
+            uint matFlags  = floatBitsToUint(m.metalFlags.z);
+            float texAlpha = (atlasTile != ATLAS_INVALID) ? sampleAtlas(atlasTile, uv).a : 1.0;
+            uint emitTile  = emissionTile(matFlags);
+            vec3 glow      = (emitTile == ATLAS_INVALID) ? vec3(0.0) : sampleAtlas(emitTile, uv).rgb;
+            vec3 matEmissive = materialEmission(matFlags, m.emissiveRough.rgb, glow);
+            vec3 e = matEmissive * 0.85 * texAlpha * vcol.a;
+            if ((sf & (1u << 7)) == 0u && ubo.ambientFog0.w > 0.5) {
+                float hitT = rayQueryGetIntersectionTEXT(rq, false);
+                float linZ = max(-(ubo.view * vec4(origin + dir * hitT, 1.0)).z, 0.001);
+                e = applySceneFog(e, linZ) - applySceneFog(vec3(0.0), linZ);
+            }
+            accum += max(e, vec3(0.0));
+        }
+    }
+    return accum;
 }
 
 float traceVisibility(vec3 origin, vec3 dir, float tMin, float tMax)
@@ -318,13 +388,37 @@ vec3 traceReflection(vec3 origin, vec3 dir)
 void main()
 {
     ivec2 pix = ivec2(gl_GlobalInvocationID.xy);
-    if (pix.x >= int(ubo.flags.x) || pix.y >= int(ubo.flags.y)) return;
+    int w = int(ubo.flags.x);
+    int h = int(ubo.flags.y);
+    if (pix.x >= w || pix.y >= h) return;
 
     vec4 directHdr = imageLoad(imgDirectHdr, pix);
     vec4 wpDepth   = imageLoad(imgWorldPosDepth, pix);
 
+    vec3 glowOverlay = vec3(0.0);
+    if ((ubo.flags.w & 4u) != 0u) {
+        vec2 sub = vec2(0.5) + vec2(0.5 * float(w), -0.5 * float(h)) * ubo.fogEndDensity.zw;
+        vec2 uv = (vec2(pix) + sub) / vec2(float(w), float(h));
+        vec2 ndcGL = vec2(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0);
+        vec4 nearW = ubo.invViewProj * vec4(ndcGL, -1.0, 1.0);
+        vec4 farW  = ubo.invViewProj * vec4(ndcGL,  1.0, 1.0);
+        vec3 ro = nearW.xyz / max(abs(nearW.w), 1e-6) * sign(nearW.w == 0.0 ? 1.0 : nearW.w);
+        vec3 farP = farW.xyz / max(abs(farW.w), 1e-6) * sign(farW.w == 0.0 ? 1.0 : farW.w);
+        vec3 rd = normalize(farP - ro);
+
+        /* gbuffer.vert.glsl biases POV depth by 0.10, so opaque POV meshes (0x02)
+         * occlude world glow cards (0x01) while POV glow cards compete against
+         * closer opaque POV meshes only. */
+        float povTMax = traceClosestOpaqueT(ro, rd, 0x02u, 500.0);
+        glowOverlay += traceGlowOverlay(ro, rd, 0x02u, povTMax);
+        if (povTMax >= 500.0) {
+            float worldTMax = traceClosestOpaqueT(ro, rd, 0x01u, 500.0);
+            glowOverlay += traceGlowOverlay(ro, rd, 0x01u, worldTMax);
+        }
+    }
+
     if (wpDepth.w <= 0.0) {
-        imageStore(imgRtOut, pix, vec4(directHdr.rgb, 1.0));
+        imageStore(imgRtOut, pix, vec4(clamp(directHdr.rgb + glowOverlay, vec3(0.0), vec3(16.0)), 1.0));
         return;
     }
 
@@ -419,7 +513,7 @@ void main()
         }
     }
 
-    vec3 outHdr = clamp(applySceneFog(baseColor + reflContrib, wpDepth.w), vec3(0.0), vec3(16.0));
+    vec3 outHdr = clamp(applySceneFog(baseColor + reflContrib, wpDepth.w) + glowOverlay, vec3(0.0), vec3(16.0));
     /* Albedo demodulation so SVGF denoises smooth lighting without blurring textures */
     vec3 demod = max(albedo, vec3(0.15));
     imageStore(imgRtOut, pix, vec4(outHdr / demod, 1.0));

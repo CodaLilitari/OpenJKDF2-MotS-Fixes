@@ -275,6 +275,14 @@ LABEL_1:
                     jkGuiMultiplayer_numShown = 0;
                     jkGuiMultiplayer_aElements3[3].selectedTextEntry = -1;
                     jkGuiMultiplayer_dword_5564E8 = stdPlatform_GetTimeMsec() - 5001u;
+#if defined(PLATFORM_DIRECTPLAY) && defined(QOL_IMPROVEMENTS)
+                    // Added: keep the last retail IPv4 address separate from GNS.
+#ifdef PLATFORM_JKZONE
+                    if ( !stdComm_JKZone_bActive ) // it holds the lobby then
+#endif
+                    wuRegistry_GetWString(stdComm_bDirectPlay ? "lastDirectPlayHost" : "lastConnectedHost",
+                        jkGuiMultiplayer_ipText, 0x100, u"127.0.0.1");
+#endif
                     _memset(&v35, 0, sizeof(v35));
                     _memset(&jkGuiMultiplayer_stru_556168, 0, sizeof(jkGuiMultiplayer_stru_556168));
                     memset(&jkGui_guid_556040, 0, sizeof(GUID));
@@ -438,7 +446,8 @@ LABEL_29:
             goto LABEL_28;
 #ifdef QOL_IMPROVEMENTS
         // HACK: Actually do passwords correctly
-        int check = (jkGuiMultiplayer_aEntries[v7].sessionFlags & SESSIONFLAG_PASSWORD)
+        // Altered: DirectPlay checks the supplied password during the join.
+        int check = !stdComm_bDirectPlay && (jkGuiMultiplayer_aEntries[v7].sessionFlags & SESSIONFLAG_PASSWORD)
                  && __wcscmp(jkGuiMultiplayer_aEntries[v7].wPassword, v35.sessionName);
 #ifdef PLATFORM_JKZONE
         // Added: a JK Zone lobby that checks passwords lists none to check the
@@ -459,7 +468,7 @@ LABEL_29:
             stdComm_JKZone_SetLobby(jkGuiMultiplayer_ipText);
         else
 #endif
-        wuRegistry_SetWString("lastConnectedHost", jkGuiMultiplayer_ipText);
+        wuRegistry_SetWString(stdComm_bDirectPlay ? "lastDirectPlayHost" : "lastConnectedHost", jkGuiMultiplayer_ipText);
 #endif
         v10 = stdComm_Open(v7, v35.sessionName);
 #ifdef PLATFORM_JKZONE
@@ -709,7 +718,8 @@ void jkGuiMultiplayer_sub_4140B0(jkGuiMenu *pMenu)
     if ( g_app_suspended )
     {
         v1 = stdPlatform_GetTimeMsec();
-        if ( v1 - jkGuiMultiplayer_dword_5564E8 > 5000u )
+        // Altered: DirectPlay discovery is polled here on the menu thread.
+        if ( v1 - jkGuiMultiplayer_dword_5564E8 > (stdComm_bDirectPlay ? 150u : 5000u) )
         {
             jkGuiMultiplayer_dword_5564E8 = v1;
             v3 = stdComm_EnumSessions(1, (char16_t *)jkGuiMultiplayer_aElements3[5].wstr);

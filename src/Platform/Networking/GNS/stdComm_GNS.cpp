@@ -1241,6 +1241,10 @@ void stdComm_GNS_Shutdown()
 
 int DirectPlay_Receive(int *pIdOut, int *pMsgIdOut, int *pLenOut)
 {
+#ifdef PLATFORM_DIRECTPLAY
+    // Added: route only the selected provider, before GNS resets its IDs.
+    if (stdComm_bDirectPlay) return stdComm_DP_Receive(pIdOut, pMsgIdOut, pLenOut);
+#endif
     JKZONE_FORWARD(stdComm_JKZone_Receive(pIdOut, pMsgIdOut, pLenOut));
     if (stdComm_GNS_bForceStubs)
         return -1;
@@ -1263,6 +1267,9 @@ int DirectPlay_Receive(int *pIdOut, int *pMsgIdOut, int *pLenOut)
 
 BOOL DirectPlay_Send(DPID idFrom, DPID idTo, void *lpData, DWORD dwDataSize)
 {
+#ifdef PLATFORM_DIRECTPLAY
+    if (stdComm_bDirectPlay) return stdComm_DP_Send(idTo, lpData, dwDataSize);
+#endif
     JKZONE_FORWARD(stdComm_JKZone_Send(idFrom, idTo, lpData, dwDataSize));
     if (stdComm_GNS_bForceStubs)
         return 0;
@@ -1307,11 +1314,20 @@ int stdComm_OpenConnection(void* a)
         if ((intptr_t)a != expected || stdComm_GNS_bForceStubs) return 0x80004005;
     }
 #endif
+#ifdef PLATFORM_DIRECTPLAY
+    // Added: leave the retail provider before any other one takes over.
+    if (stdComm_bDirectPlay) stdComm_DP_Select(0);
+#endif
 #ifdef PLATFORM_JKZONE
     // Added: the second connection is JK Zone's.
     stdComm_JKZone_bActive = ((intptr_t)a == STDCOMM_JKZONE_CONNECTION);
     if (stdComm_JKZone_bActive)
         return stdComm_JKZone_OpenConnection();
+#endif
+#ifdef PLATFORM_DIRECTPLAY
+    // Added: stop the previous search before sharing the session list.
+    DirectPlay_EnumSessions2();
+    stdComm_DP_Select((intptr_t)a);
 #endif
     stdComm_dword_8321DC = 1;
     return 0;
@@ -1326,6 +1342,9 @@ void stdComm_CloseConnection()
         stdComm_JKZone_bActive = 0;
         return;
     }
+#endif
+#ifdef PLATFORM_DIRECTPLAY
+    if (stdComm_bDirectPlay) stdComm_DP_Select(0);
 #endif
     if ( stdComm_dword_8321DC )
     {
@@ -1362,6 +1381,9 @@ int stdComm_GNS_GetLastCoopMeta(struct jkCoopSessionConfig* pOut)
 
 int stdComm_Open(int idx, char16_t* pwPassword)
 {
+#ifdef PLATFORM_DIRECTPLAY
+    if (stdComm_bDirectPlay) return stdComm_DP_Open(idx, pwPassword);
+#endif
     JKZONE_FORWARD(stdComm_JKZone_Open(idx, pwPassword));
     DirectPlay_EnumSessions2();
 
@@ -1407,6 +1429,9 @@ int stdComm_Open(int idx, char16_t* pwPassword)
 
 void stdComm_Close()
 {
+#ifdef PLATFORM_DIRECTPLAY
+    if (stdComm_bDirectPlay) return stdComm_DP_Close();
+#endif
     JKZONE_FORWARD_VOID(stdComm_JKZone_Close());
     if (stdComm_GNS_bForceStubs)
         return;
@@ -1428,12 +1453,18 @@ int DirectPlay_SendLobbyMessage(void* pPkt, uint32_t pktLen)
 
 void DirectPlay_SetSessionDesc(const char* a1, DWORD maxPlayers)
 {
+#ifdef PLATFORM_DIRECTPLAY
+    if (stdComm_bDirectPlay) return stdComm_DP_SetMap(a1, maxPlayers);
+#endif
     JKZONE_FORWARD_VOID(stdComm_JKZone_SetSessionDesc(a1, maxPlayers));
     _strncpy(sithDplayGNS_storedEntry.mapJklFname, jkMain_aLevelJklFname, 0x20);
 }
 
 BOOL DirectPlay_SetSessionFlagidk(int a1)
 {
+#ifdef PLATFORM_DIRECTPLAY
+    if (stdComm_bDirectPlay) return stdComm_DP_AllowJoin(a1);
+#endif
     JKZONE_FORWARD(stdComm_JKZone_SetSessionFlagidk(a1));
     return 1;
 }
@@ -1607,6 +1638,9 @@ int DirectPlay_EnumSessions2()
 
 int stdComm_EnumSessions(int a, void* b)
 {
+#ifdef PLATFORM_DIRECTPLAY
+    if (stdComm_bDirectPlay) return stdComm_DP_EnumSessions(jkGuiMultiplayer_ipText);
+#endif
     JKZONE_FORWARD(stdComm_JKZone_EnumSessions());
     if (stdComm_GNS_bForceStubs)
         return 0;
@@ -1654,6 +1688,9 @@ int stdComm_EnumSessions(int a, void* b)
 
 void DirectPlay_EnumPlayers(int a)
 {
+#ifdef PLATFORM_DIRECTPLAY
+    if (stdComm_bDirectPlay) return stdComm_DP_EnumPlayers();
+#endif
     JKZONE_FORWARD_VOID(stdComm_JKZone_EnumPlayers());
     Hack_ResetClients();
 }
@@ -1665,6 +1702,9 @@ int DirectPlay_StartSession(void* a, void* b)
 
 void DirectPlay_Destroy()
 {
+#ifdef PLATFORM_DIRECTPLAY
+    if (stdComm_bDirectPlay) stdComm_DP_Select(0);
+#endif
     
 }
 

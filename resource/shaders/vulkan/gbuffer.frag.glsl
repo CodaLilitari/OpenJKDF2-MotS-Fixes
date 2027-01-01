@@ -6,6 +6,8 @@
  */
 
 const float PI = 3.14159265359;
+// Specialize the same shader for the additive raster-only effect pass.
+layout(constant_id = 0) const uint glowPass = 0u;
 const uint SURF_ALPHA_TEST  = (1u << 0);
 const uint SURF_SKY         = (1u << 2);
 const uint SURF_WATER       = (1u << 3);
@@ -136,12 +138,27 @@ void main()
         metallic = 0.0;
     }
 
+    // A zero-coverage card is not opaque geometry. Exclude it from the opaque
+    // G-buffer in both raster and RT hybrid passes; raster composites it via the
+    // specialized glowPass=1 additive pass, while RT hybrid traces it in compute.
+    bool glowOnly = matAlbedo.a == 0.0 && (sFlags & SURF_SABER_BLADE) == 0u;
+    if ((glowPass != 0u) != glowOnly)
+        discard;
+
     bool hasTex = (atlasTile != ATLAS_INVALID);
     vec2 faceUv = (sFlags & SURF_SKY) != 0u ? skyPictureUv(inUv, inColor.r, inWorldPos) : inUv;
     vec4 texSample = hasTex ? sampleAtlas(atlasTile, faceUv) : vec4(1.0);
     uint emitTile = emissionTile(matFlags);
     vec3 glow = emitTile == ATLAS_INVALID ? vec3(0.0) : sampleAtlas(emitTile, faceUv).rgb;
     matEmissive = materialEmission(matFlags, matEmissive, glow);
+    if (glowOnly) {
+        vec3 emission = matEmissive * 0.85 * texSample.a * inColor.a;
+        if ((sFlags & (1u << 7)) == 0u)
+            emission = applySceneFog(emission, inLinearDepth) -
+                       applySceneFog(vec3(0.0), inLinearDepth);
+        outDirectHdr = vec4(max(emission, vec3(0.0)), 0.0);
+        return;
+    }
     float alpha = texSample.a * inColor.a * matAlbedo.a;
     if ((sFlags & SURF_ALPHA_TEST) != 0u && alpha < 0.5) {
         discard;

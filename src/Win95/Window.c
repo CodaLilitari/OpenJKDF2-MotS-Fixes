@@ -1531,10 +1531,11 @@ void Window_SdlVblank()
 #ifdef OPENJKDF2_AGENT_HOOKS
     stdAgent_BeforeSwap();
 #endif
-#ifdef ARCH_WASM
-    if (!jkGuiBuildMulti_bRendering)
-#endif
-    if (!stdHdrDisplay_Present())
+    // Altered: rdFinishFrame ends up here for the character preview too, before
+    // the menu around it is drawn. Window_SdlUpdate shows that frame. A swap
+    // here showed whatever the back buffer held, on drivers that exchange
+    // buffers the previous screen, every other frame. Was only left out on WASM.
+    if (!jkGuiBuildMulti_bRendering && !stdHdrDisplay_Present())
         SDL_GL_SwapWindow(displayWindow);
     //uint32_t after = stdPlatform_GetTimeMsec();
     //printf("%u %u\n", after-before, before-roundtrip);

@@ -1669,6 +1669,258 @@ static void test_phase3_vulkan_headless_and_upscalers(void)
               "Vulkan fallback stays unjittered with raster AA off");
         scene.camera = originalCamera;
 
+        /* A JKGM glow-only card must not replace the wall, cast shadows, or
+         * block AO/GI in ANY Vulkan mode (Raster, RT Hybrid, Path-Traced GI).
+         * Use the corridor's existing panel with independent material/triangle copies. */
+        {
+            std3D_sceneFrame_t effect = scene;
+            std3D_sceneMaterial_t effectMaterials[3] = {scene.materials[0], scene.materials[1], {0}};
+            std3D_sceneTri_t effectFaces[8];
+            memcpy(effectFaces, scene.tris, sizeof(std3D_sceneTri_t) * 6u);
+            static const uint8_t emptyTex[4] = {0,0,0,255};
+            static const uint8_t glowTex[4] = {255,0,0,255};
+            effectMaterials[2].flags = STD3D_MAT_FLAG_JKGM_ATLAS;
+            effectMaterials[2].roughnessFactor = 1.0f;
+            effectMaterials[2].cpuAlbedoRgba = emptyTex;
+            effectMaterials[2].cpuAlbedoW = effectMaterials[2].cpuAlbedoH = 1;
+            effectMaterials[2].emissiveFactor[0] = 1.0f;
+            effect.materials = effectMaterials;
+            effect.materialCount = 3;
+            effect.tris = effectFaces;
+            /* Shadow-casting cool light in front of the card (y=-0.5) shining onto the
+             * back wall (y=3.0) through the card (y=1.2) so any unintended shadow cast
+             * by a blank glow-only card immediately breaks memcmp against reference. */
+            std3D_sceneLight_t glowLamp;
+            memset(&glowLamp, 0, sizeof(glowLamp));
+            glowLamp.type = STD3D_LIGHT_POINT;
+            glowLamp.posA[0] = 0.0f; glowLamp.posA[1] = -0.5f; glowLamp.posA[2] = 1.0f;
+            glowLamp.posB[0] = 0.0f; glowLamp.posB[1] = -0.5f; glowLamp.posB[2] = 1.0f;
+            glowLamp.colorRGB[0] = 0.20f; glowLamp.colorRGB[1] = 0.65f; glowLamp.colorRGB[2] = 0.85f;
+            glowLamp.intensity = 3.0f;
+            glowLamp.radius = 10.0f;
+            glowLamp.castShadows = 1;
+            glowLamp.ownerThingId = -1;
+            glowLamp.sectorId = 0;
+            effect.lights = &glowLamp;
+            effect.lightCount = 1;
+            effect.lightCapacity = 1;
+
+            const uint32_t cutFlags[] = {0, STD3D_SURF_FLAG_ALPHA_TEST, STD3D_SURF_FLAG_TRANSLUCENT};
+            for (int m = 0; m < 3; ++m) {
+                std3D_modernConfig_t glowCfg = ptCfg;
+                glowCfg.rtMode = modes[m];
+                glowCfg.aaMode = STD3D_AA_OFF;
+                glowCfg.casSharpness = 0.0f;
+                glowCfg.ditherOutput = 0;
+                glowCfg.rtBounces = 2;
+                glowCfg.rtSpp = 1;
+                effect.triCount = 4;
+                vk_pathtrace_reset_history(&pt);
+                CHECK(vk_rt_update_scene(&rt, &vk, &effect, &glowCfg) &&
+                      vk_pathtrace_render_frame(&pt, &vk, &rt, NULL, &effect, &glowCfg) &&
+                      pt.stats.lastEffectiveRtMode == modes[m] &&
+                      vk_backend_readback_rgba8(&vk, reference, frameBytes, NULL, NULL),
+                      "Read Vulkan background without glow effect");
+
+                effect.triCount = 6;
+                for (unsigned k = 0; k < 3; ++k) {
+                    effectFaces[4] = scene.tris[4];
+                    effectFaces[5] = scene.tris[5];
+                    effectFaces[4].matId = effectFaces[5].matId = 2;
+                    effectFaces[4].surfaceFlags = effectFaces[5].surfaceFlags = STD3D_SURF_FLAG_DYNAMIC_3DO | cutFlags[k];
+                    effectMaterials[2].cpuEmissiveRgba = emptyTex;
+                    vk_pathtrace_reset_history(&pt);
+                    CHECK(vk_rt_update_scene(&rt, &vk, &effect, &glowCfg) &&
+                          vk_pathtrace_render_frame(&pt, &vk, &rt, NULL, &effect, &glowCfg) &&
+                          pt.stats.lastEffectiveRtMode == modes[m] &&
+                          vk_backend_readback_rgba8(&vk, rgba, frameBytes, NULL, NULL) &&
+                          !memcmp(reference, rgba, frameBytes),
+                          "Vulkan blank glow card preserves background and casts no shadow");
+
+                    effectMaterials[2].cpuEmissiveRgba = glowTex;
+                    vk_pathtrace_reset_history(&pt);
+                    CHECK(vk_rt_update_scene(&rt, &vk, &effect, &glowCfg) &&
+                          vk_pathtrace_render_frame(&pt, &vk, &rt, NULL, &effect, &glowCfg) &&
+                          pt.stats.lastEffectiveRtMode == modes[m] &&
+                          vk_backend_readback_rgba8(&vk, rgba, frameBytes, NULL, NULL),
+                          "Render Vulkan active glow card");
+                    int brighter = 0, darkened = 0;
+                    for (size_t j = 0; j < frameBytes; j += 4) {
+                        brighter += rgba[j] > reference[j] + 5;
+                        darkened += rgba[j] + 2 < reference[j] || rgba[j+1] + 2 < reference[j+1] ||
+                                    rgba[j+2] + 2 < reference[j+2];
+                    }
+                    printf("[INFO] Mode %d glow card flags %u: brighter=%d darkened=%d\n",
+                           modes[m], cutFlags[k], brighter, darkened);
+                    CHECK(brighter > 100 && darkened == 0,
+                          "Vulkan glow adds light without darkening background");
+
+                    /* Move the same active card behind the opaque back wall (y=3.5 > 3.0).
+                     * It must not bleed through or change any underlying pixels. */
+                    for (int f = 4; f < 6; ++f)
+                        for (int v = 0; v < 3; ++v)
+                            effectFaces[f].v[v].pos[1] = effectFaces[f].v[v].prevPos[1] = 3.5f;
+                    vk_pathtrace_reset_history(&pt);
+                    CHECK(vk_rt_update_scene(&rt, &vk, &effect, &glowCfg) &&
+                          vk_pathtrace_render_frame(&pt, &vk, &rt, NULL, &effect, &glowCfg) &&
+                          pt.stats.lastEffectiveRtMode == modes[m] &&
+                          vk_backend_readback_rgba8(&vk, rgba, frameBytes, NULL, NULL) &&
+                          !memcmp(reference, rgba, frameBytes),
+                          "Opaque wall occludes active Vulkan glow");
+                }
+
+                /* Static non-ALPHA_TEST glow-only card: exercises OMM unknown-opaque
+                 * handling in RT Hybrid and Path-Traced GI. */
+                effectFaces[4] = scene.tris[4];
+                effectFaces[5] = scene.tris[5];
+                effectFaces[4].matId = effectFaces[5].matId = 2;
+                effectFaces[4].surfaceFlags = effectFaces[5].surfaceFlags = STD3D_SURF_FLAG_NONE;
+                effectMaterials[2].cpuEmissiveRgba = emptyTex;
+                vk_pathtrace_reset_history(&pt);
+                CHECK(vk_rt_update_scene(&rt, &vk, &effect, &glowCfg) &&
+                      vk_pathtrace_render_frame(&pt, &vk, &rt, NULL, &effect, &glowCfg) &&
+                      vk_backend_readback_rgba8(&vk, rgba, frameBytes, NULL, NULL) &&
+                      !memcmp(reference, rgba, frameBytes),
+                      "Static blank glow card preserves background and casts no shadow");
+                if (modes[m] != STD3D_RT_OFF) {
+                    CHECK(rt.stats.ommActive == vk.caps.hasOpacityMicromap,
+                          "Static glow-only card activates OMM when supported");
+                }
+                effectMaterials[2].cpuEmissiveRgba = glowTex;
+                vk_pathtrace_reset_history(&pt);
+                CHECK(vk_rt_update_scene(&rt, &vk, &effect, &glowCfg) &&
+                      vk_pathtrace_render_frame(&pt, &vk, &rt, NULL, &effect, &glowCfg) &&
+                      vk_backend_readback_rgba8(&vk, rgba, frameBytes, NULL, NULL),
+                      "Render static active glow card");
+                int staticBright = 0, staticDark = 0;
+                for (size_t j = 0; j < frameBytes; j += 4) {
+                    staticBright += rgba[j] > reference[j] + 5;
+                    staticDark += rgba[j] + 2 < reference[j] || rgba[j+1] + 2 < reference[j+1] ||
+                                  rgba[j+2] + 2 < reference[j+2];
+                }
+                CHECK(staticBright > 100 && staticDark == 0,
+                      "Static active glow card adds light without darkening background");
+
+                /* POV glow card (muzzle flash) unobstructed vs occluded by a closer opaque POV mesh. */
+                effectFaces[4] = scene.tris[4];
+                effectFaces[5] = scene.tris[5];
+                effectFaces[4].matId = effectFaces[5].matId = 2;
+                effectFaces[4].surfaceFlags = effectFaces[5].surfaceFlags =
+                    STD3D_SURF_FLAG_DYNAMIC_3DO | STD3D_SURF_FLAG_POV_MODEL;
+                effectMaterials[2].cpuEmissiveRgba = emptyTex;
+                vk_pathtrace_reset_history(&pt);
+                CHECK(vk_rt_update_scene(&rt, &vk, &effect, &glowCfg) &&
+                      vk_pathtrace_render_frame(&pt, &vk, &rt, NULL, &effect, &glowCfg) &&
+                      vk_backend_readback_rgba8(&vk, rgba, frameBytes, NULL, NULL) &&
+                      !memcmp(reference, rgba, frameBytes),
+                      "Blank POV glow card preserves background");
+                effectMaterials[2].cpuEmissiveRgba = glowTex;
+                vk_pathtrace_reset_history(&pt);
+                CHECK(vk_rt_update_scene(&rt, &vk, &effect, &glowCfg) &&
+                      vk_pathtrace_render_frame(&pt, &vk, &rt, NULL, &effect, &glowCfg) &&
+                      vk_backend_readback_rgba8(&vk, rgba, frameBytes, NULL, NULL),
+                      "Render active POV glow card");
+                int povBright = 0, povDark = 0;
+                for (size_t j = 0; j < frameBytes; j += 4) {
+                    povBright += rgba[j] > reference[j] + 5;
+                    povDark += rgba[j] + 2 < reference[j] || rgba[j+1] + 2 < reference[j+1] ||
+                               rgba[j+2] + 2 < reference[j+2];
+                }
+                CHECK(povBright > 100 && povDark == 0,
+                      "Active POV glow card adds light without darkening background");
+                /* Place an opaque POV occluder in front of the POV glow card (y=0.5 < y=1.2)
+                 * and confirm active vs blank POV glow card behind it are byte-identical. */
+                effectFaces[6] = scene.tris[4];
+                effectFaces[7] = scene.tris[5];
+                effectFaces[6].matId = effectFaces[7].matId = 1;
+                effectFaces[6].surfaceFlags = effectFaces[7].surfaceFlags =
+                    STD3D_SURF_FLAG_DYNAMIC_3DO | STD3D_SURF_FLAG_POV_MODEL;
+                for (int f = 6; f < 8; ++f) {
+                    for (int v = 0; v < 3; ++v) {
+                        effectFaces[f].v[v].pos[0] *= 2.0f;
+                        effectFaces[f].v[v].pos[1] = effectFaces[f].v[v].prevPos[1] = 0.5f;
+                        effectFaces[f].v[v].prevPos[0] = effectFaces[f].v[v].pos[0];
+                    }
+                }
+                effect.triCount = 8;
+                effectMaterials[2].cpuEmissiveRgba = emptyTex;
+                vk_pathtrace_reset_history(&pt);
+                CHECK(vk_rt_update_scene(&rt, &vk, &effect, &glowCfg) &&
+                      vk_pathtrace_render_frame(&pt, &vk, &rt, NULL, &effect, &glowCfg) &&
+                      vk_backend_readback_rgba8(&vk, reference, frameBytes, NULL, NULL),
+                      "Read POV occluder reference");
+                effectMaterials[2].cpuEmissiveRgba = glowTex;
+                vk_pathtrace_reset_history(&pt);
+                CHECK(vk_rt_update_scene(&rt, &vk, &effect, &glowCfg) &&
+                      vk_pathtrace_render_frame(&pt, &vk, &rt, NULL, &effect, &glowCfg) &&
+                      vk_backend_readback_rgba8(&vk, rgba, frameBytes, NULL, NULL) &&
+                      !memcmp(reference, rgba, frameBytes),
+                      "Closer opaque POV mesh occludes POV glow card");
+
+                /* Heavy fog: blank world glow card must not paint a fogged box, while
+                 * an active POV glow card stays unfogged. */
+                effect.triCount = 4;
+                effect.fogEnabled = 1;
+                effect.fogMode = 1;
+                effect.fogStart = 0.0f;
+                effect.fogEnd = 0.001f;
+                effect.fogColorRGB[0] = 0.0f; effect.fogColorRGB[1] = 1.0f; effect.fogColorRGB[2] = 0.0f;
+                vk_pathtrace_reset_history(&pt);
+                CHECK(vk_rt_update_scene(&rt, &vk, &effect, &glowCfg) &&
+                      vk_pathtrace_render_frame(&pt, &vk, &rt, NULL, &effect, &glowCfg) &&
+                      vk_backend_readback_rgba8(&vk, reference, frameBytes, NULL, NULL),
+                      "Read fogged background without glow card");
+                effect.triCount = 6;
+                effectFaces[4] = scene.tris[4];
+                effectFaces[5] = scene.tris[5];
+                effectFaces[4].matId = effectFaces[5].matId = 2;
+                effectFaces[4].surfaceFlags = effectFaces[5].surfaceFlags = STD3D_SURF_FLAG_DYNAMIC_3DO;
+                effectMaterials[2].cpuEmissiveRgba = emptyTex;
+                vk_pathtrace_reset_history(&pt);
+                CHECK(vk_rt_update_scene(&rt, &vk, &effect, &glowCfg) &&
+                      vk_pathtrace_render_frame(&pt, &vk, &rt, NULL, &effect, &glowCfg) &&
+                      vk_backend_readback_rgba8(&vk, rgba, frameBytes, NULL, NULL) &&
+                      !memcmp(reference, rgba, frameBytes),
+                      "Blank world glow card adds no fog box");
+                effectFaces[4].surfaceFlags = effectFaces[5].surfaceFlags =
+                    STD3D_SURF_FLAG_DYNAMIC_3DO | STD3D_SURF_FLAG_POV_MODEL;
+                effectMaterials[2].cpuEmissiveRgba = glowTex;
+                vk_pathtrace_reset_history(&pt);
+                CHECK(vk_rt_update_scene(&rt, &vk, &effect, &glowCfg) &&
+                      vk_pathtrace_render_frame(&pt, &vk, &rt, NULL, &effect, &glowCfg) &&
+                      vk_backend_readback_rgba8(&vk, rgba, frameBytes, NULL, NULL),
+                      "Render active POV glow card in heavy fog");
+                int fogPovBright = 0;
+                for (size_t j = 0; j < frameBytes; j += 4)
+                    fogPovBright += rgba[j] > reference[j] + 40;
+                CHECK(fogPovBright > 100, "POV glow card remains unfogged in heavy fog");
+                effect.fogEnabled = 0;
+
+                /* Active glow card over empty sky/void (wpDepth.w == 0.0 / !hit.hit). */
+                std3D_sceneTri_t skyGlowFaces[2] = {scene.tris[4], scene.tris[5]};
+                skyGlowFaces[0].matId = skyGlowFaces[1].matId = 2;
+                skyGlowFaces[0].surfaceFlags = skyGlowFaces[1].surfaceFlags = STD3D_SURF_FLAG_DYNAMIC_3DO;
+                effect.tris = skyGlowFaces;
+                effect.triCount = 2;
+                effectMaterials[2].cpuEmissiveRgba = emptyTex;
+                vk_pathtrace_reset_history(&pt);
+                CHECK(vk_rt_update_scene(&rt, &vk, &effect, &glowCfg) &&
+                      vk_pathtrace_render_frame(&pt, &vk, &rt, NULL, &effect, &glowCfg) &&
+                      vk_backend_readback_rgba8(&vk, reference, frameBytes, NULL, NULL),
+                      "Render blank glow card over empty sky");
+                effectMaterials[2].cpuEmissiveRgba = glowTex;
+                vk_pathtrace_reset_history(&pt);
+                CHECK(vk_rt_update_scene(&rt, &vk, &effect, &glowCfg) &&
+                      vk_pathtrace_render_frame(&pt, &vk, &rt, NULL, &effect, &glowCfg) &&
+                      vk_backend_readback_rgba8(&vk, rgba, frameBytes, NULL, NULL),
+                      "Render active glow card over empty sky");
+                int skyBright = 0;
+                for (size_t j = 0; j < frameBytes; j += 4)
+                    skyBright += rgba[j] > reference[j] + 40;
+                CHECK(skyBright > 100, "Active glow card composites over sky/void (wpDepth.w == 0)");
+                effect.tris = effectFaces;
+            }
+        }
         /* An alpha-zero panel should be indistinguishable from no panel for primary,
          * shadow and AO rays, even with OMM requested. Keep the frame seed fixed. */
         scene.lightCount = 2;

@@ -191,6 +191,10 @@ bool candidateVisible(uint ti, vec2 b)
     if (ti >= ubo.counts.x) return false;
     GpuTri tri = tris[ti];
     uint sf = floatBitsToUint(tri.n1.w);
+    uint mid = floatBitsToUint(tri.n0.w);
+    if ((ubo.flags.w & 4u) != 0u && (sf & SURF_SABER_BLADE) == 0u &&
+        mid < ubo.counts.w && materials[mid].albedoFactor.a == 0.0)
+        return false;
     if ((sf & (SURF_ALPHA_TEST | SURF_SABER_BLADE)) == 0u) return true;
 
     float b0 = 1.0 - b.x - b.y;
@@ -205,13 +209,61 @@ bool candidateVisible(uint ti, vec2 b)
                           tri.v0.xyz * b0 + tri.v1.xyz * b.x + tri.v2.xyz * b.y);
 
     float a = tri.c0.a * b0 + tri.c1.a * b.x + tri.c2.a * b.y;
-    uint mid = floatBitsToUint(tri.n0.w);
     if (mid < ubo.counts.w) {
         a *= materials[mid].albedoFactor.a;
         uint tile = floatBitsToUint(materials[mid].metalFlags.w);
         if (tile != ATLAS_INVALID) a *= sampleAtlas(tile, uv, 0.25).a;
     }
     return a >= 0.5;
+}
+
+/* Additively accumulate zero-coverage glow-only cards along a primary ray up to tMax. */
+vec3 traceGlowOverlay(vec3 origin, vec3 dir, uint cullMask, float tMax)
+{
+    if ((ubo.flags.w & 4u) == 0u || tMax <= 0.004) return vec3(0.0);
+    rayQueryEXT rq;
+    rayQueryInitializeEXT(rq, topLevelAS, gl_RayFlagsNoneEXT, cullMask, origin, 0.004, dir, tMax);
+    vec3 accum = vec3(0.0);
+    while (rayQueryProceedEXT(rq)) {
+        if (rayQueryGetIntersectionTypeEXT(rq, false) == gl_RayQueryCandidateIntersectionTriangleEXT) {
+            uint ti = uint(rayQueryGetIntersectionInstanceCustomIndexEXT(rq, false)) +
+                      uint(rayQueryGetIntersectionPrimitiveIndexEXT(rq, false));
+            if (ti >= ubo.counts.x) continue;
+            GpuTri tri = tris[ti];
+            uint sf = floatBitsToUint(tri.n1.w);
+            if ((sf & SURF_SABER_BLADE) != 0u) continue;
+            uint mid = floatBitsToUint(tri.n0.w);
+            if (mid >= ubo.counts.w) continue;
+            GpuMaterial m = materials[mid];
+            if (m.albedoFactor.a != 0.0) continue;
+
+            vec2 b = rayQueryGetIntersectionBarycentricsEXT(rq, false);
+            float b0 = 1.0 - b.x - b.y;
+            vec2 uv = vec2(tri.v0.w, tri.pv0.w) * b0 +
+                      vec2(tri.v1.w, tri.pv1.w) * b.x +
+                      vec2(tri.v2.w, tri.pv2.w) * b.y;
+            vec4 vcol = tri.c0 * b0 + tri.c1 * b.x + tri.c2 * b.y;
+            if ((sf & SURF_SKY) != 0u) {
+                vec3 hitP = tri.v0.xyz * b0 + tri.v1.xyz * b.x + tri.v2.xyz * b.y;
+                uv = skyPictureUv(uv, vcol.r, hitP);
+            }
+
+            uint atlasTile = floatBitsToUint(m.metalFlags.w);
+            uint matFlags  = floatBitsToUint(m.metalFlags.z);
+            float texAlpha = (atlasTile != ATLAS_INVALID) ? sampleAtlas(atlasTile, uv, 1.0).a : 1.0;
+            uint emitTile  = emissionTile(matFlags);
+            vec3 glow      = (emitTile == ATLAS_INVALID) ? vec3(0.0) : sampleAtlas(emitTile, uv, 1.0).rgb;
+            vec3 matEmissive = materialEmission(matFlags, m.emissiveRough.rgb, glow);
+            vec3 e = matEmissive * 0.85 * texAlpha * vcol.a;
+            if ((sf & (1u << 7)) == 0u && ubo.ambientFog0.w > 0.5) {
+                float hitT = rayQueryGetIntersectionTEXT(rq, false);
+                float linZ = max(-(ubo.view * vec4(origin + dir * hitT, 1.0)).z, 0.001);
+                e = applySceneFog(e, linZ) - applySceneFog(vec3(0.0), linZ);
+            }
+            accum += max(e, vec3(0.0));
+        }
+    }
+    return accum;
 }
 
 bool traceShadowVisible(vec3 origin, vec3 dir, float tMin, float tMax)
@@ -443,6 +495,7 @@ void main()
     uint rng = uint(pix.x) * 1973u + uint(pix.y) * 9277u + ubo.rtParams.w * 26699u + 7919u;
 
     vec3 accumRadiance = vec3(0.0);
+    vec3 accumGlow     = vec3(0.0);
     vec4 guideAlbMet   = vec4(0.0);
     vec4 guideNrmRough = vec4(0.0, 0.0, 1.0, 1.0);
     vec4 guideWpDepth  = vec4(0.0);
@@ -469,6 +522,9 @@ void main()
             /* Primary camera rays (0x03) render world + sabers (0x01) + 1st-person POV weapon (0x02);
              * secondary GI bounces (0x01) ignore the floating POV weapon to prevent self-occlusion. */
             HitInfo hit = traceScene(ro, rd, (bounce == 0u) ? 0x03u : 0x01u, bounce == 0u);
+            if (bounce == 0u && (ubo.flags.w & 4u) != 0u) {
+                accumGlow += traceGlowOverlay(ro, rd, 0x03u, hit.hit ? hit.t : 500.0);
+            }
             if (!hit.hit) {
                 vec3 skyContrib = throughput * raySky(rd, bounce > 0u);
                 if (bounce > 0u) skyContrib = min(skyContrib, vec3(2.2));
@@ -565,6 +621,9 @@ void main()
 
     vec3 meanHdr = accumRadiance / float(spp);
     if (!primaryIsSky) meanHdr = applySceneFog(meanHdr, guideWpDepth.w);
+    if ((ubo.flags.w & 4u) != 0u) {
+        meanHdr = clamp(meanHdr + accumGlow / float(spp), vec3(0.0), vec3(16.0));
+    }
 
     /* Demodulate by linear albedo (0.15 floor prevents dark-texel noise amplification) */
     vec3 storeVal = primaryIsSky ? meanHdr : (meanHdr / max(guideAlbMet.rgb, vec3(0.15)));

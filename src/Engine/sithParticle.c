@@ -175,6 +175,9 @@ void sithParticle_Update(SithThing *pThing, flex_t secDeltaTime)
 
     SITH_ASSERTREL(pThing && (pThing->type == SITH_THING_PARTICLE)); // Added
 
+    if (pThing->renderData.type != RD_THING_PARTICLE || !pThing->renderData.particlecloud)
+        return;
+
     v2 = secDeltaTime + pThing->particleParams.field_2C;
     flags = pThing->particleParams.flags;
     pThing->particleParams.field_2C = v2;
@@ -259,16 +262,19 @@ void sithParticle_Initalize(SithThing *pThing)
 
     v1 = 2;
     v3 = &pThing->renderData;
-    if ( pThing->renderData.type == RD_THING_PARTICLE )
+    if ( pThing->renderData.type == RD_THING_PARTICLE && pThing->renderData.particlecloud )
     {
         v4 = rdParticle_Duplicate(pThing->renderData.particlecloud);
-        rdThing_SetParticleCloud(v3, v4);
-        v5 = v4->numVertices;
-        pThing->particleParams.material = v4->material;
-        pThing->particleParams.count = v5;
-        pThing->particleParams.field_28 = 1.0;
+        if ( v4 )
+        {
+            rdThing_SetParticleCloud(v3, v4);
+            v5 = v4->numVertices;
+            pThing->particleParams.material = v4->material;
+            pThing->particleParams.count = v5;
+            pThing->particleParams.field_28 = 1.0;
+        }
     }
-    else
+    else if ( pThing->particleParams.material )
     {
         v6 = pThing->particleParams.material;
         v7 = v6->num_texinfo;
@@ -341,7 +347,9 @@ void sithParticle_DestroyParticle(SithThing *pThing)
 
     SITH_ASSERTREL(pThing && (pThing->type == SITH_THING_PARTICLE)); // Added
 
-    if (!(pThing->particleParams.flags & SITHPARTICLE_FLAG_FADE_OUT_OVER_TIME))
+    if (!(pThing->particleParams.flags & SITHPARTICLE_FLAG_FADE_OUT_OVER_TIME) ||
+        pThing->renderData.type != RD_THING_PARTICLE ||
+        !pThing->renderData.particlecloud)
     {
         sithThing_DestroyThing(pThing);
         return;
@@ -367,10 +375,11 @@ void sithParticle_DestroyParticle(SithThing *pThing)
 
 void sithParticle_Free(SithThing *pThing)
 {
-    if (pThing->renderData.particlecloud)
+    if (pThing->renderData.type == RD_THING_PARTICLE && pThing->renderData.particlecloud)
     {
         rdParticle_Free(pThing->renderData.particlecloud);
         pThing->renderData.particlecloud = 0;
+        pThing->renderData.type = RD_THING_NONE;
     }
 }
 

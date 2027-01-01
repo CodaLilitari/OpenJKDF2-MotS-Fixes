@@ -1132,6 +1132,11 @@ int sithThing_SetThingModel(SithThing* pThing, rdModel3 *pModel)
     // Added: assert ported from OpenJones3D
     SITH_ASSERTREL(pThing && pModel);
 
+    // Added: refuse replacing a particle thing's renderData with a 3D model
+    // so sithParticle_* never suffers rdThing union type confusion.
+    if ( pThing->type == SITH_THING_PARTICLE )
+        return 0;
+
     v2 = &pThing->renderData;
     if ( pThing->renderData.type == RD_THING_MODEL3 && pThing->renderData.model3 == pModel )
         return 0;

@@ -73,6 +73,7 @@ set(TARGET_CAN_JKGM FALSE)
 set(TARGET_NO_MULTIPLAYER_MENUS FALSE)
 set(TARGET_CAN_DROIDWORKS TRUE)
 set(OPENJKDF2_USE_BLOBS FALSE CACHE BOOL "Use blobs")
+option(OPENJKDF2_ENABLE_DIRECTPLAY "Offer retail Jedi Knight TCP/IP via OpenDPlay on Linux, macOS and MinGW Win64" ON)
 option(OPENJKDF2_DROIDWORKS "Build the DroidWorks app layer (src/Dw, -droidworks) on platforms that support it" ON)
 option(OPENJKDF2_AGENT_HOOKS "Build opt-in private local agent controls for Linux SDL play sessions" OFF)
 
@@ -353,6 +354,22 @@ if (EXPERIMENTAL_FIXED_POINT)
 endif()
 
 add_library(sith_engine OBJECT ${ENGINE_SOURCE_FILES})
+if(OPENJKDF2_ENABLE_DIRECTPLAY AND TARGET_USE_GAMENETWORKINGSOCKETS
+   AND (TARGET_LINUX OR TARGET_MACOS OR PLAT_MINGW_X86_64))
+    # The pinned submodule, or an installed OpenDPlay for a checkout without it
+    if(EXISTS "${PROJECT_SOURCE_DIR}/lib/OpenDPlay/CMakeLists.txt")
+        add_subdirectory(lib/OpenDPlay EXCLUDE_FROM_ALL)
+    else()
+        find_package(OpenDPlay 0.1.1 CONFIG QUIET)
+    endif()
+    if(TARGET OpenDPlay::opendplay)
+        target_sources(sith_engine PRIVATE src/Platform/Networking/DirectPlay/stdComm_DirectPlay.c)
+        target_compile_definitions(sith_engine PUBLIC PLATFORM_DIRECTPLAY)
+        target_link_libraries(sith_engine PRIVATE OpenDPlay::opendplay)
+    else()
+        message(WARNING "This build leaves out DirectPlay TCP/IP (retail JK). For it, run: git submodule update --init lib/OpenDPlay")
+    endif()
+endif()
 # Generate cog headers (generated/globals.h) fully before compiling any engine
 # source -- many include it transitively, and a parallel build otherwise races the
 # generation and reads a half-written header. See precompile_globals.cmake.

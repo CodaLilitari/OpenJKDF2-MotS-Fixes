@@ -162,12 +162,13 @@ int sithComm_SendMsgToPlayer(SithMessage *pMessage, int idTo, int outstream, int
             {
                 if ( i != playerThingIdx && (jkPlayer_playerInfos[i].playerNetId == idTo || (idTo == -1 || !idTo) && (jkPlayer_playerInfos[i].flags & 1) != 0) )
                     pMessage->netMsg.field_14 |= 1 << i;
+                // Altered: track only the real recipients on DirectPlay.
                 // Added: Dedicated server hax. Fixed: only for messages to
                 // everyone. A message sent to one other player also waited for
                 // the host's ack and got resent to the host, which then ran it
                 // as if meant for it (a Carbonite hit between two joiners
                 // froze the host too). Fix from tristamus' jkdf2mp build (0BSD).
-                if (!i && i != playerThingIdx && (idTo == -1 || !idTo)) {
+                if (!stdComm_bDirectPlay && !i && i != playerThingIdx && (idTo == -1 || !idTo)) {
                     pMessage->netMsg.field_14 |= 1 << i;
                 }
             }
