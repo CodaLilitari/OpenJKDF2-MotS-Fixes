@@ -1226,10 +1226,11 @@ int jkgm_std3D_AddToTextureCache(tVBuffer *vbuf, rdDDrawSurface *texture, int is
 // Added: capture the same decoded PNGs that GL uploaded. The albedo
 // upload uses BGR plus a shader swizzle, so both inputs here are RGB(A).
 // Do not lend decode buffers to the scene: another surface can purge them.
-int jkgm_make_atlas_tiles(const rdDDrawSurface* surface, uint8_t** albedo, uint8_t** emission)
+int jkgm_make_scene_maps(const rdDDrawSurface* surface, jkgm_scene_map_t* albedo,
+                         jkgm_scene_map_t* emission, size_t* remaining)
 {
     if (!surface || !surface->texture_loaded || !surface->texture_id ||
-        !surface->cache_entry || !albedo || !emission)
+        !surface->cache_entry || !albedo || !emission || !remaining)
         return 0;
     const jkgm_cache_entry_t* e = surface->cache_entry;
     const uint8_t white[3] = { 255, 255, 255 };
@@ -1238,21 +1239,22 @@ int jkgm_make_atlas_tiles(const rdDDrawSurface* surface, uint8_t** albedo, uint8
     if (surface->emissive_texture_id &&
         (!e->emissive_data || e->emissive_data != surface->emissive_data))
         return 0;
-    uint8_t* color = e->constant_albedo ? jkgm_atlas_tile(white, 1, 1, 0) :
-        jkgm_atlas_tile((const uint8_t*)e->albedo_data, e->albedo_width,
-                        e->albedo_height, e->albedo_hasAlpha);
-    if (!color) return 0;
-    uint8_t* glow = NULL;
-    if (surface->emissive_texture_id) {
-        glow = jkgm_atlas_tile((const uint8_t*)e->emissive_data, e->emissive_width,
-                               e->emissive_height, e->emissive_hasAlpha);
-        if (!glow) {
-            free(color);
-            return 0;
-        }
+    size_t available = *remaining;
+    jkgm_scene_map_t color = {}, glow = {};
+    if (!jkgm_scene_map_copy(&color, e->constant_albedo ? white : (const uint8_t*)e->albedo_data,
+                             e->constant_albedo ? 1 : e->albedo_width,
+                             e->constant_albedo ? 1 : e->albedo_height,
+                             !e->constant_albedo && e->albedo_hasAlpha, &available))
+        return 0;
+    if (surface->emissive_texture_id &&
+        !jkgm_scene_map_copy(&glow, (const uint8_t*)e->emissive_data, e->emissive_width,
+                             e->emissive_height, e->emissive_hasAlpha, &available)) {
+        free(color.rgba);
+        return 0;
     }
     *albedo = color;
     *emission = glow;
+    *remaining = available;
     return 1;
 }
 

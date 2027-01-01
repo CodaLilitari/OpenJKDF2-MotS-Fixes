@@ -855,8 +855,30 @@ static void test_jkgm_atlas(void)
         wide[i * 4 + 2] = 42;
         wide[i * 4 + 3] = (i & 1u) ? 0 : 255;
     }
+    size_t remaining = sizeof(wide) + 8u;
+    jkgm_scene_map_t color = {0}, glow = {0}, small = {0};
+    CHECK(jkgm_scene_map_copy(&color, wide, n * 2, 1, 1, &remaining) &&
+          color.width == n * 2 && color.height == 1 && !color.reduced &&
+          color.rgba != wide && !memcmp(color.rgba, wide, sizeof(wide)),
+          "JKGM keeps alternating one-pixel color and alpha at source resolution");
+    CHECK(jkgm_scene_map_copy(&glow, rgb, 1, 2, 0, &remaining) &&
+          glow.width == 1 && glow.height == 2 && !glow.reduced && !remaining &&
+          !memcmp(glow.rgba, rgb, 3) && glow.rgba[3] == 255 &&
+          !memcmp(glow.rgba + 4, rgb + 3, 3) && glow.rgba[7] == 255,
+          "Independent RGB emission extent and opaque alpha fit the final budget bytes");
+    CHECK(jkgm_scene_map_copy(&small, wide, n * 2, 1, 1, &remaining) &&
+          small.reduced && small.width == n && small.height == n &&
+          small.rgba[0] == 100 && small.rgba[3] == 128 && !remaining,
+          "Only an over-budget map uses the bounded compatibility tile");
+    CHECK(!jkgm_scene_map_copy(&small, wide, -1, 1, 1, &remaining),
+          "Invalid dimensions cannot be captured");
     t = jkgm_atlas_tile(wide, n * 2, 1, 1);
     memset(wide, 0, sizeof(wide));
+    CHECK(color.rgba && color.rgba[4] == 200 && color.rgba[3] == 255,
+          "Releasing the source pixels does not change a scene map");
+    free(color.rgba);
+    free(glow.rgba);
+    free(small.rgba);
     CHECK(t && t[0] == 100 && t[1] == 13 && t[2] == 42 && t[3] == 128 &&
           !memcmp(t, t + 4u * (n * n - 1u), 4),
           "JKGM RGBA tile owns its downsampled color and alpha");
@@ -1375,6 +1397,252 @@ static VKAPI_ATTR VkResult VKAPI_CALL fail_test_map(VkDevice device, VkDeviceMem
     return VK_ERROR_MEMORY_MAP_FAILED;
 }
 
+/* Read an actual mip from the optimal-tiled GPU image, independent of
+ * illumination, tonemapping or the dimensions reported by the upload code. */
+static int texture_matches(vk_context_t* vk, vk_image_t* image, uint32_t mip,
+                           uint32_t width, uint32_t height, const uint8_t* expected)
+{
+    const size_t bytes = (size_t)width * height * 4;
+    vk_buffer_t out = {0};
+    if (!vk_backend_create_buffer(vk, bytes, VK_BUFFER_USAGE_TRANSFER_DST_BIT,
+                                  VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
+                                  0, &out)) return 0;
+    int equal = 0;
+    VkCommandBuffer cmd = vk_backend_begin_oneshot(vk);
+    if (cmd) {
+        VkBufferImageCopy copy = {0};
+        copy.imageSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
+        copy.imageSubresource.mipLevel = mip;
+        copy.imageSubresource.layerCount = 1;
+        copy.imageExtent.width = width;
+        copy.imageExtent.height = height;
+        copy.imageExtent.depth = 1;
+        vk_backend_cmd_transition_image(vk, cmd, image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL,
+                                        VK_IMAGE_ASPECT_COLOR_BIT);
+        vk->fn.CmdCopyImageToBuffer(cmd, image->image, image->layout, out.buffer, 1, &copy);
+        vk_backend_cmd_transition_image(vk, cmd, image, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
+                                        VK_IMAGE_ASPECT_COLOR_BIT);
+        equal = vk_backend_end_oneshot(vk, cmd) && !memcmp(expected, out.mapped, bytes);
+    }
+    vk_backend_destroy_buffer(vk, &out);
+    return equal;
+}
+
+static VKAPI_ATTR VkResult VKAPI_CALL fail_texture_commands(VkDevice device,
+    const VkCommandBufferAllocateInfo* info, VkCommandBuffer* commands)
+{
+    (void)device;
+    (void)info;
+    (void)commands;
+    return VK_ERROR_OUT_OF_HOST_MEMORY;
+}
+
+static void test_vk_material_images(vk_texture_cache_t* cache, vk_context_t* vk)
+{
+    enum { W = 513, H = 257, GW = 31, GH = 259 };
+    static uint8_t color[W * H * 4], glow[GW * GH * 4];
+    for (size_t i = 0; i < sizeof(color); ++i)
+        color[i] = (uint8_t)(i ^ (i >> 7) ^ (i >> 13));
+    memset(glow, 147, sizeof(glow));
+    std3D_sceneMaterial_t m = {0};
+    m.flags = STD3D_MAT_FLAG_JKGM_ATLAS;
+    m.cpuAlbedoRgba = color;
+    m.cpuAlbedoW = W;
+    m.cpuAlbedoH = H;
+    m.cpuEmissiveRgba = glow;
+    m.cpuEmissiveW = GW;
+    m.cpuEmissiveH = GH;
+    vk_texture_batch_t batch = {0};
+    uint32_t a = VK_RT_ATLAS_INVALID, e = VK_RT_ATLAS_INVALID, again = VK_RT_ATLAS_INVALID;
+    VkDeviceSize budget = cache->budget, staging = cache->staging.size;
+    if (vk->caps.hasNativeTextures && vk_texture_budget() >= 1024u * 1024u)
+        CHECK(cache->layout && cache->set, "A capable adapter selected the indexed material pipeline");
+    /* A smaller logical buffer forces row strips without a huge test image. */
+    cache->staging.size = 96u * 1024u;
+    CHECK(vk_textures_begin(cache, vk, 17, 8) &&
+          vk_textures_resolve(cache, vk, &batch, &m, 0, &a) &&
+          vk_textures_resolve(cache, vk, &batch, &m, 1, &e) &&
+          vk_textures_flush(cache, vk, &batch), "Upload color and independently sized glow");
+    cache->staging.size = staging;
+    uint32_t batches = cache->uploadBatches;
+    CHECK(vk_textures_resolve(cache, vk, &batch, &m, 0, &again) && again == a && a != e &&
+          vk_textures_flush(cache, vk, &batch) && cache->uploadBatches == batches,
+          "Reusing the same map submits no copies");
+    if (cache->layout && budget >= 2u * 1024u * 1024u) {
+        CHECK(cache->nativeCount == 2 && !cache->atlasCount && batches > 1 &&
+              a == VK_TEXTURE_NATIVE_BIT && e == VK_TEXTURE_NATIVE_BIT + 1 &&
+              cache->allocated <= budget && cache->atlas.width == 1,
+              "Native strip uploads respect the budget without reserving the fallback atlas");
+        if (cache->nativeCount == 2) {
+            vk_image_t* images = cache->images;
+            CHECK(images[0].width == W && images[0].height == H && images[0].mipLevels == 10 &&
+                  texture_matches(vk, &images[0], 0, W, H, color),
+                  "All 513x257 level-zero RGBA texels round-trip exactly");
+            CHECK(images[1].width == GW && images[1].height == GH && images[1].mipLevels == 9 &&
+                  texture_matches(vk, &images[1], 0, GW, GH, glow) &&
+                  texture_matches(vk, &images[1], 8, 1, 1, glow),
+                  "31x259 glow retains its own dimensions down to the last 1x1 mip");
+        }
+        cache->budget = cache->allocated + 1;
+        m.cpuAlbedoRgba = color + 4;
+        m.cpuAlbedoW = W - 1;
+        CHECK(vk_textures_resolve(cache, vk, &batch, &m, 0, &again) &&
+              vk_textures_flush(cache, vk, &batch) && !again && cache->nativeCount == 2 &&
+              cache->atlasCount == 1 && cache->atlas.width == VK_RT_ATLAS_SIZE,
+              "A new map at the memory limit falls back without evicting native maps");
+        cache->budget = budget;
+    } else if (!cache->layout) {
+        CHECK(!cache->nativeCount && cache->atlasCount == 2 && !a && e == 1,
+              "Compatibility mode resolves both channels with no native descriptors");
+    }
+    CHECK(vk_textures_begin(cache, vk, 18, 0) && !cache->allocated && !cache->nativeCount &&
+          !cache->atlasCount && !cache->uploadBatches, "A level change releases all cached map storage");
+    m.cpuAlbedoW = m.cpuAlbedoH = 1;
+    CHECK(vk_textures_resolve(cache, vk, &batch, &m, 0, &a), "Queue a constant color");
+    PFN_vkAllocateCommandBuffers realAllocate = vk->fn.AllocateCommandBuffers;
+    vk->fn.AllocateCommandBuffers = fail_texture_commands;
+    int uploaded = vk_textures_flush(cache, vk, &batch);
+    vk->fn.AllocateCommandBuffers = realAllocate;
+    CHECK(!uploaded && !cache->nativeCount && !cache->atlasCount && !batch.count,
+          "A failed texture command allocation rolls back unsubmitted handles");
+    CHECK(vk_textures_resolve(cache, vk, &batch, &m, 0, &a) &&
+          vk_textures_flush(cache, vk, &batch) && cache->uploadBatches == 1 &&
+          (!cache->layout || (cache->images[0].mipLevels == 1 &&
+            texture_matches(vk, &cache->images[0], 0, 1, 1, m.cpuAlbedoRgba))),
+          "Retry uploads the constant map instead of reusing an unwritten descriptor");
+}
+
+// The corridor wall is 5.5 units forward. Isolate surface color in red,
+// level fog in green, and emission in blue. Read the actual display pixels
+// with tonemapping, sharpening and dithering disabled.
+static void test_vk_level_fog(vk_context_t* vk, vk_rt_scene_t* rt, vk_pathtrace_t* pt,
+                              const std3D_sceneFrame_t* corridor, std3D_modernConfig_t cfg,
+                              uint8_t* rgba)
+{
+    static const uint8_t white[4] = {255, 255, 255, 255};
+    std3D_sceneTri_t faces[2] = {corridor->tris[2], corridor->tris[3]};
+    std3D_sceneMaterial_t mat = {0};
+    mat.cpuAlbedoRgba = white;
+    mat.cpuAlbedoW = mat.cpuAlbedoH = 1;
+    mat.albedoFactor[0] = 0.5f;
+    mat.albedoFactor[3] = mat.roughnessFactor = 1.0f;
+    mat.emissiveFactor[2] = 0.25f;
+    std3D_sceneFrame_t frame = *corridor;
+    frame.materials = &mat;
+    frame.materialCount = 1;
+    frame.tris = faces;
+    frame.triCount = 2;
+    frame.lightCount = 0;
+    frame.fogColorRGB[0] = frame.fogColorRGB[2] = 0.0f;
+    frame.fogColorRGB[1] = 0.625f;
+    frame.fogSkyFactor = 0.75f;
+    frame.fogDensity = 0.5f;
+    for (int i = 0; i < 2; ++i) {
+        faces[i].matId = 0;
+        for (int v = 0; v < 3; ++v)
+            for (int c = 0; c < 3; ++c)
+                faces[i].v[v].colorRGBA[c] = 1.0f;
+    }
+    cfg.aaMode = STD3D_AA_OFF;
+    cfg.tonemapMode = STD3D_TONEMAP_OFF;
+    cfg.ditherOutput = 0;
+    cfg.casSharpness = 0.0f;
+    const uint32_t sky = STD3D_SURF_FLAG_FOG_SKY;
+    const uint32_t exempt = STD3D_SURF_FLAG_FOG_EXEMPT;
+    const float radial = 5.5f * sqrtf(1.0f + (34.5f * 34.5f + 0.5f * 0.5f) / (45.0f * 45.0f * 3.0f));
+    const struct {
+        const char* name;
+        uint32_t flags;
+        int enabled, mode, radial;
+        float start, end, cap, attenuation, expected;
+    } cases[] = {
+        {"linear",       0, 1, 1, 0, 4, 7, 1, 0.75f, 0.5f},
+        {"unlit", STD3D_SURF_FLAG_UNLIT, 1, 1, 0, 4, 7, 1, 1, 0.5f},
+        {"radial",       0, 1, 1, 1, 4, 7, 1, 0, (radial - 4.0f) / 3.0f},
+        {"negative start", 0, 1, 1, 0, -2, 18, 1, 1, 0.375f},
+        {"exp2",         0, 1, 2, 0, 4, 7, 1, 1, 1.0f - expf(-0.75f * 0.75f)},
+        {"before start", 0, 1, 2, 0, 6, 7, 1, 1, 0},
+        {"exp2 limit",   0, 1, 2, 0, 0, 7, 0.2f, 1, 0.2f},
+        {"zero limit",   0, 1, 1, 0, 0, 2, 0, 1, 0},
+        {"linear limit", 0, 1, 1, 0, 0, 2, 0.3f, 1, 0.3f},
+        {"full",         0, 1, 1, 0, 0, 2, 1, 1, 1},
+        {"emission",     0, 1, 1, 0, 0, 2, 1, 0, 1},
+        {"sky", STD3D_SURF_FLAG_SKY, 1, 1, 0, 0, 2, 0.1f, 1, 0.75f},
+        {"sky material", sky, 1, 2, 0, 6, 7, 0.1f, 1, 0.75f},
+        {"exclude", exempt, 1, 1, 0, 0, 2, 1, 1, 0},
+        {"exclude sky", sky | exempt, 1, 2, 0, 0, 2, 1, 1, 0},
+        {"weapon", STD3D_SURF_FLAG_POV_MODEL | sky, 1, 1, 0, 0, 2, 1, 1, 0},
+        {"mode off",     0, 1, 0, 0, 0, 2, 1, 1, 0},
+        {"disabled",   sky, 0, 1, 0, 0, 2, 1, 1, 0}
+    };
+    for (int mode = STD3D_RT_OFF; mode <= STD3D_RT_PATHTRACED_GI; ++mode) {
+        cfg.rtMode = mode;
+        for (size_t k = 0; k < sizeof(cases) / sizeof(*cases); ++k) {
+            cfg.rtSpp = (cases[k].flags & sky) ? 4 : 1;
+            faces[0].surfaceFlags = faces[1].surfaceFlags = cases[k].flags;
+            frame.fogEnabled = cases[k].enabled;
+            frame.fogMode = cases[k].mode;
+            frame.fogRadial = cases[k].radial;
+            frame.fogStart = cases[k].start;
+            frame.fogEnd = cases[k].end;
+            frame.fogMaxOpacity = cases[k].cap;
+            frame.fogEmissiveAttenuation = cases[k].attenuation;
+            int ok = vk_rt_update_scene(rt, vk, &frame, &cfg) &&
+                     vk_pathtrace_render_frame(pt, vk, rt, NULL, &frame, &cfg) &&
+                     pt->stats.lastEffectiveRtMode == mode &&
+                     vk_backend_readback_rgba8(vk, rgba, 160 * 90 * 4, NULL, NULL);
+            CHECK(ok, "Read level fog in the requested Vulkan mode");
+            if (!ok) continue;
+            const float f = cases[k].expected;
+            const float expected[3] = {
+                0.5f * powf(1.0f - f, 1.0f / 2.2f),
+                0.625f * powf(f, 1.0f / 2.2f),
+                powf(0.25f * (1.0f - cases[k].attenuation * f), 1.0f / 2.2f)
+            };
+            for (int c = 0; c < 3; ++c) {
+                int value = rgba[4 * (45 * 160 + 114) + c];
+                int target = (int)(255.0f * expected[c] + 0.5f);
+                if (abs(value - target) > 2)
+                    fprintf(stderr, "Fog mode %d %s channel %d got %d expected %d\n",
+                            mode, cases[k].name, c, value, target);
+                CHECK(abs(value - target) <= 2, "Vulkan fog matches level profile in linear light");
+            }
+            CHECK(!rgba[0] && !rgba[1] && !rgba[2], "No fog over missing geometry");
+        }
+        // Keep the camera and surface fixed while toggling fog. Set
+        // a fully opaque profile and check the first frame after switching.
+        frame.fogMode = 1;
+        frame.fogStart = 0.0f;
+        frame.fogEnd = 2.0f;
+        frame.fogMaxOpacity = frame.fogEmissiveAttenuation = 1.0f;
+        frame.fogRadial = 0;
+        cfg.aaMode = STD3D_AA_TAA;
+        cfg.rtSpp = 1;
+        frame.camera.hasPrevViewProj = 1;
+        memcpy(frame.camera.prevViewProj, frame.camera.viewProjUnjittered, sizeof(frame.camera.prevViewProj));
+        faces[0].surfaceFlags = faces[1].surfaceFlags = STD3D_SURF_FLAG_NONE;
+        for (int i = 0; i < 4; ++i) {
+            frame.fogEnabled = i < 2;
+            int ok = vk_rt_update_scene(rt, vk, &frame, &cfg) &&
+                     vk_pathtrace_render_frame(pt, vk, rt, NULL, &frame, &cfg) &&
+                     pt->stats.lastEffectiveRtMode == mode &&
+                     vk_backend_readback_rgba8(vk, rgba, 160 * 90 * 4, NULL, NULL);
+            CHECK(ok, "Render fog toggle with temporal history");
+            if (!ok) continue;
+            const vk_scene_ubo_t* ubo = (const vk_scene_ubo_t*)pt->uboBuf.mapped;
+            CHECK(ubo->flags[2] == (uint32_t)(i & 1), "Fog switch resets history for one frame only");
+            const uint8_t* rgb = rgba + 4 * (45 * 160 + 114);
+            CHECK(abs((int)rgb[0] - (frame.fogEnabled ? 0 : 128)) <= 2 &&
+                  abs((int)rgb[1] - (frame.fogEnabled ? 159 : 0)) <= 2,
+                  "Fog toggle does not keep the previous color");
+        }
+        cfg.aaMode = STD3D_AA_OFF;
+        frame.camera.hasPrevViewProj = 0;
+        printf("[INFO] Level fog in mode %d: %u profiles checked\n", mode, (unsigned)(sizeof(cases) / sizeof(*cases)));
+    }
+    vk_pathtrace_reset_history(pt);
+}
+
 static void test_phase3_vulkan_headless_and_upscalers(void)
 {
     int failedBefore = g_checksFailed;
@@ -1511,8 +1779,9 @@ static void test_phase3_vulkan_headless_and_upscalers(void)
     vk_rt_scene_t rt;
     memset(&rt, 0, sizeof(rt));
     CHECK(VK_RT_ATLAS_SIZE == 4096u && VK_RT_ATLAS_TILE == 128u && VK_RT_ATLAS_GRID == 32u,
-          "Vulkan RT texture atlas upgraded to 4096x4096 with 128x128 crisp tiles");
+          "Compatibility materials retain the 4096x4096 atlas of 128x128 tiles");
     CHECK(vk_rt_init(&rt, &vk) != 0, "vk_rt_init succeeded");
+    if (rt.initialized) test_vk_material_images(&rt.textures, &vk);
     CHECK(vk_rt_update_scene(&rt, &vk, &scene, &ptCfg) != 0,
           "vk_rt_update_scene built static+dynamic BLAS and TLAS");
     const vk_rt_stats_t* rtSt = vk_rt_get_stats(&rt);
@@ -1523,7 +1792,7 @@ static void test_phase3_vulkan_headless_and_upscalers(void)
 
     vk_pathtrace_t pt;
     memset(&pt, 0, sizeof(pt));
-    CHECK(vk_pathtrace_init(&pt, &vk, params.width, params.height) != 0,
+    CHECK(vk_pathtrace_init(&pt, &vk, params.width, params.height, rt.textures.layout) != 0,
           "vk_pathtrace_init created pipelines from embedded SPIR-V");
 
     uint8_t* rgba = (uint8_t*)calloc((size_t)(params.width * params.height * 4u), 1);
@@ -1728,6 +1997,16 @@ static void test_phase3_vulkan_headless_and_upscalers(void)
                     effectFaces[5] = scene.tris[5];
                     effectFaces[4].matId = effectFaces[5].matId = 2;
                     effectFaces[4].surfaceFlags = effectFaces[5].surfaceFlags = STD3D_SURF_FLAG_DYNAMIC_3DO | cutFlags[k];
+                    effectMaterials[2].cpuEmissiveRgba = NULL;
+                    vk_pathtrace_reset_history(&pt);
+                    CHECK(vk_rt_update_scene(&rt, &vk, &effect, &glowCfg) &&
+                          vk_pathtrace_render_frame(&pt, &vk, &rt, NULL, &effect, &glowCfg) &&
+                          pt.stats.lastEffectiveRtMode == modes[m] &&
+                          (ubo->flags[3] & 12u) == 4u &&
+                          vk_backend_readback_rgba8(&vk, rgba, frameBytes, NULL, NULL) &&
+                          !memcmp(reference, rgba, frameBytes),
+                          "Idle JKGM flash skips the overlay but remains invisible to visibility rays");
+
                     effectMaterials[2].cpuEmissiveRgba = emptyTex;
                     vk_pathtrace_reset_history(&pt);
                     CHECK(vk_rt_update_scene(&rt, &vk, &effect, &glowCfg) &&
@@ -1744,6 +2023,12 @@ static void test_phase3_vulkan_headless_and_upscalers(void)
                           pt.stats.lastEffectiveRtMode == modes[m] &&
                           vk_backend_readback_rgba8(&vk, rgba, frameBytes, NULL, NULL),
                           "Render Vulkan active glow card");
+                    CHECK((ubo->flags[3] & 12u) == 12u, "Active JKGM flash enables the additive overlay");
+                    CHECK(ubo->glowRect[0] >= 0 && ubo->glowRect[1] >= 0 &&
+                          ubo->glowRect[2] > ubo->glowRect[0] && ubo->glowRect[3] > ubo->glowRect[1] &&
+                          ubo->glowRect[2] - ubo->glowRect[0] < (int)pt.width &&
+                          ubo->glowRect[3] - ubo->glowRect[1] < (int)pt.height,
+                          "Visible flash bounds are smaller than the viewport");
                     int brighter = 0, darkened = 0;
                     for (size_t j = 0; j < frameBytes; j += 4) {
                         brighter += rgba[j] > reference[j] + 5;
@@ -1754,6 +2039,72 @@ static void test_phase3_vulkan_headless_and_upscalers(void)
                            modes[m], cutFlags[k], brighter, darkened);
                     CHECK(brighter > 100 && darkened == 0,
                           "Vulkan glow adds light without darkening background");
+
+                    if (k == 0) {
+                        std3D_sceneTri_t savedCard[2] = {effectFaces[4], effectFaces[5]};
+                        for (int f = 4; f < 6; ++f)
+                            for (int i = 0; i < 3; ++i)
+                                effectFaces[f].v[i].pos[0] += (f == 4 ? 100.0f : -100.0f);
+                        vk_pathtrace_reset_history(&pt);
+                        CHECK(vk_rt_update_scene(&rt, &vk, &effect, &glowCfg) &&
+                              vk_pathtrace_render_frame(&pt, &vk, &rt, NULL, &effect, &glowCfg) &&
+                              !ubo->glowRect[2] && !ubo->glowRect[3] &&
+                              vk_backend_readback_rgba8(&vk, rgba, frameBytes, NULL, NULL) &&
+                              !memcmp(reference, rgba, frameBytes),
+                              "Opposite offscreen flashes require no overlay pixels in the primary view");
+                        memcpy(&effectFaces[4], savedCard, sizeof(savedCard));
+                        effectFaces[4].v[0].pos[1] = -100.0f;
+                        vk_pathtrace_reset_history(&pt);
+                        CHECK(vk_rt_update_scene(&rt, &vk, &effect, &glowCfg) &&
+                              vk_pathtrace_render_frame(&pt, &vk, &rt, NULL, &effect, &glowCfg) &&
+                              ubo->glowRect[0] == 0 && ubo->glowRect[1] == 0 &&
+                              ubo->glowRect[2] == (int)pt.width && ubo->glowRect[3] == (int)pt.height,
+                              "Eye-plane crossing conservatively keeps the full glow area");
+                        memcpy(&effectFaces[4], savedCard, sizeof(savedCard));
+                    }
+
+                    /* A flash can use different textures for coverage and light.
+                     * The left half of one and the bottom half of the other
+                     * should illuminate just one quarter of the card. */
+                    if (k == 0) {
+                        static uint8_t coverage[513 * 3 * 4], redGlow[7 * 257 * 4];
+                        for (int i = 0; i < 513 * 3; ++i)
+                            coverage[i * 4 + 3] = (i % 513 < 256) ? 255 : 0;
+                        for (int i = 0; i < 7 * 257; ++i) {
+                            redGlow[i * 4] = (i / 7 < 128) ? 255 : 0;
+                            redGlow[i * 4 + 3] = 255;
+                        }
+                        std3D_sceneMaterial_t saved = effectMaterials[2];
+                        effectMaterials[2].cpuAlbedoRgba = coverage;
+                        effectMaterials[2].cpuAlbedoW = 513;
+                        effectMaterials[2].cpuAlbedoH = 3;
+                        effectMaterials[2].cpuEmissiveRgba = redGlow;
+                        effectMaterials[2].cpuEmissiveW = 7;
+                        effectMaterials[2].cpuEmissiveH = 257;
+                        for (int f = 4; f < 6; ++f) {
+                            for (int i = 0; i < 3; ++i) {
+                                effectFaces[f].v[i].uv[0] = effectFaces[f].v[i].pos[0] / 1.4f + 0.5f;
+                                effectFaces[f].v[i].uv[1] = (effectFaces[f].v[i].pos[2] - 0.2f) / 1.4f;
+                            }
+                        }
+                        vk_pathtrace_reset_history(&pt);
+                        CHECK(vk_rt_update_scene(&rt, &vk, &effect, &glowCfg) &&
+                              vk_pathtrace_render_frame(&pt, &vk, &rt, NULL, &effect, &glowCfg) &&
+                              pt.stats.lastEffectiveRtMode == modes[m] &&
+                              vk_backend_readback_rgba8(&vk, rgba, frameBytes, NULL, NULL),
+                              "Render glow through a separate, non-square opacity map");
+                        int maskedLight = 0, maskedDark = 0;
+                        for (size_t j = 0; j < frameBytes; j += 4) {
+                            maskedLight += rgba[j] > reference[j] + 5;
+                            maskedDark += rgba[j] + 2 < reference[j] || rgba[j+1] + 2 < reference[j+1] ||
+                                          rgba[j+2] + 2 < reference[j+2];
+                        }
+                        printf("[INFO] Mode %d masked glow: brighter=%d full=%d darkened=%d\n",
+                               modes[m], maskedLight, brighter, maskedDark);
+                        CHECK(maskedLight > brighter / 8 && maskedLight < brighter * 2 / 5 && !maskedDark,
+                              "Only the intersection of the two masks adds light to the background");
+                        effectMaterials[2] = saved;
+                    }
 
                     /* Move the same active card behind the opaque back wall (y=3.5 > 3.0).
                      * It must not bleed through or change any underlying pixels. */
@@ -1864,6 +2215,8 @@ static void test_phase3_vulkan_headless_and_upscalers(void)
                 effect.fogMode = 1;
                 effect.fogStart = 0.0f;
                 effect.fogEnd = 0.001f;
+                effect.fogMaxOpacity = 1.0f;
+                effect.fogEmissiveAttenuation = 1.0f;
                 effect.fogColorRGB[0] = 0.0f; effect.fogColorRGB[1] = 1.0f; effect.fogColorRGB[2] = 0.0f;
                 vk_pathtrace_reset_history(&pt);
                 CHECK(vk_rt_update_scene(&rt, &vk, &effect, &glowCfg) &&
@@ -1882,6 +2235,24 @@ static void test_phase3_vulkan_headless_and_upscalers(void)
                       vk_backend_readback_rgba8(&vk, rgba, frameBytes, NULL, NULL) &&
                       !memcmp(reference, rgba, frameBytes),
                       "Blank world glow card adds no fog box");
+                effectMaterials[2].cpuEmissiveRgba = glowTex;
+                vk_pathtrace_reset_history(&pt);
+                CHECK(vk_rt_update_scene(&rt, &vk, &effect, &glowCfg) &&
+                      vk_pathtrace_render_frame(&pt, &vk, &rt, NULL, &effect, &glowCfg) &&
+                      vk_backend_readback_rgba8(&vk, rgba, frameBytes, NULL, NULL) &&
+                      !memcmp(reference, rgba, frameBytes),
+                      "Full attenuation hides active world glow without adding fog twice");
+                effect.fogEmissiveAttenuation = 0.0f;
+                vk_pathtrace_reset_history(&pt);
+                CHECK(vk_rt_update_scene(&rt, &vk, &effect, &glowCfg) &&
+                      vk_pathtrace_render_frame(&pt, &vk, &rt, NULL, &effect, &glowCfg) &&
+                      vk_backend_readback_rgba8(&vk, rgba, frameBytes, NULL, NULL),
+                      "Render world glow with zero attenuation");
+                int worldBright = 0;
+                for (size_t j = 0; j < frameBytes; j += 4)
+                    worldBright += rgba[j] > reference[j] + 40;
+                CHECK(worldBright > 100, "World glow passes through fog at zero attenuation");
+                effect.fogEmissiveAttenuation = 1.0f;
                 effectFaces[4].surfaceFlags = effectFaces[5].surfaceFlags =
                     STD3D_SURF_FLAG_DYNAMIC_3DO | STD3D_SURF_FLAG_POV_MODEL;
                 effectMaterials[2].cpuEmissiveRgba = glowTex;
@@ -1946,6 +2317,39 @@ static void test_phase3_vulkan_headless_and_upscalers(void)
         printf("[INFO] Hybrid and PT cutout test, OMM active=%d\n",
                rt.stats.ommActive);
 
+        /* Keep the floor and panel material factors opaque. The panel's
+         * alpha now comes exclusively from a non-square replacement image. */
+        static uint8_t cutout[257 * 3 * 4];
+        std3D_sceneFrame_t masked = scene;
+        std3D_sceneTri_t cutTris[6];
+        memcpy(cutTris, scene.tris, sizeof(cutTris));
+        std3D_sceneMaterial_t cutMats[3] = { scene.materials[0], scene.materials[1], scene.materials[0] };
+        cutMats[0].albedoFactor[3] = cutMats[2].albedoFactor[3] = 1.0f;
+        cutMats[2].cpuAlbedoRgba = cutout;
+        cutMats[2].cpuAlbedoW = 257;
+        cutMats[2].cpuAlbedoH = 3;
+        cutMats[2].flags |= STD3D_MAT_FLAG_JKGM_ATLAS;
+        cutTris[4].matId = cutTris[5].matId = 2;
+        masked.tris = cutTris;
+        masked.materials = cutMats;
+        masked.materialCount = 3;
+        for (int m = 0; m < 3; ++m) {
+            std3D_modernConfig_t cfg = ptCfg;
+            cfg.rtMode = modes[m];
+            for (int draw = 0; draw < 2; ++draw) {
+                vk_pathtrace_reset_history(&pt);
+                masked.triCount = draw ? 6 : 4;
+                CHECK(vk_rt_update_scene(&rt, &vk, &masked, &cfg) &&
+                      vk_pathtrace_render_frame(&pt, &vk, &rt, NULL, &masked, &cfg) &&
+                      pt.stats.lastEffectiveRtMode == modes[m] &&
+                      vk_backend_readback_rgba8(&vk, draw ? rgba : reference, frameBytes, NULL, NULL),
+                      "Render a panel cut out by texture alpha");
+            }
+            CHECK(!memcmp(reference, rgba, frameBytes), "Transparent texture leaves no visible surface or shadow");
+        }
+
+        test_vk_level_fog(&vk, &rt, &pt, &scene, ptCfg, rgba);
+
         /* Only a flat, matte console and baked lighting. With no occluders,
          * direct lights or reflections, hybrid should preserve raster detail. */
         static uint8_t console[64 * 64 * 4];
@@ -2002,14 +2406,19 @@ static void test_phase3_vulkan_headless_and_upscalers(void)
 
         // Added: a pack's emissive_factor only lights marked texels. Exercise
         // the same 1.8 multiplier with and without the optional atlas tile.
-        static uint8_t unlit[64 * 64 * 4], glow[64 * 64 * 4];
+        static uint8_t unlit[64 * 64 * 4], glow[320 * 27 * 4];
         for (unsigned i = 0; i < 64 * 64; ++i) {
             memset(unlit + i * 4u, 18, 3);
-            unlit[i * 4u + 3] = glow[i * 4u + 3] = 255;
-            glow[i * 4u] = (i % 64u < 32u) ? 195 : 0;
+            unlit[i * 4u + 3] = 255;
+        }
+        for (unsigned i = 0; i < 320 * 27; ++i) {
+            glow[i * 4u + 3] = 255;
+            glow[i * 4u] = (i % 320u < 160u) ? 195 : 0;
         }
         std3D_sceneMaterial_t savedMatte = matte;
         matte.cpuAlbedoRgba = unlit;
+        matte.cpuEmissiveW = 320;
+        matte.cpuEmissiveH = 27;
         matte.flags |= STD3D_MAT_FLAG_JKGM_ATLAS;
         for (int m = 0; m < 3; ++m) {
             detail.rtMode = modes[m];
@@ -2035,6 +2444,58 @@ static void test_phase3_vulkan_headless_and_upscalers(void)
                           "JKGM glow keeps black texels dark and the red mask bright");
                 }
             }
+        }
+        /* A 128px reduction averages every red/green stripe to the same
+         * value. Look across the UV wrap through the real material shaders
+         * so an unused native descriptor cannot satisfy the readback test. */
+        if (rt.textures.layout && rt.textures.budget >= 2u * 1024u * 1024u) {
+            static uint8_t stripes[512 * 4], bars[256 * 17 * 4];
+            for (int i = 0; i < 512; ++i) {
+                stripes[4*i] = i & 1 ? 255 : 0;
+                stripes[4*i+3] = 255;
+            }
+            for (int i = 0; i < 256 * 17; ++i) {
+                bars[4*i+1] = i & 1 ? 230 : 0;
+                bars[4*i+3] = 255;
+            }
+            matte.cpuAlbedoRgba = stripes;
+            matte.cpuAlbedoW = 512;
+            matte.cpuAlbedoH = 1;
+            matte.cpuEmissiveRgba = bars;
+            matte.cpuEmissiveW = 256;
+            matte.cpuEmissiveH = 17;
+            std3D_sceneTri_t original[2] = { faces[0], faces[1] };
+            for (int f = 0; f < 2; ++f) {
+                for (int v = 0; v < 3; ++v) {
+                    faces[f].v[v].uv[0] = faces[f].v[v].pos[0] * (1.0f / 160.0f);
+                    faces[f].v[v].uv[1] = 0.5f;
+                }
+            }
+            for (int m = 0; m < 3; ++m) {
+                detail.rtMode = modes[m];
+                vk_pathtrace_reset_history(&pt);
+                CHECK(vk_rt_update_scene(&rt, &vk, &panel, &detail) &&
+                      vk_pathtrace_render_frame(&pt, &vk, &rt, NULL, &panel, &detail) &&
+                      pt.stats.lastEffectiveRtMode == modes[m] &&
+                      vk_backend_readback_rgba8(&vk, rgba, frameBytes, NULL, NULL),
+                      "Render adjacent native texels across the repeating UV boundary");
+                int edges[2] = {0, 0};
+                for (int c = 0; c < 2; ++c) {
+                    int high = 0;
+                    for (uint32_t x = params.width / 3; x < params.width * 2 / 3; ++x) {
+                        int value = rgba[4 * ((params.height / 2) * params.width + x) + c];
+                        if ((high && value < 70) || (!high && value > 140)) {
+                            high = !high;
+                            ++edges[c];
+                        }
+                    }
+                }
+                printf("[INFO] Native detail in mode %d: %d color, %d glow transitions\n",
+                       modes[m], edges[0], edges[1]);
+                CHECK(edges[0] >= 4 && edges[1] >= 3, "One-texel color and independent glow stripes are visible");
+            }
+            faces[0] = original[0];
+            faces[1] = original[1];
         }
         matte = savedMatte;
         detail.rtMode = modes[1];

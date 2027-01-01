@@ -76,6 +76,8 @@ static uint32_t std3D_hashMaterial(const std3D_sceneMaterial_t* m)
     h = (h ^ m->flags) * 16777619u;
     h = (h ^ (uint32_t)(uintptr_t)m->cpuAlbedoRgba) * 16777619u;
     h = (h ^ m->cpuAlbedoW ^ (m->cpuAlbedoH << 16)) * 16777619u;
+    h = (h ^ (uint32_t)(uintptr_t)m->cpuEmissiveRgba ^ m->cpuAtlasMask) * 16777619u;
+    h = (h ^ m->cpuEmissiveW ^ (m->cpuEmissiveH << 16)) * 16777619u;
     for (size_t i = 0; i < sizeof(m->matName) && m->matName[i] != '\0'; ++i) {
         h = (h ^ (uint8_t)tolower((unsigned char)m->matName[i])) * 16777619u;
     }
@@ -95,7 +97,10 @@ static int std3D_matEquals(const std3D_sceneMaterial_t* a, const std3D_sceneMate
         a->cpuAlbedoRgba != b->cpuAlbedoRgba ||
         a->cpuEmissiveRgba != b->cpuEmissiveRgba ||
         a->cpuAlbedoW != b->cpuAlbedoW ||
-        a->cpuAlbedoH != b->cpuAlbedoH) {
+        a->cpuAlbedoH != b->cpuAlbedoH ||
+        a->cpuEmissiveW != b->cpuEmissiveW ||
+        a->cpuEmissiveH != b->cpuEmissiveH ||
+        a->cpuAtlasMask != b->cpuAtlasMask) {
         return 0;
     }
     if (fabsf(a->roughnessFactor - b->roughnessFactor) > 1e-4f ||

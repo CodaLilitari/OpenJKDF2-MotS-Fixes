@@ -10,24 +10,13 @@
 #define OPENJKDF2_VK_RT_H
 
 #include "vk_backend.h"
+#include "vk_textures.h"
 #include "Platform/std3D_modern.h"
 #include "Platform/std3D_scene.h"
 
 #ifdef __cplusplus
 extern "C" {
 #endif
-
-#define VK_RT_ATLAS_SIZE      4096u
-#define VK_RT_ATLAS_TILE      STD3D_SCENE_ATLAS_TILE
-#define VK_RT_ATLAS_GRID      32u
-#define VK_RT_ATLAS_MAX_TILES 1024u
-#define VK_RT_ATLAS_INVALID   0xFFFFFFFFu
-
-typedef struct vk_atlas_slot_s {
-    const uint8_t* srcPtr;
-    uint32_t       srcW;
-    uint32_t       srcH;
-} vk_atlas_slot_t;
 
 /* std430-aligned GPU triangle (208 bytes, matches rt_hybrid.comp & pathtrace.comp) */
 typedef struct vk_gpu_tri_s {
@@ -95,6 +84,8 @@ typedef struct vk_rt_stats_s {
     uint32_t lightCount;
     uint32_t materialCount;
     uint32_t atlasTilesCached;
+    uint32_t nativeTextures;
+    uint64_t nativeTextureBytes;
     uint64_t staticBlasBuilds;
     uint64_t dynamicBlasBuilds;
     uint64_t tlasBuilds;
@@ -131,13 +122,7 @@ typedef struct vk_rt_scene_s {
     /* Optional VK_EXT_opacity_micromap for static alpha-cutout geometry */
     vk_omm_t          staticOmm;
 
-    /* 4096x4096 RGBA8 atlas of 1024 128x128 tiles */
-    vk_image_t        albedoAtlasImg;
-    VkSampler         albedoAtlasSampler;
-    vk_buffer_t       atlasStagingBuf;
-    vk_atlas_slot_t   atlasSlots[VK_RT_ATLAS_MAX_TILES];
-    uint32_t          atlasSlotCount;
-    uint32_t          atlasLevelRevision;
+    vk_texture_cache_t textures;
 
     uint64_t          lastStaticHash;
     uint32_t          lastLevelRevision;

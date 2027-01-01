@@ -590,92 +590,6 @@ static void vk_pack_raster_verts(const std3D_sceneTri_t* src, vk_raster_vertex_t
     }
 }
 
-static void vk_atlas_resample_tile(const uint8_t* src, uint32_t sw, uint32_t sh, uint8_t* dstTile)
-{
-    if (sw == VK_RT_ATLAS_TILE && sh == VK_RT_ATLAS_TILE) {
-        memcpy(dstTile, src, (size_t)VK_RT_ATLAS_TILE * VK_RT_ATLAS_TILE * 4u);
-        return;
-    }
-    /* Preserve crisp 1997 texel edges by nearest-neighbor upscaling when source axis <= 128,
-     * and wrapped bilinear downsampling only when source axis > 128 (e.g. 256 -> 128). */
-    for (uint32_t y = 0; y < VK_RT_ATLAS_TILE; ++y) {
-        uint32_t y0, y1;
-        float ty;
-        if (sh <= VK_RT_ATLAS_TILE) {
-            y0 = (y * sh) / VK_RT_ATLAS_TILE;
-            if (y0 >= sh) y0 = sh - 1u;
-            y1 = y0;
-            ty = 0.0f;
-        } else {
-            float fy = ((float)y + 0.5f) * (float)sh / (float)VK_RT_ATLAS_TILE - 0.5f;
-            if (fy < 0.0f) {
-                y0 = sh - 1u;
-                y1 = 0u;
-                ty = fy + 1.0f;
-            } else {
-                y0 = (uint32_t)fy;
-                if (y0 >= sh) y0 = sh - 1u;
-                y1 = (y0 + 1u) % sh;
-                ty = fy - (float)y0;
-            }
-        }
-
-        for (uint32_t x = 0; x < VK_RT_ATLAS_TILE; ++x) {
-            uint32_t x0, x1;
-            float tx;
-            if (sw <= VK_RT_ATLAS_TILE) {
-                x0 = (x * sw) / VK_RT_ATLAS_TILE;
-                if (x0 >= sw) x0 = sw - 1u;
-                x1 = x0;
-                tx = 0.0f;
-            } else {
-                float fx = ((float)x + 0.5f) * (float)sw / (float)VK_RT_ATLAS_TILE - 0.5f;
-                if (fx < 0.0f) {
-                    x0 = sw - 1u;
-                    x1 = 0u;
-                    tx = fx + 1.0f;
-                } else {
-                    x0 = (uint32_t)fx;
-                    if (x0 >= sw) x0 = sw - 1u;
-                    x1 = (x0 + 1u) % sw;
-                    tx = fx - (float)x0;
-                }
-            }
-
-            const uint8_t* p00 = src + ((size_t)y0 * sw + x0) * 4u;
-            const uint8_t* p10 = src + ((size_t)y0 * sw + x1) * 4u;
-            const uint8_t* p01 = src + ((size_t)y1 * sw + x0) * 4u;
-            const uint8_t* p11 = src + ((size_t)y1 * sw + x1) * 4u;
-
-            uint8_t* out = dstTile + ((size_t)y * VK_RT_ATLAS_TILE + x) * 4u;
-            for (int c = 0; c < 4; ++c) {
-                float top = (float)p00[c] * (1.0f - tx) + (float)p10[c] * tx;
-                float bot = (float)p01[c] * (1.0f - tx) + (float)p11[c] * tx;
-                float v   = top * (1.0f - ty) + bot * ty + 0.5f;
-                if (v < 0.0f) v = 0.0f;
-                if (v > 255.0f) v = 255.0f;
-                out[c] = (uint8_t)v;
-            }
-        }
-    }
-}
-
-static int vk_atlas_flush_batch(vk_rt_scene_t* rt, vk_context_t* ctx,
-                                const VkBufferImageCopy* regions, uint32_t count)
-{
-    if (count == 0 || !rt || !ctx) return 1;
-    VkCommandBuffer cmd = vk_backend_begin_oneshot(ctx);
-    if (cmd == VK_NULL_HANDLE) return 0;
-
-    vk_backend_cmd_transition_image(ctx, cmd, &rt->albedoAtlasImg,
-                                    VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_ASPECT_COLOR_BIT);
-    ctx->fn.CmdCopyBufferToImage(cmd, rt->atlasStagingBuf.buffer, rt->albedoAtlasImg.image,
-                                 VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, count, regions);
-    vk_backend_cmd_transition_image(ctx, cmd, &rt->albedoAtlasImg,
-                                    VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_IMAGE_ASPECT_COLOR_BIT);
-    return vk_backend_end_oneshot(ctx, cmd);
-}
-
 int vk_rt_init(vk_rt_scene_t* rt, vk_context_t* ctx)
 {
     if (!rt || !ctx) return 0;
@@ -688,58 +602,7 @@ int vk_rt_init(vk_rt_scene_t* rt, vk_context_t* ctx)
                                ctx->fn.CmdBuildAccelerationStructuresKHR) ? 1 : 0;
     rt->stats.rtPipelineAvailable = ctx->caps.hasRayTracingPipeline;
 
-    /* vk_rt_update_scene allocates SSBOs, including placeholders for empty scenes. */
-    /* 4096x4096 RGBA8 atlas of 1024 128x128 tiles. */
-    if (!vk_backend_create_image(ctx, VK_RT_ATLAS_SIZE, VK_RT_ATLAS_SIZE, VK_FORMAT_R8G8B8A8_UNORM,
-                                 VK_IMAGE_USAGE_SAMPLED_BIT | VK_IMAGE_USAGE_TRANSFER_DST_BIT,
-                                 VK_IMAGE_ASPECT_COLOR_BIT, &rt->albedoAtlasImg)) {
-        vk_rt_shutdown(rt, ctx);
-        return 0;
-    }
-
-    VkSamplerCreateInfo sci;
-    memset(&sci, 0, sizeof(sci));
-    sci.sType = VK_STRUCTURE_TYPE_SAMPLER_CREATE_INFO;
-    sci.magFilter = VK_FILTER_LINEAR;
-    sci.minFilter = VK_FILTER_LINEAR;
-    sci.mipmapMode = VK_SAMPLER_MIPMAP_MODE_NEAREST;
-    sci.addressModeU = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
-    sci.addressModeV = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
-    sci.addressModeW = VK_SAMPLER_ADDRESS_MODE_CLAMP_TO_EDGE;
-    if (ctx->fn.CreateSampler(ctx->device, &sci, NULL, &rt->albedoAtlasSampler) != VK_SUCCESS) {
-        vk_rt_shutdown(rt, ctx);
-        return 0;
-    }
-
-    /* Staging buffer for batched 128x128 RGBA tile uploads (up to 64 tiles = 4 MiB per batch) */
-    if (!vk_backend_create_buffer(ctx, (VkDeviceSize)64u * VK_RT_ATLAS_TILE * VK_RT_ATLAS_TILE * 4u,
-                                  VK_BUFFER_USAGE_TRANSFER_SRC_BIT,
-                                  VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT | VK_MEMORY_PROPERTY_HOST_COHERENT_BIT,
-                                  0, &rt->atlasStagingBuf)) {
-        vk_rt_shutdown(rt, ctx);
-        return 0;
-    }
-
-    /* Initialize atlas to solid white and SHADER_READ_ONLY_OPTIMAL */
-    VkCommandBuffer cmd = vk_backend_begin_oneshot(ctx);
-    if (cmd != VK_NULL_HANDLE) {
-        VkClearColorValue whiteClear = { { 1.0f, 1.0f, 1.0f, 1.0f } };
-        VkImageSubresourceRange rng = { VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1 };
-        vk_backend_cmd_transition_image(ctx, cmd, &rt->albedoAtlasImg,
-                                        VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, VK_IMAGE_ASPECT_COLOR_BIT);
-        ctx->fn.CmdClearColorImage(cmd, rt->albedoAtlasImg.image, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL,
-                                   &whiteClear, 1, &rng);
-        vk_backend_cmd_transition_image(ctx, cmd, &rt->albedoAtlasImg,
-                                        VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, VK_IMAGE_ASPECT_COLOR_BIT);
-        if (!vk_backend_end_oneshot(ctx, cmd)) {
-            vk_rt_shutdown(rt, ctx);
-            return 0;
-        }
-    } else {
-        vk_rt_shutdown(rt, ctx);
-        return 0;
-    }
-
+    if (!vk_textures_init(&rt->textures, ctx)) return 0;
     rt->initialized = 1;
     return 1;
 }
@@ -754,11 +617,7 @@ void vk_rt_shutdown(vk_rt_scene_t* rt, vk_context_t* ctx)
         vk_destroy_as(ctx, &rt->staticBlas);
         vk_destroy_omm(ctx, &rt->staticOmm);
 
-        if (rt->albedoAtlasSampler != VK_NULL_HANDLE) {
-            ctx->fn.DestroySampler(ctx->device, rt->albedoAtlasSampler, NULL);
-        }
-        vk_backend_destroy_image(ctx, &rt->albedoAtlasImg);
-        vk_backend_destroy_buffer(ctx, &rt->atlasStagingBuf);
+        vk_textures_shutdown(&rt->textures, ctx);
 
         vk_backend_destroy_buffer(ctx, &rt->scratchBuf);
         vk_backend_destroy_buffer(ctx, &rt->instanceBuf);
@@ -782,12 +641,9 @@ int vk_rt_update_scene(vk_rt_scene_t* rt, vk_context_t* ctx,
     uint32_t matCount = (scene && scene->materials) ? scene->materialCount : 0u;
     uint32_t lightCount = (scene && scene->lights) ? scene->lightCount : 0u;
 
-    /* 1. Upload Materials SSBO & update 2D RGBA8 Texture Atlas for any newly seen CPU textures */
-    uint32_t curLevelRev = scene ? scene->levelRevision : 0u;
-    if (curLevelRev != rt->atlasLevelRevision) {
-        rt->atlasSlotCount = 0;
-        rt->atlasLevelRevision = curLevelRev;
-    }
+    /* 1. Resolve immutable level images before publishing material handles. */
+    if (!vk_textures_begin(&rt->textures, ctx, scene ? scene->levelRevision : 0u,
+                           cfg ? cfg->anisotropy : 0)) return 0;
 
     uint32_t effMatCount = matCount ? matCount : 1u;
     if (!vk_ensure_host_buffer(ctx, &rt->matBuf, (VkDeviceSize)effMatCount * sizeof(vk_gpu_material_t),
@@ -804,67 +660,21 @@ int vk_rt_update_scene(vk_rt_scene_t* rt, vk_context_t* ctx,
         gpuMats[0].emissiveRough[3] = 0.65f;
         gpuMats[0].metalFlags[3] = vk_u32_to_f32_bits(VK_RT_ATLAS_INVALID);
     } else {
-        VkBufferImageCopy batchRegions[64];
-        uint32_t batchCount = 0;
-        uint8_t* stagePtr = (uint8_t*)rt->atlasStagingBuf.mapped;
-        const size_t tileBytes = (size_t)VK_RT_ATLAS_TILE * VK_RT_ATLAS_TILE * 4u;
-
-        // Keep the existing atlas and descriptor layout. Allocate the
-        // frame's base colors first, then optional palette emission maps.
+        vk_texture_batch_t batch = {0};
+        /* Resolve the frame's base colors before optional glow maps. */
         for (int emission = 0; emission <= 1; ++emission) {
             for (uint32_t i = 0; i < matCount; ++i) {
                 const std3D_sceneMaterial_t* m = &scene->materials[i];
-                const uint8_t* src = emission ? m->cpuEmissiveRgba : m->cpuAlbedoRgba;
-                if (emission && (!src || !m->cpuAlbedoRgba)) continue;
-                uint32_t tileIdx = VK_RT_ATLAS_INVALID;
-
-                if (src && m->cpuAlbedoW > 0 && m->cpuAlbedoH > 0 && stagePtr) {
-                    /* Search cached slots for this level */
-                    for (uint32_t s = 0; s < rt->atlasSlotCount; ++s) {
-                        if (rt->atlasSlots[s].srcPtr == src &&
-                            rt->atlasSlots[s].srcW == m->cpuAlbedoW &&
-                            rt->atlasSlots[s].srcH == m->cpuAlbedoH) {
-                            tileIdx = s;
-                            break;
-                        }
-                    }
-                    if (tileIdx == VK_RT_ATLAS_INVALID && rt->atlasSlotCount < VK_RT_ATLAS_MAX_TILES) {
-                        tileIdx = rt->atlasSlotCount++;
-                        rt->atlasSlots[tileIdx].srcPtr = src;
-                        rt->atlasSlots[tileIdx].srcW   = m->cpuAlbedoW;
-                        rt->atlasSlots[tileIdx].srcH   = m->cpuAlbedoH;
-
-                        if (batchCount >= 64u) {
-                            if (!vk_atlas_flush_batch(rt, ctx, batchRegions, batchCount)) {
-                                rt->atlasSlotCount = 0;
-                                return 0;
-                            }
-                            batchCount = 0;
-                        }
-                        vk_atlas_resample_tile(src, m->cpuAlbedoW, m->cpuAlbedoH,
-                                               stagePtr + (size_t)batchCount * tileBytes);
-
-                        uint32_t tx = tileIdx % VK_RT_ATLAS_GRID;
-                        uint32_t ty = tileIdx / VK_RT_ATLAS_GRID;
-                        VkBufferImageCopy* r = &batchRegions[batchCount];
-                        memset(r, 0, sizeof(*r));
-                        r->bufferOffset = (VkDeviceSize)batchCount * (VkDeviceSize)tileBytes;
-                        r->imageSubresource.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT;
-                        r->imageSubresource.layerCount = 1;
-                        r->imageOffset.x = (int32_t)(tx * VK_RT_ATLAS_TILE);
-                        r->imageOffset.y = (int32_t)(ty * VK_RT_ATLAS_TILE);
-                        r->imageExtent.width  = VK_RT_ATLAS_TILE;
-                        r->imageExtent.height = VK_RT_ATLAS_TILE;
-                        r->imageExtent.depth  = 1;
-                        batchCount++;
-                    }
-                }
+                if (emission && (!m->cpuEmissiveRgba || !m->cpuAlbedoRgba)) continue;
+                uint32_t handle;
+                if (!vk_textures_resolve(&rt->textures, ctx, &batch, m, emission, &handle))
+                    return 0;
 
                 if (emission) {
                     // Low 16 bits keep the material flags. A zero high half
-                    // means no map. Keep alpha testing on the albedo tile.
-                    if (tileIdx != VK_RT_ATLAS_INVALID)
-                        gpuMats[i].metalFlags[2] = vk_u32_to_f32_bits(m->flags | ((tileIdx + 1u) << 16));
+                    // means no map. Keep alpha testing on the albedo image.
+                    if (handle != VK_RT_ATLAS_INVALID)
+                        gpuMats[i].metalFlags[2] = vk_u32_to_f32_bits(m->flags | ((handle + 1u) << 16));
                     continue;
                 }
                 memcpy(gpuMats[i].albedoFactor, m->albedoFactor, sizeof(float) * 4u);
@@ -875,16 +685,15 @@ int vk_rt_update_scene(vk_rt_scene_t* rt, vk_context_t* ctx,
                 gpuMats[i].metalFlags[0]    = m->metallicFactor;
                 gpuMats[i].metalFlags[1]    = m->displacementFactor;
                 gpuMats[i].metalFlags[2]    = vk_u32_to_f32_bits(m->flags);
-                gpuMats[i].metalFlags[3]    = vk_u32_to_f32_bits(tileIdx);
+                gpuMats[i].metalFlags[3]    = vk_u32_to_f32_bits(handle);
             }
         }
 
-        if (batchCount > 0 && !vk_atlas_flush_batch(rt, ctx, batchRegions, batchCount)) {
-            rt->atlasSlotCount = 0;
-            return 0;
-        }
+        if (!vk_textures_flush(&rt->textures, ctx, &batch)) return 0;
     }
-    rt->stats.atlasTilesCached = rt->atlasSlotCount;
+    rt->stats.atlasTilesCached = rt->textures.atlasCount;
+    rt->stats.nativeTextures = rt->textures.nativeCount;
+    rt->stats.nativeTextureBytes = rt->textures.allocated;
 
     /* 2. Upload Dynamic Lights SSBO */
     uint32_t effLightCount = lightCount ? lightCount : 1u;

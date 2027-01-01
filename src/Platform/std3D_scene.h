@@ -23,7 +23,7 @@
 extern "C" {
 #endif
 
-// Added: pack tiles and the Vulkan atlas share one fixed extent.
+// Compatibility tiles for devices without native image indexing and over-budget maps.
 #define STD3D_SCENE_ATLAS_TILE 128u
 
 /* Surface bitmask flags carried per world-space triangle */
@@ -162,10 +162,13 @@ typedef struct std3D_sceneMaterial_t
     uint32_t    texWidth;
     uint32_t    texHeight;
     const void* surfacePtr;         /* Optional opaque rdDDrawSurface* for backend lookups */
-    const uint8_t* cpuAlbedoRgba;   /* Optional non-owning RGBA8 pixels (top-to-bottom) for Vulkan atlas */
-    const uint8_t* cpuEmissiveRgba; /* Optional palette or JKGM glow, same extent as albedo */
+    const uint8_t* cpuAlbedoRgba;   /* Optional non-owning RGBA8 pixels (top-to-bottom) for Vulkan */
+    const uint8_t* cpuEmissiveRgba; /* Optional palette or JKGM glow */
     uint32_t    cpuAlbedoW;         /* Width of cpuAlbedoRgba (0 if absent) */
     uint32_t    cpuAlbedoH;         /* Height of cpuAlbedoRgba (0 if absent) */
+    uint32_t    cpuEmissiveW;       /* Zero pair inherits the albedo extent (palette emission) */
+    uint32_t    cpuEmissiveH;
+    uint32_t    cpuAtlasMask;       /* Already reduced to a compatibility tile: bit 0 color, bit 1 glow */
     char        matName[64];
 } std3D_sceneMaterial_t;
 

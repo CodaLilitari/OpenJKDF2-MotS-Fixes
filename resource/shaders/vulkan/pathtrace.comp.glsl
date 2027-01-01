@@ -1,10 +1,13 @@
 #version 460
 #extension GL_GOOGLE_include_directive : require
+#ifdef OJ_NATIVE_TEXTURES
+#extension GL_EXT_nonuniform_qualifier : require
+#endif
 #extension GL_EXT_ray_query : require
 /*
  * OpenJKDF2 Phase 3 — Multi-Bounce Hardware Path-Traced GI Compute Shader (rtMode = 2)
  * Cross-vendor VK_KHR_ray_query Monte Carlo path tracer with:
- * - Real 2D Vulkan texture atlas sampling (1024 cached MAT textures) + alpha-cutout grates
+ * - Native Vulkan materials and compatibility tiles + alpha-cutout grates
  * - Physical sRGB->linear albedo + JK1/MotS baked lighting & archlighting balance
  * - Analytical & NEE capsule lightsaber area emitters, blaster/point lights, sky sun
  * - Albedo-demodulated irradiance export so SVGF produces noise-free GI with razor-sharp textures!
@@ -22,10 +25,6 @@ const uint SURF_METAL       = (1u << 4);
 const uint SURF_FULLBRIGHT  = (1u << 5);
 const uint SURF_SABER_BLADE = (1u << 9);
 const uint SURF_UNLIT       = (1u << 10);
-const uint ATLAS_INVALID    = 0xFFFFFFFFu;
-const uint ATLAS_GRID       = 32u;
-const int  ATLAS_TILE_I     = 128;
-const float ATLAS_TILE      = 128.0;
 
 layout(std140, set = 0, binding = 0) uniform SceneUBO {
     mat4 view;
@@ -45,6 +44,8 @@ layout(std140, set = 0, binding = 0) uniform SceneUBO {
     uvec4 flags;
     vec4 postParams;
     vec4 postParams2;
+    ivec4 glowRect;
+    vec4 fogProfile;
 } ubo;
 
 layout(set = 0, binding = 1) uniform accelerationStructureEXT topLevelAS;
@@ -91,30 +92,14 @@ layout(std430, set = 0, binding = 4) readonly buffer LightBuffer {
 };
 
 layout(set = 0, binding = 5, rgba16f) uniform writeonly image2D imgRtOut;
+layout(set = 0, binding = 11, rgba16f) uniform writeonly image2D imgFogLayer;
 layout(set = 0, binding = 6, rgba16f) uniform writeonly image2D imgAlbedoMetallic;
 layout(set = 0, binding = 7, rgba16f) uniform writeonly image2D imgNormalRoughness;
 layout(set = 0, binding = 8, rgba16f) uniform writeonly image2D imgWorldPosDepth;
 layout(set = 0, binding = 9, rg16f)   uniform writeonly image2D imgMotionVectors;
 layout(set = 0, binding = 10) uniform sampler2D uAlbedoAtlas;
 
-vec4 sampleAtlas(uint tileIdx, vec2 uv, float filterWidth)
-{
-    ivec2 base = ivec2(int(tileIdx % ATLAS_GRID) * ATLAS_TILE_I,
-                       int(tileIdx / ATLAS_GRID) * ATLAS_TILE_I);
-    vec2 p = fract(uv) * ATLAS_TILE - vec2(0.5);
-    float fw = clamp(filterWidth, 1e-4, 1.0);
-    vec2 f = clamp((fract(p) - 0.5) / fw + 0.5, 0.0, 1.0);
-    ivec2 i0 = ivec2(floor(p));
-    ivec2 p00 = ivec2(i0.x & 127,       i0.y & 127);
-    ivec2 p10 = ivec2((i0.x + 1) & 127, i0.y & 127);
-    ivec2 p01 = ivec2(i0.x & 127,       (i0.y + 1) & 127);
-    ivec2 p11 = ivec2((i0.x + 1) & 127, (i0.y + 1) & 127);
-    vec4 c00 = texelFetch(uAlbedoAtlas, base + p00, 0);
-    vec4 c10 = texelFetch(uAlbedoAtlas, base + p10, 0);
-    vec4 c01 = texelFetch(uAlbedoAtlas, base + p01, 0);
-    vec4 c11 = texelFetch(uAlbedoAtlas, base + p11, 0);
-    return mix(mix(c00, c10, f.x), mix(c01, c11, f.x), f.y);
-}
+#include "material_textures.inc"
 
 vec3 srgbToLinear(vec3 c)
 {
@@ -212,7 +197,7 @@ bool candidateVisible(uint ti, vec2 b)
     if (mid < ubo.counts.w) {
         a *= materials[mid].albedoFactor.a;
         uint tile = floatBitsToUint(materials[mid].metalFlags.w);
-        if (tile != ATLAS_INVALID) a *= sampleAtlas(tile, uv, 0.25).a;
+        if (tile != ATLAS_INVALID) a *= sampleRayMap(tile, uv, 0.0, 0.25).a;
     }
     return a >= 0.5;
 }
@@ -220,7 +205,7 @@ bool candidateVisible(uint ti, vec2 b)
 /* Additively accumulate zero-coverage glow-only cards along a primary ray up to tMax. */
 vec3 traceGlowOverlay(vec3 origin, vec3 dir, uint cullMask, float tMax)
 {
-    if ((ubo.flags.w & 4u) == 0u || tMax <= 0.004) return vec3(0.0);
+    if ((ubo.flags.w & 8u) == 0u || tMax <= 0.004) return vec3(0.0);
     rayQueryEXT rq;
     rayQueryInitializeEXT(rq, topLevelAS, gl_RayFlagsNoneEXT, cullMask, origin, 0.004, dir, tMax);
     vec3 accum = vec3(0.0);
@@ -250,15 +235,14 @@ vec3 traceGlowOverlay(vec3 origin, vec3 dir, uint cullMask, float tMax)
 
             uint atlasTile = floatBitsToUint(m.metalFlags.w);
             uint matFlags  = floatBitsToUint(m.metalFlags.z);
-            float texAlpha = (atlasTile != ATLAS_INVALID) ? sampleAtlas(atlasTile, uv, 1.0).a : 1.0;
+            float texAlpha = (atlasTile != ATLAS_INVALID) ? sampleRayMap(atlasTile, uv, 0.0, 1.0).a : 1.0;
             uint emitTile  = emissionTile(matFlags);
-            vec3 glow      = (emitTile == ATLAS_INVALID) ? vec3(0.0) : sampleAtlas(emitTile, uv, 1.0).rgb;
+            vec3 glow      = (emitTile == ATLAS_INVALID) ? vec3(0.0) : sampleRayMap(emitTile, uv, 0.0, 1.0).rgb;
             vec3 matEmissive = materialEmission(matFlags, m.emissiveRough.rgb, glow);
             vec3 e = matEmissive * 0.85 * texAlpha * vcol.a;
-            if ((sf & (1u << 7)) == 0u && ubo.ambientFog0.w > 0.5) {
+            if (ubo.ambientFog0.w > 0.5) {
                 float hitT = rayQueryGetIntersectionTEXT(rq, false);
-                float linZ = max(-(ubo.view * vec4(origin + dir * hitT, 1.0)).z, 0.001);
-                e = applySceneFog(e, linZ) - applySceneFog(vec3(0.0), linZ);
+                e *= glowTransmission(origin + dir * hitT, sf);
             }
             accum += max(e, vec3(0.0));
         }
@@ -395,6 +379,7 @@ HitInfo traceScene(vec3 ro, vec3 rd, uint cullMask, bool isPrimaryRay)
     info.hasTex = hasTex;
     info.bakedLight = vcol.rgb;
     if (hasTex) {
+        float footprint = 0.0;
         float fw = 1.0;
         if (isPrimaryRay && !isSky) {
             vec3 e1 = tri.v1.xyz - tri.v0.xyz;
@@ -403,15 +388,16 @@ HitInfo traceScene(vec3 ro, vec3 rd, uint cullMask, bool isPrimaryRay)
             vec2 duv1 = uv1 - uv0;
             vec2 duv2 = uv2 - uv0;
             float uvArea2 = abs(duv1.x * duv2.y - duv2.x * duv1.y);
-            float texelsPerUnit = sqrt(max(uvArea2, 1e-8) / max(worldArea2, 1e-8)) * ATLAS_TILE;
+            float uvPerUnit = sqrt(max(uvArea2, 1e-8) / max(worldArea2, 1e-8));
             float pixWorld = (info.t * 1.15) / (max(float(ubo.flags.y), 240.0) * max(abs(dot(info.normal, rd)), 0.25));
-            fw = clamp(pixWorld * texelsPerUnit, 0.02, 1.0);
+            footprint = pixWorld * uvPerUnit;
+            fw = clamp(footprint * ATLAS_TILE, 0.02, 1.0);
         }
-        vec4 texSample = sampleAtlas(atlasTile, uv, fw);
+        vec4 texSample = sampleRayMap(atlasTile, uv, footprint, fw);
         info.albedo = srgbToLinear(texSample.rgb * matAlb);
         uint emitTile = emissionTile(matFlags);
         if (emitTile != ATLAS_INVALID)
-            glow = sampleAtlas(emitTile, uv, fw).rgb;
+            glow = sampleRayMap(emitTile, uv, footprint, fw).rgb;
     } else {
         info.albedo = srgbToLinear(matAlb);
     }
@@ -489,6 +475,7 @@ void main()
     int w = int(ubo.flags.x);
     int h = int(ubo.flags.y);
     if (pix.x >= w || pix.y >= h) return;
+    bool glowPixel = all(greaterThanEqual(pix, ubo.glowRect.xy)) && all(lessThan(pix, ubo.glowRect.zw));
 
     uint spp = clamp(ubo.rtParams.z, 1u, 8u);
     uint maxBounces = clamp(ubo.rtParams.y, 1u, 4u);
@@ -496,6 +483,9 @@ void main()
 
     vec3 accumRadiance = vec3(0.0);
     vec3 accumGlow     = vec3(0.0);
+    vec4 accumFog      = vec4(0.0);
+    vec3 throughFog    = vec3(0.0);
+    bool fog = ubo.ambientFog0.w > 0.5;
     vec4 guideAlbMet   = vec4(0.0);
     vec4 guideNrmRough = vec4(0.0, 0.0, 1.0, 1.0);
     vec4 guideWpDepth  = vec4(0.0);
@@ -517,12 +507,13 @@ void main()
         vec3 throughput = vec3(1.0);
         vec3 sampleRad  = vec3(0.0);
         bool includeBaked = true;
+        vec4 layer = vec4(0.0);
 
         for (uint bounce = 0u; bounce <= maxBounces; ++bounce) {
             /* Primary camera rays (0x03) render world + sabers (0x01) + 1st-person POV weapon (0x02);
              * secondary GI bounces (0x01) ignore the floating POV weapon to prevent self-occlusion. */
             HitInfo hit = traceScene(ro, rd, (bounce == 0u) ? 0x03u : 0x01u, bounce == 0u);
-            if (bounce == 0u && (ubo.flags.w & 4u) != 0u) {
+            if (bounce == 0u && glowPixel) {
                 accumGlow += traceGlowOverlay(ro, rd, 0x03u, hit.hit ? hit.t : 500.0);
             }
             if (!hit.hit) {
@@ -531,6 +522,11 @@ void main()
                 sampleRad += skyContrib;
                 break;
             }
+
+            // Only the camera segment gets level fog. Each jittered ray
+            // may hit a different surface or miss the world entirely.
+            if (bounce == 0u && fog)
+                layer = sceneFogLayer(hit.pos, hit.surfaceFlags, hit.emissive);
 
             if (bounce == 0u && s == 0u) {
                 bool isSaber  = ((hit.surfaceFlags & SURF_SABER_BLADE) != 0u);
@@ -616,12 +612,24 @@ void main()
             rd = nextDir;
         }
 
-        accumRadiance += clamp(sampleRad, vec3(0.0), vec3(16.0));
+        sampleRad = clamp(sampleRad, vec3(0.0), vec3(16.0));
+        accumRadiance += sampleRad;
+        if (fog) {
+            accumFog += layer;
+            throughFog += sampleRad * (1.0 - layer.a);
+        }
     }
 
     vec3 meanHdr = accumRadiance / float(spp);
-    if (!primaryIsSky) meanHdr = applySceneFog(meanHdr, guideWpDepth.w);
-    if ((ubo.flags.w & 4u) != 0u) {
+    if (fog) {
+        // Normalize the transmitted samples before denoising. At a
+        // silhouette an exempt near hit must retain its own weight.
+        float weight = float(spp) - accumFog.a;
+        if (spp > 1u && weight > 1e-5)
+            meanHdr = throughFog / weight;
+        accumFog.rgb += accumGlow;
+        imageStore(imgFogLayer, pix, accumFog / float(spp));
+    } else if ((ubo.flags.w & 8u) != 0u) {
         meanHdr = clamp(meanHdr + accumGlow / float(spp), vec3(0.0), vec3(16.0));
     }
 

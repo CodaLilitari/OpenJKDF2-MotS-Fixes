@@ -116,8 +116,13 @@ if(OPENJKDF2_ENABLE_VULKAN AND _OPENJKDF2_VK_TARGET_SUPPORTED)
         set(_OPENJKDF2_VK_SHADERS
             "gbuffer.vert.glsl:vert:gbuffer_vert"
             "gbuffer.frag.glsl:frag:gbuffer_frag"
+            "gbuffer.frag.glsl:frag:gbuffer_frag_native"
+            "gbuffer.frag.glsl:frag:glow_frag"
+            "gbuffer.frag.glsl:frag:glow_frag_native"
             "rt_hybrid.comp.glsl:comp:rt_hybrid_comp"
+            "rt_hybrid.comp.glsl:comp:rt_hybrid_comp_native"
             "pathtrace.comp.glsl:comp:pathtrace_comp"
+            "pathtrace.comp.glsl:comp:pathtrace_comp_native"
             "svgf_temporal.comp.glsl:comp:svgf_temporal_comp"
             "svgf_atrous.comp.glsl:comp:svgf_atrous_comp"
             "cas_tonemap.comp.glsl:comp:cas_tonemap_comp"
@@ -136,6 +141,16 @@ if(OPENJKDF2_ENABLE_VULKAN AND _OPENJKDF2_VK_TARGET_SUPPORTED)
 
             set(_src "${_OPENJKDF2_VK_SHADER_SRC_DIR}/${_fname}")
             string(REGEX REPLACE "\\.glsl$" ".spv" _spv_name "${_fname}")
+            set(_shader_defines "")
+            if(_sym MATCHES "_native$")
+                list(APPEND _shader_defines "-DOJ_NATIVE_TEXTURES=1")
+            endif()
+            if(_sym MATCHES "^glow_")
+                list(APPEND _shader_defines "-DOJ_GLOW_PASS=1")
+            endif()
+            if(_shader_defines)
+                set(_spv_name "${_sym}.spv")
+            endif()
             set(_dst "${_OPENJKDF2_VK_SPV_OUT_DIR}/${_spv_name}")
 
             add_custom_command(
@@ -144,11 +159,13 @@ if(OPENJKDF2_ENABLE_VULKAN AND _OPENJKDF2_VK_TARGET_SUPPORTED)
                     --target-env=vulkan1.3
                     --target-spv=spv1.6
                     -O
+                    ${_shader_defines}
                     "-fshader-stage=${_stage}"
                     "${_src}"
                     -o "${_dst}"
                 DEPENDS "${_src}" "${_OPENJKDF2_VK_SHADER_SRC_DIR}/direct_lighting.inc"
-                COMMENT "Compiling Vulkan SPIR-V 1.6 shader ${_fname}"
+                        "${_OPENJKDF2_VK_SHADER_SRC_DIR}/material_textures.inc"
+                COMMENT "Compiling Vulkan SPIR-V 1.6 shader ${_sym}"
                 VERBATIM
             )
             list(APPEND _OPENJKDF2_VK_SPV_OUTPUTS "${_dst}")
@@ -197,10 +214,11 @@ if(OPENJKDF2_ENABLE_VULKAN AND _OPENJKDF2_VK_TARGET_SUPPORTED)
         add_custom_target(openjkdf2_vulkan_shaders DEPENDS "${OPENJKDF2_VK_SPV_HEADER}" ${_OPENJKDF2_VK_SPV_OUTPUTS})
         set(OPENJKDF2_VK_SHADER_TARGET openjkdf2_vulkan_shaders)
 
-        set(_OPENJKDF2_VK_SRCS
+        set(OPENJKDF2_VK_SRCS
             "${PROJECT_SOURCE_DIR}/src/Platform/Vulkan/vk_backend.c"
             "${PROJECT_SOURCE_DIR}/src/Platform/Vulkan/vk_upscalers.c"
             "${PROJECT_SOURCE_DIR}/src/Platform/Vulkan/vk_rt.c"
+            "${PROJECT_SOURCE_DIR}/src/Platform/Vulkan/vk_textures.c"
             "${PROJECT_SOURCE_DIR}/src/Platform/Vulkan/vk_pathtrace.c"
             "${PROJECT_SOURCE_DIR}/src/Platform/Vulkan/vk_dispatch.c"
         )
@@ -208,7 +226,7 @@ if(OPENJKDF2_ENABLE_VULKAN AND _OPENJKDF2_VK_TARGET_SUPPORTED)
             "${PROJECT_SOURCE_DIR}/src/Platform/Vulkan/vk_pathtrace.c"
             PROPERTIES OBJECT_DEPENDS "${OPENJKDF2_VK_SPV_HEADER}"
         )
-        list(APPEND ENGINE_SOURCE_FILES ${_OPENJKDF2_VK_SRCS})
+        list(APPEND ENGINE_SOURCE_FILES ${OPENJKDF2_VK_SRCS})
     else()
         message(STATUS "OpenJKDF2 Vulkan 1.3/1.4 backend: DISABLED (vulkan.h='${_OPENJKDF2_VK_INC}', glslc='${OPENJKDF2_GLSLC}'); compiling graceful OpenGL fallback stub.")
         add_compile_definitions(OPENJKDF2_VULKAN_BACKEND=0)

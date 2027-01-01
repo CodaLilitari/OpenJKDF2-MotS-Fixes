@@ -24,7 +24,7 @@ GFX_ENGINE=(
     src/Engine/sithRender.c src/Gameplay/jkSaber.c src/Main/{Main,jkMain}.c
     src/Platform/GL/{gl_modern_pbr,gl_modern_post,std3D}.c src/Platform/GL/jkgm.cpp
     src/Platform/SDL2/jkGUIDisplay.c src/Platform/std3D_{modern,scene}.c
-    src/Platform/Vulkan/vk_{backend,dispatch,pathtrace,rt,upscalers}.c
+    src/Platform/Vulkan/vk_{backend,dispatch,pathtrace,rt,textures,upscalers}.c
     src/Raster/rdCache.c src/World/jkPlayer.c
 )
 
@@ -139,9 +139,24 @@ if [ "$RUN_SPIRV" -eq 1 ]; then
         sz=$(stat -c%s "$out_spv")
         echo "  [OK] $base -> ${base%.glsl}.spv ($sz bytes)"
         SPV_COUNT=$((SPV_COUNT + 1))
+        case "$base" in
+            gbuffer.frag.glsl|rt_hybrid.comp.glsl|pathtrace.comp.glsl)
+                glslc --target-env=vulkan1.3 --target-spv=spv1.6 -O -Werror -DOJ_NATIVE_TEXTURES=1 \
+                    "-fshader-stage=$stage" "$src" -o "$WORK_DIR/spv/${base%.glsl}.native.spv"
+                SPV_COUNT=$((SPV_COUNT + 1)) ;;
+        esac
+        if [ "$base" = gbuffer.frag.glsl ]; then
+            for variant in glow_frag glow_frag_native; do
+                args=(-DOJ_GLOW_PASS=1)
+                if [ "$variant" = glow_frag_native ]; then args+=(-DOJ_NATIVE_TEXTURES=1); fi
+                glslc --target-env=vulkan1.3 --target-spv=spv1.6 -O -Werror "${args[@]}" \
+                    -fshader-stage=frag "$src" -o "$WORK_DIR/spv/$variant.spv"
+                SPV_COUNT=$((SPV_COUNT + 1))
+            done
+        fi
     done
-    if [ "$SPV_COUNT" -lt 9 ]; then
-        echo "[FAIL] Expected at least 9 Vulkan shaders, found $SPV_COUNT" >&2
+    if [ "$SPV_COUNT" -lt 14 ]; then
+        echo "[FAIL] Expected at least 14 Vulkan shader variants, found $SPV_COUNT" >&2
         exit 1
     fi
     echo "[PASS] Compiled $SPV_COUNT Vulkan shaders to SPIR-V 1.6 with 0 warnings/errors"
@@ -162,8 +177,13 @@ src_dir, spv_dir, hdr_path = sys.argv[1], sys.argv[2], sys.argv[3]
 specs = [
     ("gbuffer.vert.glsl", "vert", "gbuffer_vert"),
     ("gbuffer.frag.glsl", "frag", "gbuffer_frag"),
+    ("gbuffer.frag.glsl", "frag", "gbuffer_frag_native"),
+    ("gbuffer.frag.glsl", "frag", "glow_frag"),
+    ("gbuffer.frag.glsl", "frag", "glow_frag_native"),
     ("rt_hybrid.comp.glsl", "comp", "rt_hybrid_comp"),
+    ("rt_hybrid.comp.glsl", "comp", "rt_hybrid_comp_native"),
     ("pathtrace.comp.glsl", "comp", "pathtrace_comp"),
+    ("pathtrace.comp.glsl", "comp", "pathtrace_comp_native"),
     ("svgf_temporal.comp.glsl", "comp", "svgf_temporal_comp"),
     ("svgf_atrous.comp.glsl", "comp", "svgf_atrous_comp"),
     ("cas_tonemap.comp.glsl", "comp", "cas_tonemap_comp"),
@@ -180,9 +200,13 @@ lines = [
 ]
 for fname, stage, sym in specs:
     src = os.path.join(src_dir, fname)
-    dst = os.path.join(spv_dir, fname.replace(".glsl", ".spv"))
+    native = sym.endswith("_native")
+    glow = sym.startswith("glow_")
+    dst = os.path.join(spv_dir, sym + ".spv" if native or glow else fname.replace(".glsl", ".spv"))
+    defines = ["-DOJ_NATIVE_TEXTURES=1"] if native else []
+    if glow: defines.append("-DOJ_GLOW_PASS=1")
     subprocess.run(["glslc", "--target-env=vulkan1.3", "--target-spv=spv1.6", "-O",
-                    f"-fshader-stage={stage}", src, "-o", dst], check=True)
+                    *defines, f"-fshader-stage={stage}", src, "-o", dst], check=True)
     data = open(dst, "rb").read()
     words = struct.unpack("<" + "I" * (len(data) // 4), data)
     lines.append(f"static const uint32_t vk_spv_{sym}[{len(words)}] = {{")
@@ -205,6 +229,7 @@ PYEOF
         "$VK_DIR/vk_backend.c" \
         "$VK_DIR/vk_upscalers.c" \
         "$VK_DIR/vk_rt.c" \
+        "$VK_DIR/vk_textures.c" \
         "$VK_DIR/vk_pathtrace.c" \
         "$VK_DIR/vk_dispatch.c" \
         -ldl -lpthread -lm -o "$WORK_DIR/gfx_modern_tests_vk"
@@ -332,11 +357,11 @@ if [ "$RUN_AUDIT" -eq 1 ]; then
         "${GFX_ENGINE[@]}" CMakeLists.txt cmake_modules/{config_platform_deps,plat_vulkan}.cmake
         src/Engine/sithRender.h src/Gameplay/jkSaber.h src/World/jkPlayer.h src/Platform/SDL2/jkGraphicsOptions.h
         src/Platform/GL/{gl_modern_pbr,gl_modern_post,jkgm,jkgm_atlas}.h src/Platform/std3D_{modern,scene}.h
-        src/Platform/Vulkan/vk_{backend,dispatch,pathtrace,rt,upscalers}.h
+        src/Platform/Vulkan/vk_{backend,dispatch,pathtrace,rt,textures,upscalers}.h
         tests/{gfx_modern_tests,gl_pbr_draw,gl_scene_history}.c
         resource/shaders/{bloom_down,bloom_up,cas,default,gtao_blur,gtao,smaa,ssgi,ssr,taa,texfbo}_f.glsl
         resource/shaders/{modern_world,shadow_depth}_{v,f}.glsl
-        resource/shaders/vulkan/direct_lighting.inc resource/shaders/vulkan/{cas_tonemap,pathtrace,rt_hybrid,svgf_atrous,svgf_temporal}.comp.glsl
+        resource/shaders/vulkan/{direct_lighting,material_textures}.inc resource/shaders/vulkan/{cas_tonemap,pathtrace,rt_hybrid,svgf_atrous,svgf_temporal}.comp.glsl
         resource/shaders/vulkan/{gbuffer,ui_overlay}.{vert,frag}.glsl
     )
     for f in "${GFX_FILES[@]}"; do
