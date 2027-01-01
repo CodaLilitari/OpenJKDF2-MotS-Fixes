@@ -260,6 +260,14 @@ int sithDSSCog_ProcessCogState(SithMessage *msg)
         cog->senderType = NETMSG_POPS32();
         cog->sourceIdx = NETMSG_POPS32();
         cog->sourceType = NETMSG_POPS32();
+
+        // Added: the save records the sender and source but not the trigger.
+        // Startup has neither. A sleeping level script with a sender must
+        // not inherit startup from the freshly opened map, or a cutscene
+        // can suppress its next door movement on the guest (MotS Palace).
+        if (sithMulti_IsCoop() && sithNet_isServer && cog->trigId == SITH_MESSAGE_STARTUP
+            && (cog->senderType || cog->sourceType) && !(cog->flags & (SITH_COG_LOCAL | SITHCOG_NOSYNC)))
+            cog->trigId = SITH_MESSAGE_0;
     }
 
     if (cog->flags & SITH_COG_PULSE_SET)
