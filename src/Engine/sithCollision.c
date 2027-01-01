@@ -47,6 +47,7 @@ int sithCollision_Startup()
     sithCollision_AddSurfaceCollisionHandler(SITH_THING_ACTOR, sithActor_SurfaceCollisionHandler);
     sithCollision_AddSurfaceCollisionHandler(SITH_THING_WEAPON, sithWeapon_SurfaceCollisionHandler);
 
+    sithCollision_searchStackIdx = -1;
     sithCollision_initted = 1;
     return 1;
 }
@@ -86,10 +87,14 @@ SithCollision* sithCollision_PopStack()
 {
     SithCollision* retVal = NULL;
     flex_t maxDist = 3.4e38;
-    
-    for (int i = 0; i < sithCollision_aNumStackCollisions[sithCollision_searchStackIdx]; i++)
+    int idx = sithCollision_searchStackIdx;
+
+    if ( idx < 0 || idx >= SITHCOLLISION_MAX_STACK )
+        return NULL;
+
+    for (int i = 0; i < sithCollision_aNumStackCollisions[idx]; i++)
     {
-        SithCollision* iter = &sithCollision_aCollisions[sithCollision_searchStackIdx].collisions[i];
+        SithCollision* iter = &sithCollision_aCollisions[idx].collisions[i];
         if ( !iter->bEnumerated )
         {
             if ( maxDist <= iter->distance )
@@ -112,8 +117,8 @@ SithCollision* sithCollision_PopStack()
     }
     else
     {
-        sithCollision_aNumStackCollisions[sithCollision_searchStackIdx] = 0;
-        sithCollision_aNumSearchedSectors[sithCollision_searchStackIdx] = 0;
+        sithCollision_aNumStackCollisions[idx] = 0;
+        sithCollision_aNumSearchedSectors[idx] = 0;
         return NULL;
     }
 }
@@ -135,6 +140,12 @@ flex_t sithCollision_SearchForCollisions(SithSector *pStartSector, SithThing *pT
 
 
     sithCollision_searchStackIdx++;
+    if ( sithCollision_searchStackIdx < 0 || sithCollision_searchStackIdx >= SITHCOLLISION_MAX_STACK )
+    {
+        // Added: keep sithCollision_searchStackIdx incremented so the caller's
+        // paired sithCollision_DecreaseStackLevel() stays balanced without OOB writes.
+        return 0.0f;
+    }
     sithCollision_aNumStackCollisions[sithCollision_searchStackIdx] = 0;
     sithCollision_aNumSearchedSectors[sithCollision_searchStackIdx] = 1;
     curMoveDist = moveDist;
@@ -212,7 +223,8 @@ flex_t sithCollision_SearchForCollisions(SithSector *pStartSector, SithThing *pT
 
 void sithCollision_DecreaseStackLevel()
 {
-    --sithCollision_searchStackIdx;
+    if ( sithCollision_searchStackIdx >= 0 )
+        --sithCollision_searchStackIdx;
 }
 
 flex_t sithCollision_SearchForThingCollisions(SithSector *pSector, SithThing *pThing, const rdVector3 *startPos, const rdVector3 *moveNorm, flex_t moveDist, flex_t radius, int searchFlags)
@@ -235,6 +247,9 @@ flex_t sithCollision_SearchForThingCollisions(SithSector *pSector, SithThing *pT
     int v27; // eax
     rdFace *a10; // [esp+4h] [ebp-18h] BYREF
     rdVector3 a11; // [esp+10h] [ebp-Ch] BYREF
+
+    if ( sithCollision_searchStackIdx < 0 || sithCollision_searchStackIdx >= SITHCOLLISION_MAX_STACK )
+        return moveDist;
 
     senderMesh = 0;
     a10 = 0;
@@ -353,6 +368,8 @@ void sithCollision_SearchForSurfaceCollisions(SithSector *pSector, const rdVecto
     
     // Added: nullptr check
     //if (!sector) return;
+    if ( sithCollision_searchStackIdx < 0 || sithCollision_searchStackIdx >= SITHCOLLISION_MAX_STACK )
+        return;
 
     rdVector_Copy3(&tmp, startPos);
     rdVector_ScaleAdd3Acc(&tmp, moveNorm, moveDist);
@@ -530,7 +547,12 @@ SithSector* sithCollision_FindSectorInRadius(SithSector *pStartSector, const rdV
     a3a = rdVector_Normalize3Acc(&a1);
     sithCollision_SearchForCollisions(pStartSector, 0, startPos, &a1, a3a, radius, RAYCAST_1);
     v7 = sithCollision_searchStackIdx;
-    v8 = &sithCollision_aCollisions[sithCollision_searchStackIdx];
+    if ( v7 < 0 || v7 >= SITHCOLLISION_MAX_STACK )
+    {
+        sithCollision_DecreaseStackLevel();
+        return pStartSector;
+    }
+    v8 = &sithCollision_aCollisions[v7];
     while ( 1 )
     {
         v9 = 0;
@@ -579,7 +601,7 @@ SithSector* sithCollision_FindSectorInRadius(SithSector *pStartSector, const rdV
         pStartSector = v9->surface->pAdjoin->sector;
     }
     result = pStartSector;
-    sithCollision_searchStackIdx = v7 - 1;
+    sithCollision_DecreaseStackLevel();
     return result;
 }
 
@@ -664,6 +686,11 @@ flex_t sithCollision_MoveThing(SithThing *pThing, rdVector3 *moveNorm, flex_t mo
     SITH_ASSERTREL(sithThing_ValidateThingPointer(pThing));
     if ( moveDist <= 0.0 )
         return 0.0;
+    // Added: refuse nested moves when the collision search stack is full so
+    // over-nested synchronous chains (e.g. point-blank saber deflection loops)
+    // terminate cleanly instead of tunneling through walls or overflowing.
+    if ( sithCollision_searchStackIdx + 1 >= SITHCOLLISION_MAX_STACK )
+        return 0.0;
     v5 = pThing;
     if (pThing->collide == SITH_COLLIDE_NONE)
     {
@@ -727,6 +754,8 @@ LABEL_78:
             if (pThing == sithPlayer_g_pLocalPlayerThing) {
                 sithCollision_bDebugCollide = 0;
             }
+            if ( sithCollision_searchStackIdx + 1 >= SITHCOLLISION_MAX_STACK )
+                goto LABEL_78;
             sithCollision_SearchForCollisions(sectTmp, v5, &v5->position, &direction, moveDist, v17, flags);
             sithCollision_bDebugCollide = 0; // Added
             v36 = 0; // Added
@@ -1240,7 +1269,12 @@ int sithCollision_HasLOS(SithThing *pViewer, SithThing *pTarget, int flag)
     a6 = rdVector_Normalize3Acc(&a1a);
     sithCollision_SearchForCollisions(pViewer->sector, 0, &pViewer->position, &a1a, a6, 0.0, searchFlags);
     v4 = sithCollision_searchStackIdx;
-    v5 = sithCollision_aCollisions[sithCollision_searchStackIdx].collisions;
+    if ( v4 < 0 || v4 >= SITHCOLLISION_MAX_STACK )
+    {
+        sithCollision_DecreaseStackLevel();
+        return 0;
+    }
+    v5 = sithCollision_aCollisions[v4].collisions;
     while ( 1 )
     {
         v6 = 3.4e38;
@@ -1282,7 +1316,7 @@ int sithCollision_HasLOS(SithThing *pViewer, SithThing *pTarget, int flag)
             if ( v10 == pTarget )
             {
                 result = 1;
-                sithCollision_searchStackIdx = v4 - 1;
+                sithCollision_DecreaseStackLevel();
                 return result;
             }
             if ( v10 == pViewer )
@@ -1292,7 +1326,7 @@ int sithCollision_HasLOS(SithThing *pViewer, SithThing *pTarget, int flag)
         break;
     }
     result = v12;
-    sithCollision_searchStackIdx = v4 - 1;
+    sithCollision_DecreaseStackLevel();
     return result;
 }
 
@@ -1371,11 +1405,16 @@ static SithCollision* sithCollision_PopClosest()
 {
     SithCollision *best = NULL;
     flex_t bestDist = 3.4e38f;
-    int numResults = sithCollision_aNumStackCollisions[sithCollision_searchStackIdx];
+    int idx = sithCollision_searchStackIdx;
+
+    if ( idx < 0 || idx >= SITHCOLLISION_MAX_STACK )
+        return NULL;
+
+    int numResults = sithCollision_aNumStackCollisions[idx];
 
     for (int i = 0; i < numResults; i++)
     {
-        SithCollision *entry = &sithCollision_aCollisions[sithCollision_searchStackIdx].collisions[i];
+        SithCollision *entry = &sithCollision_aCollisions[idx].collisions[i];
         if ( !entry->bEnumerated )
         {
             if ( bestDist <= entry->distance )
@@ -1413,6 +1452,13 @@ SithThing* sithCollision_RaycastFromCamera(rdVector3 *pos)
     sithCollision_SearchForCollisions(sithCamera_g_pCurCamera->sector, NULL,
         &sithCamera_g_pCurCamera->lookPos, &dir, 100.0f, 0.0f, 0x103);
 
+    int idx = sithCollision_searchStackIdx;
+    if ( idx < 0 || idx >= SITHCOLLISION_MAX_STACK )
+    {
+        sithCollision_DecreaseStackLevel();
+        return NULL;
+    }
+
     SithCollision *best = sithCollision_PopClosest();
     SithThing *result = NULL;
     if ( best )
@@ -1421,15 +1467,22 @@ SithThing* sithCollision_RaycastFromCamera(rdVector3 *pos)
         result = best->pThingCollided;
     }
 
-    sithCollision_aNumStackCollisions[sithCollision_searchStackIdx] = 0;
-    sithCollision_aNumSearchedSectors[sithCollision_searchStackIdx] = 0;
-    sithCollision_searchStackIdx--;
+    sithCollision_aNumStackCollisions[idx] = 0;
+    sithCollision_aNumSearchedSectors[idx] = 0;
+    sithCollision_DecreaseStackLevel();
     return result;
 }
 
 SithThing* sithCollision_RaycastSector(SithSector *sector, rdVector3 *startPos, rdVector3 *dir, flex_t dist, flex_t radius, uint32_t *pHitType)
 {
     sithCollision_SearchForCollisions(sector, NULL, startPos, dir, dist, radius, 0x103);
+
+    int idx = sithCollision_searchStackIdx;
+    if ( idx < 0 || idx >= SITHCOLLISION_MAX_STACK )
+    {
+        sithCollision_DecreaseStackLevel();
+        return NULL;
+    }
 
     SithCollision *best = sithCollision_PopClosest();
     SithThing *result = NULL;
@@ -1440,9 +1493,9 @@ SithThing* sithCollision_RaycastSector(SithSector *sector, rdVector3 *startPos, 
         result = best->pThingCollided;
     }
 
-    sithCollision_aNumStackCollisions[sithCollision_searchStackIdx] = 0;
-    sithCollision_aNumSearchedSectors[sithCollision_searchStackIdx] = 0;
-    sithCollision_searchStackIdx--;
+    sithCollision_aNumStackCollisions[idx] = 0;
+    sithCollision_aNumSearchedSectors[idx] = 0;
+    sithCollision_DecreaseStackLevel();
     return result;
 }
 
@@ -1454,6 +1507,13 @@ int sithCollision_CheckPathClear(SithSector *sector, rdVector3 *startPos, rdVect
 
     sithCollision_SearchForCollisions(sector, NULL, startPos, &dir, dist, radius, 0x12A);
 
+    int idx = sithCollision_searchStackIdx;
+    if ( idx < 0 || idx >= SITHCOLLISION_MAX_STACK )
+    {
+        sithCollision_DecreaseStackLevel();
+        return 0;
+    }
+
     SithCollision *best = sithCollision_PopClosest();
     int result = 1;
     if ( best )
@@ -1462,8 +1522,8 @@ int sithCollision_CheckPathClear(SithSector *sector, rdVector3 *startPos, rdVect
         result = 0;
     }
 
-    sithCollision_aNumStackCollisions[sithCollision_searchStackIdx] = 0;
-    sithCollision_aNumSearchedSectors[sithCollision_searchStackIdx] = 0;
-    sithCollision_searchStackIdx--;
+    sithCollision_aNumStackCollisions[idx] = 0;
+    sithCollision_aNumSearchedSectors[idx] = 0;
+    sithCollision_DecreaseStackLevel();
     return result;
 }

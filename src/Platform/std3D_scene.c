@@ -673,13 +673,6 @@ uint32_t std3D_sceneRegisterMaterial(std3D_sceneFrame_t* frame,
     if (!frame || !mat) return 0u;
 
     std3D_sceneMaterial_t normalized = *mat;
-    if (normalized.albedoFactor[0] == 0.0f && normalized.albedoFactor[1] == 0.0f &&
-        normalized.albedoFactor[2] == 0.0f && normalized.albedoFactor[3] == 0.0f) {
-        normalized.albedoFactor[0] = 1.0f;
-        normalized.albedoFactor[1] = 1.0f;
-        normalized.albedoFactor[2] = 1.0f;
-        normalized.albedoFactor[3] = 1.0f;
-    }
     if (normalized.roughnessFactor <= 0.0f) {
         uint32_t surfHint = 0u;
         if (normalized.flags & STD3D_MAT_FLAG_WATER)      surfHint |= STD3D_SURF_FLAG_WATER;

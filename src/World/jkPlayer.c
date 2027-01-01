@@ -1251,12 +1251,24 @@ void jkPlayer_DrawPov()
     }
 }
 
+// Added: the Modern and Vulkan pictures are drawn from a captured scene. The weapon in a hand is a model of its own,
+// so it has to be captured where it is drawn. hand is 0 for the right one and 1 for the left one.
+static void jkPlayer_CaptureHandWeapon(SithThing* thing, jkPlayerInfo* playerInfo, const rdMatrix34* pMat, int hand)
+{
+#ifdef OPENJKDF2_STD3D_SCENE_H
+    sithRender_CaptureModel3ToScene(&playerInfo->rd_thing, pMat, (int32_t)thing->idx + 200000 + hand * 100000,
+                                    thing->sector ? (int32_t)thing->sector->id : -1,
+                                    (float)rdCamera_g_pCurCamera->ambientLight, STD3D_SURF_FLAG_NONE);
+#endif
+}
+
 // Added: the hilt again, in the left hand. A model's joints are only worked
 // out once a frame, where it's first drawn, so they're redone for here.
-static void jkPlayer_DrawSecondHilt(jkPlayerInfo* playerInfo, rdMatrix34* pMat)
+static void jkPlayer_DrawSecondHilt(SithThing* thing, jkPlayerInfo* playerInfo, rdMatrix34* pMat)
 {
     playerInfo->rd_thing.rdFrameNum = rdroid_frameTrue - 1;
     rdThing_Draw(&playerInfo->rd_thing, pMat);
+    jkPlayer_CaptureHandWeapon(thing, playerInfo, pMat, 1);
 }
 
 // Added: with two sabers, a second hilt in the left hand. Only when the
@@ -1507,8 +1519,9 @@ void jkPlayer_renderSaberWeaponMesh(SithThing *thing)
             if (playerInfo->rd_thing.model3)
             {
                 rdThing_Draw(&playerInfo->rd_thing, primaryMat);
+                jkPlayer_CaptureHandWeapon(thing, playerInfo, primaryMat, 0); // Added
                 if (bSecondHilt)
-                    jkPlayer_DrawSecondHilt(playerInfo, secondaryMat); // Added
+                    jkPlayer_DrawSecondHilt(thing, playerInfo, secondaryMat); // Added
             }
 
             if (thing->jkFlags & JKFLAG_SABERON)
@@ -1543,8 +1556,9 @@ void jkPlayer_renderSaberWeaponMesh(SithThing *thing)
         if (playerInfo->rd_thing.model3)
         {
             rdThing_Draw(&playerInfo->rd_thing, primaryMat);
+            jkPlayer_CaptureHandWeapon(thing, playerInfo, primaryMat, 0); // Added
             if (bSecondHilt)
-                jkPlayer_DrawSecondHilt(playerInfo, secondaryMat); // Added
+                jkPlayer_DrawSecondHilt(thing, playerInfo, secondaryMat); // Added
         }
 
         if (thing->jkFlags & JKFLAG_SABERON)
@@ -1693,21 +1707,27 @@ void jkPlayer_SetMpcInfo(char16_t *name, char *model, char *pSoundClass, char *s
     jkPlayer_mpcInfoSet = 1;
     
     // TODO macro these
-    _strncpy(jkPlayer_model, model, 0x1Fu);
+    if (model && jkPlayer_model != model)
+        _strncpy(jkPlayer_model, model, 0x1Fu);
     jkPlayer_model[31] = 0;
-    _strncpy(jkPlayer_soundClass, pSoundClass, 0x1Fu);
+    if (pSoundClass && jkPlayer_soundClass != pSoundClass)
+        _strncpy(jkPlayer_soundClass, pSoundClass, 0x1Fu);
     jkPlayer_soundClass[31] = 0;
-    _strncpy(jkPlayer_sideMat, sidemat, 0x1Fu);
+    if (sidemat && jkPlayer_sideMat != sidemat)
+        _strncpy(jkPlayer_sideMat, sidemat, 0x1Fu);
     jkPlayer_sideMat[31] = 0;
-    _strncpy(jkPlayer_tipMat, tipmat, 0x1Fu);
+    if (tipmat && jkPlayer_tipMat != tipmat)
+        _strncpy(jkPlayer_tipMat, tipmat, 0x1Fu);
     jkPlayer_tipMat[31] = 0;
-    _wcsncpy(jkPlayer_name, name, 0x1Fu);
+    if (name && jkPlayer_name != name)
+        _wcsncpy(jkPlayer_name, name, 0x1Fu);
     jkPlayer_name[31] = 0;
 }
 
 void jkPlayer_SetPlayerName(char16_t *name)
 {
-    _wcsncpy(jkPlayer_name, name, 0x1Fu);
+    if (name && jkPlayer_name != name)
+        _wcsncpy(jkPlayer_name, name, 0x1Fu);
     jkPlayer_name[31] = 0;
 }
 

@@ -66,6 +66,7 @@ GROUPS = (
     ("release-check", "The fork's release check reading GitHub's answers", ["address", "undefined"]),
     ("coop-menu", "Co-op lobby checks and campaign story choices", []),
     ("coop-core", "Online SP Co-op core metadata, rules, scaling, scoring, respawn, vote and DSS fixes", ["address", "undefined"]),
+    ("collision-stack", "Bounded collision search stack depth and recursion guards", ["address", "undefined"]),
     ("coop-world", "A Co-op guest's level is its host's", ["address", "undefined"]),
     ("mots-play", "Things that turn and the end of a match, in both games", ["address", "undefined"]),
     ("gns-connections", "Who comes and goes from one GNS game to the next", ["address", "undefined"]),
@@ -190,6 +191,7 @@ def command_plan(work, cc, cxx):
         ("jkzone-lobby-title", "jkzone_lobby_title", ["--sanitize"]),
         ("coop-menu", "coop_menu", []),
         ("coop-core", "coop", ["--sanitize"]),
+        ("collision-stack", "collision_stack", ["--sanitize"]),
         ("coop-world", "coop_world", ["--sanitize"]),
         ("mots-play", "mots_play", ["--sanitize"]),
     ):

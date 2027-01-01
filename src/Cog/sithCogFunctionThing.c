@@ -1467,21 +1467,16 @@ void sithCogFunctionThing_SetThingModel(sithCog *pCog)
     SithThing* pThing = sithCogExec_PopThing(pCog);
     if ( pThing && model)
     {
-        rdModel3* v4 = pThing->renderData.model3;
-        int v5;
-        if (!v4)
+        int v5 = -1;
+        if (pThing->renderData.type == RD_THING_MODEL3 && pThing->type != SITH_THING_PARTICLE && pThing->renderData.model3)
         {
-            v5 = -1;
-        }
-        else
-        {
-            v5 = v4->id;
+            v5 = pThing->renderData.model3->id;
             sithThing_SetThingModel(pThing, model);
         }
 
         sithCogExec_PushInt(pCog, v5);
 
-        if (COG_SHOULD_SYNC(pCog))
+        if (v5 != -1 && COG_SHOULD_SYNC(pCog))
         {
             sithDSSThing_SetModel(pThing, -1);
         }

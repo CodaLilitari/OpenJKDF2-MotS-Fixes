@@ -141,6 +141,26 @@ Download and install the latest CMake from [here](https://cmake.org/download/), 
 ### 2) Compile the desired target
 
 <details>
+  <summary>Retail Jedi Knight TCP/IP on Linux, macOS and MinGW Win64</summary>
+
+These builds include **DirectPlay TCP/IP (retail JK)** as a third connection,
+through [OpenDPlay](https://github.com/CodaLilitari/OpenDPlay) in the
+`lib/OpenDPlay` submodule. A checkout without the submodule builds without it and
+says so. Add it with `git submodule update --init lib/OpenDPlay`.
+
+- `-DOPENJKDF2_ENABLE_DIRECTPLAY=OFF` leaves the connection out.
+- Without the submodule, CMake also accepts an installed OpenDPlay 0.1.1 or later
+  in the 0.1 series. Point `OpenDPlay_DIR` at the directory containing
+  `OpenDPlayConfig.cmake`.
+
+[How to play with the original game](docs/BINARY_RELEASES.md#play-with-the-original-jedi-knight)
+
+OpenDPlay uses Apache 2.0 with an [AI attribution addendum](https://github.com/CodaLilitari/OpenDPlay/blob/main/LICENSE-ADDENDUM.md).
+If you distribute a build, include its `LICENSE`, `LICENSE-ADDENDUM.md` and
+`NOTICE`. The release packages do.
+</details>
+
+<details>
   <summary>64-bit Linux/SDL2</summary>
 
 64-bit Linux supports both x86_64 and ARM64 targets, and has been tested on Intel, NVIDIA and V3D (Raspberry Pi 4) graphics cards. **GCC <11.1 is currently not supported due to crashes, use clang instead.**

@@ -52,6 +52,17 @@ macro(postcompile_macos)
             COMMAND cp ${PROJECT_SOURCE_DIR}/lib/mbedtls/LICENSE ${_rtc_licenses}/Mbed-TLS-LICENSE.txt
         )
     endif()
+    # OpenDPlay is linked into the game; its license asks for its notices.
+    if(OPENJKDF2_ENABLE_DIRECTPLAY AND EXISTS "${PROJECT_SOURCE_DIR}/lib/OpenDPlay/NOTICE")
+        set(_odp_licenses ${BUNDLE}/Contents/Resources/licenses)
+        list(APPEND _jkzone_rtc_bundle
+            COMMAND mkdir -p ${_odp_licenses}
+            COMMAND cp ${PROJECT_SOURCE_DIR}/THIRD_PARTY_NOTICES.md ${_odp_licenses}/
+            COMMAND cp ${PROJECT_SOURCE_DIR}/lib/OpenDPlay/LICENSE ${_odp_licenses}/OpenDPlay-LICENSE-Apache-2.0.txt
+            COMMAND cp ${PROJECT_SOURCE_DIR}/lib/OpenDPlay/LICENSE-ADDENDUM.md ${_odp_licenses}/OpenDPlay-LICENSE-ADDENDUM.md
+            COMMAND cp ${PROJECT_SOURCE_DIR}/lib/OpenDPlay/NOTICE ${_odp_licenses}/OpenDPlay-NOTICE.txt
+        )
+    endif()
     add_custom_command(TARGET ${BIN_NAME}
         POST_BUILD
         COMMAND dsymutil ${CMAKE_CURRENT_BINARY_DIR}/${BIN_NAME} -o ${CMAKE_CURRENT_BINARY_DIR}/${BIN_NAME}.dsym

@@ -175,6 +175,9 @@ jobs:
           copy_license lib/libdatachannel/deps/usrsctp/LICENSE.md usrsctp-LICENSE-BSD-3-Clause.md
           copy_license lib/libdatachannel/deps/plog/LICENSE plog-LICENSE-MIT.txt
           copy_license lib/mbedtls/LICENSE Mbed-TLS-LICENSE.txt
+          copy_license lib/OpenDPlay/LICENSE OpenDPlay-LICENSE-Apache-2.0.txt
+          copy_license lib/OpenDPlay/LICENSE-ADDENDUM.md OpenDPlay-LICENSE-ADDENDUM.md
+          copy_license lib/OpenDPlay/NOTICE OpenDPlay-NOTICE.txt
           copy_license resource/ssl/cacert.pem Mozilla-NSS-cacert-source.pem
 
           : > "$PACKAGE_DIR/licenses/MinGW-static-runtime-PACKAGES.txt"

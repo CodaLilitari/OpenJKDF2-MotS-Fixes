@@ -4,6 +4,76 @@ This file records behavior, compatibility, build, and validation changes made
 for this fork.  Upstream history remains available in Git; this log describes
 the fork-specific delta and the evidence used to justify it.
 
+## 2026-12-31 · Bounded collision search stack (`openjedaii-2026.12.31.3`)
+
+- Bound the static collision search stack in `src/Engine/sithCollision.c` and
+  raise standalone depth from `4` to `16` via `SITHCOLLISION_MAX_STACK`
+  (`src/engine_config.h`, `symbols.syms`) while preserving 4-slot layout and
+  RAM footprints on legacy retail mmap and retro-homebrew targets:
+  - Prevents `global-buffer-overflow` on `sithCollision_aNumStackCollisions`
+    and its three companion stack arrays when synchronous collision chains
+    (such as point-blank saber-deflection `FireProjectile` ping-pong or
+    explosion/COG recursion) nest 4+ levels deep.
+  - Guards all 13 stack-operating routines against overflow and underflow;
+    `sithCollision_MoveThing` returns `0.0` at the stack ceiling to halt
+    unbounded synchronous deflection recursion without wall-tunneling, and
+    `sithCollision_HasLOS` / `sithCollision_CheckPathClear` fail closed
+    (`return 0`) on overflow.
+  - Adds the asset-free ASan/UBSan `collision-stack` host regression test
+    (`src/Tests/collision_stack_test.c`, `src/Tests/run_collision_stack_test.py`)
+    wired into `src/Tests/run_host_regressions.py` (50/50 groups passing).
+
+## 2026-12-31 · Glow-only pack materials (OpenGL & Vulkan) and RBots/COG safety (`openjedaii-2026.12.31.2`)
+
+- Draw JkGfxMod pictures that only glow without a black square across OpenGL
+  GPU lighting (Modern and Ultra presets) and all three Vulkan modes (Raster,
+  RT Hybrid, and Path-Traced GI). EMJK and JK Remastered give muzzle flashes,
+  bolts and explosions an albedo factor of all zeros. The captured scene took
+  that for "not set", so the empty flash was a dark box around the muzzle and
+  every shot left a black square on the wall. Reported by Wushu Jedi.
+  OpenGL composites zero-coverage emission additively with the translucent
+  pass; Vulkan Raster excludes glow-only cards from the opaque G-buffer and
+  composites them via a depth-tested additive HDR pass; Vulkan RT Hybrid and
+  Path-Traced GI exclude them from opaque visibility, shadows, AO, GI, and
+  Opacity Micromaps while additively accumulating fog-attenuated world and
+  unfogged POV emission along primary rays before albedo demodulation.
+- Guard COG `SetThingModel`, particle lifecycle, `jkSetWeaponMesh`, and
+  `jkPlayer_SetMpcInfo` against union type confusion, dangling player info
+  allocations, and overlapping self-copies found under AddressSanitizer with
+  modded/bot scripts (such as RBots):
+  - `SetThingModel` and `sithThing_SetThingModel` now require a valid
+    `RD_THING_MODEL3` non-particle thing (and skip `sithDSSThing_SetModel`
+    sync when no model changed).
+  - `sithParticle_Update`, `sithParticle_Initalize`,
+    `sithParticle_DestroyParticle`, and `sithParticle_Free` validate
+    `renderData.type == RD_THING_PARTICLE && renderData.particlecloud` and
+    reset `renderData.type = RD_THING_NONE` on free.
+  - `jkCog_SetWeaponMesh` only allocates a `jkPlayerInfo` slot when the target
+    is an actor or player.
+  - `jkPlayer_SetMpcInfo` and `jkPlayer_SetPlayerName` skip overlapping
+    self-copies to avoid C99 `strncpy`/`wcsncpy` undefined behavior.
+
+## 2026-12-31 · Explosions with GPU lighting, and games with the original Jedi Knight (`openjedaii-2026.12.31.1`)
+
+- Show explosions, smoke, sparks, Force effects and everything else that is a
+  sprite or a particle cloud with GPU lighting, the Modern and Ultra presets
+  and Vulkan. These pictures are drawn from a captured scene, which held the
+  level, its 3DO models and lightsaber blades only. Reported by Wushu Jedi.
+- Show the weapon in a player's hand in the same pictures. A lightsaber had a
+  blade but no hilt and no hand, and guns were missing altogether. The weapon
+  is a model of its own and was never captured. Reported by Wushu Jedi.
+- Keep old menus from flickering through the character screen. Drawing the
+  preview swapped the window once before the menu was drawn into it. With a
+  driver that exchanges buffers, the screen then switched between the new
+  picture and old ones, such as the character list opened before it. This also
+  comes from upstream. Reported by Wushu Jedi.
+- Play with people who use the original Jedi Knight. **DirectPlay TCP/IP (retail
+  JK)** is a third connection beside Valve GNS and JK Zone, for joining and for
+  hosting, on Linux, macOS and Windows x64. It comes from
+  [upstream pull request 586](https://github.com/shinyquagsire23/OpenJKDF2/pull/586)
+  and [OpenDPlay](https://github.com/CodaLilitari/OpenDPlay), now a submodule.
+  [How to use it](docs/BINARY_RELEASES.md#play-with-the-original-jedi-knight)
+
 ## 2026-12-30 · Lighting performance and replacement textures (`openjedaii-2026.12.30.1`)
 
 - GPU lighting reuses the material properties it infers from a name and
