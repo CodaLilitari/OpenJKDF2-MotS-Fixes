@@ -779,6 +779,25 @@ LABEL_28:
                     {
                         int line = jkEpisode_GetCurrentEpisodeEntry(&jkEpisode_mLoad)->lineNum;
                         jkCoop_SetDarkSide(jkEpisode_GetSide(&jkEpisode_mLoad, line) == JK_EPISODE_DARK_SIDE);
+                        // Added: Apply the pending save after mission startup and before admitting guests.
+                        if (jkMain_pendingCoopSave[0])
+                        {
+                            int ok = sithGamesave_RestoreFile(jkMain_pendingCoopSave);
+                            jkMain_pendingCoopSave[0] = 0;
+                            if (!ok)
+                            {
+                                sithMulti_Shutdown();
+                                jkMain_bInit = 0;
+                                jkMain_bLevelActive = 0;
+                                if (jkGuiRend_menuNestDepth)
+                                    jkGuiRend_bStateChangePending = 1;
+                                jkSmack_stopTick = 1;
+                                jkSmack_nextGuiState = JK_GAMEMODE_MAIN;
+                                jkGuiDialog_ErrorDialog(jkStrings_GetUniStringWithFallback("ERROR"),
+                                    u"Could not load the co-op save. Match the original map and difficulty.");
+                                return;
+                            }
+                        }
                         jkCoop_SendSessionConfig(-1);
                     }
                     DirectPlay_SetSessionFlagidk(1);
