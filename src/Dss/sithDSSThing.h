@@ -42,6 +42,7 @@
 #define sithDSSThing_ProcessDestroyThing_ADDR (0x004F5410)
 #define sithSector_TransitionMovingThing_ADDR (0x004F5440)
 
+int sithDSSThing_WritePos(SithThing *pThing); // Added
 void sithDSSThing_Pos(SithThing *pThing, int toID, int dpFlags);
 int sithDSSThing_ProcessPos(SithMessage *pMsg);
 
@@ -84,6 +85,7 @@ void sithDSSThing_FullDescription(SithThing *pThing, int idTo, int outstream);
 int sithDSSThing_ProcessFullDescription(SithMessage *pMsg);
 
 void sithDSSThing_PathMove(SithThing *pThing, int16_t frame, flex32_t speed, int moveType, int idTo, int outstream);
+int sithDSSThing_ProcessPivot(SithMessage *pMsg);
 int sithDSSThing_ProcessPathMove(SithMessage *pMsg);
 
 void sithDSSThing_Attachment(SithThing *pThing, int idTo, int outstream, int sendFlags);

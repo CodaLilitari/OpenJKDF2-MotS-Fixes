@@ -100,6 +100,20 @@ void jkGuiRend_sub_50FDB0();
 void jkGuiRend_Startup();
 void jkGuiRend_Shutdown();
 int jkGuiRend_IsMenuActive(void);
+// Added: a menu that takes the mouse wheel itself (fn returns 1 when it did);
+// otherwise the wheel does what the arrow keys do (Window.c).
+void jkGuiRend_SetMouseWheelHandler(jkGuiMenu *pMenu, int (*fn)(jkGuiMenu *pMenu, int32_t notches));
+int jkGuiRend_MouseWheel(int32_t notches);
+#ifdef ARCH_WASM
+// Added: the menus under a finger on a phone or tablet (jkGUIRend.c)
+void jkGuiRend_SetFinger(int bFinger);
+int jkGuiRend_FingersOn(void);
+void jkGuiRend_FingerOffset(int32_t x, int32_t y, int* pOffX, int* pOffY);
+#endif
+#ifdef QOL_IMPROVEMENTS
+int jkGuiRend_IsEscapeKeyClick(jkGuiElement *pElement); // Added
+uint32_t jkGuiRend_GetLastInputMs(void); // Added
+#endif
 void jkGuiRend_Open(tVBuffer *menuBuffer, tVBuffer *otherBuf, int32_t fillColor);
 void jkGuiRend_Close();
 jkGuiElement* jkGuiRend_MenuGetClickableById(jkGuiMenu *menu, int32_t id);

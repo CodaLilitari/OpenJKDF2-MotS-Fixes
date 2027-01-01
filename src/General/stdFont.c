@@ -1723,6 +1723,7 @@ LABEL_16:
     return stdFont_Draw1GPU(font, xPos + v17, yPos + v18, v15 - v17, text, alpha_maybe, scale);
 }
 
+uint8_t stdFont_aTint[4] = {255, 255, 255, 255}; // Added: what the next stdFont_Draw1GPU multiplies its letters with
 unsigned int stdFont_Draw1GPU(stdFont *font, unsigned int blit_x, int blit_y, int a5, const char16_t *a6, int alpha_maybe, flex_t scale)
 {
     unsigned int v8; // edx
@@ -1807,7 +1808,7 @@ LABEL_21:
                 if (font->monospaceW && a5a.width < font->monospaceW) {
                     shift = (font->monospaceW - a5a.width)/2;
                 }
-                std3D_DrawUIBitmap(font->pBitmap, 0, v9+shift, blit_y, &a5a, scale, alpha_maybe);
+                std3D_DrawUIBitmapRGBA(font->pBitmap, 0, v9+shift, blit_y, &a5a, scale, scale, alpha_maybe, stdFont_aTint[0], stdFont_aTint[1], stdFont_aTint[2], stdFont_aTint[3]);
                 v13 = a5a.width + font->marginY;
                 goto LABEL_26;
             }

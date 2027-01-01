@@ -237,7 +237,17 @@ file(GLOB ENGINE_SOURCE_FILES ${PROJECT_SOURCE_DIR}/src/*.c
                        ${PROJECT_SOURCE_DIR}/src/Platform/Common/*.cpp)
 list(APPEND ENGINE_SOURCE_FILES
     ${PROJECT_SOURCE_DIR}/src/Gameplay/jkCoop.c
-    ${PROJECT_SOURCE_DIR}/src/Gui/jkGUICoop.c
+    ${PROJECT_SOURCE_DIR}/src/Gameplay/jkCoopActor.c
+    ${PROJECT_SOURCE_DIR}/src/Gameplay/jkCoopAlert.c
+    ${PROJECT_SOURCE_DIR}/src/Gameplay/jkCoopEntry.c
+    ${PROJECT_SOURCE_DIR}/src/Gameplay/jkCoopFoes.c
+    ${PROJECT_SOURCE_DIR}/src/Gameplay/jkCoopLoadout.c
+    ${PROJECT_SOURCE_DIR}/src/Gameplay/jkCoopLook.c
+    ${PROJECT_SOURCE_DIR}/src/Gameplay/jkCoopReached.c
+    ${PROJECT_SOURCE_DIR}/src/Gameplay/jkCoopShow.c
+    ${PROJECT_SOURCE_DIR}/src/Gameplay/jkCoopStart.c
+    ${PROJECT_SOURCE_DIR}/src/Gameplay/jkCoopVerbs.c
+    ${PROJECT_SOURCE_DIR}/src/Main/jkHudNames.c
 )
 list(REMOVE_DUPLICATES ENGINE_SOURCE_FILES)
 
@@ -540,6 +550,12 @@ if(TARGET_USE_JKZONE AND (TARGET_LINUX OR TARGET_MACOS OR TARGET_WIN32))
             add_test(NAME jkzone_${jkzone_test} COMMAND jkzone_${jkzone_test}_test)
         endif()
     endforeach()
+
+    # When a lobby that has stopped answering is given up on
+    add_executable(jkzone_lobbywatch_test ${JKZONE_DIR}/test/jkzone_lobbywatch_test.cpp)
+    if(TARGET_BUILD_TESTS)
+        add_test(NAME jkzone_lobbywatch COMMAND jkzone_lobbywatch_test)
+    endif()
 
     add_executable(jkzone_feed_test
         ${JKZONE_DIR}/test/jkzone_feed_test.cpp

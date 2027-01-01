@@ -663,8 +663,14 @@ enum DSS_COOP_ID
     DSS_COOP_READY        = 0x4356,
     DSS_COOP_VOTE         = 0x4357,
     DSS_COOP_SKILL_TARGET = 0x4358,
+    DSS_COOP_SHOW         = 0x4359, // jkCoopShow.c
+    DSS_COOP_PLAYER_VERB  = 0x435A, // jkCoopVerbs.c
+    DSS_COOP_HOLDS        = 0x435B, // jkCoopVerbs.c
+    DSS_COOP_WEAPONS      = 0x435C, // jkCoopLoadout.c
+    DSS_COOP_SEEN         = 0x435D, // jkCoopAlert.c
+    DSS_COOP_FOES         = 0x435E, // jkCoopFoes.c
     DSS_COOP_MIN          = 0x4350,
-    DSS_COOP_MAX          = 0x4358,
+    DSS_COOP_MAX          = 0x435E,
 };
 
 enum jkCoopRuleFlags
@@ -672,9 +678,10 @@ enum jkCoopRuleFlags
     JK_COOP_RULE_FRIENDLY_FIRE      = 0x01,
     JK_COOP_RULE_CLASSIC_WIPE       = 0x02,
     JK_COOP_RULE_ENEMY_SCALING      = 0x04,
-    JK_COOP_RULE_ALLOW_CUSTOM_SKINS = 0x08,
+    JK_COOP_RULE_ALLOW_CUSTOM_SKINS = 0x08, // desktop preference on the shared protocol
     JK_COOP_RULE_SYNC_CUTSCENES     = 0x10,
     JK_COOP_RULE_HOST_CHEATS        = 0x20,
+    JK_COOP_RULE_NO_NAMES           = 0x40, // the host turned the names over teammates off
     JK_COOP_RULES_DEFAULT           = (JK_COOP_RULE_ENEMY_SCALING |
                                        JK_COOP_RULE_ALLOW_CUSTOM_SKINS |
                                        JK_COOP_RULE_SYNC_CUTSCENES |
@@ -1200,6 +1207,7 @@ typedef enum SithSectorFlag
   SITH_SECTOR_2000 = 0x2000,
   SITH_SECTOR_SEEN = 0x4000,
   SITH_SECTOR_SYNC = 0x8000,
+  SITH_SECTOR_COOP_CHANGED = 0x10000, // Added: a campaign's script changed its flags (sithSector_SyncSector)
 } SithSectorFlag;
 
 

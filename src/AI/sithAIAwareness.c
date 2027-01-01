@@ -40,8 +40,23 @@ int sithAIAwareness_CreateTransmittingEvent(SithSector *pSector, rdVector3 *pos,
         return 0;
     }
     // Added: Co-op AI awareness runs on server only
-    if (sithNet_isMulti && !sithNet_isServer) {
+    if (sithMulti_IsCoop() && !sithNet_isServer) {
         return 0;
+    }
+    // Added: up to 16 players walk about in a campaign. What somebody does again
+    // in the same place counts as once, by the louder, so that there's room for
+    // everyone's.
+    if (sithMulti_IsCoop()) {
+        for (uint32_t i = 0; i < sithAIAwareness_numEntries; i++)
+        {
+            sithSectorEntry* entry = &sithAIAwareness_aEntries[i];
+            if (entry->thing != pThing || entry->sector != pSector || entry->field_14 != type)
+                continue;
+            rdVector_Copy3(&entry->pos, pos);
+            if (entry->field_18 < transmittingLevel)
+                entry->field_18 = transmittingLevel;
+            return 1;
+        }
     }
     if (sithAIAwareness_numEntries == 32) {
         return 0;

@@ -67,6 +67,12 @@ GROUPS = (
     ("coop-menu", "Co-op lobby checks and campaign story choices", []),
     ("coop-core", "Online SP Co-op core metadata, rules, scaling, scoring, respawn, vote and DSS fixes", ["address", "undefined"]),
     ("collision-stack", "Bounded collision search stack depth and recursion guards", ["address", "undefined"]),
+    ("coop-world", "A Co-op guest's level is its host's", ["address", "undefined"]),
+    ("mots-play", "Things that turn and the end of a match, in both games", ["address", "undefined"]),
+    ("gns-connections", "Who comes and goes from one GNS game to the next", ["address", "undefined"]),
+    ("jkweb-ports", "Numbers from other players' games, and shared starting places", ["address", "undefined"]),
+    ("gob-handles", "A file replaced by a loose one does not keep its GOB handle", ["address", "undefined"]),
+    ("face-clip", "A wall is cut the same wherever it lies in memory", ["address", "undefined"]),
 )
 SOURCE_RECORDS = (
     "SOURCE_COMMIT.txt", "SOURCE_STATUS_BEFORE_BUILD.txt", "SUBMODULES.txt",
@@ -127,6 +133,7 @@ def command_plan(work, cc, cxx):
                                               "--cxx", cxx, "--sanitize"]],
         "jkzone-text": [python + ["src/Tests/run_jkzone_text_test.py", "--cxx", cxx, "--sanitize"]],
         "release-check": [python + ["src/Tests/run_release_check_test.py", "--cxx", cxx, "--sanitize"]],
+        "gns-connections": [python + ["src/Tests/run_gns_connections_test.py", "--cxx", cxx, "--sanitize"]],
         "droidworks-missions": [python + ["src/Tests/run_droidworks_missions_test.py", "--cxx", cxx, "--sanitize"]],
         "droidworks-music": [python + ["src/Tests/run_droidworks_music_test.py", "--cxx", cxx, "--sanitize"]],
         "indy-resume": compiled(cc, ["-std=c11", "-pedantic", *c_flags],
@@ -188,9 +195,15 @@ def command_plan(work, cc, cxx):
         ("coop-menu", "coop_menu", []),
         ("coop-core", "coop", ["--sanitize"]),
         ("collision-stack", "collision_stack", ["--sanitize"]),
+        ("coop-world", "coop_world", ["--sanitize"]),
+        ("mots-play", "mots_play", ["--sanitize"]),
+        ("jkweb-ports", "jkweb_ports", ["--sanitize"]),
+        ("gob-handles", "gob_handles", ["--sanitize"]),
+        ("face-clip", "face_clip", ["--sanitize"]),
     ):
         commands[group] = [python + [f"src/Tests/run_{stem}_test.py", "--cc", cc, *extra]]
     commands["coop-menu"].append(python + ["src/Tests/run_shared_lobby_test.py", "--cxx", cxx])
+    commands["coop-world"].append(python + ["src/Tests/test_coop_comparison.py"])
     return [{"id": name, "name": label, "sanitizers": sanitizers,
              "commands": commands[name]} for name, label, sanitizers in GROUPS]
 

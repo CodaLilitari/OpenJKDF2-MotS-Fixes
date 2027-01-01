@@ -11,6 +11,8 @@
 #include "World/sithMaterial.h"
 #include "Gameplay/sithTime.h"
 #include "Dss/sithDSS.h"
+#include "Dss/sithMulti.h"
+#include "Gameplay/jkCoop.h"
 #include "jk.h"
 
 #ifdef TARGET_TWL
@@ -568,10 +570,11 @@ void sithSurface_ShowSectorAdjoin(SithSurfaceAdjoin *pAdjoin)
     }
 }
 
-void sithSurface_SetSectorLight(SithSector *sector, flex_t extraLight, flex_t a3, int a4)
+// Changed: returns the animation, as sithSurface_SurfaceLightAnim does.
+rdSurface* sithSurface_SetSectorLight(SithSector *sector, flex_t extraLight, flex_t a3, int a4)
 {
     flex_d_t v5; // st7
-    rdSurface *v6; // eax
+    rdSurface *v6 = NULL; // eax
     int32_t v7; // edx
     rdSurface *v8; // esi
     flex_d_t v9; // st7
@@ -605,6 +608,7 @@ void sithSurface_SetSectorLight(SithSector *sector, flex_t extraLight, flex_t a3
             v6->field_40 = extraLight;
         }
     }
+    return v6;
 }
 
 rdSurface* sithSurface_SurfaceAnim(SithSurface *parent, flex_t a2, uint16_t flags)
@@ -1014,6 +1018,16 @@ int sithSurface_StopAnim(rdSurface *surface)
     int32_t v4; // eax
     int32_t v5; // edx
     int32_t v6; // eax
+
+    // Added: a moved texture or a faded light stays as it is now, and nothing
+    // said so: a player who comes into a campaign later is told (sithMulti_Update).
+    if ( sithMulti_IsCoop() && sithNet_isServer )
+    {
+        if ( (surface->flags & 0x20000) != 0 && surface->sithSurfaceParent )
+            surface->sithSurfaceParent->flags |= SITH_SURFACE_CHANGED;
+        else if ( (surface->flags & 0x2000000) != 0 && surface->sector )
+            surface->sector->flags |= SITH_SECTOR_SYNC;
+    }
 
     if ( (surface->flags & SITH_SURFACE_WATER) != 0 && (surface->flags & SITH_SURFACE_VERYDEEPWATER) != 0 )
     {
@@ -1562,6 +1576,130 @@ rdSurface* sithSurface_Alloc()
     return v2;
 }
 
+// Added: co-op. Every game starts the animations a level starts with itself,
+// each under numbers of its own, and those started later come from the host.
+// A stop names the host's number, which no other game knew: a conveyor the
+// host's game had stopped ran on in the joiners' games, pushing them along,
+// and who joined later saw none that started after the level did. So a
+// campaign's joiners (and games watching it) take the host's numbers: with
+// each animation the host starts (sithSurface_CoopNumber), and for all of
+// them when they come in, between two marks (sithSurface_CoopSyncTo).
+#define SITHSURFACE_COOP_KIND (0x3FF0000) // what it does, and to what
+static uint8_t sithSurface_aCoopSynced[256];
+static int sithSurface_bCoopSyncing = 0;
+
+static int sithSurface_CoopIsSynced(const rdSurface* pAnim)
+{
+    return pAnim->flags && (!(pAnim->flags & 0xC0000) || (pAnim->parent_thing && sithThing_CanSync(pAnim->parent_thing)));
+}
+
+// The host's, to one player (or the room's feed).
+void sithSurface_CoopSyncTo(int idTo)
+{
+    if (!(sithMessage_g_outputstream & 1))
+        return;
+    jkCoop_SendAnimSync(idTo, 1);
+    for (int32_t i = 0; i <= sithSurface_numSurfaces; i++)
+    {
+        if (sithSurface_CoopIsSynced(&sithSurface_aSurfaces[i]))
+            sithDSS_AnimStatus(&sithSurface_aSurfaces[i], idTo, 1);
+    }
+    jkCoop_SendAnimSync(idTo, 0);
+}
+
+void sithSurface_CoopSyncBegin()
+{
+    memset(sithSurface_aCoopSynced, 0, sizeof(sithSurface_aCoopSynced));
+    sithSurface_bCoopSyncing = 1;
+}
+
+// What the host's game didn't name has stopped there. A thing's own (a
+// sprite's, its light) go with the thing.
+void sithSurface_CoopSyncEnd()
+{
+    if (!sithSurface_bCoopSyncing)
+        return;
+    sithSurface_bCoopSyncing = 0;
+    for (int32_t i = sithSurface_numSurfaces; i >= 0; i--)
+    {
+        rdSurface* pAnim = &sithSurface_aSurfaces[i];
+        if (pAnim->flags && !(pAnim->flags & 0xC0000) && !sithSurface_aCoopSynced[i])
+            sithSurface_StopAnim(pAnim);
+    }
+}
+
+// The number idx is the host's: one of this game's own that has it gets another.
+static void sithSurface_CoopFreeNumber(int idx, const rdSurface* pKeep)
+{
+    rdSurface* pOther = sithSurface_GetByIdx(idx);
+    if (pOther && pOther != pKeep)
+        pOther->index = 0x7F0000 | (int)(pOther - sithSurface_aSurfaces);
+}
+
+void sithSurface_CoopNumber(rdSurface* pAnim, int idx)
+{
+    if (!pAnim || !idx)
+        return;
+    sithSurface_CoopFreeNumber(idx, pAnim);
+    pAnim->index = idx;
+}
+
+// An animation as the host's game has it now, by its number there: no flags,
+// and it stopped.
+int sithSurface_CoopTake(int idx, const rdSurface* pNew)
+{
+    rdSurface* pAnim = sithSurface_GetByIdx(idx);
+    if (!pNew->flags)
+    {
+        if (pAnim)
+            sithSurface_StopAnim(pAnim);
+        return 1;
+    }
+    if (sithSurface_bCoopSyncing)
+    {
+        // The one this game started itself with the level, under its own number.
+        pAnim = NULL;
+        for (int32_t i = 0; i <= sithSurface_numSurfaces && !pAnim; i++)
+        {
+            rdSurface* pOwn = &sithSurface_aSurfaces[i];
+            if (pOwn->flags && !sithSurface_aCoopSynced[i]
+                && (pOwn->flags & SITHSURFACE_COOP_KIND) == (pNew->flags & SITHSURFACE_COOP_KIND)
+                && pOwn->sithSurfaceParent == pNew->sithSurfaceParent && pOwn->parent_thing == pNew->parent_thing
+                && pOwn->sector == pNew->sector && (!(pNew->flags & 0x10000) || pOwn->material == pNew->material))
+                pAnim = pOwn;
+        }
+    }
+    if (!pAnim)
+        pAnim = sithSurface_Alloc();
+    if (!pAnim)
+        return 0;
+    sithSurface_CoopFreeNumber(idx, pAnim);
+    *pAnim = *pNew;
+    pAnim->index = idx;
+    // The next picture's time is by the host's clock, and a joiner's began
+    // later: it would have stood still until its own got there.
+    if (pAnim->flags & 0x200000)
+        pAnim->field_30 = sithTime_g_msecGameTime + pAnim->field_34;
+    // As this game knows the thing (sithSurface_Tick drops one that isn't).
+    if (pAnim->parent_thing)
+    {
+        pAnim->signature = pAnim->parent_thing->signature;
+        if (pAnim->flags & 0x40000) // as in sithSurface_SetThingLight
+        {
+            pAnim->parent_thing->flags |= SITH_TF_EMITLIGHT;
+#ifndef TARGET_RETRO_HOMEBREW
+            pAnim->parent_thing->bExplicitThingLight = 1;
+#endif
+        }
+    }
+    // A conveyor moves who stands on it by this.
+    if ((pAnim->flags & 0x120000) == 0x120000 && pAnim->sithSurfaceParent)
+        pAnim->sithSurfaceParent->flags |= SITH_SURFACE_SCROLLING;
+    if (sithSurface_bCoopSyncing)
+        sithSurface_aCoopSynced[pAnim - sithSurface_aSurfaces] = 1;
+    return 1;
+}
+
 SithSurface* sithSurface_sub_4E63B0(int idx)
 {
     SithSurface *result; // eax
@@ -1577,6 +1715,10 @@ void sithSurface_SyncSurface(SithSurface *pSurface)
 {
     SITH_ASSERTREL(pSurface); // Added: ported from OpenJones3D
     pSurface->flags |= SITH_SURFACE_CHANGED;
+
+    // Added: more than fit in the list at once, as in sithSector_SyncSector.
+    if ( sithSurface_numUnsyncedSurfaces >= 0x20 && sithMulti_IsCoop() )
+        sithSurface_SyncSurfaces();
 
     if ( sithSurface_numUnsyncedSurfaces < 0x20 )
     {

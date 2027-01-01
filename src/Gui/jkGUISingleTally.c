@@ -18,7 +18,11 @@
 #include "Win95/stdDisplay.h"
 #include "General/stdString.h"
 
-static jkGuiElement jkGuiSingleTally_buttons[8] = {
+// Added: a campaign's party goes on by itself (jkGuiSingleTally_Idle). The
+// background is bright below y 300, down to the buttons.
+#define TALLY_GOES_ON (7)
+
+static jkGuiElement jkGuiSingleTally_buttons[9] = {
 {ELEMENT_TEXT, 0, 2, 0, 3, {0, 20, 640, 40}, 1, 0, 0, 0, 0, 0, {0}, 0},
 {ELEMENT_TEXT, 0, 2, 0, 3, {0, 60, 640, 40}, 1, 0, 0, 0, 0, 0, {0}, 0},
 {ELEMENT_TEXT, 0, 2, 0, 3, {0, 120, 640, 40}, 1, 0, 0, 0, 0, 0, {0}, 0},
@@ -26,14 +30,32 @@ static jkGuiElement jkGuiSingleTally_buttons[8] = {
 {ELEMENT_CUSTOM, 0, 0, 0, 0, {0, 220, 640, 40}, 1, 0, 0, jkGuiSingleTally_ForceStarsRender, 0, 0, {0}, 0},
 {ELEMENT_TEXTBUTTON, -1, 2, "GUI_QUIT", 3, {0, 420, 150, 40}, 1, 0, 0, 0, 0, 0, {0}, 0},
 {ELEMENT_TEXTBUTTON, 1, 2, "GUI_OK", 3, {490, 420, 150, 40}, 1, 0, 0, 0, 0, 0, {0}, 0},
+{ELEMENT_TEXT, 0, 1, 0, 3, {20, 280, 600, 20}, 0, 0, 0, 0, 0, 0, {0}, 0}, // Added
 {ELEMENT_END, 0, 0, 0, 0, {0}, 0, 0, 0, 0, 0, 0, {0}, 0}
 };
 
+// Added: when these results close by themselves, and what says so
+static uint32_t jkGuiSingleTally_endMs;
+static int jkGuiSingleTally_secondsShown;
+static char16_t jkGuiSingleTally_waGoesOn[96];
+
+static int jkGuiSingleTally_CountDown(void)
+{
+    return jkCoop_SecondsUntil(jkGuiSingleTally_endMs, "GUIEXT_COOP_GOES_ON", jkGuiSingleTally_waGoesOn, 96);
+}
+
 static void jkGuiSingleTally_Idle(jkGuiMenu *pMenu)
 {
-    (void)pMenu;
-    if ( jkCoop_IsActive() )
-        jkCoop_PumpNetwork();
+    if ( !jkCoop_IsActive() )
+        return;
+    jkCoop_PumpNetwork();
+
+    int left = jkGuiSingleTally_CountDown();
+    if ( !left )
+        pMenu->lastClicked = 1; // as Ok
+    else if ( left != jkGuiSingleTally_secondsShown )
+        jkGuiRend_UpdateAndDrawClickable(&jkGuiSingleTally_buttons[TALLY_GOES_ON], pMenu, 1);
+    jkGuiSingleTally_secondsShown = left;
 }
 
 static jkGuiMenu jkGuiSingleTally_menu = {jkGuiSingleTally_buttons, -1, 0xFFFF, 0xFFFF, 0xF, 0, 0, jkGui_stdBitmaps, jkGui_stdFonts, 0, jkGuiSingleTally_Idle, "thermloop01.wav", "thrmlpu2.wav", 0, 0, 0, 0, 0, 0};
@@ -64,6 +86,11 @@ int jkGuiSingleTally_Show()
     }
     jkGuiSingleTally_buttons[2].wstr = v14;
     jkGuiSingleTally_buttons[3].wstr = jkStrings_GetUniStringWithFallback("GUI_STARS_EARNED");
+    // Added
+    jkGuiSingleTally_endMs = stdPlatform_GetTimeMsec() + JK_COOP_RESULTS_MS;
+    jkGuiSingleTally_secondsShown = jkGuiSingleTally_CountDown();
+    jkGuiSingleTally_buttons[TALLY_GOES_ON].wstr = jkGuiSingleTally_waGoesOn;
+    jkGuiSingleTally_buttons[TALLY_GOES_ON].bIsVisible = jkCoop_IsActive();
     do
     {
         v7 = 1;

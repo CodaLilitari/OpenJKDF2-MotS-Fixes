@@ -2,6 +2,7 @@
 
 #include "General/stdConffile.h"
 #include "Gameplay/sithTime.h"
+#include "Gameplay/jkCoop.h" // Added
 #include "World/sithThing.h"
 #include "Cog/sithCog.h"
 #include "Engine/sithCollision.h"
@@ -37,6 +38,15 @@ void sithItem_Initialize(SithThing *pThing)
     pThing->itemParams.sector = pThing->sector;
 }
 
+// Added: what lies in Jedi Knight's last fight comes back for one player only.
+// A campaign's party gets it back too.
+int sithItem_ComesBack(const SithThing *pItem)
+{
+    if ( !sithNet_isMulti )
+        return (pItem->itemParams.flags & SITH_ITEM_RESPAWN_SP) != 0;
+    return (pItem->itemParams.flags & (jkCoop_IsActive() ? SITH_ITEM_RESPAWN_SP | SITH_ITEM_RESPAWN_MP : SITH_ITEM_RESPAWN_MP)) != 0;
+}
+
 void sithItem_SetItemTaken(SithThing *pItem, SithThing *pSrcThing, int bNoMultiSync)
 {
     if (sithNet_isMulti && !bNoMultiSync)
@@ -57,8 +67,7 @@ void sithItem_SetItemTaken(SithThing *pItem, SithThing *pSrcThing, int bNoMultiS
         sithCog_ThingSendMessage(pItem, pSrcThing, SITH_MESSAGE_TAKEN);
     }
 
-    if ( (pItem->itemParams.flags & SITH_ITEM_RESPAWN_SP && !sithNet_isMulti) 
-         || (pItem->itemParams.flags & SITH_ITEM_RESPAWN_MP && sithNet_isMulti) )
+    if ( sithItem_ComesBack(pItem) )
     {
         pItem->flags |= SITH_TF_DISABLED;
 
@@ -86,6 +95,7 @@ void sithItem_SetItemTaken(SithThing *pItem, SithThing *pSrcThing, int bNoMultiS
         {
             pItem->msecLifeLeft = (int)(pItem->itemParams.secRespawnInterval * 1000.0);
         }
+        pItem->msecLifeLeft = jkCoop_GetItemBackMs(pItem, pItem->msecLifeLeft); // Added
     }
     else
     {
@@ -120,9 +130,7 @@ void sithItem_DestroyItem(SithThing *pItem)
     }
 
     // TODO verify this, it was kinda weird
-    if ( !pItem->itemParams.sector
-         || (!sithNet_isMulti && !(pItem->itemParams.flags & SITH_ITEM_RESPAWN_SP))
-         || (sithNet_isMulti && !(pItem->itemParams.flags & SITH_ITEM_RESPAWN_MP)))
+    if ( !pItem->itemParams.sector || !sithItem_ComesBack(pItem) )
     {
         // Added: in multiplayer, never keep an unpickupable (collide ==
         // SITH_COLLIDE_NONE) item alive just because the host is looking at it.

@@ -182,6 +182,10 @@ int stdComm_DoReceive()
         // Altered: the previous receive may have returned a smaller length.
         v1 = 2048;
         result = DirectPlay_Receive(&v2, (int*)sithComm_netMsgTmp.pktData, &v1);
+        // Added: this empties the queue as a level ends, and somebody can leave just
+        // then. A campaign's party waited for them before the next level, for good.
+        if ( result == 2 && sithMulti_IsCoop() )
+            sithMulti_ProcessPlayerLost(v2);
     }
     while ( result != -1 );
     return result;
@@ -192,6 +196,8 @@ int stdComm_SendToPlayer(SithMessage *msg, int sendto_id)
     uint32_t v2 = msg->netMsg.msg_size + 4;
     if ( sendto_id != -1 )
     {
+        if (sithMulti_JoinerHas(sendto_id, &msg->netMsg.cogMsgId, v2))
+            return 1;
         int ret = DirectPlay_Send(stdComm_dplayIdSelf, sendto_id, &msg->netMsg.cogMsgId, v2);
         if ( !ret )
             return 0;
@@ -214,7 +220,10 @@ int stdComm_SendToPlayer(SithMessage *msg, int sendto_id)
     {
         SithPlayer* v5 = &jkPlayer_playerInfos[i];
         // Altered: DirectPlay ID 0 broadcasts. Only GNS needs the slot-zero exception.
-        if ( (!i && !stdComm_bDirectPlay) || ((v5->flags & 1) != 0 && v5->playerNetId != stdComm_dplayIdSelf) )
+        // Added: GNS and JK Zone send updates to a newly welcomed player before
+        // the roster is complete. The player receives that roster on arrival.
+        if ( (!i && !stdComm_bDirectPlay) || ((v5->flags & 1) != 0 && v5->playerNetId != stdComm_dplayIdSelf)
+          || (!stdComm_bDirectPlay && msg->netMsg.cogMsgId != DSS_LEAVEJOIN && sithMulti_IsComingIn(i)) )
         {
             DirectPlay_Send(stdComm_dplayIdSelf, v5->playerNetId, &msg->netMsg.cogMsgId, v2);
             ++stdComm_dword_8321F4;

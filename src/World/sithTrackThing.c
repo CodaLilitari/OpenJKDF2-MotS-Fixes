@@ -7,7 +7,23 @@
 #include "Engine/sithCollision.h"
 #include "World/jkPlayer.h"
 #include "Cog/sithCog.h"
+#include "Dss/sithMulti.h"
+#include "Gameplay/jkCoopShow.h"
+#include "Gameplay/jkCoopStart.h"
 #include "jk.h"
+
+// Added: in the games of a campaign that aren't the host's a thing on the move
+// has one hum. The host tells of each move, and the next one often comes before
+// the thing has arrived here: a crate that goes round and round got one hum
+// louder each time. And it clanks for what happens now, not for all it has done
+// before this game came in.
+static void sithTrackThing_PlayMode(SithThing* pThing, unsigned int mode)
+{
+    if ( sithMulti_IsCoop() && !sithNet_isServer
+         && (mode == SITH_SC_MOVING ? jkCoopShow_IsHumming(pThing) : jkCoopStart_IsCatchingUp()) )
+        return;
+    sithSoundClass_PlayModeFirst(pThing, mode);
+}
 
 void sithTrackThing_MoveToFrame(SithThing *thing, int goalFrame, flex_t a3)
 {
@@ -16,8 +32,8 @@ void sithTrackThing_MoveToFrame(SithThing *thing, int goalFrame, flex_t a3)
         thing->trackParams.flags |= 4u;
         thing->trackParams.moveVel = a3;
         thing->goalframe = goalFrame;
-        sithSoundClass_PlayModeFirst(thing, SITH_SC_STARTMOVE);
-        sithSoundClass_PlayModeFirst(thing, SITH_SC_MOVING);
+        sithTrackThing_PlayMode(thing, SITH_SC_STARTMOVE);
+        sithTrackThing_PlayMode(thing, SITH_SC_MOVING);
         sithTrackThing_Arrivedidk(thing);
     }
 }
@@ -41,12 +57,16 @@ void sithTrackThing_Arrivedidk(SithThing *thing)
             thing->field_258 = 0;
             thing->field_250 = 0;
             sithSoundClass_StopMode(thing, SITH_SC_MOVING);
-            sithSoundClass_PlayModeFirst(thing, SITH_SC_STOPMOVE);
+            sithTrackThing_PlayMode(thing, SITH_SC_STOPMOVE);
             if ( (thing->flags & SITH_TF_CAPTURED) != 0 && (thing->flags & SITH_TF_INVULN) == 0 )
                 sithCog_ThingSendMessage(thing, 0, SITH_MESSAGE_ARRIVED);
             return;
         }
         goalFrame = thing->goalframe;
+        // Added: back to the stop it is at, so that's the next one. At rest there is no next one, and
+        // it took itself to be at the first stop afterwards and went past all the others again.
+        if ( sithMulti_IsCoop() )
+            thing->field_258 = goalFrame;
     }
     else
     {
@@ -115,7 +135,8 @@ void sithTrackThing_Tick(SithThing *thing, flex_t deltaSeconds)
 
         // MoTS added: MoveToFrame was kinda just broken in JK?
         // MoTS uses absolute rotations, but maybe JK used deltas?
-        if (Main_bMotsCompat) {
+        // A turn about a post (RotatePivot) and a steady one (Rotate) have no frame to start from: curframe is -1.
+        if (Main_bMotsCompat && thing->curframe >= 0) {
             SithPathFrame* pFrame = &thing->trackParams.aFrames[thing->curframe];
             rdVector_Add3Acc(&rotVec, &pFrame->rot);
             rdVector_NormalizeAngleAcute3(&rotVec);
@@ -347,7 +368,7 @@ void sithTrackThing_Stop(SithThing *thing)
     thing->field_258 = 0;
     thing->field_250 = 0;
     sithSoundClass_StopMode(thing, SITH_SC_MOVING);
-    sithSoundClass_PlayModeFirst(thing, SITH_SC_STOPMOVE);
+    sithTrackThing_PlayMode(thing, SITH_SC_STOPMOVE);
     if ( (thing->flags & SITH_TF_CAPTURED) != 0 && (thing->flags & SITH_TF_INVULN) == 0 )
         sithCog_ThingSendMessage(thing, 0, SITH_MESSAGE_ARRIVED);
 }
@@ -372,8 +393,8 @@ void sithTrackThing_idkpathmove(SithThing *thing, SithThing *thing2, rdVector3 *
 void sithTrackThing_RotatePivot(SithThing *thing, rdVector3 *a2, rdVector3 *a3, flex_t a4)
 {
     thing->trackParams.flags |= 0x12u;
-    sithSoundClass_PlayModeFirst(thing, 3u);
-    sithSoundClass_PlayModeFirst(thing, 5u);
+    sithTrackThing_PlayMode(thing, SITH_SC_STARTMOVE);
+    sithTrackThing_PlayMode(thing, SITH_SC_MOVING);
     rdVector_Copy3(&thing->trackParams.field_58, a2);
     thing->curframe = -1;
     rdMatrix_Copy34(&thing->trackParams.curOrient, &thing->orient);
@@ -436,8 +457,8 @@ void sithTrackThing_SkipToFrame(SithThing *trackThing, uint32_t goalframeNum, fl
         trackThing->goalframe = goalframeNum;
         trackThing->trackParams.flags &= ~0x4;
         trackThing->trackParams.moveVel = a3;
-        sithSoundClass_PlayModeFirst(trackThing, SITH_SC_STARTMOVE);
-        sithSoundClass_PlayModeFirst(trackThing, SITH_SC_MOVING);
+        sithTrackThing_PlayMode(trackThing, SITH_SC_STARTMOVE);
+        sithTrackThing_PlayMode(trackThing, SITH_SC_MOVING);
 
         goalFrame = &trackThing->trackParams.aFrames[trackThing->goalframe];
 
@@ -461,7 +482,7 @@ int sithTrackThing_PathMoveResume(SithThing *trackThing)
     if (!(trackThing->trackParams.flags & 0x80))
         return 0;
 
-    sithSoundClass_PlayModeFirst(trackThing, SITH_SC_MOVING);
+    sithTrackThing_PlayMode(trackThing, SITH_SC_MOVING);
 
     trackThing->trackParams.flags &= ~0x80;
     return 1;

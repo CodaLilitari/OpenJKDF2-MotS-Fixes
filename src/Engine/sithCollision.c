@@ -4,6 +4,7 @@
 #include "World/sithWeapon.h"
 #include "World/sithItem.h"
 #include "Dss/sithMulti.h"
+#include "Gameplay/jkCoop.h"
 #include "Dss/sithDSSThing.h"
 #include "World/sithActor.h"
 #include "World/sithSector.h"
@@ -263,6 +264,7 @@ flex_t sithCollision_SearchForThingCollisions(SithSector *pSector, SithThing *pT
             if ( (!v10 || (v7->flags & SITH_TF_80))
               && ((searchFlags & RAYCAST_10) == 0 || (v7->flags & SITH_TF_STANDABLE) != 0)
               && v7->collide
+              && jkCoop_AllowsContact(v8, v7, searchFlags) // Added: teammates in a campaign
               && (v7->flags & (SITH_TF_DISABLED|SITH_TF_DESTROYED)) == 0
               && ((searchFlags & RAYCAST_2000) == 0 || v7->type == SITH_THING_COG) )
             {
@@ -902,10 +904,14 @@ LABEL_81:
                 int bDynamicPickup = sithNet_isMulti
                      && sithMessage_g_outputstream
                      && v5->type == SITH_THING_ITEM
-                     && !(v5->itemParams.flags & SITH_ITEM_RESPAWN_MP)
+                     && (!(v5->itemParams.flags & SITH_ITEM_RESPAWN_MP) || sithMulti_IsCoop()) // a campaign's bosses pull guns of that kind
                      && (((uint32_t)v5->guid >> 16) - 1u) < (uint32_t)JKPLAYER_NUM_INFOS;
                 int bMayRemove = sithNet_isServer
                      || (playerThingIdx >= 0 && (((uint32_t)v5->guid >> 16) == (uint32_t)(playerThingIdx + 1)));
+                // Nor does a campaign's player lose an item of the level, such
+                // as a key that will come back: that's the host's to say.
+                if ( v5->type == SITH_THING_ITEM && sithMulti_IsCoop() )
+                    bDynamicPickup = 1;
                 if ( bDynamicPickup && !bMayRemove )
                 {
                     // A bystander (neither the host nor the pickup's creator) keeps

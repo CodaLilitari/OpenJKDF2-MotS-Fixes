@@ -131,10 +131,11 @@ JK Zone** on the same relay and select the **[Co-op]** row. The **All games**,
 The main-menu **Co-op → Join Co-op** shortcut still shows campaigns only.
 If the shortcut uses a separate relay or the lobby offers isolated lists,
 use the shortcut on both desktops. Co-op can share the regular JK and MotS room lists
-if the relay passes the [campaign settings](JKZONE_COOP_PROTOCOL.md) through
+if the relay passes the [campaign settings](JKZONE_CAMPAIGN_V2.md) through
 intact. Two desktop processes on one machine tested the public relay with
-both opening missions using the development MCP build. Browser clients
-without campaign support cannot play these missions.
+both opening missions using the development MCP build. For a browser
+teammate, check that the desktop tag and browser both support JKCP v2.
+The public relay test above used desktop participants only.
 
 Upgrade both seats together. An older client can replay a previous mission
 even if the host has the new campaign fixes. At the story vote, click a

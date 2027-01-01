@@ -127,6 +127,9 @@ int jkMain_LoadLevelSingleplayer(char *pGobPath, char *pEpisodeName);
 
 int jkMain_sub_403470(char *a1);
 int jkMain_StartNextLevelInEpisode(int a1, int bIsAPath);
+int jkMain_FollowParty(int line, const char* pMap); // Added
+void jkMain_PlayFirstOpeningVideo(void); // Added
+const char* jkMain_StoryVideoNote(void);
 int jkMain_cd_swap_reverify(jkEpisodeEntry *ent);
 int jkMain_SetMap(int levelNum);
 void jkMain_do_guistate6();

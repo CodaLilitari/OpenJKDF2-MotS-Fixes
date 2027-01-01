@@ -34,6 +34,8 @@
 #include "Dss/sithDSSCog.h"
 #include "Dss/sithMulti.h"
 #include "Gameplay/jkCoop.h"
+#include "Gameplay/jkCoopShow.h"
+#include "Gameplay/jkCoopVerbs.h"
 #include "Engine/sithRender.h"
 
 #include <time.h>
@@ -180,7 +182,7 @@ void sithCogFunction_SurfaceAnim(sithCog *pCog)
     {
         if ( sithMulti_IsCoop() && sithNet_isServer && COG_SHOULD_SYNC(ctx_) )
         {
-            jkCoop_SendLevelVerbSurface(JK_COOP_VERB_SURFACE_ANIM, surface, popInt, 0, popFlex, 0.0f, NULL);
+            sithDSS_AnimStatus(v4, -1, 255); // idempotent, with the number a stop uses
         }
         sithCogExec_PushInt(ctx_, v4->index);
     }
@@ -333,6 +335,8 @@ void sithCogFunction_SetPulse(sithCog *pCog)
     cog_flex_t popFlex;
 
     popFlex = sithCogExec_PopFlex(pCog);
+    if ( jkCoopShow_Gust(pCog, popFlex > 0.0) ) // Added
+        return;
     if ( popFlex <= 0.0 )
     {
         if ( pCog->flags & SITH_COG_DEBUG )
@@ -543,11 +547,22 @@ void sithCogFunction_VectorEqual(sithCog *pCog)
     return;
 }
 
+// Added: a campaign's start scripts run in every game. What one tells another
+// script of the level, after a Sleep (that the boss may begin), is the host's
+// to say: it came once from each player.
+static int sithCogFunction_IsHostsToSend(const sithCog* pCog, const sithCog* pTo)
+{
+    return pCog->trigId == SITH_MESSAGE_STARTUP && sithMulti_IsCoop() && !sithNet_isServer
+        && !(pCog->flags & SITH_COG_LOCAL) && !(pTo->flags & SITH_COG_LOCAL);
+}
+
 void sithCogFunction_SendMessage(sithCog *pCog)
 {
     int msgId = sithCogExec_PopInt(pCog);
     sithCog* cog = sithCogExec_PopCog(pCog);
 
+    if (cog && sithCogFunction_IsHostsToSend(pCog, cog)) // Added
+        return;
     if (cog && msgId >= 0 && msgId < SITH_MESSAGE_MAX)
         sithCog_SendMessage(cog, msgId, SENDERTYPE_COG, pCog->idx, pCog->sourceType, pCog->sourceIdx, 0);
 }
@@ -561,6 +576,11 @@ void sithCogFunction_SendMessageEx(struct sithCog *pCog)
     int msgId = sithCogExec_PopInt(pCog);
     sithCog* cog = sithCogExec_PopCog(pCog);
 
+    if (cog && sithCogFunction_IsHostsToSend(pCog, cog)) // Added
+    {
+        sithCogExec_PushFlex(pCog, -9999.9873046875);
+        return;
+    }
     if (cog && msgId >= 0 && msgId < SITH_MESSAGE_MAX)
     {
         cog_flex_t flexRet = sithCog_SendMessageEx(cog, msgId, SENDERTYPE_COG, pCog->idx, pCog->sourceType, pCog->sourceIdx, 0, param0, param1, param2, param3);
@@ -849,6 +869,9 @@ void sithCogFunction_SetCameraFocus(sithCog *pCog)
         if ( focusThing )
         {
             sithCamera_SetCameraFocus(&sithCamera_g_aCameras[camIdx], focusThing, 0);
+            // Added: the scene that opens a mission runs in the game of who watches too.
+            if ( camIdx == 0 && jkCoop_IsWatching() && pCog && !(pCog->flags & SITH_COG_LOCAL) )
+                jkCoop_SetSceneFocus(focusThing == sithPlayer_g_pLocalPlayerThing ? NULL : focusThing);
             if ( sithMulti_IsCoop() && sithNet_isServer && jkCoop_IsCutsceneSyncEnabled()
                 && pCog && !(pCog->flags & SITH_COG_LOCAL) && COG_SHOULD_SYNC(pCog) )
             {
@@ -953,7 +976,10 @@ void sithCogFunction_SetPOVShake(sithCog *pCog)
     if ( sithCogExec_PopVector(pCog, &v3) )
     {
         if ( sithCogExec_PopVector(pCog, &v4) )
+        {
             sithCamera_SetPOVShake(&v4, &v3, v2, a1a);
+            jkCoopShow_Shake(pCog, &v4, &v3, v2, a1a); // Added
+        }
     }
 }
 
@@ -1085,6 +1111,15 @@ void sithCogFunction_NewColorEffect(sithCog *pCog)
     filterB = sithCogExec_PopInt(pCog);
     filterG = sithCogExec_PopInt(pCog);
     filterR = sithCogExec_PopInt(pCog);
+    // Added: in a campaign, a boss who blinds somebody else's player
+    stdPalEffect effect = { { filterR, filterG, filterB }, { tintR, tintG, tintB }, { addR, addG, addB }, fade };
+    idx = jkCoopShow_NewElsewhere(pCog);
+    if ( idx != -1 )
+    {
+        jkCoopShow_Effect(pCog, idx, &effect);
+        sithCogExec_PushInt(pCog, idx);
+        return;
+    }
     idx = stdPalEffects_NewRequest(1);
     if ( idx == -1 )
     {
@@ -1096,6 +1131,7 @@ void sithCogFunction_NewColorEffect(sithCog *pCog)
         stdPalEffects_SetTint(idx, tintR, tintG, tintB);
         stdPalEffects_SetAdd(idx, addR, addG, addB);
         stdPalEffects_SetFade(idx, fade);
+        jkCoopShow_Effect(pCog, idx, &effect); // Added
         sithCogExec_PushInt(pCog, idx);
     }
 }
@@ -1125,6 +1161,10 @@ void sithCogFunction_ModifyColorEffect(sithCog *pCog)
     filterG = sithCogExec_PopInt(pCog);
     filterR = sithCogExec_PopInt(pCog);
     idx = sithCogExec_PopInt(pCog);
+    stdPalEffect effect = { { filterR, filterG, filterB }, { tintR, tintG, tintB }, { addR, addG, addB }, fade }; // Added
+    jkCoopShow_Effect(pCog, idx, &effect); // Added
+    if ( jkCoopShow_IsElsewhere(idx) ) // Added
+        return;
     stdPalEffects_SetFilter(idx, filterR, filterG, filterB);
     stdPalEffects_SetTint(idx, tintR, tintG, tintB);
     stdPalEffects_SetAdd(idx, addR, addG, addB);
@@ -1136,6 +1176,7 @@ void sithCogFunction_FreeColorEffect(sithCog *pCog)
     uint32_t v1; // eax
 
     v1 = sithCogExec_PopInt(pCog);
+    jkCoopShow_EffectEnd(pCog, (int)v1); // Added
     stdPalEffects_FreeRequest(v1);
 }
 
@@ -1151,6 +1192,7 @@ void sithCogFunction_AddDynamicTint(sithCog *pCog)
     player = sithCogExec_PopThing(v1);
     if ( player && player->type == SITH_THING_PLAYER && player == sithPlayer_g_pLocalPlayerThing )
         sithPlayer_AddDynamicTint(fR, fG, fB);
+    jkCoopShow_Tint(pCog, player, fR, fG, fB); // Added
 }
 
 void sithCogFunction_AddDynamicAdd(sithCog *pCog)
@@ -1166,6 +1208,7 @@ void sithCogFunction_AddDynamicAdd(sithCog *pCog)
     pLocalPlayer = sithCogExec_PopThing(pCog);
     if ( pLocalPlayer && pLocalPlayer->type == SITH_THING_PLAYER && pLocalPlayer == sithPlayer_g_pLocalPlayerThing )
         sithPlayer_AddDyamicAdd(r, g, b);
+    jkCoopShow_Add(pCog, pLocalPlayer, r, g, b); // Added
 }
 
 // modifycoloreffect, freecoloreffect, adddynamictint, adddynamicadd
@@ -1261,20 +1304,22 @@ void sithCogFunction_SendTrigger(sithCog *pCog)
     }
     else
     {
-        sithDSSCog_SendMessage(
-            0,
-            SITH_MESSAGE_TRIGGER,
-            SENDERTYPE_THING,
-            sithPlayer_g_pLocalPlayerThing->idx,
-            0,
-            sourceType,
-            0,
-            arg0,
-            arg1,
-            arg2,
-            arg3,
-            -1);
-        sithCog_BroadcastMessageEx(SITH_MESSAGE_TRIGGER, SENDERTYPE_THING, sithPlayer_g_pLocalPlayerThing->idx, 0, sourceType, arg0, arg1, arg2, arg3);
+        if ( jkCoopVerbs_TellsTrigger(pCog, sourceType, arg0, arg1, arg2, arg3) )
+            sithDSSCog_SendMessage(
+                0,
+                SITH_MESSAGE_TRIGGER,
+                SENDERTYPE_THING,
+                sithPlayer_g_pLocalPlayerThing->idx,
+                0,
+                sourceType,
+                0,
+                arg0,
+                arg1,
+                arg2,
+                arg3,
+                -1);
+        if ( !jkCoopVerbs_TakeTrigger(SENDERTYPE_THING, sithPlayer_g_pLocalPlayerThing->idx, 0, sourceType, arg0, arg1, arg2, arg3) )
+            sithCog_BroadcastMessageEx(SITH_MESSAGE_TRIGGER, SENDERTYPE_THING, sithPlayer_g_pLocalPlayerThing->idx, 0, sourceType, arg0, arg1, arg2, arg3);
     }
 }
 
@@ -1674,6 +1719,7 @@ void sithCogFunction_WorldFlash(sithCog *pCog)
     cog_flex_t arg2 = sithCogExec_PopFlex(pCog);
     cog_flex_t arg1 = sithCogExec_PopFlex(pCog);
     sithRender_WorldFlash(arg1, arg2);
+    jkCoopShow_Flash(pCog, arg1, arg2); // Added
 }
 
 // MOTS added

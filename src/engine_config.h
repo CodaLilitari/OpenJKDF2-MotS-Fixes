@@ -193,7 +193,9 @@
 #endif
 
 #if defined(QOL_IMPROVEMENTS) && !defined(TARGET_RETRO_HOMEBREW)
-#define SITH_MAX_SYNC_THINGS (128)
+// Added: a campaign's host has up to 192 enemies and their doors in here at once
+// (06bbarons.jkl). Those that found it full stood still for everybody else.
+#define SITH_MAX_SYNC_THINGS (512)
 #else
 #define SITH_MAX_SYNC_THINGS (16)
 #endif

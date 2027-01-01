@@ -192,6 +192,12 @@ void jkDev_Close()
     jkDev_bOpened = 0;
 }
 
+static int jkDev_logBottom; // Added
+int jkDev_GetLogBottom(void)
+{
+    return jkDev_logBottom;
+}
+
 void jkDev_DrawLog()
 {
     tVBuffer *v0; // ecx
@@ -324,6 +330,7 @@ void jkDev_BlitLogToScreenGPU()
 
     v7.x = 0;
     v7.y = 0;
+    jkDev_logBottom = 0;
     v7.height = (int)((flex_t)jkDev_BMFontHeight * jkPlayer_hudScale);
     v1 = 4;
     v2 = 0;
@@ -348,6 +355,8 @@ void jkDev_BlitLogToScreenGPU()
             --v3->bDrawEntry;
         //v1 += (int)((flex_t)jkDev_BMFontHeight * jkPlayer_hudScale);
         v1 += stdFont_DrawMultilineCenteredHeight(jkHud_pMsgFontSft, 0, v1, stdDisplay_pCurVideoMode->format.width, v3->text, 1, jkPlayer_hudScale);
+        if (v2 < jkDev_log_55A4A4)
+            jkDev_logBottom = v1;
         ++v3;
         ++v2;
         v7.y += (int)((flex_t)jkDev_BMFontHeight * jkPlayer_hudScale);

@@ -26,6 +26,7 @@ void sithMessage_Shutdown();
 void sithMessage_RegisterFunction(int type, cogMsg_Handler pFunc);
 int sithComm_SendMsgToPlayer(SithMessage *pMessage, int idTo, int outstream, int dwDPFlags);
 void sithMessage_FileWrite(SithMessage *pMessage);
+void sithMessage_Dispatch(SithMessage* pMsg); // Added
 int sithMessage_ProcessMessages();
 void sithMessage_StopProcessMessages();
 int sithMessage_Process(SithMessage *pMessage);

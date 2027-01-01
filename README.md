@@ -68,6 +68,13 @@ Older downloads predate this integration. The module builds from a pinned
 [OpenJones3D](https://github.com/smlu/OpenJones3D). We also maintain an
 [OpenJones3D fork](https://github.com/CodaLilitari/OpenJones3D).
 
+## Campaigns with JK Zone v2
+
+The development branch supports [desktop and browser co-op](docs/JKZONE_CAMPAIGN_V2.md)
+in JK and MotS with a compatible JK Zone build. Use the same campaign data
+and JKCP v2 on both sides. Direct IP through Valve GNS remains available
+between desktops. Check the version before pairing a release with this branch.
+
 ## Campaign fixes and [MCP 1.10.0](docs/OPENJKDF2_MCP.md)
 
 Use matching builds on both seats. Co-op now keeps the exact campaign
@@ -87,6 +94,19 @@ and keeps track of enemy sight, sounds, attacks, projectiles, minecart
 drag and the free camera's direction. Compare a single mission or all 17
 against uninterrupted play and a fresh load.
 
+### In the source, for the next release
+
+In co-op both players now have the same level. Lifts, doors, enemies and
+everything else are where the host's game has them, also for a player who
+joins late. Enemies wake up for a guest who goes ahead alone, and both see
+the scenes before a boss. Everyone needs the same build.
+
+Both campaigns can be finished by two. Two scripted players, who only press
+keys and move the mouse, have gone from the first level to the credits. What
+stopped them on the way is fixed: for one, the party no longer comes back to
+life over and over in a place that kills it.
+[What changed and how it was checked](CHANGELOG_FORK.md)
+
 ### Also included from 2026.12.19.4
 
 A player joining immediately as JK Zone confirms a room can now receive
@@ -98,7 +118,7 @@ in a local test have identical staged game and mod files.
 **Multiplayer → Join Game** can show competitive and campaign rooms together.
 Select **All games**, **Competitive** or **Co-op**. Start a campaign through
 **Multiplayer → Host Co-op** or the existing main-menu **Co-op** shortcut.
-Use matching desktop builds. The [live relay test](docs/JKZONE_COOP_PROTOCOL.md#2-sharing-a-lobby-with-ordinary-multiplayer) confirmed both opening missions in regular JK Zone rooms using the development agent build.
+The earlier desktop-only [live relay test](docs/JKZONE_COOP_PROTOCOL.md#2-sharing-a-lobby-with-ordinary-multiplayer) confirmed both opening missions in regular JK Zone rooms using the development agent build.
 [How to connect](docs/BINARY_RELEASES.md#experimental-campaign-co-op)
 
 ### Also included from 2026.12.19.2
@@ -124,7 +144,9 @@ When it starts, the game asks GitHub whether a newer fork release is out. If one
 
 Jedi Knight levels can carry baked colored light, drawn here as in the browser build. Players and weapons take the light of the floor they stand on. [Baked light in JK levels](docs/JK_BAKED_LIGHT.md)
 
-The native roleplay system includes 16 embedded animations and six optional mapper scripts. It starts enabled and can be toggled with `rp_enabled`. [Roleplay guide](docs/ROLEPLAY_MOD.md)
+The engine includes 19 roleplay animations and six optional mapper scripts. Single player starts with roleplay enabled. Use `rp_enabled` to toggle it. In multiplayer, the host controls access.
+
+In **Setup → Controls**, assign **Taunt (Roleplay)** and **Flourish (Roleplay)** to separate keys or mouse buttons. Both start unassigned. Each press triggers one action. You can also type `/taunt` or `/flourish` in game chat. Taunts play a gesture and an optional voice line without posting a chat message. [Roleplay guide](docs/ROLEPLAY_MOD.md)
 
 Developers can use the [Linux agent workspace](docs/AGENT_WORKSPACE.md)
 and [local MCP server](docs/OPENJKDF2_MCP.md) to inspect an isolated game
@@ -134,7 +156,7 @@ agent hooks off.
 
 To play with people who use the original Jedi Knight, pick **DirectPlay TCP/IP (retail JK)** when you join or host. [How it works](docs/BINARY_RELEASES.md#play-with-the-original-jedi-knight)
 
-For competitive multiplayer, the JK Zone connection lets desktop players join and host [jediknight.zone](https://jediknight.zone) games, playing alongside the browser players there. It brings the site's lobby and room chat into the game, gets each host's level and mod, and makes direct WebRTC links. It also supports the browser build's optional hit rules, Hit what you see. [JK Zone guide](docs/JKZONE.md) · [Joining step by step](docs/JKZONE_JOINING.md)
+For competitive multiplayer, the JK Zone connection lets desktop players join and host [jediknight.zone](https://jediknight.zone) games, playing alongside the browser players there. It brings the site's lobby and room chat into the game, gets each host's level and mod, and makes [direct WebRTC links](docs/JKZONE.md#direct-links). It also supports the browser build's optional hit rules, Hit what you see. [JK Zone guide](docs/JKZONE.md) · [Joining step by step](docs/JKZONE_JOINING.md)
 
 ## Original fork fixes and credit
 

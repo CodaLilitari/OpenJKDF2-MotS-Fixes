@@ -29,6 +29,7 @@
 #include "World/sithThing.h"
 #include "Main/jkGame.h"
 #include "Main/Main.h"
+#include "Gameplay/jkCoopActor.h"
 #include "stdPlatform.h"
 #include "Dss/sithDSSCog.h"
 #include "Dss/sithMulti.h"
@@ -1157,31 +1158,57 @@ cog_flex_t sithCog_SectorSendMessageEx(SithSector *pSector, SithThing *pThing, S
     return v13;
 }
 
-// MotS campaign avatars run the SP loadout code at startup. The regular
-// multiplayer path clears weapons and arms a delayed saber timer which can
-// outlive the co-op inventory restore. Restrict this to the stock class COGs
-// and these two handlers. Script names aren't stored on all targets.
+// Campaign avatars run the SP loadout code at startup: health, shields and
+// weapons to begin a mission with. In MotS the regular multiplayer path also
+// clears weapons and arms a delayed saber timer which can outlive the co-op
+// inventory restore. JK's has no timer, and shows the player's arrival, so its
+// NEWPLAYER stays as it is. Restrict this to the stock class COGs and these two
+// handlers. Script names aren't stored on all targets.
 int sithCog_IsCoopPlayerInit(const sithCog* cog, int32_t messageType)
 {
     if ((messageType != SITH_MESSAGE_STARTUP && messageType != SITH_MESSAGE_NEWPLAYER)
-        || !Main_bMotsCompat || !sithMulti_IsCoop() || !cog || !(cog->flags & SITH_COG_CLASS)
+        || !sithMulti_IsCoop() || !cog || !(cog->flags & SITH_COG_CLASS)
         || !cog->pScript || !sithPlayer_g_pLocalPlayerThing || !sithPlayer_g_pLocalPlayerThing->pCog)
         return 0;
 
+    const SithCogScript* active = sithPlayer_g_pLocalPlayerThing->pCog->pScript;
+    if (!Main_bMotsCompat)
+    {
+        return messageType == SITH_MESSAGE_STARTUP && active && cog->pScript == active
+            && active == stdHashtbl_Find(sithCog_g_pHashtable, "kyle.cog");
+    }
+
     const SithCogScript* kyle = stdHashtbl_Find(sithCog_g_pHashtable, "kyle_m.cog");
     const SithCogScript* mara = stdHashtbl_Find(sithCog_g_pHashtable, "mara_m.cog");
-    const SithCogScript* active = sithPlayer_g_pLocalPlayerThing->pCog->pScript;
     return active && (active == kyle || active == mara)
         && (cog->pScript == kyle || cog->pScript == mara);
 }
 
-// Stronghold's master SetTimer removes personal weapons after spawn.
-// An ordinary server-only timer leaves joining clients with a usable saber.
-int sithCog_IsCoopPrisonReset(const sithCog* cog, int32_t messageType)
+// Four stock MotS scripts arm the player from a timer their "startup" sets:
+// Kyle's rank and Force powers in Mission 1, Mara's in Mission 5, the prison
+// reset in Stronghold, and the colour of Mara's saber. An ordinary timer runs
+// only on the server, so a joiner kept the powers and weapons of a new player.
+int sithCog_IsLoadoutTimer(const sithCog* cog, int32_t messageType, int32_t timerId)
 {
-    return messageType == SITH_MESSAGE_TIMER && Main_bMotsCompat && !sithNet_isServer
-        && sithMulti_IsCoop() && cog && cog == sithCog_g_pMasterCog && cog->pScript
-        && cog->pScript == stdHashtbl_Find(sithCog_g_pHashtable, "s2l4_endlevel.cog");
+    if (messageType != SITH_MESSAGE_TIMER || !Main_bMotsCompat
+        || !sithMulti_IsCoop() || !cog || !cog->pScript)
+        return 0;
+
+    // Mara's saber has its own script. For the missions, only the master
+    // cog arms each player. Other timers must still run on the host alone.
+    if (cog->pScript == stdHashtbl_Find(sithCog_g_pHashtable, "00_marasaber.cog"))
+        return 1;
+    if (cog != sithCog_g_pMasterCog)
+        return 0;
+    if (cog->pScript == stdHashtbl_Find(sithCog_g_pHashtable, "s2l1_endlevel.cog"))
+        return timerId == 8; // The other timer sets a goal.
+    return cog->pScript == stdHashtbl_Find(sithCog_g_pHashtable, "s1l1_endlevel.cog")
+        || cog->pScript == stdHashtbl_Find(sithCog_g_pHashtable, "s2l4_endlevel.cog");
+}
+
+int sithCog_IsCoopLoadoutTimer(const sithCog* cog, int32_t messageType, int32_t timerId)
+{
+    return !sithNet_isServer && sithCog_IsLoadoutTimer(cog, messageType, timerId);
 }
 
 void sithCog_BroadcastMessage(int32_t msgType, int32_t senderType, int32_t senderIdx, int32_t srcType, int32_t srcIdx)
@@ -1280,6 +1307,36 @@ void sithCog_SendMessage(sithCog *pCog, int32_t messageType, int32_t senderType,
         return;
     }
 
+    // Added: Co-op (Experimental Co-op. A campaign sends its objectives from
+    // jkCoop.c, and has its own rule for deaths below.)
+    int bExperimentalCoop = sithNet_isMulti && !sithMulti_IsCoop() && (sithMulti_multiModeFlags & MULTIMODEFLAG_COOP);
+    if (bExperimentalCoop && messageType == SITH_MESSAGE_USER0 && sithCog_g_pMasterCog && pCog->idx == sithCog_g_pMasterCog->idx)
+    {
+        // Send objectives to everyone
+        //printf("Send objective to everyone\n");
+        //if (param3 != 1234.0)
+        sithDSSCog_SendMessage(
+            pCog,
+            messageType,
+            senderType,
+            senderIdx,
+            srcType,
+            srcIdx,
+            linkId,
+            0.0,
+            0.0,
+            0.0,
+            1234.0, // prevent infinite looping
+            -1);
+
+        goto execute;
+    }
+
+    // Added: Co-op, don't double-spawn drops
+    if (bExperimentalCoop && messageType == SITH_MESSAGE_KILLED && !sithNet_isServer) {
+        return;
+    }
+
     // Added: Co-op, don't double-spawn drops on client, but NEVER suppress
     // SITH_COG_LOCAL player/inventory death handlers for the local player.
     if (sithMulti_IsCoop() && messageType == SITH_MESSAGE_KILLED && sithNet_isMulti && !sithNet_isServer)
@@ -1300,8 +1357,11 @@ void sithCog_SendMessage(sithCog *pCog, int32_t messageType, int32_t senderType,
     // Forwarding it as a trigger here can cause a pre-join ejection.
     if (messageType == SITH_MESSAGE_STARTUP || messageType == SITH_MESSAGE_SHUTDOWN
         || (messageType == SITH_MESSAGE_LOADING && sithMulti_IsCoop()) || !sithNet_isMulti
-        || sithNet_isServer || (pCog->flags & SITH_COG_LOCAL) || sithCog_IsCoopPrisonReset(pCog, messageType))
+        || sithNet_isServer || (pCog->flags & SITH_COG_LOCAL) || sithCog_IsCoopLoadoutTimer(pCog, messageType, linkId))
     {
+execute:
+        if (!jkCoopActor_Allows(pCog, messageType, senderType, senderIdx, srcType, srcIdx)) // Added
+            return;
         pCog->params[0] = 0.0;
         pCog->senderId = linkId;
         pCog->senderRef = senderIdx;
@@ -1410,6 +1470,36 @@ cog_flex_t sithCog_SendMessageEx(sithCog *pCog, int32_t messageType, int32_t sen
         return -9999.9873046875;
     }
 
+    // Added: Co-op (Experimental Co-op, as in sithCog_SendMessage)
+    int bExperimentalCoop = sithNet_isMulti && !sithMulti_IsCoop() && (sithMulti_multiModeFlags & MULTIMODEFLAG_COOP);
+    if (bExperimentalCoop && messageType == SITH_MESSAGE_USER0 && sithCog_g_pMasterCog && pCog->idx == sithCog_g_pMasterCog->idx)
+    {
+        // Send objectives to everyone
+        //printf("Send objective to everyone\n");
+        if (param3 != 1234.0) {
+            sithDSSCog_SendMessage(
+                pCog,
+                messageType,
+                senderType,
+                senderIdx,
+                srcType,
+                srcIdx,
+                linkId,
+                param0,
+                param1,
+                param2,
+                1234.0, // prevent infinite looping
+                -1);
+        }
+
+        goto execute;
+    }
+
+    // Added: Co-op, don't double-spawn drops
+    if (bExperimentalCoop && messageType == SITH_MESSAGE_KILLED && !sithNet_isServer) {
+        return 0.0;
+    }
+
     // Added: Co-op, don't double-spawn drops on client, but NEVER suppress
     // SITH_COG_LOCAL player/inventory death handlers for the local player.
     if (sithMulti_IsCoop() && messageType == SITH_MESSAGE_KILLED && sithNet_isMulti && !sithNet_isServer)
@@ -1428,8 +1518,12 @@ cog_flex_t sithCog_SendMessageEx(sithCog *pCog, int32_t messageType, int32_t sen
         return -9999.9873046875;
 
     if ( messageType == SITH_MESSAGE_STARTUP || messageType == SITH_MESSAGE_SHUTDOWN
-        || (messageType == SITH_MESSAGE_LOADING && sithMulti_IsCoop()) || !sithNet_isMulti || sithNet_isServer || (v13 & 0x40) != 0 )
+        || (messageType == SITH_MESSAGE_LOADING && sithMulti_IsCoop()) || !sithNet_isMulti || sithNet_isServer || (v13 & 0x40) != 0
+        || sithCog_IsCoopLoadoutTimer(pCog, messageType, linkId) ) // SetTimerEx's timers come this way
     {
+execute:
+        if (!jkCoopActor_Allows(pCog, messageType, senderType, senderIdx, srcType, srcIdx)) // Added
+            return -9999.9873046875;
         pCog->senderId = linkId;
         pCog->senderRef = senderIdx;
         pCog->senderType = senderType;
@@ -1450,7 +1544,9 @@ cog_flex_t sithCog_SendMessageEx(sithCog *pCog, int32_t messageType, int32_t sen
         sithCogExec_ExecuteMessage(pCog, trigIdx);
         result = pCog->returnValue;
     }
-    else if ( messageType == SITH_MESSAGE_PULSE || messageType == SITH_MESSAGE_TIMER )
+    else if ( messageType == SITH_MESSAGE_PULSE || messageType == SITH_MESSAGE_TIMER
+        // Added: a campaign's host hears of this from jkCoopAlert_Saw
+        || (messageType == SITH_MESSAGE_SIGHTED && senderType == SENDERTYPE_THING && sithMulti_IsCoop()) )
     {
         result = 0.0;
     }

@@ -174,6 +174,12 @@ static void jk_fatal(void) { CHECK(0); }
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wunused-variable"
 #pragma GCC diagnostic ignored "-Wunused-value"
+static int jkDSS_bLookPending;
+static int sithMulti_IsCoop(void) { return 0; }
+static rdModel3 *jkCoopLook_Load(SithThing *player, char *model, char *sound) {
+    (void)player; (void)model; (void)sound;
+    abort(); /* Team model updates must not use the campaign look. */
+}
 #include "team_model_handlers.inc"
 #pragma GCC diagnostic pop
 

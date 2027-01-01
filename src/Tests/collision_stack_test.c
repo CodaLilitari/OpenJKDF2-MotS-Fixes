@@ -301,6 +301,14 @@ static int sithIntersect_CheckSphereFaceIntersectionEx(const rdVector3 *start, c
     return 0;
 }
 
+// Added: These standalone stack tests run without a campaign or teammate filtering.
+static int sithMulti_IsCoop(void) { return 0; }
+static int jkCoop_AllowsContact(SithThing *thing, SithThing *other, int searchFlags)
+{
+    (void)thing; (void)other; (void)searchFlags;
+    return 1;
+}
+
 static int sithThing_ValidateThingPointer(const SithThing *t) { return t != NULL; }
 static void sithThing_DamageThing(SithThing *a, SithThing *b, flex_t d, int t)
 {

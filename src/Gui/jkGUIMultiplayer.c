@@ -26,6 +26,17 @@
 
 static int jkGuiMultiplayer_bInitted = 0;
 static int jkGuiMultiplayer_aEntryMap[32];
+// The browser's experimental co-op rooms use normal MP admission and
+// character selection. Only JKCP rooms use the shared campaign machinery.
+static int jkGuiMultiplayer_IsCampaign(int idx)
+{
+#ifdef PLATFORM_JKZONE
+    if (stdComm_JKZone_bActive)
+        return stdComm_JKZone_IsCampaign(idx);
+#endif
+    return !!(jkGuiMultiplayer_aEntries[idx].multiModeFlags & MULTIMODEFLAG_COOP);
+}
+
 static int jkGuiMultiplayer_numShown = 0;
 static int32_t jkGuiMultiplayer_aElements2_aIdk[2] = {0xd, 0xe};
 static int32_t jkGuiMultiplayer_aElements3_aIdk[2] = {0xd, 0xe};
@@ -404,7 +415,7 @@ LABEL_51:
             if ((game->sessionFlags & SESSIONFLAG_20) ||
                 memcmp(&jkGui_guid_556040, &game->guidInstance, sizeof(GUID)))
                 goto LABEL_28;
-            joiningCoop = !!(game->multiModeFlags & MULTIMODEFLAG_COOP);
+            joiningCoop = jkGuiMultiplayer_IsCampaign(v7);
             if (joiningCoop && !jkGuiCoop_DescribeRoom(v7, NULL, 0))
                 goto LABEL_28;
             v35.sessionName[0] = 0;
@@ -586,7 +597,28 @@ int jkGuiMultiplayer_CogMsgHandleJoining(SithMessage *msg)
                 v3 = jkStrings_GetUniStringWithFallback("GUINET_GAMEFULL");
                 v2 = jkStrings_GetUniStringWithFallback("GUINET_JOINERROR");
                 goto LABEL_9;
-            case 6:
+            case SITHMULTI_JOINING_LATER:
+                if (sithMulti_IsCoop())
+                {
+                    jkGuiMultiplayer_aElements4[1].wstr = jkStrings_GetUniStringWithFallback("GUIEXT_COOP_BETWEEN");
+                    jkGuiRend_UpdateAndDrawClickable(&jkGuiMultiplayer_aElements4[1], &jkGuiMultiplayer_menu4, 1);
+                }
+                return 1;
+            case SITHMULTI_JOINING_LEVEL:
+                // Added: the party of a campaign went on to another mission
+                // while this player was on the way. After them.
+                if ( sithMulti_IsCoop() && msg->netMsg.msg_size >= 12 + 0x20 )
+                {
+                    char aMap[0x20 + 1];
+                    _memcpy(aMap, &msg->pktData[3], 0x20);
+                    aMap[0x20] = 0;
+                    if ( jkMain_FollowParty(msg->pktData[2], aMap) )
+                    {
+                        jkGuiMultiplayer_menu4.lastClicked = JKGUIMULTIPLAYER_SYNC_FOLLOW;
+                        sithMessage_StopProcessMessages();
+                        return 1;
+                    }
+                }
                 v3 = jkStrings_GetUniStringWithFallback("GUINET_WRONGLEVEL");
                 v2 = jkStrings_GetUniStringWithFallback("GUINET_JOINERROR");
 LABEL_9:
@@ -612,7 +644,7 @@ static void jkGuiMultiplayer_ShowRooms(void)
     for (int i = 0; i < dplay_dword_55D618 && i < 32; ++i)
     {
         jkMultiEntry* game = &jkGuiMultiplayer_aEntries[i];
-        int coop = !!(game->multiModeFlags & MULTIMODEFLAG_COOP);
+        int coop = jkGuiMultiplayer_IsCampaign(i);
         if ((jkGuiMultiplayer_roomFilter == ROOM_COOP && !coop) ||
             (jkGuiMultiplayer_roomFilter == ROOM_COMPETITIVE && coop))
             continue;
@@ -728,7 +760,7 @@ void jkGuiMultiplayer_sub_413E50(int idx)
 
     if (idx >= 0 && idx < dplay_dword_55D618 && idx < 32)
     {
-        int isCoop = !!(jkGuiMultiplayer_aEntries[idx].multiModeFlags & MULTIMODEFLAG_COOP);
+        int isCoop = jkGuiMultiplayer_IsCampaign(idx);
         int compatible = 1;
         v1 = jkStrings_GetUniStringWithFallback("GUI_LEVEL");
         jk_snwprintf(

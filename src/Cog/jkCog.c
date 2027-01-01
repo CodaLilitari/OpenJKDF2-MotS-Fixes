@@ -22,8 +22,8 @@
 #include "Main/jkGame.h"
 #include "World/sithSector.h"
 #include "Win95/Windows.h"
-#include "Gameplay/jkCoop.h"
 #include "Gameplay/jkRoleplay.h"
+#include "Gameplay/jkCoop.h"
 
 #include "jk.h"
 #ifdef PLATFORM_JKZONE
@@ -290,10 +290,6 @@ void jkCog_PlayPovKey(sithCog *ctx)
       && (v6 = actorThing->playerInfo->povModel.puppet) != 0 )
     {
         v7 = sithPuppet_PlayKey(v6, keyframe, v2, v2 + 2, v1, 0);
-#ifdef PLATFORM_JKZONE
-        if (stdComm_JKZone_bActive && actorThing == sithPlayer_g_pLocalPlayerThing)
-            stdComm_JKZone_FeedPovKey(v7, keyframe, v2, v1);
-#endif
         sithCogExec_PushInt(ctx, v7);
     }
     else
@@ -319,13 +315,7 @@ void jkCog_StopPovKey(sithCog *ctx)
         {
             v5 = actorThing->playerInfo->povModel.puppet;
             if ( v5 && v2 >= 0 && v2 < 4 )
-            {
                 sithPuppet_StopKey(v5, v2, a1a);
-#ifdef PLATFORM_JKZONE
-                if (stdComm_JKZone_bActive && actorThing == sithPlayer_g_pLocalPlayerThing)
-                    stdComm_JKZone_FeedPovStop(v2, a1a);
-#endif
-            }
         }
     }
 }
@@ -343,6 +333,8 @@ void jkCog_SetInvis(sithCog *pCog)
 
     v1 = sithCogExec_PopInt(pCog);
     v2 = sithCogExec_PopThing(pCog);
+    if ( !v2 ) // Added: the script can outlive its thing
+        return;
     if ( v1 <= 0 )
         v2->renderData.curGeoMode = v2->renderData.desiredGeoMode;
     else
@@ -363,6 +355,8 @@ void jkCog_SetInvulnerable(sithCog *pCog)
 
     v1 = sithCogExec_PopInt(pCog);
     v2 = sithCogExec_PopThing(pCog);
+    if ( !v2 ) // Added: the script can outlive its thing
+        return;
     v3 = v2->actorParams.flags;
     if ( v1 <= 0 )
         v4 = v3 & ~8u;
@@ -422,6 +416,20 @@ void jkCog_GetSuperFlags(sithCog *cog)
     if ( playerThings[playerThingIdx].bHasForceSurge )
         flags |= 4;
     sithCogExec_PushInt(cog, flags);
+}
+
+// Added: a text of the level's or the items' own, "Red Key", by its number.
+char16_t* jkCog_FindText(int num)
+{
+    char key[64];
+    stdString_snprintf(key, 64, "COG_%05d", num);
+#ifdef QOL_IMPROVEMENTS
+    char16_t* pText = stdStrTable_GetValue(&jkStrings_tableExtOver, key);
+    if ( pText )
+        return pText;
+#endif
+    pText = stdStrTable_GetValue(&jkCog_strings, key);
+    return pText ? pText : jkStrings_GetUniString(key);
 }
 
 void jkCog_PrintUniString(sithCog *ctx)
@@ -518,6 +526,11 @@ void jkCog_SetPersuasionInfo(sithCog *ctx)
     v1 = sithCogExec_PopInt(ctx);
     v2 = sithCogExec_PopInt(ctx);
     v3 = sithCogExec_PopThing(ctx);
+    // Added: in a campaign "newplayer" runs whenever somebody comes back to life,
+    // also after the dark Jedi that this script dresses is dead and gone. In
+    // singleplayer it runs once.
+    if ( !v3 || !v3->playerInfo )
+        return;
     v4 = v3->playerInfo;
     v4->maxTwinkles = v2;
     v4->twinkleSpawnRate = v1;
@@ -566,6 +579,12 @@ void jkCog_SetSaberInfo(sithCog *ctx)
     v9 = sithCogExec_PopMaterial(ctx);
     v10 = sithCogExec_PopMaterial(ctx);
     v4 = sithCogExec_PopThing(ctx);
+    if ( !v4 ) // Added: see jkCog_SetPersuasionInfo
+        return;
+    // Added: a campaign's players keep the sabers they came in with, which are
+    // the story's unless they picked another one (jkCoopLook).
+    if ( sithMulti_IsCoop() && v4->type == SITH_THING_PLAYER )
+        return;
     if ( v4->playerInfo )
     {
 #ifdef SITH_DEBUG_STRUCT_NAMES
@@ -575,7 +594,7 @@ void jkCog_SetSaberInfo(sithCog *ctx)
 #endif
         if ( COG_SHOULD_SYNC(ctx))
         {
-            if (v4->type == SITH_THING_PLAYER)
+            if (!sithMulti_IsCoop())
             {
                 if (Main_bMotsCompat) {
                     jkDSS_SendSetSaberInfoMots(v4, 1000);
@@ -586,7 +605,7 @@ void jkCog_SetSaberInfo(sithCog *ctx)
                     jkDSS_SendSetSaberInfo2(v4);
                 }
             }
-            else if (sithMulti_IsCoop() && sithNet_isServer)
+            else if (sithNet_isServer)
             {
                 jkDSS_SendSetSaberInfo2(v4);
             }
@@ -598,6 +617,10 @@ void jkCog_SetSaberInfo(sithCog *ctx)
 void jkCog_GetSaberSideMat(sithCog *ctx)
 {
     SithThing* pPlayerThing = sithCogExec_PopThing(ctx);
+    if (!pPlayerThing) { // Added
+        sithCogExec_PushInt(ctx, -1);
+        return;
+    }
     if (pPlayerThing->playerInfo) {
         sithCogExec_PushInt(ctx,((pPlayerThing->playerInfo->polyline).face.material)->id);
     }

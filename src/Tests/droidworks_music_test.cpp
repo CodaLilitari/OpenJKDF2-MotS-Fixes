@@ -47,6 +47,13 @@ static int dice;                    /* the next throw */
 static int _rand() { return dice; }
 
 struct sithCog { std::vector<int> stack; };
+// Added: record what PlaySong passes to the campaign host's music hook.
+static std::vector<int> campaignSong;
+static void jkCoopShow_Song(const sithCog*, int from, int to, int start)
+{
+    campaignSong = {from, to, start};
+}
+
 static int sithCogExec_PopInt(sithCog* pCog)
 {
     assert(!pCog->stack.empty());
@@ -84,6 +91,7 @@ static void reset(std::set<int> tracks)
     sithSoundMixer_StopSong();
     disc = tracks;
     played.clear();
+    campaignSong.clear();
     dice = stops = 0;
 }
 
@@ -162,6 +170,7 @@ static void a_talk_stops_the_music_until_the_script_asks_again()
     shuffle(2, 3, 4, 5);
     assert(playing);
     script(sithCogFunctionSound_PlaySong, {0, 0, 0});
+    assert((campaignSong == std::vector<int>{0, 0, 0}));
     assert(!playing);
     five_seconds_later();
     assert(!playing && played.size() == 1);
@@ -197,6 +206,7 @@ static void a_range_of_tracks_plays_as_before()
     shuffle(6, 7, 8, 9);
     played.clear();
     script(sithCogFunctionSound_PlaySong, {3, 5, 2}); /* playsong(start, to, from) */
+    assert((campaignSong == std::vector<int>{2, 5, 3}));
     assert(sithSoundMixer_trackFrom == 2 && sithSoundMixer_trackTo == 5 && playing == 3);
     dice = 2;
     track_ends();

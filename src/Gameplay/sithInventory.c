@@ -11,6 +11,7 @@
 #include "Devices/sithControl.h"
 #include "World/jkPlayer.h"
 #include "Dss/sithDSSThing.h"
+#include "Dss/sithMulti.h"
 #include "Main/Main.h"
 #include "General/stdString.h"
 #include "Main/jkDev.h"
@@ -1010,6 +1011,10 @@ SithThing* sithInventory_CreateBackpack(SithThing *pThing)
     const int backpackCapacity = sizeof(pThing->itemParams.contents) / sizeof(pThing->itemParams.contents[0]);
 
     if ( !sithNet_isMulti )
+        return 0;
+
+    // Added: in a campaign whoever dies comes back with all of it (jkCoopLoadout.c)
+    if ( sithMulti_IsCoop() )
         return 0;
 
     templateThing = sithTemplate_GetTemplate("+backpack");
