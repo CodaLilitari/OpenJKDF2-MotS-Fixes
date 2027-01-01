@@ -4,7 +4,7 @@ This file records behavior, compatibility, build, and validation changes made
 for this fork.  Upstream history remains available in Git; this log describes
 the fork-specific delta and the evidence used to justify it.
 
-## Unreleased
+## 2027-01-01 · Native Vulkan textures, level fog and Zone campaigns (`openjedaii-2027.01.01.1`)
 
 - The Vulkan renderer can keep the full resolution of stock textures and
   JKGM replacement colors, cutouts and glow maps. It shares these images
@@ -17,7 +17,13 @@ the fork-specific delta and the evidence used to justify it.
 - All three Vulkan modes now follow the [level fog profile](docs/level-fog.md).
   Linear and exponential fog respect the start distance, radial setting,
   opacity limit and emission attenuation. Sky and excluded materials use
-  their own rules. The first-person weapon stays clear.
+  their own rules. The first-person weapon stays clear. The modern OpenGL
+  world pass now reads the full profile too (#28).
+- Desktop and browser players can play Jedi Knight and Mysteries of the Sith
+  campaigns together over JK Zone v2 (#33). Campaign players need compatible
+  v2 builds. Competitive play keeps its existing protocol.
+- Calling `GetSurfaceAdjoin` on a solid wall returns `-1` instead of crashing
+  the game (#27).
 
 ## 2026-12-31 · Bounded collision search stack (`openjedaii-2026.12.31.3`)
 
