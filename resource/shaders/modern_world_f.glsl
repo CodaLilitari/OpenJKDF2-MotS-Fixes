@@ -351,13 +351,25 @@ void main(void)
     if (dot(geomN, V) < 0.0)
         geomN = -geomN;
 
-    mat3 TBN = pbr_cotangentFrame(geomN, v_worldPos, v_uv);
+    // A sky's picture hangs on the view and not on the face. Its coordinates have their divisor in red, see
+    // std3D_scene.h. As in the classic renderer a ceiling sky goes on for 1000 units. It is neither lit nor bumpy.
+    bool isSky = (u_surfaceClass == 1);
+    vec2 uv = v_uv;
+    vec3 vertexLight = v_color.rgb;
+    float vertexLuma = v_light;
+    if (isSky)
+    {
+        uv /= max(v_color.r, 0.001 * distance(v_worldPos, u_cameraPos.xyz));
+        vertexLight = vec3(1.0);
+        vertexLuma = 1.0;
+    }
+
+    mat3 TBN = pbr_cotangentFrame(geomN, v_worldPos, uv);
 
     int mapMask = int(u_pbrFactors.w + 0.5);
-    vec2 uv = v_uv;
-    if ((mapMask & 16) != 0 && abs(u_displacementFactor) > 1e-5)
+    if ((mapMask & 16) != 0 && abs(u_displacementFactor) > 1e-5 && !isSky)
     {
-        uv = pbr_parallaxOcclusion(v_uv, V, TBN, abs(u_displacementFactor) * 0.04);
+        uv = pbr_parallaxOcclusion(uv, V, TBN, abs(u_displacementFactor) * 0.04);
     }
 
     // Sample albedo matching JK's texture encoding modes
@@ -402,6 +414,10 @@ void main(void)
         }
     }
 
+    // A material pack can give a picture that only glows, such as a muzzle flash or a bolt: its
+    // albedo factor has no alpha. It covers nothing, and its glow is added to what is behind it.
+    bool glowOnly = (u_albedoFactor.a == 0.0);
+    float glowAlpha = sampledAlbedo.a * ((u_blendMode == 6) ? v_color.a : 1.0);
     sampledAlbedo *= u_albedoFactor;
     float alpha = sampledAlbedo.a * ((u_blendMode == 6) ? v_color.a : 1.0);
     if (alpha < 0.01 && (mapMask & 8) == 0)
@@ -427,8 +443,8 @@ void main(void)
 
     // Linearize albedo & baked sector vertex lighting
     vec3 albedoLin = pow(max(sampledAlbedo.rgb, vec3(0.0)), vec3(2.2));
-    vec3 baked = max(v_color.rgb, vec3(0.0));
-    float overbright = 1.0 + clamp(v_light - 1.0, 0.0, 1.5) * 0.75;
+    vec3 baked = max(vertexLight, vec3(0.0));
+    float overbright = 1.0 + clamp(vertexLuma - 1.0, 0.0, 1.5) * 0.75;
     vec3 bakedLightLin = pow(baked, vec3(2.2)) * overbright;
 
     vec3 F0 = mix(vec3(0.04), albedoLin, metallic);
@@ -437,7 +453,7 @@ void main(void)
     vec3 Lo = vec3(0.0);
 
     // Local-light-proportional specular IBL (zero hardcoded floor so dark rooms stay truly dark!)
-    float maxVCol = max(v_color.r, max(v_color.g, v_color.b));
+    float maxVCol = max(vertexLight.r, max(vertexLight.g, vertexLight.b));
     float skyGate = smoothstep(0.25, 0.80, maxVCol);
     vec3 Rworld = reflect(-V, N);
     float hemi = clamp(Rworld.z * 0.5 + 0.5, 0.0, 1.0);
@@ -445,13 +461,14 @@ void main(void)
     vec3 iblSpec = mix(localEnv * 0.45, localEnv, hemi);
     float NdotV = max(dot(N, V), 1e-4);
     vec3 F_ibl = pbr_F_Schlick(NdotV, F0);
-    Lo += F_ibl * iblSpec * (1.0 - roughness) * (1.0 - roughness) * 0.35 * pbrBlend;
+    if (!isSky)
+        Lo += F_ibl * iblSpec * (1.0 - roughness) * (1.0 - roughness) * 0.35 * pbrBlend;
 
     int shadowMode = int(u_ambientSkyDir.w + 0.5);
     int numShadows = int(u_shadowParams.w + 0.5);
 
     // Directional sky / sun key light (only active when camera is in an outdoor sky sector, gated by skyGate)
-    if (dot(u_ambientSkyColor.rgb, u_ambientSkyColor.rgb) > 1e-6 && u_surfaceClass != 1)
+    if (dot(u_ambientSkyColor.rgb, u_ambientSkyColor.rgb) > 1e-6 && !isSky)
     {
         vec3 sunDir = normalize(u_ambientSkyDir.xyz);
         float skyShadow = (numShadows >= 2)
@@ -464,7 +481,7 @@ void main(void)
     // Sith adds point light to the authored RGB intensities before modulating
     // the texture. Keep the GGX highlight separate so diffuse is counted once.
     vec3 pointFill = vec3(0.0);
-    int numPoints = clamp(int(u_lightCounts.x + 0.5), 0, MAX_POINT_LIGHTS);
+    int numPoints = isSky ? 0 : clamp(int(u_lightCounts.x + 0.5), 0, MAX_POINT_LIGHTS);
     for (int i = 0; i < MAX_POINT_LIGHTS; i++)
     {
         if (i >= numPoints)
@@ -496,7 +513,7 @@ void main(void)
     Lo += albedoLin * diffuseLin * ambientScale;
 
     // Analytical Capsule / Line-Segment Lightsabers (single & dual)
-    int numCapsules = clamp(int(u_lightCounts.y + 0.5), 0, MAX_CAPSULE_LIGHTS);
+    int numCapsules = isSky ? 0 : clamp(int(u_lightCounts.y + 0.5), 0, MAX_CAPSULE_LIGHTS);
     for (int i = 0; i < MAX_CAPSULE_LIGHTS; i++)
     {
         if (i >= numCapsules)
@@ -550,6 +567,8 @@ void main(void)
     else
     {
         // Self-illuminate genuine row-0 fullbright console/neon texels & JKGM emissives in direct color too
+        if (glowOnly)
+            Lo = vec3(0.0);
         Lo += emissiveLin * 0.85;
     }
 
@@ -565,7 +584,7 @@ void main(void)
     if (fogMode != 0 && u_surfaceClass != 2)
     {
         float fogFactor = 0.0;
-        if (u_surfaceClass == 1)
+        if (isSky)
         {
             fogFactor = u_fogParams.w;
         }
@@ -581,13 +600,13 @@ void main(void)
             }
             fogFactor = min(fogFactor, u_fogParams.z);
         }
-        vec3 fogLin = pow(max(u_fogColor.rgb, vec3(0.0)), vec3(2.2));
+        vec3 fogLin = glowOnly ? vec3(0.0) : pow(max(u_fogColor.rgb, vec3(0.0)), vec3(2.2));
         colorOut = mix(colorOut, fogLin * u_colorTint.rgb, fogFactor);
         emissiveLin *= (1.0 - fogFactor);
     }
 
     // Classic adds flashes to display RGB after fog, including signed offsets.
-    if (any(notEqual(u_colorAdd.rgb, vec3(0.0))))
+    if (!glowOnly && any(notEqual(u_colorAdd.rgb, vec3(0.0))))
     {
         vec3 displayRgb = pow(max(colorOut, vec3(0.0)), vec3(1.0 / 2.2));
         colorOut = pow(max(displayRgb + u_colorAdd.rgb, vec3(0.0)), vec3(2.2));
@@ -597,8 +616,8 @@ void main(void)
     // (analytic saber output is already premultiplied: opaque white core + additive colored corona)
     if (u_blendMode == 6 && u_saberRgbEnabled == 0)
     {
-        colorOut *= alpha;
-        emissiveLin *= alpha;
+        colorOut *= glowOnly ? glowAlpha : alpha;
+        emissiveLin *= glowOnly ? glowAlpha : alpha;
     }
 
     fragColor = vec4(max(colorOut, vec3(0.0)), alpha);
@@ -608,7 +627,8 @@ void main(void)
     // Premultiply position/normal by alpha on GL_ONE/GL_ONE_MINUS_SRC_ALPHA translucent draws
     // so transparent coronas never additively corrupt background G-buffer depth.
     float gbufWeight = (u_blendMode == 6 || u_saberRgbEnabled != 0) ? alpha : 1.0;
-    float linearViewZ = max(abs(v_viewPos.z), 1e-4);
+    // A sky has no distance. GTAO, SSR and SSGI leave out what is further than 20000 units.
+    float linearViewZ = isSky ? 30000.0 : max(abs(v_viewPos.z), 1e-4);
     float posX = jkCompactPositionZ ? linearViewZ : v_viewPos.x;
     fragColorPos = vec4(vec3(posX, v_viewPos.y, linearViewZ) * gbufWeight, alpha);
 

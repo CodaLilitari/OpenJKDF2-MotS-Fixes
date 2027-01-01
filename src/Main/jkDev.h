@@ -53,6 +53,7 @@ void jkDev_Startup();
 void jkDev_Shutdown();
 int jkDev_Open();
 void jkDev_Close();
+int jkDev_GetLogBottom(void);
 void jkDev_DrawLog();
 void jkDev_BlitLogToScreen();
 int jkDev_PrintUniString(const char16_t *str);

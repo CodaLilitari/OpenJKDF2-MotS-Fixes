@@ -312,6 +312,10 @@ static const YY_CHAR yy_ec[128] =
        30,   30,   51,   52,   53,   54,    1
     } ;
 
+/* Added: the table ends at 127. Beyond it are letters such as an e with two dots, in comments and in what somebody
+ * says. They count like any other character that has no meaning in a script. */
+#define YY_CLASS(c) ((c) & 0x80 ? 1 : yy_ec[(int)(c)])
+
 static const YY_CHAR yy_meta[55] =
     {   0,
         1,    1,    2,    1,    1,    1,    1,    1,    1,    1,
@@ -517,7 +521,7 @@ YY_DECL
 yy_match:
 	do
 	    {
-	    /*register*/ YY_CHAR yy_c = yy_ec[*yy_cp];
+	    /*register*/ YY_CHAR yy_c = YY_CLASS(*yy_cp);
 	    if ( yy_accept[yy_current_state] )
 		{
 		yy_last_accepting_state = yy_current_state;
@@ -998,7 +1002,7 @@ static yy_state_type yy_get_previous_state()
 
     for ( yy_cp = yytext + YY_MORE_ADJ; yy_cp < yy_c_buf_p; ++yy_cp )
 	{
-	/*register*/ YY_CHAR yy_c = (*yy_cp ? yy_ec[*yy_cp] : 1);
+	/*register*/ YY_CHAR yy_c = (*yy_cp ? YY_CLASS(*yy_cp) : 1);
 	if ( yy_accept[yy_current_state] )
 	    {
 	    yy_last_accepting_state = yy_current_state;

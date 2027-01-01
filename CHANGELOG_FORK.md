@@ -1,8 +1,405 @@
-# OpenJKDF2-MotS-Fixes fork changelog
+# OpenJedaii changelog
 
 This file records behavior, compatibility, build, and validation changes made
 for this fork.  Upstream history remains available in Git; this log describes
 the fork-specific delta and the evidence used to justify it.
+
+## 2026-12-31 · Bounded collision search stack (`openjedaii-2026.12.31.3`)
+
+- Bound the static collision search stack in `src/Engine/sithCollision.c` and
+  raise standalone depth from `4` to `16` via `SITHCOLLISION_MAX_STACK`
+  (`src/engine_config.h`, `symbols.syms`) while preserving 4-slot layout and
+  RAM footprints on legacy retail mmap and retro-homebrew targets:
+  - Prevents `global-buffer-overflow` on `sithCollision_aNumStackCollisions`
+    and its three companion stack arrays when synchronous collision chains
+    (such as point-blank saber-deflection `FireProjectile` ping-pong or
+    explosion/COG recursion) nest 4+ levels deep.
+  - Guards all 13 stack-operating routines against overflow and underflow;
+    `sithCollision_MoveThing` returns `0.0` at the stack ceiling to halt
+    unbounded synchronous deflection recursion without wall-tunneling, and
+    `sithCollision_HasLOS` / `sithCollision_CheckPathClear` fail closed
+    (`return 0`) on overflow.
+  - Adds the asset-free ASan/UBSan `collision-stack` host regression test
+    (`src/Tests/collision_stack_test.c`, `src/Tests/run_collision_stack_test.py`)
+    wired into `src/Tests/run_host_regressions.py` (50/50 groups passing).
+
+## 2026-12-31 · Glow-only pack materials (OpenGL & Vulkan) and RBots/COG safety (`openjedaii-2026.12.31.2`)
+
+- Draw JkGfxMod pictures that only glow without a black square across OpenGL
+  GPU lighting (Modern and Ultra presets) and all three Vulkan modes (Raster,
+  RT Hybrid, and Path-Traced GI). EMJK and JK Remastered give muzzle flashes,
+  bolts and explosions an albedo factor of all zeros. The captured scene took
+  that for "not set", so the empty flash was a dark box around the muzzle and
+  every shot left a black square on the wall. Reported by Wushu Jedi.
+  OpenGL composites zero-coverage emission additively with the translucent
+  pass; Vulkan Raster excludes glow-only cards from the opaque G-buffer and
+  composites them via a depth-tested additive HDR pass; Vulkan RT Hybrid and
+  Path-Traced GI exclude them from opaque visibility, shadows, AO, GI, and
+  Opacity Micromaps while additively accumulating fog-attenuated world and
+  unfogged POV emission along primary rays before albedo demodulation.
+- Guard COG `SetThingModel`, particle lifecycle, `jkSetWeaponMesh`, and
+  `jkPlayer_SetMpcInfo` against union type confusion, dangling player info
+  allocations, and overlapping self-copies found under AddressSanitizer with
+  modded/bot scripts (such as RBots):
+  - `SetThingModel` and `sithThing_SetThingModel` now require a valid
+    `RD_THING_MODEL3` non-particle thing (and skip `sithDSSThing_SetModel`
+    sync when no model changed).
+  - `sithParticle_Update`, `sithParticle_Initalize`,
+    `sithParticle_DestroyParticle`, and `sithParticle_Free` validate
+    `renderData.type == RD_THING_PARTICLE && renderData.particlecloud` and
+    reset `renderData.type = RD_THING_NONE` on free.
+  - `jkCog_SetWeaponMesh` only allocates a `jkPlayerInfo` slot when the target
+    is an actor or player.
+  - `jkPlayer_SetMpcInfo` and `jkPlayer_SetPlayerName` skip overlapping
+    self-copies to avoid C99 `strncpy`/`wcsncpy` undefined behavior.
+
+## 2026-12-31 · Explosions with GPU lighting, and games with the original Jedi Knight (`openjedaii-2026.12.31.1`)
+
+- Show explosions, smoke, sparks, Force effects and everything else that is a
+  sprite or a particle cloud with GPU lighting, the Modern and Ultra presets
+  and Vulkan. These pictures are drawn from a captured scene, which held the
+  level, its 3DO models and lightsaber blades only. Reported by Wushu Jedi.
+- Show the weapon in a player's hand in the same pictures. A lightsaber had a
+  blade but no hilt and no hand, and guns were missing altogether. The weapon
+  is a model of its own and was never captured. Reported by Wushu Jedi.
+- Keep old menus from flickering through the character screen. Drawing the
+  preview swapped the window once before the menu was drawn into it. With a
+  driver that exchanges buffers, the screen then switched between the new
+  picture and old ones, such as the character list opened before it. This also
+  comes from upstream. Reported by Wushu Jedi.
+- Play with people who use the original Jedi Knight. **DirectPlay TCP/IP (retail
+  JK)** is a third connection beside Valve GNS and JK Zone, for joining and for
+  hosting, on Linux, macOS and Windows x64. It comes from
+  [upstream pull request 586](https://github.com/shinyquagsire23/OpenJKDF2/pull/586)
+  and [OpenDPlay](https://github.com/CodaLilitari/OpenDPlay), now a submodule.
+  [How to use it](docs/BINARY_RELEASES.md#play-with-the-original-jedi-knight)
+
+## 2026-12-30 · Lighting performance and replacement textures (`openjedaii-2026.12.30.1`)
+
+- GPU lighting reuses the material properties it infers from a name and
+  surface flags. Detailed models in packs such as JK Enhanced could cause
+  thousands of repeated searches per frame, even with PBR maps turned off.
+  The engine still resolves animation frames and pack overrides as it draws.
+- OpenGL loads optional effects when selected. Turning on GPU lighting
+  alone no longer compiles every post-processing shader. Clearing the HUD
+  and automap also takes less CPU time.
+- Vulkan prefers memory the CPU can read through its cache, skips two
+  copies when displaying SDR frames and builds ray geometry directly from
+  the scene. This also improves Vulkan raster performance with rays off.
+- Vulkan uses JKGM replacement colors and applies glow through the emissive
+  map. A bright sign could turn the whole wall white. These replacements
+  use 128 × 128 tiles. [Graphics details](docs/MODERN_GRAPHICS.md#lighting-performance).
+
+### Other changes since December 27
+
+- Show both of Jedi Knight's and Mysteries of the Sith's skies in the Modern,
+  Ultra and Vulkan pictures as Classic does. They were painted on their faces
+  like wallpaper, in stripes and small tiles. Lamps, ambient occlusion and
+  smoothing over time treat a sky as far away now, water in Ultra mirrors it,
+  and a [level fog](docs/level-fog.md) profile's `skyFogFactor` and
+  `maxOpacity` count in Modern and Ultra. Classic is unchanged.
+- Fly through an Infernal Machine level in this engine with `-indy --fly`, on
+  Windows x64 and Linux x86-64. Rooms, textures, colored light, water, sky and
+  fog match the game module's pictures from the same places.
+  [Keys and options](docs/INDY.md#fly-through-a-level-in-this-engine).
+  Clipping a face has room for 64 corners instead of 32. Jedi Knight,
+  Mysteries of the Sith and DroidWorks draw as before.
+- Walk through an Infernal Machine level as Indy with `-indy --walk`, in this
+  engine and without an extra module, on Windows x64 and Linux x86-64. He runs,
+  jumps, swims, dives and pulls himself out of the water at the game's own pace,
+  with its camera behind him. The level's objects, people and animals are at
+  their places. Climbing, the whip and weapons are still missing, so playing the
+  game still takes the module.
+  [Keys and options](docs/INDY.md#walk-through-a-level-in-this-engine).
+- Run the scripts of Infernal Machine's first level, Canyonlands, in
+  `-indy --walk` and `--fly`: its opening and other scenes with their cameras,
+  voices and music, moving water, snakes, vultures, and treasure that Indy picks up
+  with E. Space skips a scene. The sounds come out of the level files. The other 16
+  levels need commands that this engine doesn't have yet, and say in the log which.
+  [What is there](docs/INDY.md#what-this-mode-shows). Indy keeps his speed when he
+  changes direction, slides along walls and doesn't walk up floors that are too
+  steep. Jedi Knight, Mysteries of the Sith and DroidWorks run as before.
+- Test a lightsaber where its swing is on every game step. The body was posed
+  only once per drawn frame, so below the step rate the blade stood still in
+  between and a quick cut could jump past its target. Between two stock
+  players at 20 frames a second, 15 of 24 cuts landed before and 24 of 24 do
+  now, as they already did at 59 frames a second. A drawn saber still blocks
+  every cut from the front. With two sabers, both blades check their own
+  joints using one body pose per step in JK and MotS. Damage, block chance,
+  the network format and saves are unchanged.
+- Keep a picture over 256 the same size at every distance. A 512 or 1024
+  MAT with ordinary smaller sizes doubled or quadrupled as the player
+  stepped back. Levels that store repeated copies to make up for it, such
+  as the KOTOR Flight School and Naboo Hills ports, look as before.
+  Sprites and lightsaber blades show such a picture once instead of 2x2
+  times. [What to store in a large MAT](docs/mat-authoring.md#large-mats-with-several-stored-sizes).
+- Added [Indy](docs/INDY.md) to the Windows x64 and Linux x86-64 player.
+  Inspect v20 GOBs, v3 CNDs, directional sector connections and shared
+  materials in the player. The optional `openjedaii-indy` build target
+  adds windowed play and headless simulation through a separate Jones3DEX
+  game module. Each of the 17 retail worlds was checked at startup.
+- Play a [RED or Prism edit](docs/INDY.md#playtest-a-red-or-prism-edit)
+  with `-indy --data GAME --file EDIT.cnd`. The header selects the mission.
+  Read the file in place, preserve its resource name, use a separate profile
+  and require confirmation from the game's file reader.
+- Pass the explicit game folder to the first windowed setup check, so
+  a new profile can open the selected level without reinstalling data.
+- Fixed the Canyonlands opening returning to the cinematic camera. Delay
+  the level-start autosave while the master COG finishes its one-millisecond
+  startup yield. Keep the level scripts and normal save behavior intact.
+- Recognize both slash styles in level-start save paths. This restores
+  the scripted handoff to the player camera when loading an autosave
+  by absolute path on Linux.
+- MCP 1.7.0 adds `indy_inspect` and extends `indy_run` with direct map
+  selection, camera and live material checks and gameplay-frame PNGs.
+  [Test a RED or Prism edit](docs/OPENJKDF2_MCP.md#test-a-rebuilt-canyonlands-level)
+  by digest without writing to the installation. Existing Jones3D EX
+  headless configurations retain the opening test.
+- Renamed OpenJKDF2-MotS-Fixes to OpenJedaii on GitHub and GitLab. The
+  original release tags, executable names, profiles and save locations remain.
+- Updated download, build and developer guides. The release check recognizes
+  the former repository address and keeps custom destinations intact.
+- Future Windows, Linux and developer kit archives use the OpenJedaii prefix.
+- DroidWorks missions can use OpenGL. Tick **OpenGL graphics** in the game's
+  setup screen. Software stays the default, and the droid workshop keeps it.
+  All 15 missions show the same scene in both. GPU lighting and Vulkan are
+  not available there yet. [Details](docs/MODERN_GRAPHICS.md#droidworks).
+- MCP 1.5.0 and the Linux workspace can start [DroidWorks missions](docs/OPENJKDF2_MCP.md#droidworks)
+  by name, observe charge and gravity, drive the test droid and capture frames.
+  All 15 missions started and exited cleanly on one retail data set. A RED
+  edit changed live Incline gravity from 4 to 5.25. Campaign completion and
+  workshop progress are untested.
+- DroidWorks missions can be won. Goals were read at the byte positions of
+  the 32-bit program, so a 64-bit build never counted one, and no rank or
+  reward came. Checked on Incline from the map to the saved profile. The
+  status report shows the time the mission took.
+- Starting a DroidWorks mission after giving one up no longer crashes. The
+  follow camera kept a sector of the level that was gone.
+- The paint tool in the droid workshop works. It read the color under the
+  pointer from a picture that was never drawn.
+- DroidWorks shows its ropes and laser beams. Added the script commands
+  `addbeam`, `addlaser`, `getlaserid` and `removelaser`. Missions started
+  by name give the test droid its real size.
+- The catapults of DroidWorks throw. The script command
+  `computecatapultvelocity` was missing. In mission 8 the crate dropped
+  from the ramp and its goals were out of reach. The factory and the mine
+  have catapults too.
+- Calling a crate in mission 8 no longer crashes. The script's camera kept
+  a sector of the drop-off level. As in the original, it now starts where
+  the last camera stood.
+- DroidWorks missions have their music. Each one plays from four of the
+  disc's CD tracks and picks the next when one ends. Talks interrupt it, as
+  in the original. Put your own Ogg files into `MUSIC`, from `Track2.ogg` to
+  `Track13.ogg`. Missing tracks are skipped.
+- Jedi Knight with `-dwCompat` keeps DroidWorks' real laser commands. Empty
+  stand-ins had replaced them.
+- Leaving a DroidWorks mission frees its help and speech boxes the way they
+  were made.
+- Native `-droidworks` accepts a flat four-archive installation. Fixed
+  shutdown ordering, skipped JK autosaves in this mode and kept the header
+  readable in older short-notice RED exports.
+- MCP 1.4.0 adds `indy_run` and a single-call JSON CLI. The separate
+  Jones3D EX headless runtime reached Canyonlands and reproduced the
+  control and movement traces. [Setup and limitations](docs/OPENJKDF2_MCP.md#indiana-jones-and-the-infernal-machine).
+
+## 2026-12-27 · Saves, shared profiles and sound effects
+
+- Restore the movement type saved for each object, including level and
+  script overrides. The save writer and record format are unchanged.
+  [Upstream #334](https://github.com/shinyquagsire23/OpenJKDF2/issues/334)
+- Keep strafe direction when sharing a profile or control preset between
+  JK and MotS. New files record the game. For older files, translate only
+  the exact opposite game's four default keyboard bindings. A deliberately
+  reversed set identical to those defaults is ambiguous.
+  [Upstream #245](https://github.com/shinyquagsire23/OpenJKDF2/issues/245)
+- Apply the sound effects slider once in OpenAL, including queued sounds.
+  A zero setting stays silent. Music volume is unchanged.
+  [Upstream #313](https://github.com/shinyquagsire23/OpenJKDF2/issues/313)
+- Checked save and reload, keyboard strafing, and restart sound levels
+  in both games on native Linux builds. Added profile round trips to the
+  host binding tests.
+
+## 2026-12-26 · Positional audio
+
+- Use the game's distance fade once. Credit to [smsithlord's OpenJKDF2
+  PR #556](https://github.com/shinyquagsire23/OpenJKDF2/pull/556) and
+  co-author Claude Opus 5.5. This removes the extra OpenAL rolloff while
+  retaining source direction and the game's inner and outer radii.
+- Start positioned sounds at their world coordinates and remember Doppler
+  velocity before a source exists. Adapted from [Claude's change in Trist's
+  OpenJKDF2 fork](https://github.com/tristamus/OpenJKDF2/commit/137087fc88fcce9e34121e55db04af08a93105c5).
+  Local sounds continue to use listener-relative panning.
+- Tested JK and MotS on Linux with 48 kHz stereo OpenAL Soft output.
+  In JK level 18, all 50 traced third-person footsteps started at the
+  player's position. With only the distance fix, all 49 control steps
+  started listener-relative at zero. This addresses initial placement.
+  The historical report about changing floor materials remains separate.
+
+## 2026-12-25 · Mono sound placement
+
+- Honor the pan value passed to OpenAL by PlaySoundLocal and the software
+  mixer. Mono sounds now move between the left and right speakers, including
+  when the game sets pan before playback. Stereo recordings and positioned
+  3D sources keep their original handling.
+- Tested in JK and MotS on Linux with a 48 kHz OpenAL Soft stereo output.
+  The same mono cue at pan −0.35 and +0.35 changed from equal channels to
+  about 8.18 dB separation in the requested direction. Center stayed balanced.
+
+## 2026-12-23 · What playing both campaigns through turned up
+
+Two scripted players, who can only press keys and move the mouse, went
+through both campaigns
+([campaign pilot](https://github.com/CodaLilitari/OpenJKDF2-MotS-Fixes/tree/red/campaign-pilot)).
+This is what stopped them that wasn't their own fault, and what JKWeb's pull
+requests had that this fork didn't.
+
+Co-op campaigns
+
+- A place becomes the party's checkpoint only if it stays where it is, and
+  if the player who stood there goes 2.5 seconds without being hurt. Some of
+  the old ones were deadly a second later, and the party came back there and
+  died, over and over.
+- Whoever dies twice in a row right where they came back, with no enemy
+  about it, doesn't come back in that room again. Nobody comes back beside
+  a teammate who is being pulled under.
+- Players stay upright. After a start that leans, such as those on the
+  falling ship, they walked aslant through the whole level and slid off
+  slopes that they can climb in single player.
+- A scene that ends with the host's death lets the guest go again.
+- Force powers are rested when a level begins. One used seven minutes into
+  a level didn't work for the first seven minutes of the next.
+- In the escort ship's shafts each player loses and gets back their own
+  weight, and a fan hurts the one who touches it.
+- The secret lift of the upper temple comes back up for the other player.
+- A player who comes back to life after a dark Jedi's death no longer
+  crashes the host.
+- A guest who has died once in a level isn't dead to the dark Jedi anymore.
+  They let go of him at once, and never pulled the weapon out of his hand.
+
+In every kind of game
+
+- A lit wall at the edge of the screen could crash the game, about once in
+  500 starts ([#571](https://github.com/shinyquagsire23/OpenJKDF2/pull/571) upstream).
+- Without the movie files, a level's own scripts couldn't be opened anymore
+  after some 15 movies in one session
+  ([#572](https://github.com/shinyquagsire23/OpenJKDF2/pull/572) upstream).
+
+From JKWeb
+
+- Chat and saber messages with numbers out of range, and messages that only
+  a save should hold, are left alone.
+- A respawn mask counts for the starting places that JK Zone adds as well.
+  In a capture-the-flag lobby on a level with 24 places somebody could start
+  in a base.
+- JK Zone: when the lobby stops answering in a match, the game opens a new
+  connection after 8 seconds and takes its seat back. It could take minutes.
+- Lit walls and models are a little cheaper to draw.
+
+Checked with the 44 groups of host regressions (new: `jkweb-ports`,
+`gob-handles` and `face-clip`), and with a Windows build after merging main.
+With this code the two players have gone through Mysteries of the Sith and
+through Jedi Knight's light side, each from the first level to the credits
+on one connection. Jedi Knight's dark side was a run of its own, from
+Level 15 and the vote to the credits. All of this was on Easy and at three
+times the speed. The players' ammunition was topped up, and they always had
+the rail detonator and the concussion rifle. The new lobby connection was
+tried with `jkzone_probe` against a made-up lobby that stops answering.
+Unverified: the real JK Zone, two computers over the Internet, and
+campaigns played by people.
+
+## 2026-12-23 · One level for a co-op host and guest
+
+A campaign's guest now has the level that the host has. Part of this comes
+from JKWeb's campaign branch. The rest turned up when two copies of the
+desktop game were compared, level by level. Everyone needs the same build:
+the co-op protocol is still version 1, but some messages read differently
+([protocol](docs/JKZONE_COOP_PROTOCOL.md#55-stock-messages-that-read-differently)).
+
+Joining
+
+- A guest gets the level as it is by then. Doors, forcefields, switches
+  and lifts no longer start over in their game, what the host's scripts
+  have made isn't made twice, and whoever stands on a lift goes with it.
+- What changes while a guest is being sent the level, or in the moment
+  after their welcome, reaches them too. That goes for late joiners in
+  every kind of game.
+- Over a direct link the level arrives in some 1 to 5 seconds. At the old
+  pace the first Jedi Knight level alone took 11.
+- In Mysteries of the Sith a guest starts with the hero's Force powers,
+  weapons and mana.
+
+Playing
+
+- Lifts, doors, water, sliding floors, flickering lights and conveyors go
+  the same way in both games, and stop when the host's do.
+- Enemies that a guest meets away from the host wake up. Guards on their
+  rounds and enemies that a script puts somewhere are where the host has
+  them. So are bodies and dropped items once they've come to rest.
+- Both players see the scenes that a level begins with, such as those
+  before Jedi Knight's bosses. They used to stand there and hear them.
+- A level's secrets are counted once for the party. A guest who joins
+  late keeps the ones that were found.
+- A campaign no longer saves the host's difficulty in a guest's profile.
+
+Leaving
+
+- A finished campaign closes its game during the credits. The room stayed
+  in the lobby, and the next campaign began with this one's equipment.
+- Hosting another game over direct IP right after a player left could
+  hang the host. That could happen in every kind of game.
+- A player who leaves just as a level ends no longer holds up the others.
+
+Also in single player and matches
+
+- Doors, lifts and other things that point straight up keep their roll as
+  they move, and in what other players are told of them.
+- In Mysteries of the Sith a door that swings about a post no longer jumps
+  onto it. Only levels made by players have such doors.
+- After a Mysteries of the Sith match the next level starts by itself
+  instead of waiting at the single-player score screen.
+
+Checked with the 41 groups of host regressions (new: `coop-world`,
+`mots-play` and `gns-connections`), and with
+`src/Tests/run_coop_world_e2e_test.py`. That plays with two real games
+without windows over direct IP on one Linux machine and compares every
+thing, wall and room. All 25 Jedi Knight and all 14 Mysteries of the Sith
+levels passed for a guest who comes late, for one who is there from the
+start, and from level to level as each campaign goes
+([all results](docs/COOP_LEVEL_COMPARISON.md)). Unverified: JK Zone's
+public lobby, two computers over the Internet, Windows and macOS beyond
+compiling, the picture on the screen, and a campaign played through by
+people.
+
+## 2026-12-23 · Full Windows build
+
+- Let the bundled zlib target name its own headers. The JK Zone spectator
+  feed has included `zlib.h` since 21 December, and the full Windows x64
+  build, which releases use, stopped there. Linux and macOS builds went on
+  with the system's header, which can be another version than the bundled
+  library. They now use the bundled one too.
+
+## 2026-12-23 · Players lit by the floor in JK levels with baked light, 16-bit cut-outs
+
+- In a JK level with `ARCHLIGHTING` records, light players, weapons and
+  pickups from the lit floor below them. They took one value for the whole
+  sector before and stood nearly black in the sun. See-through world models
+  take their record too. Solid ones already did, in color. This is
+  tristamus' `ec0f0401` from the browser build, cherry-picked with its
+  author. Stock JK levels carry no records and draw as before.
+- With texture filtering on, ARGB1555 leaves and grilles no longer get a
+  colored outline from hidden texels, and distant leaves stay solid.
+- The Vulkan scene shows 16-bit pictures with red and blue in the right
+  places, and measures pictures over 256 like the GL renderer does. They
+  used to come out magnified two to eight times. It still draws the
+  horizon sky as a flat picture; OpenGL projects it.
+- Describe how a large MAT keeps its scale through its smaller sizes.
+- Written for the 16-bit KOTOR Flight School and Naboo Hills ports, which
+  give both engines the same level checksum. [Notes and handoff](docs/JK_BAKED_LIGHT.md)
+- Add `scripts/compare_captures.py`, which draws the same Jedi Knight views
+  with two builds and reports what changed. [Guide](docs/OFFSCREEN_CAPTURE.md#compare-two-builds)
+- Evidence: 51 views of 11 stock JK levels are identical to the previous main
+  with filtering off. With filtering on 50 are, and the other differs along
+  one cut-out edge.
 
 ## 2026-12-23 · GetSurfaceAdjoin on a solid wall (`fix/get-surface-adjoin-solid-wall`)
 

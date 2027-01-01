@@ -68,6 +68,9 @@ copy_license lib/libdatachannel/deps/libjuice/LICENSE libjuice-LICENSE-MPL-2.0.t
 copy_license lib/libdatachannel/deps/usrsctp/LICENSE.md usrsctp-LICENSE-BSD-3-Clause.md
 copy_license lib/libdatachannel/deps/plog/LICENSE plog-LICENSE-MIT.txt
 copy_license lib/mbedtls/LICENSE Mbed-TLS-LICENSE.txt
+copy_license lib/OpenDPlay/LICENSE OpenDPlay-LICENSE-Apache-2.0.txt
+copy_license lib/OpenDPlay/LICENSE-ADDENDUM.md OpenDPlay-LICENSE-ADDENDUM.md
+copy_license lib/OpenDPlay/NOTICE OpenDPlay-NOTICE.txt
 copy_license resource/ssl/cacert.pem Mozilla-NSS-cacert-source.pem
 
 cp "$source_root/docs/MODERN_GRAPHICS.md" "$stage/"
@@ -82,13 +85,13 @@ cp "$source_root/CHANGELOG_FORK.md" "$source_root/THIRD_PARTY_NOTICES.md" "$stag
 cp "$source_root/RETAIL_FIDELITY.md" "$stage/README-RETAIL-FIDELITY.md"
 {
     printf 'Fork source: %s/%s/tree/%s\n' "${GITHUB_SERVER_URL:-https://github.com}" \
-        "${GITHUB_REPOSITORY:-CodaLilitari/OpenJKDF2-MotS-Fixes}" "$commit"
+        "${GITHUB_REPOSITORY:-CodaLilitari/OpenJedaii}" "$commit"
     printf 'Upstream project: https://github.com/shinyquagsire23/OpenJKDF2\n'
     printf '\nExact engine, vendored, and submodule source checkout:\n'
-    printf '  git clone --recurse-submodules %s/%s.git OpenJKDF2-MotS-Fixes\n' \
-        "${GITHUB_SERVER_URL:-https://github.com}" "${GITHUB_REPOSITORY:-CodaLilitari/OpenJKDF2-MotS-Fixes}"
-    printf '  git -C OpenJKDF2-MotS-Fixes checkout %s\n' "$commit"
-    printf '  git -C OpenJKDF2-MotS-Fixes submodule update --init --recursive\n'
+    printf '  git clone --recurse-submodules %s/%s.git OpenJedaii\n' \
+        "${GITHUB_SERVER_URL:-https://github.com}" "${GITHUB_REPOSITORY:-CodaLilitari/OpenJedaii}"
+    printf '  git -C OpenJedaii checkout %s\n' "$commit"
+    printf '  git -C OpenJedaii submodule update --init --recursive\n'
     printf 'Game data is not included; a licensed JK or MotS installation is required.\n'
 } > "$stage/SOURCE_URL.txt"
 git -C "$source_root" submodule status --recursive > "$stage/SUBMODULES.txt"

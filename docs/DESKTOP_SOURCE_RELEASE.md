@@ -1,10 +1,14 @@
 # Build a desktop source release
 
+For an Indy-enabled build, use [the Indy instructions](INDY.md) alongside
+the desktop prerequisites below. The extra gameplay target is opt-in and
+requires its own pinned source tree. Older tags predate this option.
+
 Use the tag and full commit from the fork’s release page. These commands build the regular game with its desktop renderer, audio, and multiplayer support. Keep each build directory beside the checkout. Supply your own installed, licensed Jedi Knight or Mysteries of the Sith data when playing.
 
 ```sh
-git clone https://github.com/CodaLilitari/OpenJKDF2-MotS-Fixes.git
-cd OpenJKDF2-MotS-Fixes
+git clone https://github.com/CodaLilitari/OpenJedaii.git
+cd OpenJedaii
 release_tag='replace-with-the-release-tag'
 git switch --detach "$release_tag"
 git rev-parse HEAD

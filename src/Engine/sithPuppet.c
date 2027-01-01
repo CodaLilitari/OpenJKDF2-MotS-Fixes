@@ -15,6 +15,9 @@
 #include "stdPlatform.h"
 #include "AI/sithAI.h"
 #include "Gameplay/jkRoleplay.h"
+#ifdef OPENJEDAII_INDY_DESKTOP
+#include "Indy/indyScripts.h" // Added
+#endif
 #include "jk.h"
 
 #include <math.h>
@@ -367,6 +370,17 @@ static void sithPuppet_TraceTracks(SithThing *pThing)
 }
 #endif
 
+// Added: how many pictures of a walk go with a unit of the way. Infernal Machine's steps are of another length, and
+// longer when somebody runs.
+static flex_t sithPuppet_FramesPerUnit(const SithThing *pThing)
+{
+    if ( !Main_bIndy )
+        return 280.0;
+    if ( pThing->puppet->field_4 ) // in the water
+        return 180.0;
+    return pThing->puppet->currentAnimation == SITH_ANIM_RUN ? 96.0 : 167.0;
+}
+
 // MOTS altered?
 void sithPuppet_UpdatePuppet(SithThing *pThing, flex_t secDeltaTime)
 {
@@ -412,7 +426,7 @@ void sithPuppet_UpdatePuppet(SithThing *pThing, flex_t secDeltaTime)
                         v8 = thinga;
                         if ( v8 < 0.0 )
                             v8 = -v8;
-                        v31 = v8 * 280.0;
+                        v31 = v8 * sithPuppet_FramesPerUnit(pThing); // Altered
                         rdPuppet_AdvanceTrack(pThing->renderData.puppet, v6, v31);
                     }
                 }
@@ -539,6 +553,8 @@ flex_t sithPuppet_UpdateThingMove(SithThing *pThing)
     {
         if ( pThing->type == SITH_THING_PLAYER )
             v23 = 1.0;
+        if ( Main_bIndy ) // Added: he walks at 0.13 and runs at 0.39
+            v23 = 0.26;
         v11 = pThing->pPuppetClass;
         if ( v11 )
         {
@@ -787,6 +803,12 @@ void sithPuppet_DefaultCallback(SithThing *pThing, int32_t track, uint32_t marke
     int v10; // eax
     SithThing *v11; // esi
     SithAIControlBlock *v12; // eax
+
+#ifdef OPENJEDAII_INDY_DESKTOP
+    // Added: Infernal Machine has more kinds of marks, which its scripts wait for
+    if ( Main_bIndy && ojIndyScripts_HandleMark(pThing, markerType) )
+        return;
+#endif
 
     v3 = 0;
     switch ( markerType )

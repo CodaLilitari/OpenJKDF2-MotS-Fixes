@@ -15,7 +15,8 @@ int  jkGuiCoop_ShowHostScreen(void);
 void jkGuiCoop_ApplyCharacterToEngine(void);
 int  jkGuiCoop_DescribeRoom(int idx, char16_t* detail, int capacity);
 int  jkGuiCoop_ShowCharacterSelect(void);
-int  jkGuiCoop_ShowIntermissionReady(int bIsHost);
+int  jkGuiCoop_ShowIntermissionReady(int bIsHost, int bAfterVideo);
+void jkGuiCoop_ToggleNames(void);
 int  jkGuiCoop_ShowStoryVote(void); // jkCoopStoryVoteChoice, NONE on disconnect
 
 #ifdef __cplusplus

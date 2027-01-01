@@ -565,8 +565,7 @@ SithThing* sithWeapon_WeaponFireProjectile(SithThing *pShooter, SithThing *pProj
         // Added: JK Zone's Hit what you see: another game's shot starts where
         // its shooter was as it fired, when this game shows them elsewhere.
         // From tristamus' jkdf2mp browser build (0BSD).
-        // Never interfere with Co-op PvE AI shots/hits.
-        if ( sithWeapon_pFireStartSector && !sithMulti_IsCoop() && pShooter->type == SITH_THING_PLAYER )
+        if ( sithWeapon_pFireStartSector )
         {
             pStartPos = &sithWeapon_fireStartPos;
             pStartSector = sithWeapon_pFireStartSector;
@@ -670,10 +669,13 @@ void sithWeapon_DamageWeapon(SithThing *pThing, SithThing* pPurpetrator, flex_t 
         // Added: JK Zone's Hit what you see: a charge goes off in every game
         // at once, when the game that fired it or the one whose player hit
         // it says. From tristamus' jkdf2mp browser build (0BSD).
-        // Skip HWYS PvP gating in Co-op so AI/player blasts arm normally.
-        if ( sithNet_isMulti && !sithMulti_IsCoop() && !stdComm_JKZone_ArmCharge(pThing, pPurpetrator, 250) )
+        if ( sithNet_isMulti && !stdComm_JKZone_ArmCharge(pThing, pPurpetrator, 250) )
             return;
 #endif
+
+        // Added: so does it in a campaign, where the host's game says most of it.
+        if ( sithMulti_IsCoop() && !jkCoop_SetOffCharge(pThing, pPurpetrator, 250) )
+            return;
         if ( !pThing->msecLifeLeft || pThing->msecLifeLeft > 250 )
             pThing->msecLifeLeft = 250;
     }
@@ -707,10 +709,13 @@ int sithWeapon_ThingCollisionHandler(SithThing *pWeapon, SithThing *pThing, Sith
         // Added: JK Zone's Hit what you see: a mine goes off in every game at
         // once, when the game that laid it or the one whose player set it off
         // says. From tristamus' jkdf2mp browser build (0BSD).
-        // Skip HWYS PvP gating in Co-op so mines detonate reliably on AI enemies.
-        if ( sithNet_isMulti && !sithMulti_IsCoop() && !stdComm_JKZone_ArmCharge(pWeapon, pThing, 550) )
+        if ( sithNet_isMulti && !stdComm_JKZone_ArmCharge(pWeapon, pThing, 550) )
             return 0;
 #endif
+
+        // Added: so does it in a campaign, where the host's game says most of it.
+        if ( sithMulti_IsCoop() && !jkCoop_SetOffCharge(pWeapon, pThing, 550) )
+            return 0;
         pWeapon->weaponParams.flags &= ~SITH_WF_PROXIMITY;
         pWeapon->weaponParams.flags |= SITH_WF_EXPLODE;
         pWeapon->collideSize = 0.0;
@@ -793,14 +798,13 @@ int sithWeapon_ThingCollisionHandler(SithThing *pWeapon, SithThing *pThing, Sith
       // another player is in their fire wait for as long as their game says,
       // as this game's own player is above. From tristamus' jkdf2mp browser
       // build (0BSD).
-      // Skip HWYS PvP gating in Co-op or when AI actors are involved.
-      && !(sithNet_isMulti && !sithMulti_IsCoop() && pThing->type == SITH_THING_PLAYER && pShooter && pShooter->type == SITH_THING_PLAYER && stdComm_JKZone_BlockDecidedElsewhere(pWeapon, pThing))
-      && !(sithNet_isMulti && !sithMulti_IsCoop() && pThing->type == SITH_THING_PLAYER && stdComm_JKZone_InFireWait(pThing))
+      && !(sithNet_isMulti && stdComm_JKZone_BlockDecidedElsewhere(pWeapon, pThing))
+      && !(sithNet_isMulti && stdComm_JKZone_InFireWait(pThing))
 #endif
       && sithActor_thing_anim_blocked(pWeapon, pThing, pCollision) )
     {
 #ifdef PLATFORM_JKZONE
-        if ( sithNet_isMulti && !sithMulti_IsCoop() && pThing->type == SITH_THING_PLAYER )
+        if ( sithNet_isMulti && pThing->type == SITH_THING_PLAYER )
         {
             // Added: the receipt for a bolt this game's player turned away,
             // and a bolt this game fired takes its new path in every game.
@@ -950,19 +954,20 @@ void sithWeapon_CreateWeaponExplosion(SithThing *pWeapon, SithThing *pExplosionT
         // came from, and so is any explosion the blast's template makes in
         // turn (creatething), as MotS's flash bomb's are. From tristamus'
         // jkdf2mp browser build (0BSD).
-        SithThing* pWasBlast = (sithNet_isMulti && !sithMulti_IsCoop()) ? stdComm_JKZone_MakingBlast(pWeapon) : NULL;
+        SithThing* pWasBlast = sithNet_isMulti ? stdComm_JKZone_MakingBlast(pWeapon) : NULL;
 #endif
         SithThing* spawned = sithThing_CreateThingAtPos(pExplosionTemplate, &pWeapon->position, &rdroid_identMatrix34, pWeapon->sector, player);
 #ifdef PLATFORM_JKZONE
-        if ( sithNet_isMulti && !sithMulti_IsCoop() )
+        if ( sithNet_isMulti )
             stdComm_JKZone_MakingBlast(pWasBlast);
 #endif
         if (spawned)
         {
 #ifdef PLATFORM_JKZONE
-            if ( sithNet_isMulti && !sithMulti_IsCoop() )
+            if ( sithNet_isMulti )
                 stdComm_JKZone_NoteBlast(spawned, pWeapon);
 #endif
+
             // Added: second comparison, co-op (with null check on player)
             if (player && (player == sithPlayer_g_pLocalPlayerThing || player->type == SITH_THING_PLAYER)) {
                 sithAIAwareness_CreateTransmittingEvent(spawned->sector, &spawned->position, 0, 2.0, player);

@@ -144,6 +144,10 @@ dwMissionObjective* dwMission_ParseObjective(dwMissionObjective* pObj, dwConfFil
 // Zero every objective's runtime bFlag.
 void dwMission_ClearObjectives(dwMission* pMission);
 
+// Set bFlag on every objective of this rank whose inventory bin (param) the player owns, clear it on all
+// others. Returns 1 when none of the rank is left open. (Inlined in dwGuiInGame_EndMission, 0x4206AF.)
+int dwMission_CheckObjectives(dwMission* pMission, uint8_t rank, SithThing* pPlayer);
+
 // Free the record's strings + objective list (the record itself is NOT
 // freed, matching the binary — dw_Shutdown frees it after).
 void dwMission_FreeInfo(dwMission* pMission);

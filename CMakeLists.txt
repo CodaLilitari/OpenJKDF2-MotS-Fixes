@@ -73,6 +73,7 @@ set(TARGET_CAN_JKGM FALSE)
 set(TARGET_NO_MULTIPLAYER_MENUS FALSE)
 set(TARGET_CAN_DROIDWORKS TRUE)
 set(OPENJKDF2_USE_BLOBS FALSE CACHE BOOL "Use blobs")
+option(OPENJKDF2_ENABLE_DIRECTPLAY "Offer retail Jedi Knight TCP/IP via OpenDPlay on Linux, macOS and MinGW Win64" ON)
 option(OPENJKDF2_DROIDWORKS "Build the DroidWorks app layer (src/Dw, -droidworks) on platforms that support it" ON)
 option(OPENJKDF2_AGENT_HOOKS "Build opt-in private local agent controls for Linux SDL play sessions" OFF)
 
@@ -236,7 +237,17 @@ file(GLOB ENGINE_SOURCE_FILES ${PROJECT_SOURCE_DIR}/src/*.c
                        ${PROJECT_SOURCE_DIR}/src/Platform/Common/*.cpp)
 list(APPEND ENGINE_SOURCE_FILES
     ${PROJECT_SOURCE_DIR}/src/Gameplay/jkCoop.c
-    ${PROJECT_SOURCE_DIR}/src/Gui/jkGUICoop.c
+    ${PROJECT_SOURCE_DIR}/src/Gameplay/jkCoopActor.c
+    ${PROJECT_SOURCE_DIR}/src/Gameplay/jkCoopAlert.c
+    ${PROJECT_SOURCE_DIR}/src/Gameplay/jkCoopEntry.c
+    ${PROJECT_SOURCE_DIR}/src/Gameplay/jkCoopFoes.c
+    ${PROJECT_SOURCE_DIR}/src/Gameplay/jkCoopLoadout.c
+    ${PROJECT_SOURCE_DIR}/src/Gameplay/jkCoopLook.c
+    ${PROJECT_SOURCE_DIR}/src/Gameplay/jkCoopReached.c
+    ${PROJECT_SOURCE_DIR}/src/Gameplay/jkCoopShow.c
+    ${PROJECT_SOURCE_DIR}/src/Gameplay/jkCoopStart.c
+    ${PROJECT_SOURCE_DIR}/src/Gameplay/jkCoopVerbs.c
+    ${PROJECT_SOURCE_DIR}/src/Main/jkHudNames.c
 )
 list(REMOVE_DUPLICATES ENGINE_SOURCE_FILES)
 
@@ -247,6 +258,14 @@ file(GLOB GAME_MAIN_SOURCE_FILES ${PROJECT_SOURCE_DIR}/src/main.c)
 file(GLOB TEST_SRCS ${PROJECT_SOURCE_DIR}/src/Tests/*.c)
 list(REMOVE_ITEM ENGINE_SOURCE_FILES ${TEST_SRCS})
 list(REMOVE_ITEM ENGINE_SOURCE_FILES ${PROJECT_SOURCE_DIR}/src/main.c)
+if(PLAT_LINUX_64 OR PLAT_MINGW_X86_64)
+    # Read GOB/CND without a second game install. The optional Indy player
+    # has its own build and licensing boundary (tools/indy).
+    add_compile_definitions(OPENJEDAII_INDY_DESKTOP=1)
+else()
+    file(GLOB INDY_SRCS ${PROJECT_SOURCE_DIR}/src/Indy/*.c)
+    list(REMOVE_ITEM ENGINE_SOURCE_FILES ${INDY_SRCS})
+endif()
 if(NOT OPENJKDF2_AGENT_HOOKS)
     list(REMOVE_ITEM ENGINE_SOURCE_FILES
         ${PROJECT_SOURCE_DIR}/src/Main/stdAgent.c
@@ -335,6 +354,22 @@ if (EXPERIMENTAL_FIXED_POINT)
 endif()
 
 add_library(sith_engine OBJECT ${ENGINE_SOURCE_FILES})
+if(OPENJKDF2_ENABLE_DIRECTPLAY AND TARGET_USE_GAMENETWORKINGSOCKETS
+   AND (TARGET_LINUX OR TARGET_MACOS OR PLAT_MINGW_X86_64))
+    # The pinned submodule, or an installed OpenDPlay for a checkout without it
+    if(EXISTS "${PROJECT_SOURCE_DIR}/lib/OpenDPlay/CMakeLists.txt")
+        add_subdirectory(lib/OpenDPlay EXCLUDE_FROM_ALL)
+    else()
+        find_package(OpenDPlay 0.1.1 CONFIG QUIET)
+    endif()
+    if(TARGET OpenDPlay::opendplay)
+        target_sources(sith_engine PRIVATE src/Platform/Networking/DirectPlay/stdComm_DirectPlay.c)
+        target_compile_definitions(sith_engine PUBLIC PLATFORM_DIRECTPLAY)
+        target_link_libraries(sith_engine PRIVATE OpenDPlay::opendplay)
+    else()
+        message(WARNING "This build leaves out DirectPlay TCP/IP (retail JK). For it, run: git submodule update --init lib/OpenDPlay")
+    endif()
+endif()
 # Generate cog headers (generated/globals.h) fully before compiling any engine
 # source -- many include it transitively, and a parallel build otherwise races the
 # generation and reads a half-written header. See precompile_globals.cmake.
@@ -516,6 +551,12 @@ if(TARGET_USE_JKZONE AND (TARGET_LINUX OR TARGET_MACOS OR TARGET_WIN32))
         endif()
     endforeach()
 
+    # When a lobby that has stopped answering is given up on
+    add_executable(jkzone_lobbywatch_test ${JKZONE_DIR}/test/jkzone_lobbywatch_test.cpp)
+    if(TARGET_BUILD_TESTS)
+        add_test(NAME jkzone_lobbywatch COMMAND jkzone_lobbywatch_test)
+    endif()
+
     add_executable(jkzone_feed_test
         ${JKZONE_DIR}/test/jkzone_feed_test.cpp
         ${JKZONE_DIR}/jkzone_feed.cpp
@@ -591,3 +632,8 @@ include(cmake_modules/misc_stdcpp_fs_fix.cmake)
 
 # Runs all the target_link_libraries, platform-specific post-build packaging, etc
 plat_link_and_package()
+
+set(OPENJEDAII_INDY_SOURCE "" CACHE PATH "Opt in to the Indy module with a local Jones3DEX source tree")
+if(OPENJEDAII_INDY_SOURCE)
+    include(cmake_modules/indy_game.cmake)
+endif()

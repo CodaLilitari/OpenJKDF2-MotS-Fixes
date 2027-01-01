@@ -13,6 +13,7 @@
 #include "Gui/jkGUI.h"
 #include "Main/jkStrings.h"
 #include "Win95/stdDisplay.h"
+#include "Gameplay/jkCoop.h"
 
 // Added: PNG menu background support
 // Store the dialog panel rectangle before its bitmap data is unloaded.
@@ -206,6 +207,21 @@ void jkGuiDialog_ErrorDialog(char16_t *stringA, char16_t *stringB)
     stdBitmap_UnloadData(jkGui_stdBitmaps[JKGUI_BM_BK_MAIN]);
 }
 
+// Added: a campaign's party goes on while one of them is asked whether to quit.
+// If everybody moves on meanwhile, so does this player: that's a No. So is a
+// question left alone between two missions, where the others wait for them.
+static int jkGuiDialog_bWaits;
+static uint32_t jkGuiDialog_askedMs;
+
+static void jkGuiDialog_PartyIdle(jkGuiMenu* pMenu)
+{
+    jkCoop_PumpNetwork();
+    if ( jkGuiDialog_bWaits && jkCoop_IsBarrierReleased() )
+        pMenu->lastClicked = -1;
+    if ( jkCoop_IsBetweenMissions() && stdPlatform_GetTimeMsec() - jkGuiDialog_askedMs > JK_COOP_LEFT_ALONE_MS )
+        pMenu->lastClicked = -1;
+}
+
 int jkGuiDialog_YesNoDialog(char16_t *stringA, char16_t *stringB)
 {
     int v2; // edi
@@ -234,7 +250,11 @@ int jkGuiDialog_YesNoDialog(char16_t *stringA, char16_t *stringB)
     jkGuiDialog_OkCancel_buttons[3].bIsVisible = 1;
     jkGuiRend_MenuSetReturnKeyShortcutElement(&jkGuiDialog_OkCancel_menu, &jkGuiDialog_OkCancel_buttons[2]);
     jkGuiRend_MenuSetEscapeKeyShortcutElement(&jkGuiDialog_OkCancel_menu, &jkGuiDialog_OkCancel_buttons[3]);
+    jkGuiDialog_bWaits = !jkCoop_IsBarrierReleased();
+    jkGuiDialog_askedMs = stdPlatform_GetTimeMsec();
+    jkGuiDialog_OkCancel_menu.idkFunc = jkCoop_IsActive() ? jkGuiDialog_PartyIdle : NULL;
     v5 = jkGuiRend_DisplayAndReturnClicked(&jkGuiDialog_OkCancel_menu);
+    jkGuiDialog_OkCancel_menu.idkFunc = NULL;
     
 #ifdef STDBITMAP_PARTIAL_LOAD
     stdDisplay_VBufferFree(jkGuiDialog_OkCancel_menu.pTextureOverride);

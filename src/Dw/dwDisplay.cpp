@@ -10,7 +10,9 @@
 // scan every device/mode for hardware-3D capability, start stdDisplay, hook
 // the gamma table + palette-effects palette pusher, open the device, load the
 // colormap, then either the HW path (640x480x16 + std3D init + render option
-// 0x100) or the SW path (640x480x8 + a 16bpp scratch VBuffer). SetMode wraps
+// 0x100) or the SW path (640x480x8 + a 16bpp scratch VBuffer). The released game
+// only ever takes the SW path: it clears the scan's result (0x443B4B) before
+// reading it (0x443B7D). SetMode wraps
 // the back buffer in a dwImageVBuf (dwDisplay_pScreenImage) that the whole DW
 // GUI draws through.
 //
@@ -21,9 +23,10 @@
 // routed through the repo stdDisplay:
 //   - no display-environment enumeration (dwDisplay_pEnv stays NULL) and no
 //     DirectDraw caps scan (dwDisplay_bHardware3D forced 0);
-//   - TODO(dw-decomp): LOUD — the HARDWARE-3D path (std3D_* init,
-//     render option |0x100, 640x480x16) is STUBBED; only the software 8bpp
-//     path is brought up (P2 decision: SW path first).
+//   - only the software 8bpp path is brought up, as in the released game. Its
+//     unused HARDWARE-3D path (std3D_* init, render option |0x100, 640x480x16)
+//     is stubbed. Missions in OpenGL are an addition of their own: the 8bpp
+//     screen stays, and std3D shows the view behind it (dwGuiInGame::Draw).
 //   - buffer mapping: DW back/working buffer -> &Video_otherBuf;
 //     DW front/primary buffer -> &Video_menuBuffer, pushed to the
 //     window with stdDisplay_DDrawGdiSurfaceFlip() after each present (the
@@ -44,6 +47,7 @@
 #include "Dw/dwCursor.h"
 #include "Dw/dwColormap.h"
 #include "Dw/dwImage.h"
+#include "Dw/dwImageDraw.h"
 #include "Dw/dwImageVBuf.h"
 
 #include <stdlib.h>
@@ -57,6 +61,7 @@ extern "C" {
 #include "Win95/stdDisplay.h"
 #include "Engine/rdroid.h"
 #include "Engine/sithRender.h"
+#include "Platform/std3D.h" // Added: std3D_GetKeptView / DropView
 }
 
 // Module globals (all reset in dwDisplay_Startup; soft-reset rule).
@@ -285,7 +290,8 @@ void dwDisplay_Shutdown()
 
     dwDisplay_FreeCursors();
 
-    sithRender_Open(); // faithful: the binary re-opens the sith render defaults on display teardown
+    // Both callers exit the application. The engine may have already freed
+    // the mission and its render services, so do not open a new world view.
 
     // Binary: released its frame surfaces + display mode + restored the
     // desktop mode (stdDisplay_FUN_004fdb40 / _FUN_004fd950 /
@@ -417,6 +423,61 @@ void dwDisplay_AddDirtyRect(dwRect* pRect)
         pTail->pNext = pNew;
         pNew->pNext->pPrev = pNew;
     }
+}
+
+void dwDisplay_FillOpenPixels(dwImageBits* pBits, const dwRect* pRect)
+{
+#ifdef STD3D_CAN_KEEP_VIEW
+    if (!dwDisplay_pBackVBuf || pBits->pPixels != dwDisplay_pBackVBuf->surface_lock_alloc)
+        return;
+    const uint8_t* pView = std3D_GetKeptView();
+    if (!pView)
+        return;
+
+    // The screen image is as big as the menu buffer. DroidWorks and the view use its first 640x480 pixels.
+    dwImageDesc desc = *pBits->pDesc;
+    desc.width = 640;
+    desc.height = 480;
+    dwImageBits bits = *pBits;
+    bits.pDesc = &desc;
+    dwImageDraw_FillOpenPixels(&bits, pRect, pView, (const uint8_t*)stdDisplay_masterPalette);
+#else
+    (void)pBits; (void)pRect;
+#endif
+}
+
+uint8_t dwDisplay_Under(dwImageBits* pBits, uint8_t* pPixel)
+{
+    if (*pPixel == 0)
+    {
+        int offset = (int)(pPixel - (uint8_t*)pBits->pPixels);
+        dwRect rect;
+        rect.left = (int16_t)(offset % pBits->stride);
+        rect.top = (int16_t)(offset / pBits->stride);
+        rect.right = rect.left + 1;
+        rect.bottom = rect.top + 1;
+        dwDisplay_FillOpenPixels(pBits, &rect);
+    }
+    return *pPixel;
+}
+
+void dwDisplay_FlattenView(void)
+{
+#ifdef STD3D_CAN_KEEP_VIEW
+    dwImageBits bits;
+    void* pPixels = NULL;
+    int stride = 0;
+    if (dwDisplay_pScreenImage && dwDisplay_pScreenImage->Lock(&pPixels, &stride))
+    {
+        dwRect rect = {0, 0, 640, 480};
+        bits.pDesc = &dwDisplay_pScreenImage->desc;
+        bits.pPixels = pPixels;
+        bits.stride = stride;
+        dwDisplay_FillOpenPixels(&bits, &rect);
+        dwDisplay_pScreenImage->Unlock();
+    }
+    std3D_DropView();
+#endif
 }
 
 void dwDisplay_Present(void)

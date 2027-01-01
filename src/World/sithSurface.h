@@ -114,7 +114,7 @@ void sithSurface_ShowSectorAdjoin(SithSurfaceAdjoin *pAdjoin);
 rdSurface* sithSurface_SurfaceAnim(SithSurface *parent, flex_t a2, uint16_t flags);
 int sithSurface_Startup2();
 int sithSurface_Startup3();
-void sithSurface_SetSectorLight(SithSector *sector, flex_t extraLight, flex_t a3, int a4);
+rdSurface* sithSurface_SetSectorLight(SithSector *sector, flex_t extraLight, flex_t a3, int a4);
 int sithSurface_AllocWorldSurfaces(SithWorld *pWorld, int numSurfaces);
 int sithSurface_AllocWorldAdjoins(SithWorld *pWorld, int numAdjoins);
 void sithSurface_FreeWorldSurfaces(SithWorld *pWorld);
@@ -135,6 +135,13 @@ rdSurface* sithSurface_GetRdSurface(SithSurface *surface);
 rdSurface* sithSurface_GetByIdx(int idx);
 void sithSurface_SyncFull(int mpFlags);
 rdSurface* sithSurface_Alloc();
+// Added: co-op. A campaign's surface animations (conveyors, scrolling water,
+// flashing panels) are the host's, by the host's numbers.
+void sithSurface_CoopSyncTo(int idTo);
+void sithSurface_CoopSyncBegin();
+void sithSurface_CoopSyncEnd();
+int sithSurface_CoopTake(int idx, const rdSurface* pNew);
+void sithSurface_CoopNumber(rdSurface* pAnim, int idx);
 SithSurface* sithSurface_sub_4E63B0(int idx);
 void sithSurface_SyncSurface(SithSurface *pSurface);
 void sithSurface_SyncSurfaces();

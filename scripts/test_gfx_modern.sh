@@ -87,7 +87,8 @@ section() {
 # 1. Phase 1 & 2 Unit Tests with ASan + UBSan
 if [ "$RUN_UNIT" -eq 1 ]; then
     section "1. Phase 1 & 2 Unit Tests (C11 + ASan + UBSan)"
-    "$CC_BIN" -std=c11 -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined \
+    # Exercise the same scene material cache as the desktop game under both sanitizers.
+    "$CC_BIN" -std=c11 -O1 -g -Wall -Wextra -Werror -fsanitize=address,undefined -DQOL_IMPROVEMENTS \
         -I"$REPO_ROOT/src" \
         "$REPO_ROOT/tests/gfx_modern_tests.c" \
         "$REPO_ROOT/src/Platform/std3D_modern.c" \
@@ -330,7 +331,7 @@ if [ "$RUN_AUDIT" -eq 1 ]; then
     GFX_FILES=(
         "${GFX_ENGINE[@]}" CMakeLists.txt cmake_modules/{config_platform_deps,plat_vulkan}.cmake
         src/Engine/sithRender.h src/Gameplay/jkSaber.h src/World/jkPlayer.h src/Platform/SDL2/jkGraphicsOptions.h
-        src/Platform/GL/{gl_modern_pbr,gl_modern_post,jkgm}.h src/Platform/std3D_{modern,scene}.h
+        src/Platform/GL/{gl_modern_pbr,gl_modern_post,jkgm,jkgm_atlas}.h src/Platform/std3D_{modern,scene}.h
         src/Platform/Vulkan/vk_{backend,dispatch,pathtrace,rt,upscalers}.h
         tests/{gfx_modern_tests,gl_pbr_draw,gl_scene_history}.c
         resource/shaders/{bloom_down,bloom_up,cas,default,gtao_blur,gtao,smaa,ssgi,ssr,taa,texfbo}_f.glsl

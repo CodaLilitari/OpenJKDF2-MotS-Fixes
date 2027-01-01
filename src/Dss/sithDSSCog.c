@@ -3,6 +3,9 @@
 #include "Cog/sithCog.h"
 #include "Cog/sithCogExec.h"
 #include "Dss/sithMulti.h"
+#include "Gameplay/jkCoopActor.h"
+#include "Gameplay/jkCoopVerbs.h"
+#include "Gameplay/sithPlayer.h"
 #include "World/sithThing.h"
 #include "Devices/sithComm.h"
 #include "Main/Main.h"
@@ -114,7 +117,11 @@ int sithDSSCog_ProcessMessage(SithMessage *in_netMsg)
     //printf("%x %x %x %x %x %x %x, %f %f %f %f\n", linkId, cog->idx, senderType, sourceType, senderIdx, sourceIndex, msgid, param0, param1, param2, param3);
     if ( !cog )
     {
+        if ( msgid == SITH_MESSAGE_TRIGGER && jkCoopVerbs_TakeTrigger(senderType, senderIdx, sourceType, sourceIndex, param0, param1, param2, param3) )
+            return 1;
+        jkCoopActor_SetSender((int)sithPlayer_GetPlayerNum(in_netMsg->netMsg.idx));
         sithCog_BroadcastMessageEx(msgid, senderType, senderIdx, sourceType, sourceIndex, param0, param1, param2, param3);
+        jkCoopActor_SetSender(-1);
         return 1;
     }
     if ( senderType == SENDERTYPE_THING )
@@ -122,7 +129,15 @@ int sithDSSCog_ProcessMessage(SithMessage *in_netMsg)
         v12 = sithThing_GetThingByIndex(senderIdx);
         if ( !v12 || (v12->flags & SITH_TF_CAPTURED) == 0 )
             return 1;
+
+        // Added: in a campaign, a script can take away the very thing it was
+        // touched for, like 8t88's head at the end of Mission 11. Another player
+        // goes on touching it until their game hears of that, and each touch
+        // would run the script once more.
+        if ( msgid == SITH_MESSAGE_TOUCHED && sithMulti_IsCoop() && (v12->flags & SITH_TF_DESTROYED) != 0 )
+            return 1;
     }
+    jkCoopActor_SetSender((int)sithPlayer_GetPlayerNum(in_netMsg->netMsg.idx));
 #ifdef PLATFORM_JKZONE
     // Added: JK Zone's Hit what you see: a targeted Force power on this
     // game's player that came with the moment the attacker's game drew them
@@ -142,6 +157,7 @@ int sithDSSCog_ProcessMessage(SithMessage *in_netMsg)
 #ifdef PLATFORM_JKZONE
     stdComm_JKZone_ForceDone();
 #endif
+    jkCoopActor_SetSender(-1);
     return 1;
 }
 
@@ -244,6 +260,14 @@ int sithDSSCog_ProcessCogState(SithMessage *msg)
         cog->senderType = NETMSG_POPS32();
         cog->sourceIdx = NETMSG_POPS32();
         cog->sourceType = NETMSG_POPS32();
+
+        // Added: the save records the sender and source but not the trigger.
+        // Startup has neither. A sleeping level script with a sender must
+        // not inherit startup from the freshly opened map, or a cutscene
+        // can suppress its next door movement on the guest (MotS Palace).
+        if (sithMulti_IsCoop() && sithNet_isServer && cog->trigId == SITH_MESSAGE_STARTUP
+            && (cog->senderType || cog->sourceType) && !(cog->flags & (SITH_COG_LOCAL | SITHCOG_NOSYNC)))
+            cog->trigId = SITH_MESSAGE_0;
     }
 
     if (cog->flags & SITH_COG_PULSE_SET)
@@ -300,7 +324,9 @@ int sithDSSCog_ProcessCogState(SithMessage *msg)
 #ifdef QOL_IMPROVEMENTS
             else if (!Main_bMotsCompat && sym->val.type == SITHCOG_VALUE_STRING)
             {
-                
+                // Fixed: it's sent (sithDSSCog_SyncCogState), and is a pointer
+                // in the other game. Not read, all values after it were wrong.
+                NETMSG_POPS32();
             }
 #endif
             else
@@ -309,6 +335,11 @@ int sithDSSCog_ProcessCogState(SithMessage *msg)
             }
         }
     }
+
+    // Added: a campaign's level scripts run in the host's game. One that is
+    // halfway through something there isn't here: it went on in this game too.
+    if ( sithMulti_IsCoop() && !sithNet_isServer && !(cog->flags & SITH_COG_LOCAL) )
+        cog->script_running = 0;
 
     return 1;
 }

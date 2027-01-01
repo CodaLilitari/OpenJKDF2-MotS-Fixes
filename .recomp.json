@@ -1,0 +1,37 @@
+{
+  "$schema": "https://recomp.fyi/schema/v1.json",
+  "game": "Star Wars Jedi Knight: Dark Forces II",
+  "wikidata": "Q55291",
+  "system": "PC (Windows)",
+  "type": "port",
+  "project": "OpenJedaii",
+  "status": "released",
+  "targets": [
+    "Windows",
+    "Linux",
+    "macOS"
+  ],
+  "toolchain": "OpenJKDF2",
+  "approach": "OpenJedaii builds on the OpenJKDF2 source port to run the original Sith engine game on modern desktops.",
+  "maintainers": [
+    {
+      "name": "Andrei Kiralv",
+      "link": "https://github.com/CodaLilitari"
+    }
+  ],
+  "links": [
+    {
+      "label": "Install a release",
+      "url": "https://github.com/CodaLilitari/OpenJedaii/blob/main/docs/BINARY_RELEASES.md"
+    },
+    {
+      "label": "Build from source",
+      "url": "https://github.com/CodaLilitari/OpenJedaii/blob/main/docs/DESKTOP_SOURCE_RELEASE.md"
+    },
+    {
+      "label": "Latest release",
+      "url": "https://github.com/CodaLilitari/OpenJedaii/releases/latest"
+    }
+  ],
+  "notes": "Use your own game data. The campaign, mods and multiplayer are supported. Campaign co-op is experimental. Release builds are available for Windows and Linux. On macOS, build from source."
+}

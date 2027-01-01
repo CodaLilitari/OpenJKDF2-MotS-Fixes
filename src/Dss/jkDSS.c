@@ -2,8 +2,9 @@
 
 #include "Cog/sithCog.h"
 #include "Dss/sithMulti.h"
-#include "Dss/sithDSSThing.h"
 #include "Gameplay/jkCoop.h"
+#include "Gameplay/jkCoopLook.h"
+#include "Dss/sithDSSThing.h"
 #include "Gameplay/jkSaber.h"
 #include "World/jkPlayer.h"
 #include "Gameplay/sithPlayer.h"
@@ -85,10 +86,16 @@ static const char* jkDSS_GetMotsTeamModel(int personality, int teamNum)
 // MOTS added
 int jkDSS_005aec8c = 0;
 
-// Added: who player-looks messages go to: everyone (-1), or one id
-// (jkDSS_SendPlayerLooksTo for BigSync late-joiners and spectator feed keyframes).
+// Added: who the player-looks messages below go to: everyone (-1), or one id
+// (jkDSS_SendPlayerLooksTo, jkDSS_SendActorSaberTo).
 static int jkDSS_looksSendTo = -1;
 #define JKDSS_LOOKS_SENDTO (jkDSS_looksSendTo)
+
+// Added: set while this game has asked the host for its player's look and not
+// heard back. The player still has the one that every level starts with, which
+// is nothing to tell the others (jkDSS_idk4): it could reach them after the
+// host's word, and would stay.
+static int jkDSS_bLookPending = 0;
 
 int jkDSS_Startup()
 {
@@ -155,23 +162,10 @@ int jkDSS_idk4()
             }
             else if ( sithMulti_quitGameState )
             {
-                NETMSG_START;
-                NETMSG_PUSHS32(jkEpisode_GetCurrentEpisodeEntry(&jkEpisode_mLoad)->level);
-#ifdef PLATFORM_JKZONE
-                if ( stdComm_JKZone_bActive && jkZoneLevel_HostPick() )
-                {
-                    NETMSG_PUSHU8(1); // its version
-                    NETMSG_PUSHU8(jkZoneLevel_next.bEnd ? 1 : 0);
-                    NETMSG_PUSHU8(jkZoneLevel_next.idx);
-                    NETMSG_PUSHU8(jkZoneLevel_next.count);
-                    NETMSG_PUSHU8(jkZoneLevel_next.bLoop ? 1 : 0);
-                    NETMSG_PUSHU8(0); // the title starts at an even byte
-                    NETMSG_PUSHSTR(jkZoneLevel_next.gob, JKZONE_LEVEL_GOB_LEN);
-                    NETMSG_PUSHSTR(jkZoneLevel_next.jkl, JKZONE_LEVEL_JKL_LEN);
-                    NETMSG_PUSHWSTR(jkZoneLevel_next.title, JKZONE_LEVEL_TITLE_LEN);
-                }
-#endif
-                NETMSG_END(DSS_ENDLEVEL);
+                sithComm_netMsgTmp.pktData[0] = jkEpisode_GetCurrentEpisodeEntry(&jkEpisode_mLoad)->level;
+                sithComm_netMsgTmp.netMsg.flag_maybe = 0;
+                sithComm_netMsgTmp.netMsg.cogMsgId = DSS_ENDLEVEL;
+                sithComm_netMsgTmp.netMsg.msg_size = 4;
                 sithComm_SendMsgToPlayer(&sithComm_netMsgTmp, -1, 255, 1);
                 sithComm_SendMsgToPlayer(&sithComm_netMsgTmp, -1, 255, 1);
                 sithComm_SendMsgToPlayer(&sithComm_netMsgTmp, -1, 255, 1);
@@ -179,6 +173,8 @@ int jkDSS_idk4()
             }
         }
         jkDSS_SendSetSaberInfo2(sithPlayer_g_pLocalPlayerThing);
+        if ( jkDSS_bLookPending ) // Added
+            return 1;
 
 #ifdef JKM_PARAMS
         if (Main_bMotsCompat) {
@@ -278,38 +274,41 @@ void jkDSS_Load()
 
 int jkDSS_wrap_SendSaberInfo_alt()
 {
-    char modelBuf[32];
-    char sndBuf[32];
-    char sideBuf[32];
-    char tipBuf[32];
+    char* pModelStr = jkGuiMultiplayer_mpcInfo.model;
+    char* pSoundclassStr = jkGuiMultiplayer_mpcInfo.soundClass;
+    char* pSideMatStr = jkGuiMultiplayer_mpcInfo.sideMat;
+    char* pTipMatStr = jkGuiMultiplayer_mpcInfo.tipMat;
 
-    const char* pModel = sithMulti_IsCoop() ? jkCoop_GetEffectivePlayerModel() : jkGuiMultiplayer_mpcInfo.model;
-    const char* pSnd = sithMulti_IsCoop() ? jkCoop_GetEffectivePlayerSoundClass() : jkGuiMultiplayer_mpcInfo.soundClass;
-    const char* pSide = jkGuiMultiplayer_mpcInfo.sideMat[0] ? jkGuiMultiplayer_mpcInfo.sideMat : "sabergreen1.mat";
-    const char* pTip = jkGuiMultiplayer_mpcInfo.tipMat[0] ? jkGuiMultiplayer_mpcInfo.tipMat : "sabergreen0.mat";
-
-    stdString_SafeStrCopy(modelBuf, pModel && pModel[0] ? pModel : "ky.3do", sizeof(modelBuf));
-    stdString_SafeStrCopy(sndBuf, pSnd && pSnd[0] ? pSnd : "ky.snd", sizeof(sndBuf));
-    stdString_SafeStrCopy(sideBuf, pSide, sizeof(sideBuf));
-    stdString_SafeStrCopy(tipBuf, pTip, sizeof(tipBuf));
+    // Added: in a campaign, who the player picked, or the story's hero, who
+    // changes with the missions.
+    jkCoopLook look;
+    if ( sithMulti_IsCoop() )
+    {
+        jkCoopLook_GetFor(jkMain_aLevelJklFname, &look);
+        pModelStr = look.aModel;
+        pSoundclassStr = look.aSoundClass;
+        pSideMatStr = look.aSideMat;
+        pTipMatStr = look.aTipMat;
+    }
+    jkDSS_bLookPending = !sithNet_isServer; // Added
 
 #ifdef JKM_PARAMS
     if (Main_bMotsCompat) {
         return jkDSS_SendSaberInfo_alt_Mots(
                sithPlayer_g_pLocalPlayerThing,
-               modelBuf,
-               sndBuf,
-               sideBuf,
-               tipBuf,
+               pModelStr,
+               pSoundclassStr,
+               pSideMatStr,
+               pTipMatStr,
                jkGuiMultiplayer_mpcInfo.personality);
     }
 #endif
     return jkDSS_SendSaberInfo_alt(
                sithPlayer_g_pLocalPlayerThing,
-               modelBuf,
-               sndBuf,
-               sideBuf,
-               tipBuf);
+               pModelStr,
+               pSoundclassStr,
+               pSideMatStr,
+               pTipMatStr);
 }
 
 // MOTS altered
@@ -362,13 +361,8 @@ void jkDSS_SendSetSaberInfoMots(SithThing *thing, int personality)
     NETMSG_START;
 
     NETMSG_PUSHS32(thing->guid);
-    NETMSG_PUSHSTR(thing->renderData.model3->filename, 0x20);
-#ifdef SITH_DEBUG_STRUCT_NAMES
-    NETMSG_PUSHSTR(thing->pSoundClass ? thing->pSoundClass->aName : "ky.snd", 0x20);
-#else
-    const char* dummy = "ky.snd";
-    NETMSG_PUSHSTR(dummy, 0x20);
-#endif
+    NETMSG_PUSHSTR(jkCoopLook_GetModelToTell(thing), 0x20); // Added: one this game doesn't have, too
+    NETMSG_PUSHSTR(jkCoopLook_GetSoundClassToTell(thing), 0x20);
     NETMSG_PUSHSTR(thing->playerInfo->polyline.face.material->mat_fpath, 0x20);
     NETMSG_PUSHSTR(thing->playerInfo->polyline.tipFace.material->mat_fpath, 0x20);
     NETMSG_PUSHS16(personality);
@@ -377,6 +371,7 @@ void jkDSS_SendSetSaberInfoMots(SithThing *thing, int personality)
     
     sithComm_SendMsgToPlayer(&sithComm_netMsgTmp, JKDSS_LOOKS_SENDTO, 255, 1);
 }
+
 
 // MOTS altered
 int jkDSS_ProcessSetSaberInfoMots(SithMessage *msg)
@@ -399,6 +394,8 @@ int jkDSS_ProcessSetSaberInfoMots(SithMessage *msg)
     v11 = v2->actorParams.pPlayer;
     if ( !v11 || !v2->playerInfo )
         return 0;
+    if ( msg->netMsg.cogMsgId == DSS_SABERINFO2 && v2 == sithPlayer_g_pLocalPlayerThing )
+        jkDSS_bLookPending = 0; // Added
     NETMSG_POPSTR(model_3do_fname, 0x20);
     NETMSG_POPSTR(v14, 0x20);
     NETMSG_POPSTR(material_side_fname, 0x20);
@@ -408,14 +405,6 @@ int jkDSS_ProcessSetSaberInfoMots(SithMessage *msg)
 
     if ( msg->netMsg.cogMsgId == DSS_SABERINFO1 )
     {
-#ifdef QOL_IMPROVEMENTS
-        if ( sithMulti_IsCoop() && !jkCoop_IsCustomSkinsAllowed() )
-        {
-            stdString_SafeStrCopy(model_3do_fname, jkCoop_GetCampaignHeroModel(), 0x20);
-            stdString_SafeStrCopy(v14, jkCoop_GetEffectivePlayerSoundClass(), 0x20);
-        }
-        else
-#endif
         if ( (sithNet_MultiModeFlags & MULTIMODEFLAG_20) != 0 )
         {
             stdString_SafeStrCopy(model_3do_fname, "kk.3do", 0x20);
@@ -431,21 +420,11 @@ int jkDSS_ProcessSetSaberInfoMots(SithMessage *msg)
     else if (v2 == sithPlayer_g_pLocalPlayerThing) {
         jkDSS_005aec8c = 0;
     }
-    rdModel3* v5 = sithModel_Load(model_3do_fname, 1);
+    rdModel3* v5 = sithMulti_IsCoop() ? jkCoopLook_Load(v2, model_3do_fname, v14) : sithModel_Load(model_3do_fname, 1); // Added: campaign
     if (!v5) {
-#ifdef QOL_IMPROVEMENTS
-        if (sithMulti_IsCoop()) {
-            stdString_SafeStrCopy(model_3do_fname, jkCoop_GetCampaignHeroModel(), 0x20);
-            stdString_SafeStrCopy(v14, jkCoop_GetEffectivePlayerSoundClass(), 0x20);
-            v5 = sithModel_Load(model_3do_fname, 1);
-        }
-        if (!v5)
-#endif
-        {
-            stdString_SafeStrCopy(model_3do_fname, "kk.3do", 0x20);
-            stdString_SafeStrCopy(v14, "ky.snd", 0x20);
-            v5 = sithModel_Load(model_3do_fname, 1);
-        }
+        stdString_SafeStrCopy(model_3do_fname, "kk.3do", 0x20);
+        stdString_SafeStrCopy(v14, "ky.snd", 0x20);
+        v5 = sithModel_Load(model_3do_fname, 1);
     }
     if (v5) // MOTS added
         sithThing_SetThingModel(v2, v5);
@@ -473,15 +452,23 @@ static void jkDSS_SendSetSaberInfoWithLook(SithThing *thing, const char *pModelO
     NETMSG_START;
 
     NETMSG_PUSHS32(thing->guid);
-    const char *pModel = (pModelOverride && pModelOverride[0]) ? pModelOverride : thing->renderData.model3->filename;
-    NETMSG_PUSHSTR(pModel, 0x20);
+    if ( sithMulti_IsCoop() )
+    {
+        NETMSG_PUSHSTR(jkCoopLook_GetModelToTell(thing), 0x20); // Added: one this game doesn't have, too
+        NETMSG_PUSHSTR(jkCoopLook_GetSoundClassToTell(thing), 0x20);
+    }
+    else
+    {
+        const char *pModel = (pModelOverride && pModelOverride[0]) ? pModelOverride : thing->renderData.model3->filename;
+        NETMSG_PUSHSTR(pModel, 0x20);
 #ifdef SITH_DEBUG_STRUCT_NAMES
-    const char *pSound = (pSoundOverride && pSoundOverride[0]) ? pSoundOverride : (thing->pSoundClass ? thing->pSoundClass->aName : "ky.snd");
-    NETMSG_PUSHSTR(pSound, 0x20);
+        const char *pSound = (pSoundOverride && pSoundOverride[0]) ? pSoundOverride : (thing->pSoundClass ? thing->pSoundClass->aName : "ky.snd");
+        NETMSG_PUSHSTR(pSound, 0x20);
 #else
-    const char* dummy = (pSoundOverride && pSoundOverride[0]) ? pSoundOverride : "ky.snd";
-    NETMSG_PUSHSTR(dummy, 0x20);
+        const char* dummy = (pSoundOverride && pSoundOverride[0]) ? pSoundOverride : "ky.snd";
+        NETMSG_PUSHSTR(dummy, 0x20);
 #endif
+    }
 
 #ifdef SITH_DEBUG_STRUCT_NAMES
     NETMSG_PUSHSTR(thing->playerInfo->polyline.face.material->mat_fpath, 0x20);
@@ -527,6 +514,8 @@ int jkDSS_ProcessSetSaberInfo(SithMessage *msg)
     v11 = v2->actorParams.pPlayer;
     if ( !v11 || !v2->playerInfo )
         return 0;
+    if ( msg->netMsg.cogMsgId == DSS_SABERINFO2 && v2 == sithPlayer_g_pLocalPlayerThing )
+        jkDSS_bLookPending = 0; // Added
     NETMSG_POPSTR(model_3do_fname, 0x20);
     NETMSG_POPSTR(v14, 0x20);
     NETMSG_POPSTR(material_side_fname, 0x20);
@@ -534,14 +523,6 @@ int jkDSS_ProcessSetSaberInfo(SithMessage *msg)
 
     if ( msg->netMsg.cogMsgId == DSS_SABERINFO1 )
     {
-#ifdef QOL_IMPROVEMENTS
-        if ( sithMulti_IsCoop() && !jkCoop_IsCustomSkinsAllowed() )
-        {
-            stdString_SafeStrCopy(model_3do_fname, jkCoop_GetCampaignHeroModel(), 0x20);
-            stdString_SafeStrCopy(v14, jkCoop_GetEffectivePlayerSoundClass(), 0x20);
-        }
-        else
-#endif
         if ( (sithNet_MultiModeFlags & MULTIMODEFLAG_20) != 0 )
             return 1;
         if ( (sithNet_MultiModeFlags & MULTIMODEFLAG_100) != 0 )
@@ -556,7 +537,7 @@ int jkDSS_ProcessSetSaberInfo(SithMessage *msg)
     }
     // Keep the current local model if the skin is missing. The other
     // clients may have it, and the sound and saber colors still apply.
-    rdModel3* v5 = sithModel_Load(model_3do_fname, 1);
+    rdModel3* v5 = sithMulti_IsCoop() ? jkCoopLook_Load(v2, model_3do_fname, v14) : sithModel_Load(model_3do_fname, 1);
     if ( v5 )
         sithThing_SetThingModel(v2, v5);
     sithSoundClass* v6 = sithSoundClass_Load(v14);
@@ -600,7 +581,7 @@ void jkDSS_SendJKEnableSaber(SithThing *pPlayerThing)
     NETMSG_PUSHF32(pPlayerInfo->saberCollideInfo.bladeLength);
     NETMSG_PUSHF32(pPlayerInfo->saberCollideInfo.stunDelay);
 #ifdef PLATFORM_JKZONE
-    if ( stdComm_JKZone_bActive && !sithMulti_IsCoop() )
+    if ( stdComm_JKZone_bActive )
     {
         // Added: on JK Zone, the swing's number, after what the original
         // sends, as the browser build's does (stdComm_JKZone_NewSwing).
@@ -640,7 +621,7 @@ int jkDSS_ProcessJKEnableSaber(SithMessage *msg)
         return 0;
     if ( !pThing->playerInfo )
     {
-        if ( Main_bMotsCompat )
+        if ( Main_bMotsCompat && sithMulti_IsCoop() )
             jkPlayer_FUN_00404fe0(pThing);
         if ( !pThing->playerInfo )
             return 0;
@@ -655,7 +636,7 @@ int jkDSS_ProcessJKEnableSaber(SithMessage *msg)
 
     jkSaber_Enable(pThing, arg1, arg2, arg3);
 #ifdef PLATFORM_JKZONE
-    if ( stdComm_JKZone_bActive && !sithMulti_IsCoop() )
+    if ( stdComm_JKZone_bActive )
     {
         // Added: the swing's number, which a message from an older build
         // doesn't have (0).
@@ -717,9 +698,8 @@ void jkDSS_SendSetSaberInfo2(SithThing *thing)
     NETMSG_PUSHU16(thing->playerInfo->maxTwinkles);
     NETMSG_PUSHU16(thing->playerInfo->twinkleSpawnRate);
     NETMSG_PUSHF32(thing->playerInfo->length);
-    if ( thing->playerInfo->polylineThing.polyline
-         && thing->playerInfo->polylineThing.polyline->face.material
-         && thing->playerInfo->polylineThing.polyline->tipFace.material )
+    // Added: without the blade while it's only the default one (jkDSS_bLookPending)
+    if ( thing->playerInfo->polylineThing.polyline && !(jkDSS_bLookPending && thing == sithPlayer_g_pLocalPlayerThing) )
     {
         NETMSG_PUSHF32(thing->playerInfo->polylineThing.polyline->baseRadius);
         NETMSG_PUSHF32(thing->playerInfo->polylineThing.polyline->tipRadius);
@@ -762,38 +742,15 @@ void jkDSS_SendSetSaberInfo2(SithThing *thing)
     sithComm_SendMsgToPlayer(&sithComm_netMsgTmp, JKDSS_LOOKS_SENDTO, 255, 1);
 }
 
-// Added: a player's looks (model, saber, its sparks), as that player's game
-// sends them to everyone when someone joins (jkDSS_idk4), to idTo only: for
-// BigSync Stage 4 late-joiners and spectator feed keyframes (sithMulti_FeedKeyframe).
-void jkDSS_SendPlayerLooksTo(SithThing *pThing, int idTo)
+// Added: co-op, an enemy's saber as the host's game has it, to idTo only: a
+// player who joins, or the room's feed keyframe.
+void jkDSS_SendActorSaberTo(SithThing *pThing, int idTo)
 {
-    if ( !pThing || !pThing->renderData.model3 )
-        return;
-    if ( !pThing->playerInfo )
-    {
-        sithDSSThing_SetModel(pThing, idTo);
-        return;
-    }
     jkDSS_looksSendTo = idTo;
     jkDSS_SendSetSaberInfo2(pThing);
-    if ( pThing->playerInfo->polyline.face.material && pThing->playerInfo->polyline.tipFace.material )
-    {
-#ifdef JKM_PARAMS
-        if (Main_bMotsCompat)
-            jkDSS_SendSetSaberInfoMots(pThing, 0);
-        else
-#endif
-            jkDSS_SendSetSaberInfo(pThing);
-    }
-    else
-    {
-        // In CTF (MULTIMODEFLAG_20), DSS_SABERINFO1 returns early so remote
-        // players may lack initialized saber materials on the host even after
-        // ctf_main.cog assigned a team model; still sync the active 3DO model.
-        sithDSSThing_SetModel(pThing, idTo);
-    }
     jkDSS_looksSendTo = -1;
 }
+
 
 // MOTS altered
 int jkDSS_ProcessSetSaberInfo2(SithMessage *msg)
@@ -807,6 +764,13 @@ int jkDSS_ProcessSetSaberInfo2(SithMessage *msg)
 
     int isNotPlayer = NETMSG_POPU16();
     int playerInfoIdx = NETMSG_POPS16();
+
+    // Added: the number comes from the other game, which sends 0x7FFF for a
+    // saber that's in no list. A player's stays within the player list, which
+    // jkPlayer_maxPlayers counts below. MotS checks its enemies' below.
+    int numSlots = isNotPlayer ? NUM_JKPLAYER_THINGS : JKPLAYER_NUM_INFOS;
+    if (playerInfoIdx < 0 || (playerInfoIdx >= numSlots && !(isNotPlayer && Main_bMotsCompat)))
+        return 1;
 
     // MOTS altered: added checks
     if (Main_bMotsCompat) {
@@ -843,13 +807,13 @@ int jkDSS_ProcessSetSaberInfo2(SithMessage *msg)
     else {
         if ( isNotPlayer ) {
             if ( playerInfoIdx >= 0 && playerInfoIdx < NUM_JKPLAYER_THINGS ) {
-                if ( (playerInfoIdx + 1) > jkPlayer_numOtherThings )
+                if ( sithMulti_IsCoop() && (playerInfoIdx + 1) > jkPlayer_numOtherThings )
                     jkPlayer_numOtherThings = playerInfoIdx + 1;
                 playerInfo = &jkPlayer_otherThings[playerInfoIdx];
             }
         }
         else {
-            if ( playerInfoIdx >= 0 && playerInfoIdx < NUM_JKPLAYER_THINGS )
+            if ( playerInfoIdx >= 0 && playerInfoIdx < JKPLAYER_NUM_INFOS )
                 playerInfo = &playerThings[playerInfoIdx];
         }
         if ( !playerInfo )
@@ -944,6 +908,10 @@ int jkDSS_ProcessJKSetWeaponMesh(SithMessage *msg)
         return 0;
 
     jkPlayerInfo* pPlayerInfo = pThing->playerInfo;
+    // Added: a player's, before this game has been welcomed into the level and
+    // has given the players theirs (jkPlayer_InitThings). It isn't sent again.
+    if (!pPlayerInfo && pThing->type == SITH_THING_PLAYER && pThing->actorParams.pPlayer)
+        pPlayerInfo = &playerThings[pThing->actorParams.pPlayer - jkPlayer_playerInfos];
     if (!pPlayerInfo) {
         if (Main_bMotsCompat) {
             pPlayerInfo = jkPlayer_FUN_00404fe0(pThing);
@@ -1336,7 +1304,7 @@ void jkDSS_SendEndLevelEx(int bIsAPath)
     // Added: in a JK Zone game, a host hosting a playlist names the next
     // level, episode and all, after the episode's level number (netcode 2;
     // jkzone_level.h has the layout, as tristamus' jkdf2mp build sends it).
-    else if ( stdComm_JKZone_bActive && jkZoneLevel_HostPick() )
+    if ( !coop && stdComm_JKZone_bActive && jkZoneLevel_HostPick() )
     {
         NETMSG_PUSHU8(1); // its version
         NETMSG_PUSHU8(jkZoneLevel_next.bEnd ? 1 : 0);
@@ -1411,41 +1379,42 @@ int jkDSS_ProcessEndLevel(SithMessage *msg)
     {
         if ( !jkDSS_ApplyCoopEndLevel(arg0, (const uint8_t*)_readingPacket, NETMSG_IN_LEFT(msg)) )
             return 0;
+        sithMulti_QuitGame(sithTime_g_msecGameTime + 1500, 1);
+        return 1;
     }
-    else
-    {
+
 #ifdef PLATFORM_JKZONE
-        // Added: the next level the host named, if it did (jkDSS_SendEndLevel).
-        // The message comes three times; the first names it.
-        if ( stdComm_JKZone_bActive && !jkZoneLevel_next.bNamed
-             && NETMSG_IN_LEFT(msg) >= 6 + JKZONE_LEVEL_GOB_LEN + JKZONE_LEVEL_JKL_LEN
-             && NETMSG_POPU8() == 1 )
+    // Added: the next level the host named, if it did (jkDSS_SendEndLevel).
+    // The message comes three times; the first names it.
+    if ( stdComm_JKZone_bActive && !jkZoneLevel_next.bNamed
+         && NETMSG_IN_LEFT(msg) >= 6 + JKZONE_LEVEL_GOB_LEN + JKZONE_LEVEL_JKL_LEN
+         && NETMSG_POPU8() == 1 )
+    {
+        jkZoneNextLevel next;
+        _memset(&next, 0, sizeof(next));
+        next.bEnd = NETMSG_POPU8();
+        next.idx = NETMSG_POPU8();
+        next.count = NETMSG_POPU8();
+        next.bLoop = NETMSG_POPU8();
+        NETMSG_POPU8();
+        NETMSG_POPSTR(next.gob, JKZONE_LEVEL_GOB_LEN);
+        NETMSG_POPSTR(next.jkl, JKZONE_LEVEL_JKL_LEN);
+        if ( NETMSG_IN_LEFT(msg) >= (intptr_t)(JKZONE_LEVEL_TITLE_LEN * sizeof(char16_t)) )
         {
-            jkZoneNextLevel next;
-            _memset(&next, 0, sizeof(next));
-            next.bEnd = NETMSG_POPU8();
-            next.idx = NETMSG_POPU8();
-            next.count = NETMSG_POPU8();
-            next.bLoop = NETMSG_POPU8();
-            NETMSG_POPU8();
-            NETMSG_POPSTR(next.gob, JKZONE_LEVEL_GOB_LEN);
-            NETMSG_POPSTR(next.jkl, JKZONE_LEVEL_JKL_LEN);
-            if ( NETMSG_IN_LEFT(msg) >= (intptr_t)(JKZONE_LEVEL_TITLE_LEN * sizeof(char16_t)) )
-            {
-                NETMSG_POPWSTR(next.title, JKZONE_LEVEL_TITLE_LEN);
-            }
-            if ( next.bEnd || (next.gob[0] && next.jkl[0]) )
-            {
-                jkZoneLevel_Named(&next);
-                // Its GOB starts coming now, if this game may not have the host's.
-                if ( !next.bEnd )
-                    stdComm_JKZone_NextLevelNamed(next.gob);
-            }
+            NETMSG_POPWSTR(next.title, JKZONE_LEVEL_TITLE_LEN);
         }
-#endif
-        jkEpisode_EndLevel(&jkEpisode_mLoad, arg0);
+        if ( next.bEnd || (next.gob[0] && next.jkl[0]) )
+        {
+            jkZoneLevel_Named(&next);
+            // Its GOB starts coming now, if this game may not have the host's.
+            if ( !next.bEnd )
+                stdComm_JKZone_NextLevelNamed(next.gob);
+        }
     }
-    sithMulti_QuitGame(sithTime_g_msecGameTime + (sithMulti_IsCoop() ? 1500 : 10000), 1);
+#endif
+
+    jkEpisode_EndLevel(&jkEpisode_mLoad, arg0);
+    sithMulti_QuitGame(sithTime_g_msecGameTime + 10000, 1);
     return 1;
 }
 
@@ -1525,4 +1494,34 @@ int jkDSS_ProcessSetTeam(SithMessage *pMsg)
 
     sithMulti_SyncScores();
     return 1;
+}
+
+void jkDSS_SendPlayerLooksTo(SithThing *pThing, int idTo)
+{
+    if ( !pThing || !pThing->renderData.model3 )
+        return;
+    if ( !pThing->playerInfo )
+    {
+        sithDSSThing_SetModel(pThing, idTo);
+        return;
+    }
+    jkDSS_looksSendTo = idTo;
+    jkDSS_SendSetSaberInfo2(pThing);
+    if ( pThing->playerInfo->polyline.face.material && pThing->playerInfo->polyline.tipFace.material )
+    {
+#ifdef JKM_PARAMS
+        if (Main_bMotsCompat)
+            jkDSS_SendSetSaberInfoMots(pThing, 0);
+        else
+#endif
+            jkDSS_SendSetSaberInfo(pThing);
+    }
+    else
+    {
+        // In CTF (MULTIMODEFLAG_20), DSS_SABERINFO1 returns early so remote
+        // players may lack initialized saber materials on the host even after
+        // ctf_main.cog assigned a team model; still sync the active 3DO model.
+        sithDSSThing_SetModel(pThing, idTo);
+    }
+    jkDSS_looksSendTo = -1;
 }

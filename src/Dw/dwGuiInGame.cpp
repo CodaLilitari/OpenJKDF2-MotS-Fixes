@@ -32,8 +32,8 @@
 
 #include "Dw/dwGuiInvBar.h"    // INVENTORY factory
 #include "Dw/dwGuiHypText.h"   // CAMMY_TEXT / HELPTEXT controls + stock callbacks
-#include "Dw/dwGuiList.h"      // dwGuiList/dwGuiSpeech full defs (sizeof in PLAYERSPEECH/NPCSPEECH)
-#include "Dw/dwHelp.h"         // dwHelp full def (sizeof in HELP factory)
+#include "Dw/dwGuiList.h"      // PLAYERSPEECH and NPCSPEECH controls
+#include "Dw/dwHelp.h"         // HELP control
 #include "Dw/dwGuiMission.h"   // dwGuiDialog base + dwGuiDialog_RunModal
 #include "Dw/dwDroidStats.h"   // baked player droid record
 #include "Dw/dwCog.h"          // dwCog_droidCaps/toolCaps + dwCog_UnfreezePlayer
@@ -87,7 +87,8 @@ extern "C" {
 #include "Platform/stdControl.h"    // stdControl_MessageHandler/ToggleMouse/ReadControls
 #include "Main/sithMain.h"          // sithClose/Mode1Init/sithUpdate/sithDrawScene/sithOpenPostProcess
 #include "Main/sithCommand.h"       // sithCommand_Fly
-#include "Platform/std3D.h"         // Added: std3D_PurgeEntireTextureCache
+#include "Platform/std3D.h"         // Added: std3D_PurgeEntireTextureCache / KeepView
+#include "Platform/std3D_modern.h"  // Added: std3D_modernHasProcessOverrides
 #include "Raster/rdZRaster.h"       // Added: rdZRaster_BeginFrame
 }
 
@@ -142,17 +143,13 @@ void dwGuiIndicator_SetProgress(dwGuiIndicator* pInd, float t);
 void dwGuiIndicator_Show(dwGuiIndicator* pInd);
 void dwGuiIndicator_Hide(dwGuiIndicator* pInd);
 // TODO(dw-decomp): dwGuiList/dwGuiSpeech — provided by dwGuiList (P6 wave 2).
-dwGuiList* dwGuiList_Ctor(dwGuiList* pThis, dwRect* pRect, float a, char* pFont, uint8_t c, uint8_t d, void* pPoint);
 void dwGuiList_Clear(dwGuiList* pList);
-dwGuiSpeech* dwGuiSpeech_Ctor(dwGuiSpeech* pThis, dwRect* pRect, int a, char* pFont, uint32_t c, void* pPoint);
 void dwGuiSpeech_Clear(dwGuiSpeech* pSpeech);
-// dwHelp control — provided by dwHelp (P6 wave 2b).
-dwHelp* dwHelp_Ctor(dwHelp* pThis, dwRect* pRect, char* pAnimName, int speakerCode);
 
 // Debriefing / end-game screens pushed by EndMission (sibling P6w2 / P7).
 // TODO(dw-decomp): dwGuiStatus (P6 wave 2), dwGuiOptions/Credits/dwEnding
 // (landed), dwCompleteMovie (P7 dwMain).
-dwSegment* dwGuiStatus_New(dwMission* pMission, float itemPct, float healthPct, int32_t chargeMax);
+dwSegment* dwGuiStatus_New(dwMission* pMission, float itemPct, float healthPct, int32_t missionSecs);
 dwSegment* dwGuiOptions_New(int index);         // dwGuiOptions.cpp
 dwSegment* dwGuiCredits_New(void);              // dwGuiCredits.cpp
 dwSegment* dwEnding_New(void);                  // dwEnding.cpp
@@ -493,8 +490,10 @@ dwGuiInGame::dwGuiInGame(dwMission* pMission)
 // (scalar-deleting wrapper dwGuiInGame_DtorDelete; scn thunk dwGuiInGame_ScnDtorThunk)
 dwGuiInGame::~dwGuiInGame()
 {
+    // On application shutdown the mission may still be active. Close its
+    // world without awarding objectives or pushing a new debriefing screen.
     if (dwGuiInGame_pActive == this)
-        EndMission();
+        CloseWorld();
     FreeImages();
     if (this->pDroidStats != NULL)
     {
@@ -540,6 +539,7 @@ int dwGuiInGame::Activate()
     else if (dwGuiInGame_pActive == NULL)
     {
         dwPlayer_SavePlr();
+        std3D_PurgeEntireTextureCache(); // Added: the workshop repaints parts in place, OpenGL has copies of its own
         dwGuiInGame_pActive = this;
         stdPlatform_Printf("Starting mission: %s\n", this->pMissionInfo->name.pBuffer);
         jkPlayer_setDiff = (this->pMissionInfo->rank < 3) ? this->pMissionInfo->rank : 2;
@@ -784,6 +784,7 @@ void dwGuiInGame::Deactivate()
     }
     StopSounds();
     dwGuiScreen::Deactivate();
+    dwDisplay_FlattenView(); // Added: the screens from here on only know the screen image
     // On a normal (non-training) exit, fade the HUD viewport to transparent.
     if ((stdPalEffects_numEffectRequests != 0 || this->bDying != 0) && this->pMissionInfo->missionType != 5)
     {
@@ -1011,6 +1012,21 @@ void dwGuiInGame::Update()
 // EndMission — dwGuiInGame_EndMission
 // ----------------------------------------------------------------------------
 
+void dwGuiInGame::CloseWorld()
+{
+    Window_RemoveMsgHandler(stdControl_MessageHandler);
+    if (sith_bOpen) sithCamera_Close();
+    sithClose();
+    dwGuiInGame_pActive = NULL;
+    rdMaterial_RegisterLoader(dwMain_MaterialLoaderCb);
+    rdMaterial_RegisterUnloader(dwMain_MaterialUnloaderCb);
+    rdModel3_RegisterLoader(NULL);
+    rdModel3_RegisterUnloader(NULL);
+    rdKeyframe_RegisterLoader(NULL);
+    rdKeyframe_RegisterUnloader(NULL);
+    sithRender_Close(); // Not sure, but no-op in any case
+}
+
 void dwGuiInGame::EndMission()
 {
     StopSounds();
@@ -1021,7 +1037,7 @@ void dwGuiInGame::EndMission()
     float invCur = sithInventory_GetInventory(pThing, 0x14);
     float maxHp = pThing->actorParams.maxHealth;
     float hp = pThing->actorParams.health;
-    int32_t chargeMax = (int32_t)invMax;
+    int32_t missionSecs = (int32_t)(sithTime_g_secGameTime + 0.5); // binary 0x420633: the report's clock
 
     int missionType = this->pMissionInfo->missionType;
     if (missionType != 5 && missionType != 4)
@@ -1030,37 +1046,11 @@ void dwGuiInGame::EndMission()
         sithCog_BroadcastMessage((SITH_MESSAGE)0x16, 0, 0, 0, 0);
         uint8_t rank = this->pMissionInfo->rank;
         if (rank > 2) rank = 2;
-        // Walk the mission objectives; an objective of this rank is satisfied
-        // when its inventory bin is owned. (dwMissionObjective: type@0xc,
-        // invBin@0x10, satisfied-flag@0x15 — DW record.)
-        dwListNode* pSentinel = this->pMissionInfo->pObjectives;
-        bAllObjectivesDone = true;
-        for (dwListNode* pNode = pSentinel->pNext; pNode != pSentinel; pNode = pNode->pNext)
-        {
-            uint8_t* pObj = (uint8_t*)pNode->pData;
-            pObj[0x15] = 0;
-            if (pObj[0xc] == rank)
-            {
-                flex_t owned = sithInventory_GetInventory(pThing, *(int*)(pObj + 0x10));
-                if (owned == 0.0f)
-                    bAllObjectivesDone = false;
-                else
-                    pObj[0x15] = 1;
-            }
-        }
+        // Note: a function of its own here, on typed records. The binary's byte offsets only fit in 32-bit.
+        bAllObjectivesDone = dwMission_CheckObjectives(this->pMissionInfo, rank, pThing) != 0;
     }
 
-    Window_RemoveMsgHandler(stdControl_MessageHandler);
-    sithCamera_Close();
-    sithClose();
-    dwGuiInGame_pActive = NULL;
-    rdMaterial_RegisterLoader(dwMain_MaterialLoaderCb);
-    rdMaterial_RegisterUnloader(dwMain_MaterialUnloaderCb);
-    rdModel3_RegisterLoader(NULL);
-    rdModel3_RegisterUnloader(NULL);
-    rdKeyframe_RegisterLoader(NULL);
-    rdKeyframe_RegisterUnloader(NULL);
-    sithRender_Close(); // Not sure, but no-op in any case
+    CloseWorld();
 
     if (bMissionType)
     {
@@ -1083,7 +1073,7 @@ void dwGuiInGame::EndMission()
             {
                 float itemPct = (invMax != 0.0f) ? (invCur / invMax) : 0.0f;
                 float hpPct = (maxHp != 0.0f) ? (hp / maxHp) : 0.0f;
-                dwSegment_Push(dwGuiStatus_New(this->pMissionInfo, itemPct, hpPct, chargeMax));
+                dwSegment_Push(dwGuiStatus_New(this->pMissionInfo, itemPct, hpPct, missionSecs));
                 dwSegment_Push(dwCompleteMovie_New(_rand() % 3));
             }
         }
@@ -1091,7 +1081,7 @@ void dwGuiInGame::EndMission()
         {
             float itemPct = (invMax != 0.0f) ? (invCur / invMax) : 0.0f;
             float hpPct = (maxHp != 0.0f) ? (hp / maxHp) : 0.0f;
-            dwSegment_Push(dwGuiStatus_New(this->pMissionInfo, itemPct, hpPct, chargeMax));
+            dwSegment_Push(dwGuiStatus_New(this->pMissionInfo, itemPct, hpPct, missionSecs));
         }
     }
     if (dwSegment_pActive != NULL)
@@ -1441,8 +1431,20 @@ int dwGuiInGame::OnMessage(dwWidgetMsg* pMsg)
 // draw / images
 // ----------------------------------------------------------------------------
 
+// Added: the player's choice for missions. A graphics option given at launch picks OpenGL for that run only.
+static bool dwGuiInGame_UsesOpenGL()
+{
+#ifdef STD3D_CAN_KEEP_VIEW
+    return !rdroid_bSoftwareRenderer || std3D_modernHasProcessOverrides();
+#else
+    rdroid_bSoftwareRenderer = 1; // nothing else can draw missions here
+    return false;
+#endif
+}
+
 void dwGuiInGame::Draw(dwImageBits* pDestBits, dwRect* pClipRect)
 {
+    const bool bOpenGL = dwGuiInGame_UsesOpenGL();
     EnsureImages();
     if (dw_viewSizePct != 100)
     {
@@ -1460,14 +1462,22 @@ void dwGuiInGame::Draw(dwImageBits* pDestBits, dwRect* pClipRect)
         dwImageDraw_FillRect(pDestBits, &r, dwColormap_transparentIdx, pClipRect);
     }
 
+#ifdef STD3D_CAN_KEEP_VIEW
+    // Added: OpenGL shows the view behind the frame, wherever the frame has color 0.
+    if (bOpenGL)
+    {
+        dwImageDraw_FillRect(pDestBits, &this->insetRect, 0, NULL);
+        rdSetColorEffects(&stdPalEffects_state.effect);
+    }
+#endif
     rdAdvanceFrame();
 #ifdef RDRASTER_SOFTWARE_RENDERER
-    // Added: render the world 3D through the software (CPU) rasterizer when the r_softwareRenderer
-    // cvar is on. Acceleration is set to 0 so rdCache_Flush takes its software branch; the world +
+    // Added: render the world 3D through the software (CPU) rasterizer unless the player chose OpenGL.
+    // Acceleration is set to 0 so rdCache_Flush takes its software branch; the world +
     // weapon draw is redirected into a dedicated full-resolution buffer (presented full-screen by
     // std3D_DrawMenu), keeping Video_menuBuffer as the 640x480-logical HUD overlay composited on top.
-    // When the cvar is OFF, none of this runs and the normal hardware (GL) path renders the frame.
-    int rdsw_bActive = rdroid_bSoftwareRenderer;
+    // With OpenGL none of this runs and the normal hardware (GL) path renders the frame.
+    int rdsw_bActive = !bOpenGL;
     int rdsw_savedAccel = rdroid_curAcceleration;
     tVBuffer* rdsw_pWorldBuf = NULL;
     tVBuffer* rdsw_pSavedVBuf = NULL;
@@ -1517,6 +1527,13 @@ void dwGuiInGame::Draw(dwImageBits* pDestBits, dwRect* pClipRect)
 #endif
     sithDrawScene(); // render the 3D world into the viewport
     rdFinishFrame();
+#ifdef STD3D_CAN_KEEP_VIEW
+    // Added: the flip starts a scene of its own, so take the view now that its last polygons are drawn.
+    if (bOpenGL)
+        std3D_KeepView();
+    else
+        std3D_DropView();
+#endif
 #ifdef RDRASTER_SOFTWARE_RENDERER
     // Added: close the software-render bracket (mirrors jkGame_Update's post-DrawPov close). Unlock
     // the world buffer, restore the canvas to the menu/HUD buffer, flag the world for present (so
@@ -1627,7 +1644,8 @@ dwWidget* dwGuiInGame::CreateControl(char* pKeyword, dwConfFile* pConf)
     if (dwString_Equals(pKeyword, "HELP"))
     {
         dwRect r; r.left = r.top = r.right = r.bottom = 0;
-        return (dwWidget*)dwHelp_Ctor((dwHelp*)(*dwMain_pHS->alloc)(sizeof(dwHelp)), &r, 0, 0x6b); // sizeof, not 32-bit 0x5c
+        // Altered: the widget group deletes the help and speech controls when the mission ends.
+        return new dwHelp(&r, NULL, 0x6b);
     }
     if (dwString_Equals(pKeyword, "HELPTEXT"))
     {
@@ -1673,11 +1691,9 @@ dwWidget* dwGuiInGame::CreateControl(char* pKeyword, dwConfFile* pConf)
         dwConfFile_ParseULong(pConf, &b);
         dwConfFile_ParseULong(pConf, &c);
         dwConfFile_ParsePoint(pConf, &pt);
-        // Note: alloc sizeof(dwGuiList), not the binary's 32-bit 0x5c — on 64-bit the C++ object is
-        // larger (8-byte pointers/vptr), so the hardcoded size undersized the buffer and the
-        // placement-new'd fields (pItems) overflowed it -> crash on Draw.
-        this->pPlayerSpeech = dwGuiList_Ctor((dwGuiList*)(*dwMain_pHS->alloc)(sizeof(dwGuiList)), &r, (float)a, pFontName, (uint8_t)b, (uint8_t)c, &pt);
-        return (dwWidget*)this->pPlayerSpeech;
+        // Altered: match the widget group's delete.
+        this->pPlayerSpeech = new dwGuiList(&r, (float)a, pFontName, (uint8_t)b, (uint8_t)c, &pt);
+        return this->pPlayerSpeech;
     }
     if (dwString_Equals(pKeyword, "NPCSPEECH"))
     {
@@ -1687,8 +1703,9 @@ dwWidget* dwGuiInGame::CreateControl(char* pKeyword, dwConfFile* pConf)
         uint32_t color = 0; dwPoint pt = { 0, 0 };
         dwConfFile_ParseULong(pConf, &color);
         dwConfFile_ParsePoint(pConf, &pt);
-        this->pNpcSpeech = dwGuiSpeech_Ctor((dwGuiSpeech*)(*dwMain_pHS->alloc)(sizeof(dwGuiSpeech)), &r, 0, pFontName, color, &pt);
-        return (dwWidget*)this->pNpcSpeech;
+        // Altered: match the widget group's delete.
+        this->pNpcSpeech = new dwGuiSpeech(&r, 0, pFontName, color, &pt);
+        return this->pNpcSpeech;
     }
     if (dwString_Equals(pKeyword, "CAMMY_TEXT"))
     {
@@ -1885,7 +1902,7 @@ static void dwGuiInGame_HelpTextLayout(dwString* pText, dwFont* pFont, int width
         while (*q != '\0' && *q != '$')
             q++;
         int len = (int)(q - p);
-        dwGuiHypTextRun* pRun = (dwGuiHypTextRun*)_malloc(sizeof(dwGuiHypTextRun));
+        dwGuiHypTextRun* pRun = new dwGuiHypTextRun; // Altered: dwGuiHypText_FreeRunNodes uses delete.
         pRun->startChar = 0;
         pRun->drawLen = 0;
         pRun->drawX = 0;

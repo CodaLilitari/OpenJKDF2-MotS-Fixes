@@ -1,4 +1,5 @@
 #include "Platform/std3D.h"
+#include "Platform/Common/std3DTexels.h"
 
 #include "Raster/rdCache.h"
 #include "Raster/rdZRaster.h"
@@ -257,13 +258,14 @@ static int std3D_lastModernFiltering8bit = 0;
 static size_t std3D_expandedTextureCount = 0;
 extern int jkGuiBuildMulti_bRendering;
 void std3D_DrawSimpleTex(std3DSimpleTexStage* pStage, std3DIntermediateFbo* pFbo, GLuint texId, GLuint texId2, GLuint texId3, flex_t param1, flex_t param2, flex_t param3, int gen_mips);
+static void std3D_DrawSimpleTexOriented(std3DSimpleTexStage* pStage, std3DIntermediateFbo* pFbo,
+                                         GLuint texId, GLuint texId2, GLuint texId3,
+                                         flex_t param1, flex_t param2, flex_t param3,
+                                         int gen_mips, int topDown);
 #if defined(OPENJKDF2_VULKAN_BACKEND) && OPENJKDF2_VULKAN_BACKEND
 static GLuint   std3D_vkBlitTex = 0;
 static int      std3D_vkBlitW = 0;
 static int      std3D_vkBlitH = 0;
-static uint8_t* std3D_vkBlitRaw = NULL;
-static uint8_t* std3D_vkBlitFlip = NULL;
-static size_t   std3D_vkBlitCap = 0;
 static int      std3D_vkFallbackWarned = 0;
 
 static int std3D_TryPresentVulkanScene(const std3D_sceneFrame_t* sceneFrame,
@@ -291,33 +293,12 @@ static int std3D_TryPresentVulkanScene(const std3D_sceneFrame_t* sceneFrame,
     if (!vk_dispatch_render_frame(sceneFrame, mcfg))
         return 0;
 
-    size_t needed = (size_t)w * (size_t)h * 4u;
-    if (needed > std3D_vkBlitCap)
-    {
-        uint8_t* r = (uint8_t*)realloc(std3D_vkBlitRaw, needed);
-        uint8_t* f = (uint8_t*)realloc(std3D_vkBlitFlip, needed);
-        if (!r || !f) {
-            if (r) std3D_vkBlitRaw = r;
-            if (f) std3D_vkBlitFlip = f;
-            return 0;
-        }
-        std3D_vkBlitRaw = r;
-        std3D_vkBlitFlip = f;
-        std3D_vkBlitCap = needed;
-    }
-
+    // Altered: upload the mapped Vulkan result directly. The GL client-memory
+    // upload consumes it before another readback can reuse the staging buffer.
     uint32_t rw = 0, rh = 0;
-    if (!vk_dispatch_readback_rgba8(std3D_vkBlitRaw, needed, &rw, &rh) || rw == 0 || rh == 0)
+    const uint8_t* pixels = vk_dispatch_borrow_rgba8(&rw, &rh);
+    if (!pixels || !rw || !rh)
         return 0;
-
-    /* Vulkan image rows are top-down; flip vertically for OpenGL FBO quad convention (tv=1 top). */
-    size_t rowBytes = (size_t)rw * 4u;
-    for (uint32_t y = 0; y < rh; ++y)
-    {
-        memcpy(std3D_vkBlitFlip + (size_t)(rh - 1u - y) * rowBytes,
-               std3D_vkBlitRaw + (size_t)y * rowBytes,
-               rowBytes);
-    }
 
     if (!std3D_vkBlitTex || std3D_vkBlitW != (int)rw || std3D_vkBlitH != (int)rh)
     {
@@ -329,7 +310,7 @@ static int std3D_TryPresentVulkanScene(const std3D_sceneFrame_t* sceneFrame,
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
-        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, (GLsizei)rw, (GLsizei)rh, 0, GL_RGBA, GL_UNSIGNED_BYTE, std3D_vkBlitFlip);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, (GLsizei)rw, (GLsizei)rh, 0, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
         std3D_vkBlitW = (int)rw;
         std3D_vkBlitH = (int)rh;
     }
@@ -337,7 +318,7 @@ static int std3D_TryPresentVulkanScene(const std3D_sceneFrame_t* sceneFrame,
     {
         glActiveTexture(GL_TEXTURE0);
         glBindTexture(GL_TEXTURE_2D, std3D_vkBlitTex);
-        glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, (GLsizei)rw, (GLsizei)rh, GL_RGBA, GL_UNSIGNED_BYTE, std3D_vkBlitFlip);
+        glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, (GLsizei)rw, (GLsizei)rh, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
     }
 
     glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
@@ -352,7 +333,8 @@ static int std3D_TryPresentVulkanScene(const std3D_sceneFrame_t* sceneFrame,
         if ((loc = glGetUniformLocation(std3D_texFboStage.program, "aoMixEnabled"))  >= 0) glUniform1i(loc, 0);
         if ((loc = glGetUniformLocation(std3D_texFboStage.program, "inputIsLinear")) >= 0) glUniform1i(loc, 0);
     }
-    std3D_DrawSimpleTex(&std3D_texFboStage, &std3D_pFb->window, std3D_vkBlitTex, 0, 0, 1.0, 1.0, 1.0, 0);
+    std3D_DrawSimpleTexOriented(&std3D_texFboStage, &std3D_pFb->window,
+                                 std3D_vkBlitTex, 0, 0, 1.0, 1.0, 1.0, 0, 1);
     return 1;
 }
 #endif
@@ -533,6 +515,12 @@ void std3D_generateIntermediateFbo(int32_t width, int32_t height, std3DIntermedi
         stdPlatform_Printf("std3D: ERROR, Framebuffer is incomplete!\n");
     glBindFramebuffer(GL_FRAMEBUFFER, 0);
 }
+
+static std3DIntermediateFbo std3D_keptView; // DroidWorks' finished 3D view
+static int std3D_bKeepingView = 0;          // std3D_DrawSceneFbo finishes the scene into it
+static int std3D_bViewKept = 0;             // std3D_DrawMenu shows it
+static uint8_t* std3D_pKeptRgb = NULL;      // the same as pixels, read when somebody needs them
+static int std3D_bKeptRgbValid = 0;
 
 void std3D_deleteIntermediateFbo(std3DIntermediateFbo* pFbo)
 {
@@ -1192,9 +1180,6 @@ void std3D_FreeResources()
         std3D_vkBlitTex = 0;
     }
     std3D_vkBlitW = std3D_vkBlitH = 0;
-    free(std3D_vkBlitRaw);  std3D_vkBlitRaw = NULL;
-    free(std3D_vkBlitFlip); std3D_vkBlitFlip = NULL;
-    std3D_vkBlitCap = 0;
 #if STD_HDR_DISPLAY
     stdHdrCompose_Free();
 #endif
@@ -1204,6 +1189,11 @@ void std3D_FreeResources()
     glModern_Shutdown();
     std3D_deleteFramebuffer(&std3D_framebuffers[0]);
     std3D_deleteFramebuffer(&std3D_framebuffers[1]);
+    std3D_deleteIntermediateFbo(&std3D_keptView);
+    memset(&std3D_keptView, 0, sizeof(std3D_keptView));
+    std3D_bViewKept = 0;
+    free(std3D_pKeptRgb);
+    std3D_pKeptRgb = NULL;
     glDeleteTextures(1, &blank_tex);
     glDeleteTextures(1, &blank_tex_white);
     glDeleteTextures(1, &worldpal_texture);
@@ -1263,6 +1253,12 @@ rdColormap* std3D_GetSceneColormap(void)
     return sithWorld_g_pCurrentWorld ? sithWorld_g_pCurrentWorld->colormaps : NULL;
 }
 
+// DroidWorks shows its 4:3 screen in the middle of the window. The other games fill the window.
+static int std3D_GetViewWidth(void)
+{
+    return Main_bDroidWorks ? Window_ySize * 640 / 480 : Window_xSize;
+}
+
 int std3D_StartScene()
 {
     if (Main_bHeadless) return 1;
@@ -1292,7 +1288,7 @@ int std3D_StartScene()
     int wantLegacySsao = std3D_NeedsLegacySsao(mcfg);
 
     double supersample_level = jkPlayer_ssaaMultiple; // Can also be set lower
-    int32_t tex_w = (int32_t)((double)Window_xSize * supersample_level);
+    int32_t tex_w = (int32_t)((double)std3D_GetViewWidth() * supersample_level);
     int32_t tex_h = (int32_t)((double)Window_ySize * supersample_level);
 
     if (tex_w != std3D_pFb->w || tex_h != std3D_pFb->h
@@ -1642,6 +1638,7 @@ static rdDDrawSurface* test_idk = NULL;
 void std3D_DrawSimpleTex(std3DSimpleTexStage* pStage, std3DIntermediateFbo* pFbo, GLuint texId, GLuint texId2, GLuint texId3, flex_t param1, flex_t param2, flex_t param3, int gen_mips);
 void std3D_DrawMapOverlay();
 void std3D_DrawUIRenderList();
+static void std3D_ShowKeptView(void);
 
 #ifdef RDRASTER_SOFTWARE_RENDERER
 static GLuint std3D_swWorldTexId = 0;
@@ -1984,6 +1981,7 @@ void std3D_DrawMenu()
     std3D_vkScenePresented = 0;
 #endif
     std3D_DrawSceneFbo();
+    std3D_ShowKeptView();
 #if STD_HDR_DISPLAY
     if (std3D_vkScenePresented) stdHdrCompose_Begin();
 #endif
@@ -3197,22 +3195,32 @@ void std3D_DrawUIRenderList()
 
 void std3D_DrawSimpleTex(std3DSimpleTexStage* pStage, std3DIntermediateFbo* pFbo, GLuint texId, GLuint texId2, GLuint texId3, flex_t param1, flex_t param2, flex_t param3, int gen_mips)
 {
+    std3D_DrawSimpleTexOriented(pStage, pFbo, texId, texId2, texId3, param1, param2, param3, gen_mips, 0);
+}
+
+static void std3D_DrawSimpleTexOriented(std3DSimpleTexStage* pStage, std3DIntermediateFbo* pFbo,
+                                         GLuint texId, GLuint texId2, GLuint texId3,
+                                         flex_t param1, flex_t param2, flex_t param3,
+                                         int gen_mips, int topDown)
+{
     glBindFramebuffer(GL_FRAMEBUFFER, pFbo->fbo);
     glDepthFunc(GL_ALWAYS);
     glUseProgram(pStage->program);
     
-    float menu_w, menu_h, menu_u, menu_v, menu_x;
+    float menu_w, menu_h, menu_u, menu_x;
     menu_w = (double)pFbo->w;
     menu_h = (double)pFbo->h;
     menu_u = 1.0;
-    menu_v = 1.0;
+    // Added: Vulkan rows start at the top. Reverse only their quad UVs.
+    const float topV = topDown ? 0.0f : 1.0f;
+    const float bottomV = topDown ? 1.0f : 0.0f;
     menu_x = 0.0;
 
     GL_tmpVertices[0].x = menu_x;
     GL_tmpVertices[0].y = 0.0;
     GL_tmpVertices[0].z = 0.0;
     GL_tmpVertices[0].tu = 0.0;
-    GL_tmpVertices[0].tv = menu_v;
+    GL_tmpVertices[0].tv = topV;
     *(uint32_t*)&GL_tmpVertices[0].nx = 0;
     GL_tmpVertices[0].color = 0xFFFFFFFF;
     *(uint32_t*)&GL_tmpVertices[0].nz = 0;
@@ -3221,7 +3229,7 @@ void std3D_DrawSimpleTex(std3DSimpleTexStage* pStage, std3DIntermediateFbo* pFbo
     GL_tmpVertices[1].y = menu_h;
     GL_tmpVertices[1].z = 0.0;
     GL_tmpVertices[1].tu = 0.0;
-    GL_tmpVertices[1].tv = 0.0;
+    GL_tmpVertices[1].tv = bottomV;
     *(uint32_t*)&GL_tmpVertices[1].nx = 0;
     GL_tmpVertices[1].color = 0xFFFFFFFF;
     *(uint32_t*)&GL_tmpVertices[1].nz = 0;
@@ -3230,7 +3238,7 @@ void std3D_DrawSimpleTex(std3DSimpleTexStage* pStage, std3DIntermediateFbo* pFbo
     GL_tmpVertices[2].y = menu_h;
     GL_tmpVertices[2].z = 0.0;
     GL_tmpVertices[2].tu = menu_u;
-    GL_tmpVertices[2].tv = 0.0;
+    GL_tmpVertices[2].tv = bottomV;
     *(uint32_t*)&GL_tmpVertices[2].nx = 0;
     GL_tmpVertices[2].color = 0xFFFFFFFF;
     *(uint32_t*)&GL_tmpVertices[2].nz = 0;
@@ -3239,7 +3247,7 @@ void std3D_DrawSimpleTex(std3DSimpleTexStage* pStage, std3DIntermediateFbo* pFbo
     GL_tmpVertices[3].y = 0.0;
     GL_tmpVertices[3].z = 0.0;
     GL_tmpVertices[3].tu = menu_u;
-    GL_tmpVertices[3].tv = menu_v;
+    GL_tmpVertices[3].tv = topV;
     *(uint32_t*)&GL_tmpVertices[3].nx = 0;
     GL_tmpVertices[3].color = 0xFFFFFFFF;
     *(uint32_t*)&GL_tmpVertices[3].nz = 0;
@@ -3351,6 +3359,93 @@ void std3D_DrawSimpleTex(std3DSimpleTexStage* pStage, std3DIntermediateFbo* pFbo
     //glBindTexture(GL_TEXTURE_2D, 0);
 }
 
+static void std3D_generateViewFbo(int width, int height, std3DIntermediateFbo* pFbo)
+{
+    memset(pFbo, 0, sizeof(*pFbo));
+    pFbo->w = pFbo->iw = width;
+    pFbo->h = pFbo->ih = height;
+
+    glActiveTexture(GL_TEXTURE0);
+    glGenTextures(1, &pFbo->tex);
+    glBindTexture(GL_TEXTURE_2D, pFbo->tex);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+
+    glGenFramebuffers(1, &pFbo->fbo);
+    glBindFramebuffer(GL_FRAMEBUFFER, pFbo->fbo);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, pFbo->tex, 0);
+}
+
+static void std3D_CopyKeptView(GLuint fbo, int left, int width, int height)
+{
+    glBindFramebuffer(GL_READ_FRAMEBUFFER, std3D_keptView.fbo);
+    glBindFramebuffer(GL_DRAW_FRAMEBUFFER, fbo);
+    glBlitFramebuffer(0, 0, std3D_keptView.w, std3D_keptView.h, left, 0, left + width, height,
+                      GL_COLOR_BUFFER_BIT, GL_LINEAR);
+}
+
+void std3D_KeepView(void)
+{
+    if (Main_bHeadless || !has_initted) return;
+
+    int width = std3D_GetViewWidth();
+    if (std3D_keptView.w != width || std3D_keptView.h != Window_ySize)
+    {
+        std3D_deleteIntermediateFbo(&std3D_keptView);
+        std3D_generateViewFbo(width, Window_ySize, &std3D_keptView);
+    }
+
+    std3DIntermediateFbo window = std3D_pFb->window;
+    std3D_pFb->window = std3D_keptView;
+    std3D_bKeepingView = 1;
+    std3D_DrawSceneFbo();
+    std3D_bKeepingView = 0;
+    std3D_pFb->window = window;
+    std3D_bViewKept = 1;
+    std3D_bKeptRgbValid = 0;
+}
+
+void std3D_DropView(void)
+{
+    std3D_bViewKept = 0;
+}
+
+static void std3D_ShowKeptView(void)
+{
+    if (!std3D_bViewKept) return;
+
+    int width = std3D_GetViewWidth();
+    std3D_CopyKeptView(std3D_windowFbo, (Window_xSize - width) / 2, width, Window_ySize);
+}
+
+const uint8_t* std3D_GetKeptView(void)
+{
+    enum { WIDTH = 640, HEIGHT = 480, ROW = WIDTH * 3 };
+    if (!std3D_bViewKept) return NULL;
+    if (std3D_bKeptRgbValid) return std3D_pKeptRgb;
+
+    if (!std3D_pKeptRgb) std3D_pKeptRgb = (uint8_t*)malloc(ROW * HEIGHT);
+    if (!std3D_pKeptRgb) return NULL;
+
+    std3DIntermediateFbo scaled;
+    std3D_generateViewFbo(WIDTH, HEIGHT, &scaled);
+    std3D_CopyKeptView(scaled.fbo, 0, WIDTH, HEIGHT);
+    std3D_bKeptRgbValid = std3D_ReadbackRgb(scaled.fbo, WIDTH, HEIGHT, std3D_pKeptRgb, ROW * HEIGHT, 0, NULL, NULL);
+    std3D_deleteIntermediateFbo(&scaled);
+    if (!std3D_bKeptRgbValid) return NULL;
+
+    // OpenGL starts at the bottom
+    for (int y = 0; y < HEIGHT / 2; y++)
+    {
+        uint8_t aRow[ROW];
+        memcpy(aRow, std3D_pKeptRgb + ROW * y, ROW);
+        memcpy(std3D_pKeptRgb + ROW * y, std3D_pKeptRgb + ROW * (HEIGHT - 1 - y), ROW);
+        memcpy(std3D_pKeptRgb + ROW * (HEIGHT - 1 - y), aRow, ROW);
+    }
+    return std3D_pKeptRgb;
+}
+
 void std3D_DrawSceneFbo()
 {
     //printf("Draw scene FBO\n");
@@ -3377,7 +3472,7 @@ void std3D_DrawSceneFbo()
         draw_ssao = 0;
     }
 
-    if (!jkGame_isDDraw && !jkGuiBuildMulti_bRendering)
+    if (!jkGame_isDDraw && !jkGuiBuildMulti_bRendering && !std3D_bKeepingView)
     {
         return;
     }
@@ -3756,7 +3851,7 @@ void std3D_DrawRenderList()
     float internalWidth = Video_menuBuffer.format.width;
     float internalHeight = Video_menuBuffer.format.height;
 
-    if (jkGuiBuildMulti_bRendering) {
+    if (jkGuiBuildMulti_bRendering || Main_bDroidWorks) { // DroidWorks draws in a corner of the menu buffer
         internalWidth = 640.0;
         internalHeight = 480.0;
     }
@@ -4380,8 +4475,25 @@ int std3D_AddToTextureCache(tVBuffer *vbuf, rdDDrawSurface *texture, int is_alph
 #if 1
         if (!is_alpha_tex)
             glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB8, width, height, 0,  GL_RGB, GL_UNSIGNED_SHORT_5_6_5_REV, image_8bpp);
-        else
+        else if (Main_bIndy && vbuf->format.format.unk_40 == 4) {
+            // Added: Infernal Machine's pictures with soft edges
+            uint8_t* image_8888 = (uint8_t*)malloc((size_t)width * height * 4);
+            if (image_8888)
+                std3D_Expand4444(image_8bpp, vbuf->sdlSurface->pitch, width, height, image_8888);
+            glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, width, height, 0, GL_RGBA, GL_UNSIGNED_BYTE, image_8888);
+            free(image_8888);
+        }
+        else {
+            // Added: a see-through texel carries no color, whatever the MAT stored there, so that
+            // a filtered edge holds only the solid texels' color (see default_f.glsl).
+            for (uint32_t j = 0; j < height; j++) {
+                uint16_t* row = (uint16_t*)(image_8bpp + (size_t)j * vbuf->sdlSurface->pitch);
+                for (uint32_t i = 0; i < width; i++) {
+                    if (!(row[i] & 0x8000)) row[i] = 0;
+                }
+            }
             glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, width, height, 0,  GL_RGBA, GL_UNSIGNED_SHORT_1_5_5_5_REV, image_8bpp);
+        }
 #endif
         if (aniso > 0)
         {

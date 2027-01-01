@@ -71,7 +71,8 @@ static const char* jkGuiForce_bitmapsMots[19] = {
 #define EIDX_MOTS_DEFENSE (20)
 #define EIDX_RESET (Main_bMotsCompat ? 26 : 18)
 #define EIDX_QUIT (Main_bMotsCompat ? 27 : 19)
-#define EIDX_ALIGN_SLIDER (Main_bMotsCompat ? 30 : 23)
+#define EIDX_MISSION_HINT (Main_bMotsCompat ? 29 : 24)
+#define EIDX_ALIGN_SLIDER (Main_bMotsCompat ? 31 : 23)
 
 #define EIDX_OK_BUTTON (Main_bMotsCompat ? EIDX_END_FP +  4 : EIDX_END_FP)
 #define EIDX_RESET_BUTTON (EIDX_OK_BUTTON + 1)
@@ -88,7 +89,17 @@ static int32_t jkGuiForce_sliderBitmapIndices[2] = {16, 15};
 
 static char16_t jkGuiForce_waTmp[400];
 
-jkGuiElement jkGuiForce_buttonsMots[31] = { 
+// Added: the mission's name while jkGuiForce_ShowForMission is on
+static char16_t* jkGuiForce_pMission;
+
+// Added: between two missions of a campaign, whose party waits for whoever is
+// here (jkGuiForce_PartyTick)
+static int jkGuiForce_bPartyWaits;
+static uint32_t jkGuiForce_openedMs;
+static int jkGuiForce_secondsShown;
+static char16_t jkGuiForce_waGoesOn[96];
+
+jkGuiElement jkGuiForce_buttonsMots[32] = {
 /*0*/        { ELEMENT_TEXT, 0, 2, NULL, 
                 3, { 160, 350, 320, 30 }, 1, 0, NULL, NULL, NULL, NULL, {0}, 0 }, 
 /*1*/        { ELEMENT_TEXT, 0, 2, NULL, 
@@ -151,16 +162,18 @@ jkGuiElement jkGuiForce_buttonsMots[31] = {
                 3, { 0, 440, 100, 40 }, 1, 0, NULL, NULL, NULL, NULL, {0}, 0 }, 
 /*28*/        { ELEMENT_CUSTOM, 0, 0, NULL, 
                 0, { 0, 390, 640, 30 }, 1, 0, NULL, &jkGuiForce_ForceStarsDraw, NULL, NULL, {0}, 0 }, 
-/*29*/        { ELEMENT_END, 0, 0, NULL, 
+/*29*/        { ELEMENT_TEXT, 0, 1, "GUIEXT_COOP_STARS", // Added
+                3, { 0, 270, 640, 20 }, 0, 0, NULL, NULL, NULL, NULL, {0}, 0 },
+/*30*/        { ELEMENT_END, 0, 0, NULL,
                 0, { 0, 0, 0, 0 }, 0, 0, NULL, NULL, NULL, NULL, {0}, 0 },
 
 // HACK: Just make an unused slider
-/*30*/  { ELEMENT_SLIDER,      0, 0, .origExtraInt = 200,  
+/*31*/  { ELEMENT_SLIDER,      0, 0, .origExtraInt = 200,
         100, {150, 418, 340, 40}, 1, 0,  NULL,           0,  0,          jkGuiForce_sliderBitmapIndices, {0},  0}, 
 };  
 
 
-static jkGuiElement jkGuiForce_buttons[25] = {
+static jkGuiElement jkGuiForce_buttons[26] = {
 /*0*/   { ELEMENT_TEXT,       0,  2, NULL,               
          3, {160, 320, 320, 30}, 1, 0, NULL,                   0,  0,                      0, {0},  0},
 /*1*/   { ELEMENT_TEXT,       0,  2, NULL,               
@@ -213,15 +226,17 @@ static jkGuiElement jkGuiForce_buttons[25] = {
 
 /*23*/  { ELEMENT_SLIDER,      0, 0, .origExtraInt = 200,  
         100, {150, 418, 340, 40}, 1, 0,  NULL,           0,  0,          jkGuiForce_sliderBitmapIndices, {0},  0}, 
-/*24*/  { ELEMENT_END,         0, 0, NULL,               
+/*24*/  { ELEMENT_TEXT,        0, 1, "GUIEXT_COOP_STARS", // Added
+          3, {0, 300, 640, 20},   0, 0,  NULL,           0,  0,                             0, {0},  0},
+/*25*/  { ELEMENT_END,         0, 0, NULL,
           0, {0},                 0, 0,  NULL,           0,  0,                             0, {0},  0}
 };
 
+static void jkGuiForce_PartyTick(jkGuiMenu *menu); // Added
+
 static void jkGuiForce_MotsIdle(jkGuiMenu *menu)
 {
-    (void)menu;
-    if ( jkCoop_IsActive() )
-        jkCoop_PumpNetwork();
+    jkGuiForce_PartyTick(menu);
 }
 
 static jkGuiMenu jkGuiForce_menu =
@@ -233,6 +248,47 @@ static jkGuiMenu jkGuiForce_menuMots =
 
 static jkGuiElement* jkGuiForce_pElements = jkGuiForce_buttons;
 static jkGuiMenu* jkGuiForce_pMenu = &jkGuiForce_menu;
+
+// Added: a campaign goes on while a player spends their stars. Between two
+// missions the others wait for them, but not for somebody who has left this
+// screen alone: it closes, and the stars stay theirs for later. Who plays alone
+// has all the time they want. Who joins already has a player's place, which
+// nobody else gets while they're here, so the same goes for them.
+#define FORCE_COUNTDOWN_SECS (20) // the last ones are counted down
+
+static int jkGuiForce_IsJoining(void)
+{
+    return 0;
+}
+
+static void jkGuiForce_PartyTick(jkGuiMenu *menu)
+{
+    // For who joins, co-op begins when the level loads.
+    if ( jkCoop_IsActive() )
+        jkCoop_PumpNetwork();
+    else if ( !jkGuiForce_IsJoining() )
+        return;
+    if ( !jkGuiForce_bPartyWaits )
+        return;
+
+    uint32_t sinceMs = jkGuiRend_GetLastInputMs();
+    if ( (int32_t)(sinceMs - jkGuiForce_openedMs) < 0 )
+        sinceMs = jkGuiForce_openedMs;
+    int left = jkCoop_SecondsUntil(sinceMs + JK_COOP_LEFT_ALONE_MS, "GUIEXT_COOP_GOES_ON_STARS", jkGuiForce_waGoesOn, 96);
+    int bAlone = !jkGuiForce_pMission && jkCoop_GetActivePlayerCount() < 2;
+    if ( !left && !bAlone )
+        menu->lastClicked = 1; // as Ok
+
+    if ( bAlone || left > FORCE_COUNTDOWN_SECS )
+        left = 0;
+    if ( left != jkGuiForce_secondsShown )
+    {
+        jkGuiForce_secondsShown = left;
+        jkGuiForce_pElements[EIDX_MISSION_HINT].wstr = left ? jkGuiForce_waGoesOn
+                                                           : jkStrings_GetUniStringWithFallback("GUIEXT_COOP_STARS");
+        jkGuiRend_UpdateAndDrawClickable(&jkGuiForce_pElements[EIDX_MISSION_HINT], menu, 1);
+    }
+}
 
 void jkGuiForce_ChoiceRemoveStar(jkGuiMenu *menu, int fpIdx, int amount)
 {
@@ -259,8 +315,7 @@ void jkGuiForce_ChoiceRemoveStar(jkGuiMenu *menu, int fpIdx, int amount)
 
 void jkGuiForce_ChoiceRemoveStars(jkGuiMenu *menu)
 {
-    if ( jkCoop_IsActive() )
-        jkCoop_PumpNetwork();
+    jkGuiForce_PartyTick(menu); // Added
 
     if ( !jkCoop_IsForceAlignmentLocked() )
     {
@@ -555,6 +610,12 @@ int jkGuiForce_Show(int bCanSpendStars, int isMulti, int a4, char16_t* a5, int *
     jkGuiForce_pElements[EIDX_NAMETEXT].wstr = jkPlayer_playerShortName;
     jkGuiForce_pElements[EIDX_RESET].bIsVisible = bCanSpendStars;
     jkGuiForce_pElements[EIDX_QUIT].bIsVisible = bEnableIdk != 0;
+    // Added: whoever is here for a campaign's next mission can keep their stars
+    jkGuiForce_bPartyWaits = bCanSpendStars && (jkGuiForce_pMission ? jkGuiForce_IsJoining() : jkCoop_IsBetweenMissions());
+    jkGuiForce_openedMs = stdPlatform_GetTimeMsec();
+    jkGuiForce_secondsShown = 0;
+    jkGuiForce_pElements[EIDX_MISSION_HINT].wstr = jkStrings_GetUniStringWithFallback("GUIEXT_COOP_STARS");
+    jkGuiForce_pElements[EIDX_MISSION_HINT].bIsVisible = jkGuiForce_pMission || jkGuiForce_bPartyWaits;
 
 #ifdef QOL_IMPROVEMENTS
     if (!bEnableIdk && !bCanSpendStars) {
@@ -578,7 +639,7 @@ int jkGuiForce_Show(int bCanSpendStars, int isMulti, int a4, char16_t* a5, int *
         stdString_snprintf(std_g_genBuffer, 1024, "RANK_%d_%c", jkPlayer_GetJediRank(), (darklight_float >= 0.0) ? 'L' : 'D');
     }
 
-    jkGuiForce_pElements[EIDX_FLAVORTEXT].wstr = jkStrings_GetUniStringWithFallback(std_g_genBuffer);
+    jkGuiForce_pElements[EIDX_FLAVORTEXT].wstr = jkGuiForce_pMission ? jkGuiForce_pMission : jkStrings_GetUniStringWithFallback(std_g_genBuffer); // Added: pMission
     if ( Main_bMotsCompat || (!Main_bMotsCompat && a4 == 0) )
     {
         newStars = (int)sithPlayer_GetInvItemAmount(SITHBIN_NEW_STARS);
@@ -677,7 +738,8 @@ int jkGuiForce_Show(int bCanSpendStars, int isMulti, int a4, char16_t* a5, int *
         clicked = jkGuiRend_DisplayAndReturnClicked(jkGuiForce_pMenu);
         if ( clicked == -1 )
         {
-            if ( !jkGuiDialog_YesNoDialog(jkStrings_GetUniStringWithFallback("GUI_ABORT_GAME"), jkStrings_GetUniStringWithFallback("GUI_CONFIRM_ABORTCD")) )
+            // Added: before a mission there's no game to abort
+            if ( !jkGuiForce_pMission && !jkGuiDialog_YesNoDialog(jkStrings_GetUniStringWithFallback("GUI_ABORT_GAME"), jkStrings_GetUniStringWithFallback("GUI_CONFIRM_ABORTCD")) )
                 continue;
         }
         else if ( clicked != 1 )
@@ -698,6 +760,21 @@ int jkGuiForce_Show(int bCanSpendStars, int isMulti, int a4, char16_t* a5, int *
         *pbIsLight = isLight;
 
     return clicked;
+}
+
+// Added: for who begins a campaign with a later mission, whose name stands
+// where the rank does. Quit is Cancel here and asks nothing. Returns 0 for it.
+int jkGuiForce_ShowForMission(char16_t* pMission)
+{
+    jkGuiElement* pQuit = &jkGuiForce_pElements[EIDX_QUIT];
+    char16_t* pQuitText = pQuit->wstr;
+
+    pQuit->wstr = jkStrings_GetUniStringWithFallback("GUI_CANCEL");
+    jkGuiForce_pMission = pMission;
+    int clicked = jkGuiForce_Show(1, 0, 0, NULL, NULL, 1);
+    jkGuiForce_pMission = NULL;
+    pQuit->wstr = pQuitText;
+    return clicked == 1;
 }
 
 void jkGuiForce_Startup()

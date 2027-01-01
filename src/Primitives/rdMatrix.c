@@ -355,7 +355,7 @@ void rdMatrix_ExtractAngles34(const rdMatrix34* NO_ALIAS mat, rdVector3 *pyr)
     {
         pyr->z = 90.0 - stdMath_ArcSin3(mat->rvec.x);
         
-        if ( -mat->lvec.y > 0.0 && mat->lvec.z > 0.0 || -mat->rvec.y < 0.0 && mat->lvec.z < 0.0 )
+        if ( -mat->rvec.y > 0.0 && mat->lvec.z > 0.0 || -mat->rvec.y < 0.0 && mat->lvec.z < 0.0 )
             pyr->z = -pyr->z;
         pyr->y = 0.0;
     }

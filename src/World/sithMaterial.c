@@ -280,3 +280,10 @@ void sithMaterial_UnloadAll()
         rdMaterial_ResetCacheInfo(i++);
     }
 }
+
+rdMaterial* sithMaterial_FindByName(const char *pName)
+{
+    if ( !sithMaterial_pHashtable || !pName || !pName[0] )
+        return NULL;
+    return (rdMaterial *)stdHashtbl_Find(sithMaterial_pHashtable, pName);
+}

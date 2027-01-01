@@ -8,6 +8,10 @@
 #include "Main/sithMain.h"
 #include "stdPlatform.h"
 #include "jk.h"
+#include "Engine/sithCamera.h"
+#include "General/stdMath.h"
+
+static void sithOverlayMap_DrawTeammates(void); // Added
 
 int sithOverlayMap_Startup(const SithOverlayMapConfig *config)
 {
@@ -100,6 +104,8 @@ int sithOverlayMap_Draw(rdCanvas *pCanvas)
     rdMatrix_BuildRotate34(&sithOverlayMap_mapOrient, &a3);
 
     sithOverlayMap_DrawSectors(sithOverlayMap_pLocalPlayer->sector);
+    if ( sithMulti_IsCoop() )
+        sithOverlayMap_DrawTeammates();
 
     if ( sithNet_isMulti && (sithNet_MultiModeFlags & MULTIMODEFLAG_TEAMS) != 0 )
     {
@@ -141,6 +147,56 @@ int sithOverlayMap_Draw(rdCanvas *pCanvas)
     }
     
     return result;
+}
+
+// Added: co-op. Every teammate, also in rooms that this player hasn't seen yet:
+// who comes in late or falls behind finds the party by it. Who is further away
+// than the screen goes is on a ring around the middle, clear of the gauges in the
+// corners, with a line that points on to them.
+static void sithOverlayMap_DrawTeammates(void)
+{
+    for (uint32_t i = 0; i < jkPlayer_maxPlayers && i < 32; ++i)
+    {
+        SithThing* pMate = jkPlayer_playerInfos[i].pLocalPlayer;
+        if ( !(jkPlayer_playerInfos[i].flags & 1) || !pMate || !pMate->sector || pMate == sithOverlayMap_pLocalPlayer
+            || pMate == sithWorld_g_pCurrentWorld->pCameraFocusThing
+            || (pMate->flags & (SITH_TF_DEAD|SITH_TF_DISABLED|SITH_TF_10|SITH_TF_DESTROYED)) )
+            continue;
+
+        flex_t size = pMate->moveSize;
+        if ( size * sithOverlayMap_curScale < (flex_t)3.0 ) // still to be seen on a map of the whole level
+            size = (flex_t)3.0 / sithOverlayMap_curScale;
+        rdVector3 pos, look;
+        rdVector_Sub3(&pos, &pMate->position, &sithOverlayMap_pLocalPlayer->position);
+        rdVector_Scale3(&look, &pMate->orient.lvec, size + size);
+        rdVector_Add3Acc(&look, &pos);
+        if ( sithOverlayMap_inst.config.bRotateOverlayMap )
+        {
+            rdMatrix_TransformVector34Acc(&pos, &sithOverlayMap_mapOrient);
+            rdMatrix_TransformVector34Acc(&look, &sithOverlayMap_mapOrient);
+        }
+        rdVector_Scale3Acc(&pos, sithOverlayMap_curScale);
+        rdVector_Scale3Acc(&look, sithOverlayMap_curScale);
+
+        const uint16_t color = sithOverlayMap_inst.config.aTeamColors[i % 4 + 1];
+        const flex_t radius = size * sithOverlayMap_curScale;
+        const int x = sithOverlayMap_x1 + (int)pos.x;
+        const int y = sithOverlayMap_y1 - (int)pos.y;
+        if ( x < sithOverlayMap_pCanvas->xStart || x > sithOverlayMap_pCanvas->widthMinusOne
+            || y < sithOverlayMap_pCanvas->yStart || y > sithOverlayMap_pCanvas->heightMinusOne )
+        {
+            const flex_t halfW = sithOverlayMap_pCanvas->half_screen_width, halfH = sithOverlayMap_pCanvas->half_screen_height;
+            const flex_t ring = (halfW < halfH ? halfW : halfH) - (flex_t)12.0;
+            const flex_t part = ring / stdMath_Sqrt(pos.x * pos.x + pos.y * pos.y);
+            const int atX = sithOverlayMap_x1 + (int)(pos.x * part);
+            const int atY = sithOverlayMap_y1 - (int)(pos.y * part);
+            rdPrimit2_DrawClippedCircle(sithOverlayMap_pCanvas, atX, atY, (flex_t)3.0, 45.0, color, -1);
+            rdPrimit2_DrawClippedLine(sithOverlayMap_pCanvas, atX, atY, atX + (int)(pos.x * part * (flex_t)10.0 / ring), atY - (int)(pos.y * part * (flex_t)10.0 / ring), color, -1);
+            continue;
+        }
+        rdPrimit2_DrawClippedCircle(sithOverlayMap_pCanvas, x, y, radius, 20.0, color, -1);
+        rdPrimit2_DrawClippedLine(sithOverlayMap_pCanvas, x, y, sithOverlayMap_x1 + (int)look.x, sithOverlayMap_y1 - (int)look.y, color, -1);
+    }
 }
 
 void sithOverlayMap_DrawSectors(SithSector *pSector)
@@ -348,17 +404,13 @@ LABEL_30:
                 v28 = i->type;
                 if ( v28 == SITH_THING_PLAYER )
                 {
-                    if ( sithMulti_IsCoop() || (g_mapModeFlags & (SITHMAPMODE_SHOWACTORS | SITHMAPMODE_SHOWPLAYERS)) )
+                    if ( sithMulti_IsCoop() ) // sithOverlayMap_DrawTeammates
+                        continue;
+                    if ( g_mapModeFlags & (SITHMAPMODE_SHOWACTORS | SITHMAPMODE_SHOWPLAYERS) )
                         v27 = 1;
                     if ( sithNet_isMulti && (sithNet_MultiModeFlags & MULTIMODEFLAG_TEAMS) != 0 )
                     {
                         circleColor = sithOverlayMap_inst.config.aTeamColors[i->actorParams.pPlayer->teamNum];
-                        a6_ = circleColor;
-                    }
-                    else if ( sithMulti_IsCoop() && i->actorParams.pPlayer )
-                    {
-                        int slot = (int)(i->actorParams.pPlayer - jkPlayer_playerInfos);
-                        circleColor = sithOverlayMap_inst.config.aTeamColors[(slot >= 0 ? (slot % 4) + 1 : 3)];
                         a6_ = circleColor;
                     }
                     else

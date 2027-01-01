@@ -8,6 +8,7 @@
 #include "Engine/rdColormap.h"
 #include "Engine/sithIntersect.h"
 #include "Dss/sithMulti.h"
+#include "Dss/sithDSS.h"
 #include "Main/Main.h"
 
 void sithCogFunctionSector_GetSectorTint(sithCog *pCog)
@@ -108,7 +109,9 @@ void sithCogFunctionSector_SetSectorLight(sithCog *pCog)
         }
         else
         {
-            sithSurface_SetSectorLight(sector, extraLight, v4, 0);
+            rdSurface *pAnim = sithSurface_SetSectorLight(sector, extraLight, v4, 0);
+            if ( pAnim && sithMulti_IsCoop() && sithNet_isServer && COG_SHOULD_SYNC(pCog) ) // Added: as a surface's
+                sithDSS_AnimStatus(pAnim, -1, 255);
         }
     }
 }
@@ -400,7 +403,7 @@ void sithCogFunctionSector_GetSectorAmbientLight(sithCog *pCog)
     SithSector *pSector;
     
     pSector = sithCogExec_PopSector(pCog);
-    if (!pSector) {
+    if (pSector) {
         sithCogExec_PushFlex(pCog,0.0);
         return;
     }

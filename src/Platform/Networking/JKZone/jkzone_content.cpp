@@ -491,6 +491,24 @@ std::string DescribeTail(const std::string& tailHex)
     return out;
 }
 
+// Campaigns use each player's own retail files. Never share a campaign
+// archive or switch mods at the direction of a campaign listing.
+int CampaignReady(std::string& errText)
+{
+    if (!CurrentModPath().empty())
+    {
+        errText = "Start without a gameplay mod to join a JK Zone campaign.";
+        return CONTENT_FAILED;
+    }
+    if (xfer::FindPath(Main_bMotsCompat ? "episode/jkm.goo" : "episode/jk1.gob").empty())
+    {
+        errText = Main_bMotsCompat ? "This campaign needs your copy of JKM.GOO."
+                                   : "This campaign needs your copy of JK1.GOB.";
+        return CONTENT_FAILED;
+    }
+    return CONTENT_READY;
+}
+
 int JoinReady(const jkMultiEntry& entry, const std::string& tailHex, int room, std::string& errText)
 {
     // The host's mod first: on another one the engine restarts before any

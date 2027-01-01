@@ -27,6 +27,7 @@ def run(cc, sanitize):
                for name, data in inputs.items()}
     take = extract_block(sources[PATHS[0]], r'^void sithDSSThing_Take\(', 'item take')
     removed = extract_block(sources[PATHS[0]], r'^static int sithDSSThing_RemovedGuidOp\(', 'removed GUIDs')
+    respawns = extract_block(sources[PATHS[1]], r'^int sithItem_ComesBack\(', 'item respawn flags')
     lifecycle = extract_block(sources[PATHS[1]], r'^void sithItem_SetItemTaken\(', 'item lifecycle')
     anchor = 'if ( pItemThing2 && (pActor2 || (Main_bMotsCompat && actorId == -1)) )'
     if take.count(anchor) != 1:
@@ -41,7 +42,7 @@ def run(cc, sanitize):
         work = Path(directory)
         shutil.copyfile(Path(__file__).with_name('takeitem_test.c'), work / 'takeitem_test.c')
         (work / 'actual_removed_guids.inc').write_text(removed + '\n', encoding='utf-8')
-        (work / 'actual_setitemtaken.inc').write_text(lifecycle + '\n', encoding='utf-8')
+        (work / 'actual_setitemtaken.inc').write_text(respawns + '\n' + lifecycle + '\n', encoding='utf-8')
         for name, body, control in (
             ('current', take, False),
             ('old-guard', take.replace(anchor, 'if ( pItemThing2 && pActor2 )'), True),

@@ -171,6 +171,14 @@ The Mozilla Public License's source form of libdatachannel and libjuice is
 the upstream repository at the recorded tags; this fork doesn't modify their
 files.
 
+## OpenDPlay 0.1.1 (retail Jedi Knight TCP/IP)
+
+The game links OpenDPlay statically, built from the unmodified `lib/OpenDPlay`
+submodule (https://github.com/CodaLilitari/OpenDPlay). Copyright 2026 Andrei
+Kiralv. Apache License, Version 2.0, with the OpenDPlay AI Attribution Addendum
+(`lib/OpenDPlay/LICENSE`, `lib/OpenDPlay/LICENSE-ADDENDUM.md`). Its credits are in
+`lib/OpenDPlay/NOTICE`. The release packages carry all three files.
+
 ## JK Zone protocol code from tristamus' OpenJKDF2 fork and jkdf2mp-bb-server
 
 The JK Zone connection speaks the lobby of tristamus' jkdf2mp browser build.

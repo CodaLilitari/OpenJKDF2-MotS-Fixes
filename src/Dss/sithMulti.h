@@ -122,9 +122,12 @@ int sithMulti_ProcessChat(SithMessage *pMsg);
 HRESULT sithMulti_CreatePlayer(const char16_t *a1, const char16_t *a2, const char *a3, const char *a4, int a5, int a6, int multiModeFlags, int rate, int a9);
 int sithMulti_Startup();
 void sithMulti_RemoveStaticThing(int guid);
-void sithMulti_ReconcileRestoredThings(void);
 void sithMulti_Shutdown();
 int sithMulti_SendJoinRequest(int sendto_id);
+// What DSS_JOINING tells a player who asks to join, by its first number.
+#define SITHMULTI_JOINING_LEVEL (6) // the game is in another level
+#define SITHMULTI_JOINING_LATER (7) // Added: the campaign's host is between two missions
+void sithMulti_SendJoinLater(int idTo); // Added
 MATH_FUNC int sithMulti_GetSpawnIdx(SithThing *pPlayerThing);
 void sithMulti_SyncScores();
 int sithMulti_map_init_related();
@@ -149,11 +152,18 @@ void sithMulti_ProcessPlayerLost(int idPlayer);
 void sithMulti_InitTick(uint32_t tickrate);
 int sithMulti_ProcessJoinRequest(SithMessage *pMsg);
 void sithMulti_Update(int msecDeltaTime);
-#ifdef PLATFORM_JKZONE
-void sithMulti_FeedKeyframe(int idTo); // Added
-#endif
 uint32_t sithMulti_GetPlayerIndexByID(int playerID);
 int sithMulti_Ping(int idTo);
+int sithMulti_JoinerHas(int idTo, const void* pData, uint32_t len);
+int sithMulti_IsComingIn(uint32_t slot);
+int sithMulti_ShouldReportDisconnect(uint32_t idPlayer);
+void sithMulti_FeedKeyframe(int idTo);
+void sithMulti_ReconcileRestoredThings(void);
+
+// Whether the session is a campaign (Host Co-op, or a room with a JKCP
+// record), and whether it's being played. The campaign rules (jkCoop.c) go by
+// IsCoop. MULTIMODEFLAG_COOP without either is Experimental Co-op.
+int sithMulti_IsCampaign(void);
 int sithMulti_IsCoop(void);
 void sithMulti_SetCoopMode(int bEnable);
 void sithMulti_ClearCoopFlags(void);

@@ -7,6 +7,11 @@
 #include "Platform/Networking/Basic/stdComm_basic.h"
 #include "Platform/Networking/GNS/stdComm_GNS.h"
 #include "Platform/Networking/None/stdComm_none.h"
+#ifdef PLATFORM_DIRECTPLAY
+#include "Platform/Networking/DirectPlay/stdComm_DirectPlay.h"
+#else
+#define stdComm_bDirectPlay 0
+#endif
 
 #ifdef __cplusplus
 extern "C" {
@@ -139,6 +144,10 @@ void DirectPlay_EnumPlayers(int a);
 int DirectPlay_StartSession(void* a, void* b);
 void DirectPlay_Destroy();
 int DirectPlay_IdkSessionDesc(jkMultiEntry* pEntry);
+#ifdef PLATFORM_GNS
+// Added: how long the host waits after each thing of the level that it sends a joiner, in ms
+int stdComm_GNS_JoinerIntervalMs(int id);
+#endif
 #endif
 
 #ifdef __cplusplus

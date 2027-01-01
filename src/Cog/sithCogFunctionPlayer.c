@@ -8,6 +8,12 @@
 #include "Gameplay/sithInventory.h"
 #include "Gameplay/jkCoop.h"
 
+// Added: the match record. A level's script that gives a player another
+// score, kills, deaths or suicides than the game counted keeps the score by
+// itself (a co-op level's points for its enemies, say), which the lobby is
+// told, so the match is shown by the game's scoreboard and not by its kills.
+#define SITHCOGFUNCTIONPLAYER_SCRIPTED(what, before, after) do { } while (0)
+
 void sithCogFunctionPlayer_SetInvActivated(sithCog *pCog)
 {
     int bActivate = sithCogExec_PopInt(pCog);
@@ -33,7 +39,7 @@ void sithCogFunctionPlayer_SetInvAvailable(sithCog *pCog)
     {
         int bAvailNorm = bAvailable ? 1 : 0;
         sithInventory_SetInventoryAvailable(player, binIdx, bAvailNorm);
-        if (sithMulti_IsCoop() && jkCoop_IsSharedQuestBin(binIdx))
+        if (jkCoop_SharesInvFrom(pCog) && jkCoop_IsSharedQuestBin(binIdx))
         {
             flex_t curAmt = sithInventory_GetInventory(player, binIdx);
             if (sithNet_isServer)
@@ -103,11 +109,11 @@ void sithCogFunctionPlayer_SetGoalFlags(sithCog *pCog)
     int goalIdx = sithCogExec_PopInt(pCog);
     int binIdx = goalIdx + SITHBIN_GOAL00;
     SithThing* player = sithCogExec_PopThing(pCog);
-    if (player && player->type == SITH_THING_PLAYER && player->actorParams.pPlayer && goalIdx >= 0 && binIdx < SITHBIN_NUMBINS)
+    if (player && player->type == SITH_THING_PLAYER && player->actorParams.pPlayer && binIdx >= 0 && binIdx < SITHBIN_NUMBINS)
     {
         cog_flex_t amt = (cog_flex_t)((int)sithInventory_GetInventory(player, binIdx) | flags); // FLEXTODO
         sithInventory_SetInventory(player, binIdx, amt);
-        if (sithMulti_IsCoop() && sithNet_isServer && pCog && !(pCog->flags & SITH_COG_LOCAL))
+        if (sithMulti_IsCoop() && sithNet_isServer && goalIdx >= 0 && !(pCog->flags & SITH_COG_LOCAL))
         {
             jkCoop_SyncGoalFlags(goalIdx, flags, 0, -1);
         }
@@ -120,11 +126,11 @@ void sithCogFunctionPlayer_ClearGoalFlags(sithCog *pCog)
     int goalIdx = sithCogExec_PopInt(pCog);
     int binIdx = goalIdx + SITHBIN_GOAL00;
     SithThing* player = sithCogExec_PopThing(pCog);
-    if (player && player->type == SITH_THING_PLAYER && player->actorParams.pPlayer && goalIdx >= 0 && binIdx < SITHBIN_NUMBINS)
+    if (player && player->type == SITH_THING_PLAYER && player->actorParams.pPlayer && binIdx >= 0 && binIdx < SITHBIN_NUMBINS)
     {
         cog_flex_t amt = (cog_flex_t)((int)sithInventory_GetInventory(player, binIdx) & ~flags); // FLEXTODO
         sithInventory_SetInventory(player, binIdx, amt);
-        if (sithMulti_IsCoop() && sithNet_isServer && pCog && !(pCog->flags & SITH_COG_LOCAL))
+        if (sithMulti_IsCoop() && sithNet_isServer && goalIdx >= 0 && !(pCog->flags & SITH_COG_LOCAL))
         {
             jkCoop_SyncGoalFlags(goalIdx, flags, 1, -1);
         }

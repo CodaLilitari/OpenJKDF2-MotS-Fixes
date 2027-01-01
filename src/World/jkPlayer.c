@@ -34,6 +34,7 @@ int jkTdir_values[JKT_FIELDS];
 #include "Gameplay/sithPlayer.h"
 #include "World/sithWeapon.h"
 #include "World/sithWorld.h"
+#include "World/sithArchLighting.h"
 #include "World/sithSector.h"
 #include "Primitives/rdMatrix.h"
 #include "Devices/sithControl.h"
@@ -228,9 +229,12 @@ int jkPlayer_aMotsFpBins[74] =
 // Added: cvars
 void jkPlayer_StartupVars()
 {
-    sithCvar_RegisterInt("r_fov",                       90,                         &jkPlayer_fov,                      CVARFLAG_LOCAL);
-    sithCvar_RegisterBool("r_fovIsVertical",            1,                          &jkPlayer_fovIsVertical,            CVARFLAG_LOCAL);
-    sithCvar_RegisterBool("r_enableTextureFilter",      0,                          &jkPlayer_enableTextureFilter,      CVARFLAG_LOCAL);
+    // Added: Infernal Machine levels have no player profile, so these are kept for the whole game there.
+    // The defaults are the original's look, 74 degrees across at 4:3.
+    const int viewFlags = Main_bIndy ? CVARFLAG_GLOBAL : CVARFLAG_LOCAL;
+    sithCvar_RegisterInt("r_fov",                       Main_bIndy ? 59 : 90,       &jkPlayer_fov,                      viewFlags);
+    sithCvar_RegisterBool("r_fovIsVertical",            1,                          &jkPlayer_fovIsVertical,            viewFlags);
+    sithCvar_RegisterBool("r_enableTextureFilter",      Main_bIndy,                 &jkPlayer_enableTextureFilter,      viewFlags);
     sithCvar_RegisterBool("r_enableOrigAspect",         0,                          &jkPlayer_enableOrigAspect,         CVARFLAG_LOCAL);
     sithCvar_RegisterBool("r_enableBloom",              0,                          &jkPlayer_enableBloom,              CVARFLAG_LOCAL);
     sithCvar_RegisterBool("r_enableSSAO",               0,                          &jkPlayer_enableSSAO,               CVARFLAG_LOCAL);
@@ -262,7 +266,11 @@ void jkPlayer_StartupVars()
     sithCvar_RegisterBool("r_hidpi",                     0,                         &Window_isHiDpi_tmp,                CVARFLAG_LOCAL|CVARFLAG_READONLY);
     sithCvar_RegisterBool("r_fullscreen",                0,                         &Window_isFullscreen_tmp,           CVARFLAG_LOCAL|CVARFLAG_READONLY);
 #ifdef RDRASTER_SOFTWARE_RENDERER
-    sithCvar_RegisterBool("r_softwareRenderer",          0,                         &rdroid_bSoftwareRenderer,          CVARFLAG_LOCAL);
+    // DroidWorks was made for software. It has no JK player profile, so the choice is kept for the whole game.
+    if (Main_bDroidWorks)
+        sithCvar_RegisterBool("r_softwareRenderer",      1,                         &rdroid_bSoftwareRenderer,          CVARFLAG_GLOBAL);
+    else
+        sithCvar_RegisterBool("r_softwareRenderer",      0,                         &rdroid_bSoftwareRenderer,          CVARFLAG_LOCAL);
 #endif
 
     // TODO: port to SDL
@@ -677,7 +685,7 @@ void jkPlayer_WriteConf(char16_t *name)
     if ( stdConffile_OpenWriteBypass(fpath) )
     {
         stdConffile_Printf("version %d\n", 1);
-        stdConffile_Printf("diff %d\n", jkPlayer_setDiff);
+        stdConffile_Printf("diff %d\n", jkCoop_GetProfileDifficulty());
         jkPlayer_WriteOptionsConf();
         sithWeapon_WriteConf();
         sithControl_WriteConf();
@@ -854,15 +862,17 @@ int jkPlayer_ReadConf(char16_t *name)
     int bReadFirstLine = stdConffile_ReadLine(); // Added: kept for the message below
     if ( bReadFirstLine && _sscanf(jkPlayer_SkipLinePrefix(stdConffile_g_aLine), "version %d", &version) == 1 && version == 1 && stdConffile_ReadLine() ) // Added: jkPlayer_SkipLinePrefix
     {
-        _sscanf(stdConffile_g_aLine, "diff %d", &jkPlayer_setDiff);
-        if ( jkPlayer_setDiff < 0 )
+        int diff = jkCoop_GetProfileDifficulty(); // Added: a campaign plays on its host's
+        _sscanf(stdConffile_g_aLine, "diff %d", &diff);
+        if ( diff < 0 )
         {
-            jkPlayer_setDiff = 0;
+            diff = 0;
         }
-        else if ( jkPlayer_setDiff > 2 )
+        else if ( diff > 2 )
         {
-            jkPlayer_setDiff = 2;
+            diff = 2;
         }
+        jkCoop_SetProfileDifficulty(diff);
         jkPlayer_ReadOptionsConf();
         sithWeapon_ReadConf();
         //jk_printf("%s\n", stdConffile_g_aLine);
@@ -990,7 +1000,7 @@ int jkPlayer_ReadConf(char16_t *name)
         }
 
         stdConffile_Close();
-        jkPlayer_setDiff = 1;
+        jkCoop_SetProfileDifficulty(1);
         sithControl_DefaultInit();
         return 0;
     }
@@ -1162,6 +1172,10 @@ void jkPlayer_DrawPov()
 #endif
 
         flex_t ambLight = stdMath_Clamp(sithCamera_g_pCurCamera->sector->extraLight + sithCamera_g_pCurCamera->sector->ambientLight, 0.0, 1.0);
+#ifdef JKM_LIGHTING
+        // Added: with the baked light of the floor the player stands on, as the player is lit
+        ambLight = sithArchLighting_ThingAmbient(playerThings[playerThingIdx].actorThing, ambLight);
+#endif
 
         rdCamera_SetAmbientLight(&sithCamera_g_pCurCamera->rdCamera, ambLight);
         rdColormap_SetCurrent(sithCamera_g_pCurCamera->sector->colormap);
@@ -1237,12 +1251,24 @@ void jkPlayer_DrawPov()
     }
 }
 
+// Added: the Modern and Vulkan pictures are drawn from a captured scene. The weapon in a hand is a model of its own,
+// so it has to be captured where it is drawn. hand is 0 for the right one and 1 for the left one.
+static void jkPlayer_CaptureHandWeapon(SithThing* thing, jkPlayerInfo* playerInfo, const rdMatrix34* pMat, int hand)
+{
+#ifdef OPENJKDF2_STD3D_SCENE_H
+    sithRender_CaptureModel3ToScene(&playerInfo->rd_thing, pMat, (int32_t)thing->idx + 200000 + hand * 100000,
+                                    thing->sector ? (int32_t)thing->sector->id : -1,
+                                    (float)rdCamera_g_pCurCamera->ambientLight, STD3D_SURF_FLAG_NONE);
+#endif
+}
+
 // Added: the hilt again, in the left hand. A model's joints are only worked
 // out once a frame, where it's first drawn, so they're redone for here.
-static void jkPlayer_DrawSecondHilt(jkPlayerInfo* playerInfo, rdMatrix34* pMat)
+static void jkPlayer_DrawSecondHilt(SithThing* thing, jkPlayerInfo* playerInfo, rdMatrix34* pMat)
 {
     playerInfo->rd_thing.rdFrameNum = rdroid_frameTrue - 1;
     rdThing_Draw(&playerInfo->rd_thing, pMat);
+    jkPlayer_CaptureHandWeapon(thing, playerInfo, pMat, 1);
 }
 
 // Added: with two sabers, a second hilt in the left hand. Only when the
@@ -1493,8 +1519,9 @@ void jkPlayer_renderSaberWeaponMesh(SithThing *thing)
             if (playerInfo->rd_thing.model3)
             {
                 rdThing_Draw(&playerInfo->rd_thing, primaryMat);
+                jkPlayer_CaptureHandWeapon(thing, playerInfo, primaryMat, 0); // Added
                 if (bSecondHilt)
-                    jkPlayer_DrawSecondHilt(playerInfo, secondaryMat); // Added
+                    jkPlayer_DrawSecondHilt(thing, playerInfo, secondaryMat); // Added
             }
 
             if (thing->jkFlags & JKFLAG_SABERON)
@@ -1529,8 +1556,9 @@ void jkPlayer_renderSaberWeaponMesh(SithThing *thing)
         if (playerInfo->rd_thing.model3)
         {
             rdThing_Draw(&playerInfo->rd_thing, primaryMat);
+            jkPlayer_CaptureHandWeapon(thing, playerInfo, primaryMat, 0); // Added
             if (bSecondHilt)
-                jkPlayer_DrawSecondHilt(playerInfo, secondaryMat); // Added
+                jkPlayer_DrawSecondHilt(thing, playerInfo, secondaryMat); // Added
         }
 
         if (thing->jkFlags & JKFLAG_SABERON)
@@ -1679,21 +1707,27 @@ void jkPlayer_SetMpcInfo(char16_t *name, char *model, char *pSoundClass, char *s
     jkPlayer_mpcInfoSet = 1;
     
     // TODO macro these
-    _strncpy(jkPlayer_model, model, 0x1Fu);
+    if (model && jkPlayer_model != model)
+        _strncpy(jkPlayer_model, model, 0x1Fu);
     jkPlayer_model[31] = 0;
-    _strncpy(jkPlayer_soundClass, pSoundClass, 0x1Fu);
+    if (pSoundClass && jkPlayer_soundClass != pSoundClass)
+        _strncpy(jkPlayer_soundClass, pSoundClass, 0x1Fu);
     jkPlayer_soundClass[31] = 0;
-    _strncpy(jkPlayer_sideMat, sidemat, 0x1Fu);
+    if (sidemat && jkPlayer_sideMat != sidemat)
+        _strncpy(jkPlayer_sideMat, sidemat, 0x1Fu);
     jkPlayer_sideMat[31] = 0;
-    _strncpy(jkPlayer_tipMat, tipmat, 0x1Fu);
+    if (tipmat && jkPlayer_tipMat != tipmat)
+        _strncpy(jkPlayer_tipMat, tipmat, 0x1Fu);
     jkPlayer_tipMat[31] = 0;
-    _wcsncpy(jkPlayer_name, name, 0x1Fu);
+    if (name && jkPlayer_name != name)
+        _wcsncpy(jkPlayer_name, name, 0x1Fu);
     jkPlayer_name[31] = 0;
 }
 
 void jkPlayer_SetPlayerName(char16_t *name)
 {
-    _wcsncpy(jkPlayer_name, name, 0x1Fu);
+    if (name && jkPlayer_name != name)
+        _wcsncpy(jkPlayer_name, name, 0x1Fu);
     jkPlayer_name[31] = 0;
 }
 
@@ -2248,7 +2282,7 @@ LABEL_8:
         if ( stdConffile_OpenWriteBypass(v14) )
         {
             stdConffile_Printf("version %d\n", 1);
-            stdConffile_Printf("diff %d\n", jkPlayer_setDiff);
+            stdConffile_Printf("diff %d\n", jkCoop_GetProfileDifficulty());
             jkPlayer_WriteOptionsConf();
             sithWeapon_WriteConf();
             sithControl_WriteConf();
@@ -2286,10 +2320,6 @@ LABEL_8:
     }
 restoreControls:
     // Duplicate and full lists also pass through here after reading the profile.
-#ifdef QOL_IMPROVEMENTS
-    if ( sithMulti_IsCoop() )
-        jkPlayer_setDiff = jkCoop_GetDifficulty();
-#endif
     if ( wasOpen )
         sithControl_Open();
     return result;

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Exercise the production co-op join gate and story menus with a scripted host.
+"""Exercise the production co-op join gate, score screens and story menus with a scripted host.
 
 Run with python3 src/Tests/run_coop_menu_test.py --cc gcc (or clang).
 No assets or network required. GUI drawing, input and transport are stubbed.
@@ -28,6 +28,7 @@ typedef struct SithMessage SithMessage;
 STUBS = r"""
 #include <assert.h>
 #include <stdio.h>
+#include <uchar.h>
 #include "Platform/Networking/jkCoopJoin.h"
 
 typedef struct { int lastClicked; } jkGuiMenu;
@@ -51,8 +52,19 @@ static void jkGui_SetModeGame(void) {}
 static uint32_t stdPlatform_GetTimeMsec(void) { return 0; }
 static void jkCoop_SleepMs(uint32_t ms) { assert(0); }
 static void jkCoop_SendVotePacket(int to, uint8_t op, int player, int choice) { assert(0); }
-static int sithMulti_IsCoop(void) { return sithNet_isMulti; }
+static int campaign;
+static int sithMulti_IsCoop(void) { return sithNet_isMulti && campaign; }
 int jkCoop_IsActive(void) { return sithMulti_IsCoop(); }
+static int intermission, cleanup;
+void jkCoop_IntermissionBegin(int step, int stage)
+{
+    assert(!intermission);
+    assert((step == JK_COOP_STEP_MISSION_END && stage == JK_COOP_STAGE_VOTE)
+           || (step == JK_COOP_STEP_RESULTS && stage == JK_COOP_STAGE_TALLY));
+    intermission = 1;
+}
+void jkCoop_IntermissionEnd(void) { assert(intermission); ++cleanup; intermission = 0; }
+void jkCoop_StoryVoteClose(void) { assert(0); }
 void jkCoop_StoryVoteBegin(void) { ++starts; s_vote = (jkCoopVoteState){ .active = 1 }; }
 void jkCoop_StoryVoteSubmitLocal(int choice) { submitted = choice; }
 void jkCoop_PumpNetwork(void)
@@ -63,9 +75,27 @@ void jkCoop_PumpNetwork(void)
     s_vote.winner = hostResult;
 }
 static void sithMulti_Shutdown(void) { ++shutdowns; }
-static void jkMain_StartNextLevelInEpisode(int first, int branch) { path = branch; }
+static void jkCoopLoadout_GiveSidesPower(void) { assert(s_vote.resolved || !s_vote.active); }
+enum { JK_EPISODE_SINGLEPLAYER = 1, JK_EPISODE_DEATHMATCH = 2, JKM_EPISODE_SABER = 16,
+       SITHBIN_NEW_STARS = 16, SITHBIN_SPEND_STARS = 17 };
+static struct { int type; } jkEpisode_mLoad;
+static int Main_bMotsCompat, jkSmack_gameMode, jkMain_dword_552B98;
+static int advances, tallies, forceMenus, starCount, readyChecks, saved;
+static void stdControl_SetActivation(int on) { assert(!on); }
+void jkCoop_SetLocalReady(int ready, int stage) { assert(!ready && stage == JK_COOP_STAGE_FORCE); }
+void jkCoopLoadout_Keep(void) { ++saved; }
+int jkCoop_RunIntermissionReady(int afterVideo) { assert(!afterVideo); ++readyChecks; return hostResult; }
+static int jkGuiSingleTally_Show(void) { ++tallies; return clicked; }
+static double sithPlayer_GetInvItemAmount(int bin) { return starCount; }
+static void jkPlayer_idkEndLevel(void) { assert(Main_bMotsCompat); }
+static int jkMain_StartNextLevelInEpisode(int first, int branch)
+{
+    path = branch;
+    ++advances;
+    return 1;
+}
 static int jkGuiForce_Show(int a, double b, int c, int d, int *branch, int e)
-{ assert(0); return -1; }
+{ assert(starCount); ++forceMenus; return 1; }
 """
 
 CASES = r"""
@@ -80,13 +110,59 @@ static int jkGuiRend_DisplayAndReturnClicked(jkGuiMenu *menu)
 
 static void setup(int click, int result, int drop)
 {
-    sithNet_isMulti = 1;
+    sithNet_isMulti = campaign = 1;
     clicked = click;
     hostResult = result;
     disconnect = drop;
+    advances = tallies = forceMenus = starCount = readyChecks = cleanup = saved = 0;
     path = -1;
     starts = shutdowns = submitted = unloads = 0;
     sithMulti_quitGameState = jkSmack_stopTick = jkSmack_nextGuiState = 0;
+}
+
+static void checkScores(void)
+{
+    for (int mots = 0; mots <= 1; ++mots)
+    {
+        Main_bMotsCompat = mots;
+        jkSmack_gameMode = 2;
+        for (int host = 0; host <= 1; ++host)
+        {
+            sithNet_isServer = host;
+            for (int saber = 0; saber <= mots; ++saber)
+            {
+                setup(-1, 0, 0);
+                campaign = 0;
+                jkEpisode_mLoad.type = saber ? JKM_EPISODE_SABER : JK_EPISODE_DEATHMATCH;
+                starCount = 1;
+                jkMain_EndLevelScreenShow(0, 0);
+                assert(!tallies && !forceMenus && !readyChecks && !shutdowns);
+                assert(advances == 1 && path == 1 && !jkSmack_stopTick);
+            }
+        }
+        jkEpisode_mLoad.type = JK_EPISODE_SINGLEPLAYER;
+        setup(1, 0, 0);
+        sithNet_isMulti = 0;
+        starCount = 1;
+        jkMain_EndLevelScreenShow(0, 0);
+        assert(tallies == 1 && forceMenus == 1 && advances == 1 && !readyChecks);
+        setup(-1, 0, 0);
+        sithNet_isMulti = 0;
+        jkMain_EndLevelScreenShow(0, 0);
+        assert(tallies == 1 && !advances && jkSmack_stopTick);
+
+        // Even under a multiplayer episode, only a completed ready check advances co-op.
+        jkEpisode_mLoad.type = JK_EPISODE_DEATHMATCH;
+        for (int ready = 0; ready <= 1; ++ready)
+        {
+            setup(1, ready, 0);
+            starCount = 1;
+            jkMain_EndLevelScreenShow(0, 0);
+            assert(tallies == 1 && forceMenus == 1 && cleanup == 1 && saved == 1);
+            assert(readyChecks == 1 && advances == ready && shutdowns == !ready);
+        }
+    }
+    puts("PASS JK and MotS match advance, single-player scores and co-op intermission");
 }
 
 int main(void)
@@ -104,6 +180,11 @@ int main(void)
         }
     }
     cfg.difficulty = 1;
+    cfg.reserved = 1;
+    assert(!jkCoop_CanJoin(&cfg, 1));
+    cfg.reserved = 0;
+    cfg.protocolVersion = 1;
+    assert(!jkCoop_CanJoin(&cfg, 1));
     cfg.protocolVersion = 0;
     assert(!jkCoop_CanJoin(&cfg, 1));
     cfg.protocolVersion = JK_COOP_PROTOCOL_VERSION + 1;
@@ -117,7 +198,7 @@ int main(void)
         setup(light ? JKGUICOOP_BTN_VOTE_B : JKGUICOOP_BTN_VOTE_A, result, 0);
         jkMain_ChoiceShow(0, 0);
         assert(submitted == (light ? JK_COOP_VOTE_DARK : JK_COOP_VOTE_LIGHT));
-        assert(path == light && !shutdowns && starts == 1 && unloads == 1 && !s_vote.active);
+        assert(!intermission && path == light && !shutdowns && starts == 1 && unloads == 1 && !s_vote.active);
         setup(0, result, 0);
         assert(jkGuiDecision_Show() == light && !submitted && starts == 1);
         setup(light ? JKGUIDECISION_A : JKGUIDECISION_B, result, 0);
@@ -129,12 +210,13 @@ int main(void)
     {
         setup(drop == 1 ? 0 : JKGUICOOP_BTN_VOTE_A, JK_COOP_VOTE_DARK, drop);
         jkMain_ChoiceShow(0, 0);
-        assert(path == -1 && shutdowns == 1 && jkSmack_nextGuiState == JK_GAMEMODE_MAIN);
+        assert(!intermission && path == -1 && shutdowns == 1 && jkSmack_nextGuiState == JK_GAMEMODE_MAIN);
         assert(jkSmack_stopTick && unloads == 1 && starts == 1 && !s_vote.active);
         setup(0, JK_COOP_VOTE_LIGHT, drop);
         assert(jkGuiDecision_Show() == 0);
     }
     puts("PASS disconnect while idle and after submission cancels without choosing a path");
+    checkScores();
     return 0;
 }
 """
@@ -150,12 +232,14 @@ def source():
         parts.append(unique_match(rf"^#define {key}\s+.*$", ui, key).group())
     parts.append(extract_block(decision, r"^enum jkGuiDecisionButton_t\b", "buttons") + ";")
     parts.append(extract_block(core, r"^void jkCoop_GetVoteState\(", "vote state"))
+    parts.append(unique_match(r"^#define JKGUICOOP_DOUBLE_CLICK_MS .*$", ui, "double click").group())
     parts.append(extract_block(ui, r"^static void jkGuiCoop_VoteIdle\([^;]*?\)\s*\{", "idle"))
     parts.append(extract_block(ui, r"^int jkGuiCoop_ShowStoryVote\(", "menu"))
     parts.append("static int (*s_fnUiStoryVote)(void) = jkGuiCoop_ShowStoryVote;")
     parts.append(extract_block(core, r"^int jkCoop_RunStoryVote\(", "hook"))
     parts.append(extract_block(decision, r"^int jkGuiDecision_Show\(", "boolean decision"))
     parts.append(extract_block(main, r"^void jkMain_ChoiceShow\(", "campaign branch"))
+    parts.append(extract_block(main, r"^void jkMain_EndLevelScreenShow\(", "end of level"))
     return "\n\n".join(parts + [CASES])
 
 

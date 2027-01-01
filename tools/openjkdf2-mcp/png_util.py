@@ -1,4 +1,4 @@
-"""Pure-stdlib PPM (P6 RGB8) parser, PNG encoder, and PNG header validator."""
+"""Bounded PPM and Indy BMP readers, PNG encoder and header validator."""
 from __future__ import annotations
 
 import base64
@@ -20,7 +20,29 @@ PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 
 
 class ImageError(ValueError):
-    """Raised when an input PPM or PNG image is malformed or exceeds bounds."""
+    """Raised when an input image is malformed or exceeds bounds."""
+
+
+def parse_indy_bmp(data: bytes) -> tuple[int, int, bytes]:
+    """Read the 24-bit, uncompressed, bottom-up BMP written by the Indy game module."""
+    if len(data) < 54 or data[:2] != b"BM":
+        raise ImageError("Missing Indy BMP header")
+    size, reserved, offset, dib, width, height, planes, bpp, compression, declared = struct.unpack_from(
+        "<IIIIiiHHII", data, 2)
+    if (size != len(data) or reserved or offset != 54 or dib != 40 or planes != 1 or bpp != 24
+            or compression or not 1 <= width <= MAX_WIDTH or not 1 <= height <= MAX_HEIGHT):
+        raise ImageError("Unsupported Indy BMP layout")
+    stride = (width * 3 + 3) & ~3
+    if size != offset + height * stride or declared not in (0, height * stride):
+        raise ImageError("Inconsistent Indy BMP pixel size")
+    rgb = bytearray(width * height * 3)
+    for y in range(height):
+        start = offset + (height - 1 - y) * stride
+        row = data[start:start + width * 3]
+        dst = y * width * 3
+        for channel in range(3):
+            rgb[dst + channel:dst + width * 3:3] = row[2 - channel::3]
+    return width, height, bytes(rgb)
 
 
 def parse_ppm(data: bytes) -> tuple[int, int, bytes]:
@@ -137,6 +159,18 @@ def frame_levels(rgb: bytes) -> dict[str, Any]:
     weighted = sum(weight * sum(rgb[i::3]) for i, weight in enumerate((2126, 7152, 722)))
     return {"meanLuma8": round(weighted / (10000 * (len(rgb) // 3)), 3),
             "allBlack": weighted == 0}
+
+
+def convert_indy_bmp_to_png(bmp_path: Path, png_path: Path) -> dict[str, Any]:
+    bmp = _read_regular_image(bmp_path, 54 + MAX_HEIGHT * (3 * MAX_WIDTH + 3))
+    width, height, rgb = parse_indy_bmp(bmp)
+    png = encode_png(width, height, rgb)
+    if len(png) > MAX_PNG_BYTES:
+        raise ImageError("Indy screenshot exceeds the PNG size limit")
+    _write_atomic_bytes(png_path, png)
+    return {"width": width, "height": height, "pngPath": str(png_path), "pngBytes": len(png),
+            "bmpSha256": hashlib.sha256(bmp).hexdigest(), "pngSha256": hashlib.sha256(png).hexdigest(),
+            "levels": frame_levels(rgb), "_raw_png": png}
 
 
 def convert_ppm_file_to_png(ppm_path: Path, png_path: Path, *, levels: bool = False) -> dict[str, Any]:

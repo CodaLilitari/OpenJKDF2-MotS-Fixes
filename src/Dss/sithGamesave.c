@@ -11,13 +11,16 @@
 #include "World/sithSector.h"
 #include "Main/jkGame.h"
 #include "Main/sithMain.h"
+#include "Main/Main.h"
 #include "Engine/sithCamera.h"
+#include "Engine/sithPhysics.h"
 #include "Devices/sithSoundMixer.h"
 #include "World/sithSurface.h"
 #include "Gameplay/sithEvent.h"
 #include "Gameplay/sithTime.h"
 #include "Gameplay/jkRoleplay.h"
 #include "Gameplay/jkCoop.h"
+#include "Gameplay/jkCoopVerbs.h"
 #include "Engine/sithAnimClass.h"
 #include "General/sithStrTable.h"
 #include "General/stdPalEffects.h"
@@ -160,6 +163,28 @@ int sithGamesave_Restore(char *saveFname, int debugNextCheckpoint, int a3)
     return 0;
 }
 
+// Added: A solo save lacks the extra starts made for the party, and can
+// put an unused developer start back in the wrong character's model.
+// Keep the guest places prepared by sithThing_AddSharedStarts. The host
+// and the rest of the world still come from the save.
+static int sithGamesave_IsGuestStart(const SithThing *t)
+{
+    return t->type == SITH_THING_PLAYER && (t->flags & SITH_TF_DISABLED)
+        && t != sithPlayer_g_pLocalPlayerThing && t->actorParams.pPlayer
+        && t->actorParams.pPlayer->pLocalPlayer == t;
+}
+
+static int sithGamesave_DescribesGuestStart(SithMessage *msg)
+{
+    SithWorld *world = sithWorld_g_pCurrentWorld;
+    if (msg->netMsg.msg_size < 2 * sizeof(int16_t))
+        return 0;
+    NETMSG_IN_START(msg);
+    int idx = NETMSG_POPS16();
+    return idx >= 0 && idx < (int)world->numThingsLoaded && NETMSG_POPS16() == SITH_THING_PLAYER
+        && sithGamesave_IsGuestStart(&world->aThings[idx]);
+}
+
 // MOTS altered
 int sithGamesave_RestoreFile(char *fpath)
 {
@@ -173,6 +198,9 @@ int sithGamesave_RestoreFile(char *fpath)
     int bIsOutdatedSave = 0;
     int bIsBinOnly = 0; // Added
     int bCoopHostReload = sithMulti_IsCoop() && sithNet_isServer;
+    int bImportSolo = 0;
+    SithThing *guestRiders[JKPLAYER_NUM_INFOS];
+    int numGuestRiders = 0;
     jkCoopSessionConfig hostConfig;
     if (bCoopHostReload)
         jkCoop_GetSessionConfig(&hostConfig);
@@ -291,7 +319,9 @@ LABEL_11:
     
     // Added: split this apart, g_sithMode is a struct...
     stdConffile_Read((char*)&g_sithMode, sizeof(int32_t));
-    stdConffile_Read((char*)&g_submodeFlags, sizeof(int32_t));
+    if (!stdConffile_Read((char*)&g_submodeFlags, sizeof(int32_t)))
+        goto load_fail;
+    bImportSolo = bCoopHostReload && !(g_submodeFlags & 1u);
     if ( bCoopHostReload )
         g_submodeFlags = (g_submodeFlags | 1u) & ~8u;
     stdConffile_Read((char*)&sithSurface_byte_8EE668, sizeof(int32_t));
@@ -311,7 +341,29 @@ LABEL_11:
         goto skip_free_things;
     }
 
-    sithThing_RemoveWorldThings(sithWorld_g_pCurrentWorld);
+    if (bImportSolo)
+    {
+        SithWorld *world = sithWorld_g_pCurrentWorld;
+        // The platform under a start can be replaced or gone in the save.
+        // Unlink both sides while the old platform is still here (JK Yun).
+        for (uint32_t i = 1; i < jkPlayer_maxPlayers && i < JKPLAYER_NUM_INFOS; ++i)
+        {
+            SithThing *t = jkPlayer_playerInfos[i].pLocalPlayer;
+            if (t && sithGamesave_IsGuestStart(t) && (t->attach_flags & (SITH_ATTACH_THING | SITH_ATTACH_THINGFACE)))
+            {
+                guestRiders[numGuestRiders++] = t;
+                sithThing_DetachThing(t);
+            }
+        }
+        for (uint32_t i = 0; i < world->numThingsLoaded; ++i)
+        {
+            SithThing *t = &world->aThings[i];
+            if (t->type && !sithGamesave_IsGuestStart(t))
+                sithThing_RemoveThing(t);
+        }
+    }
+    else
+        sithThing_RemoveWorldThings(sithWorld_g_pCurrentWorld);
 
 skip_free_things:
     // Apparently this works by interpreting a bunch of netMsg packets from the
@@ -362,9 +414,11 @@ skip_free_things:
         
         int bMsgOk = 1;
         if ( sithComm_netMsgTmp.netMsg.cogMsgId >= DSS_COOP_MIN && sithComm_netMsgTmp.netMsg.cogMsgId <= DSS_COOP_MAX )
-            bMsgOk = jkCoop_ProcessMessage(&sithComm_netMsgTmp);
+            bMsgOk = !bCoopHostReload || jkCoop_RestoreRecord(&sithComm_netMsgTmp);
         else if (bCoopHostReload && sithComm_netMsgTmp.netMsg.cogMsgId == DSS_THINGFULLDESC)
         {
+            if (bImportSolo && sithGamesave_DescribesGuestStart(&sithComm_netMsgTmp))
+                continue;
             // Full thing records are accepted only during world synchronization.
             // Scope the flag to this synchronous save record, never to live traffic.
             g_submodeFlags |= 8u;
@@ -412,6 +466,12 @@ skip_free_things:
 
     sithThing_LoadPostProcess();
     sithPlayer_SetLocalPlayer(0);
+    for (int i = 0; i < numGuestRiders; ++i)
+    {
+        SithThing *t = guestRiders[i];
+        if (sithGamesave_IsGuestStart(t) && !t->attach_flags && t->moveType == SITH_MT_PHYSICS)
+            sithPhysics_FindFloor(t, 1);
+    }
     if ( sithGamesave_func3 )
         sithGamesave_func3();
 
@@ -433,6 +493,10 @@ skip_dss:
         // Preserve the advertised rules and difficulty across saved DSS config.
         jkCoop_ApplySessionConfig(&hostConfig);
         sithMulti_SetCoopMode(1);
+        // Added: A single-player save overwrites the local script flags and player
+        // references set at startup. Keep cameras and other personal effects local.
+        jkCoopVerbs_ShareOut();
+        jkCoop_SettleRestoredLevel();
         sithMulti_ReconcileRestoredThings();
         jkCoop_SyncAllSharedStateTo(-1);
         sithNet_bSyncScores = 1;
@@ -561,6 +625,11 @@ int sithGamesave_Save(char *saveFname, int a2, int a3, char16_t *saveName)
     char tmp_playerName[32]; // [esp+Ch] [ebp-2A0h] BYREF
     char PathName[128]; // [esp+2Ch] [ebp-280h] BYREF
     char16_t v13[256]; // [esp+ACh] [ebp-200h] BYREF
+
+    // dwMain persists its own .plr profile. Shared sithOpenPostProcess and
+    // COGs must not queue a JK .jks write through the absent jkRes services.
+    // The compatibility switch alone still runs jkMain and keeps its saves.
+    if (Main_bDroidWorks) return 0;
 
     if ( (g_submodeFlags & 1) != 0 && !(sithMulti_IsCoop() && sithNet_isServer) )
         return 0;

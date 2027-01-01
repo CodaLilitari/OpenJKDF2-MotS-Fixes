@@ -1367,7 +1367,7 @@ void Window_SdlUpdate()
     }
     stdControl_bControllerEscapeKey_last = stdControl_bControllerEscapeKey;
     
-    if (Window_resized)
+    if (Window_resized && !Main_bIndy) // Altered: Infernal Machine levels have no menu to resize, see ojIndyGame_Advance
     {
         jkMain_FixRes();
         if (!jkGui_SetModeMenu(0))
@@ -1531,10 +1531,11 @@ void Window_SdlVblank()
 #ifdef OPENJKDF2_AGENT_HOOKS
     stdAgent_BeforeSwap();
 #endif
-#ifdef ARCH_WASM
-    if (!jkGuiBuildMulti_bRendering)
-#endif
-    if (!stdHdrDisplay_Present())
+    // Altered: rdFinishFrame ends up here for the character preview too, before
+    // the menu around it is drawn. Window_SdlUpdate shows that frame. A swap
+    // here showed whatever the back buffer held, on drivers that exchange
+    // buffers the previous screen, every other frame. Was only left out on WASM.
+    if (!jkGuiBuildMulti_bRendering && !stdHdrDisplay_Present())
         SDL_GL_SwapWindow(displayWindow);
     //uint32_t after = stdPlatform_GetTimeMsec();
     //printf("%u %u\n", after-before, before-roundtrip);
@@ -2085,6 +2086,7 @@ int Window_Main_Linux(int argc, char** argv)
     Main_Shutdown();
 #ifdef OPENJKDF2_AGENT_HOOKS
     stdAgent_Shutdown();
+    if (stdAgent_DroidMissionFailed()) return 6;
 #endif
     if (Window_bRenderProbe) {
         if (Window_probeCapture == 3) return 0;

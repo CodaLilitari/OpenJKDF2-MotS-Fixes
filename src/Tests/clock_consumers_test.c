@@ -71,6 +71,14 @@ static void sithSoundClass_PlayModeFirst(SithThing*a,int b){}
 static SithThing* sithWeapon_WeaponFire(SithThing*a,SithThing*b,rdVector3*c,rdVector3*d,int e,int f,flex_t g,int h,flex_t i){++aiCalls;observe(3);return NULL;}
 static void sithActor_KillActor(SithThing*a,SithThing*b,int c){}
 #define _memcpy memcpy
+// These clock cases cover solo and ordinary multiplayer, never a campaign host.
+static void jkCoopFoes_Begin(void) { assert(0 && "unexpected co-op AI tick"); }
+static void jkCoopFoes_Look(SithAIControlBlock *actor, int thought)
+{
+    (void)actor;
+    (void)thought;
+    assert(0 && "unexpected co-op AI observation");
+}
 void sithAI_InstinctUpdate(SithAIControlBlock*);
 #include "time.inc"
 #include "weapon.inc"

@@ -21,6 +21,8 @@
 #include <string.h>
 
 static int failures;
+// Added: count actual fragment shader requests, including verification.
+static int loadedFragments;
 #define REQUIRE(expr) do { if (!(expr)) { fprintf(stderr, "Failed: %s\n", #expr); exit(1); } } while (0)
 
 int stdPlatform_Printf(const char *fmt, ...) { return 0; }
@@ -36,6 +38,7 @@ void print_log(GLuint obj)
 /* Load the repository shaders directly without the game resource filesystem. */
 GLuint load_shader_file(const char* filepath, GLenum type)
 {
+    if (type == GL_FRAGMENT_SHADER) ++loadedFragments;
     char path[256], buf[65536];
     snprintf(path, sizeof path, "resource/%s", filepath);
     FILE *f = fopen(path, "rb");
@@ -134,6 +137,82 @@ int main(void)
     REQUIRE(glModernPbr_RenderScene(&scene, &cfg, &draw));
     checkPixel("blackout suppresses bloom", 1, 0, 0, 0);
 
+    /* A JkGfxMod picture with an albedo factor of all zeros only glows. The
+     * blank frame of a muzzle flash shows nothing at all, and the glow of an
+     * explosion is added to the wall, whichever way the face is cut out. */
+    draw.colorFade = 1;
+    for (int k=0; k<3; k++) tri[1].v[k].emissiveRGB[1] = 0;
+    static const unsigned char black[] = {0,0,0,255}, white[] = {255,255,255,255};
+    GLuint only[2];
+    glGenTextures(2, only);
+    for (int i=0; i<2; i++) {
+        glBindTexture(GL_TEXTURE_2D, only[i]);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, 1, 1, 0, GL_RGBA, GL_UNSIGNED_BYTE, i ? white : black);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    }
+    std3D_sceneMaterial_t wall = {.albedoFactor={1,1,1,1}, .roughnessFactor=1};
+    std3D_sceneMaterial_t blank = {.albedoTexId=only[0], .roughnessFactor=1, .matName="blank"};
+    std3D_sceneMaterial_t flash = {.albedoTexId=only[0], .emissiveTexId=only[1], .emissiveFactor={0,0,1},
+                                   .roughnessFactor=1, .matName="flash"};
+    std3D_sceneFrame_t made;
+    std3D_sceneInit(&made);
+    std3D_sceneBeginFrame(&made, 0);
+    tri[0].matId = std3D_sceneRegisterMaterial(&made, &wall);
+    const uint32_t blankId = std3D_sceneRegisterMaterial(&made, &blank);
+    const uint32_t flashId = std3D_sceneRegisterMaterial(&made, &flash);
+    scene.materials = made.materials;
+    scene.materialCount = made.materialCount;
+    const uint32_t cuts[] = {STD3D_SURF_FLAG_TRANSLUCENT, STD3D_SURF_FLAG_ALPHA_TEST, 0};
+    for (int i=0; i<3; i++) {
+        tri[1].surfaceFlags = cuts[i];
+        for (int k=0; k<3; k++) tri[1].v[k].colorRGBA[3] = i==0 ? 0.5f : 1;
+        tri[1].matId = blankId;
+        REQUIRE(glModernPbr_RenderScene(&scene, &cfg, &draw));
+        checkPixel("blank picture", 0, 1, 0, 0);
+        checkPixel("blank picture's glow", 1, 0, 0, 0);
+        tri[1].matId = flashId;
+        REQUIRE(glModernPbr_RenderScene(&scene, &cfg, &draw));
+        checkPixel("glow over the wall", 0, 1, 0, i==0 ? 0.425f : 0.85f);
+        scene.fogEnabled = scene.fogMode = 1; scene.fogEnd = 0.001f;
+        scene.fogMaxOpacity = 1; scene.fogColorRGB[1] = 1;
+        tri[1].matId = blankId;
+        REQUIRE(glModernPbr_RenderScene(&scene, &cfg, &draw));
+        checkPixel("blank picture in fog", 0, 0, 1, 0);
+        scene.fogEnabled = scene.fogMode = 0;
+    }
+    /* The reported first-person flash is in the POV bucket. Exercise the
+     * real lit path as well as unlit compositing, and verify that screen tint
+     * is applied once to the background rather than twice on the empty card. */
+    for (int lit = 0; lit < 2; ++lit) {
+        cfg.gpuLighting = lit;
+        cfg.pbrMaterials = lit;
+        draw.colorAdd[1] = 0.25f;
+        scene.triCount = 1;
+        REQUIRE(glModernPbr_RenderScene(&scene, &cfg, &draw));
+        float background[4];
+        glReadBuffer(GL_COLOR_ATTACHMENT0);
+        glReadPixels(8, 8, 1, 1, GL_RGBA, GL_FLOAT, background);
+        REQUIRE(glGetError() == GL_NO_ERROR && background[1] > 0.01f);
+        scene.triCount = 2;
+        tri[1].surfaceFlags = STD3D_SURF_FLAG_POV_MODEL | STD3D_SURF_FLAG_ALPHA_TEST;
+        tri[1].matId = blankId;
+        REQUIRE(glModernPbr_RenderScene(&scene, &cfg, &draw));
+        checkPixel("empty first-person picture with tint", 0, background[0], background[1], background[2]);
+        tri[1].matId = flashId;
+        REQUIRE(glModernPbr_RenderScene(&scene, &cfg, &draw));
+        checkPixel("first-person glow with tint", 0, background[0], background[1], background[2] + 0.85f);
+        checkPixel("first-person emissive glow", 1, 0, 0, 1);
+    }
+    draw.colorAdd[1] = 0;
+    cfg.pbrMaterials = cfg.gpuLighting = 0;
+    std3D_sceneShutdown(&made);
+    glDeleteTextures(2, only);
+    memset(&scene.fogColorRGB, 0, sizeof scene.fogColorRGB);
+    scene.fogEnd = scene.fogMaxOpacity = 0;
+    scene.materials = NULL;
+    scene.materialCount = 0;
+    tri[0].matId = tri[1].matId = 0;
+
     /* Two coincident light sources, with an occluder between them and the
      * receiver. Only the green source casts shadows, independent of order. */
     draw.colorFade = 1;
@@ -159,6 +238,46 @@ int main(void)
     checkPixel("shadow follows its light", 0, p[0], p[1], p[2]);
     REQUIRE(p[0] > 1.0f && p[1] < 0.001f);
 
+    /* A sky's coordinates are homogeneous with their divisor in red. The edge
+     * of its white half lies in column 12, and without the division in column
+     * 3. The lamps next to it change nothing, and the level's fog has a share
+     * of its own there. */
+    static const unsigned char halves[] = {0,0,0,255, 255,255,255,255};
+    std3D_sceneMaterial_t sky = {.albedoFactor={1,1,1,1}, .roughnessFactor=1};
+    glGenTextures(1, &sky.albedoTexId);
+    glBindTexture(GL_TEXTURE_2D, sky.albedoTexId);
+    glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA8, 2, 1, 0, GL_RGBA, GL_UNSIGNED_BYTE, halves);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+    scene.materials = &sky;
+    scene.materialCount = scene.triCount = 1;
+    tri[0].surfaceFlags = STD3D_SURF_FLAG_SKY;
+    for (int k=0; k<3; k++) {
+        std3D_sceneVertex_t *v = &tri[0].v[k];
+        const float q = 2 + v->pos[0];
+        v->uv[0] = 0.5f * q + 0.2f * (v->pos[0] - 0.5f);
+        v->uv[1] = 0;
+        v->colorRGBA[0] = q;
+        v->colorRGBA[1] = v->colorRGBA[2] = 1;
+    }
+    REQUIRE(glModernPbr_RenderScene(&scene, &cfg, &draw));
+    checkPixel("sky before the edge", 0, 0, 0, 0);
+    for (int k=0; k<3; k++) tri[0].v[k].uv[0] += 0.3f * tri[0].v[k].colorRGBA[0];
+    REQUIRE(glModernPbr_RenderScene(&scene, &cfg, &draw));
+    checkPixel("sky after it", 0, 1, 1, 1);
+    glReadBuffer(GL_COLOR_ATTACHMENT2);
+    glReadPixels(8, 8, 1, 1, GL_RGBA, GL_FLOAT, p);
+    REQUIRE(p[2] > 25000 && p[2] < 65000); /* no distance for GTAO, SSR and SSGI */
+    scene.fogEnabled = scene.fogMode = 1;
+    scene.fogEnd = 0.001f;
+    scene.fogMaxOpacity = 1;
+    REQUIRE(glModernPbr_RenderScene(&scene, &cfg, &draw));
+    checkPixel("sky without fog", 0, 1, 1, 1);
+    scene.fogSky = 0.25f;
+    REQUIRE(glModernPbr_RenderScene(&scene, &cfg, &draw));
+    checkPixel("sky with a quarter of fog", 0, 0.75f, 0.75f, 0.75f);
+    glDeleteTextures(1, &sky.albedoTexId);
+
     /* Draw a single changed pixel. Consecutive TAA frames should blend it,
      * while a frame skipped during a backend switch must start clean. */
     GLuint vao, tex[2];
@@ -178,9 +297,14 @@ int main(void)
         .windowW=16, .windowH=16, .texColor=tex[0], .texVelocity=tex[1], .texPosDepth=tex[1],
         .texBlank=tex[1], .gamma=1, .frameIndex=1};
     post.progTexFbo = glModern_LoadProgramVertFrag("shaders/texfbo_v.glsl", "shaders/texfbo_f.glsl");
-    REQUIRE(post.progTexFbo && glModern_VerifyPostShaders());
+    REQUIRE(post.progTexFbo);
+    const int prior = loadedFragments;
     glGenBuffers(1, &post.vboQuad);
     glGenBuffers(1, &post.iboQuad);
+    // Added: GPU lighting alone needs the existing composite program.
+    // Enabling TAA later should request exactly one new post stage.
+    REQUIRE(glModern_ExecutePostPipeline(&post, &cfg));
+    REQUIRE(loadedFragments == prior);
     cfg.aaMode = STD3D_AA_TAA;
     REQUIRE(glModern_ExecutePostPipeline(&post, &cfg));
     checkPixel("TAA first frame", 0, 1, 1, 1);
@@ -194,12 +318,19 @@ int main(void)
     REQUIRE(glModern_ExecutePostPipeline(&post, &cfg));
     checkPixel("TAA interrupted frame", 0, 0, 0, 0);
 
+    REQUIRE(loadedFragments == prior + 1);
+    REQUIRE(glModern_VerifyPostShaders() && loadedFragments == prior + 9);
+    REQUIRE(glModern_VerifyPostShaders() && loadedFragments == prior + 9);
+
     glDeleteTextures(2, tex);
     glDeleteProgram(post.progTexFbo);
     glDeleteBuffers(1, &post.vboQuad);
     glDeleteBuffers(1, &post.iboQuad);
     glDeleteVertexArrays(1, &vao);
     glModernPbr_Shutdown();
+    glModern_Shutdown();
+    glModern_Init();
+    REQUIRE(glModern_VerifyPostShaders() && loadedFragments == prior + 18);
     glModern_Shutdown();
     glDeleteRenderbuffers(6, rb);
     glDeleteFramebuffers(1, &draw.targetFbo);

@@ -36,6 +36,7 @@ void jkGuiMultiplayer_Shutdown();
 int jkGuiMultiplayer_Show();
 
 int jkGuiMultiplayer_ShowSynchronizing();
+#define JKGUIMULTIPLAYER_SYNC_FOLLOW (2) // campaign moved to a new mission
 
 void jkGuiMultiplayer_idk(jkGuiMenu *pMenu);
 int jkGuiMultiplayer_CogMsgHandleJoining(SithMessage *msg);

@@ -86,4 +86,11 @@ else()
     target_include_directories(ZLIB::ZLIB INTERFACE ${ZLIB_INCLUDE_DIR})
     target_link_directories(ZLIB::ZLIB INTERFACE ${ZLIB_INCLUDE_DIR}/../lib)
 endif()
+# Added: the target names its own headers. Without this a cross build could link
+# zlib but not include it, and a native build took the system's zlib.h, which can
+# be another version than the library linked here.
+set_property(
+    TARGET ZLIB::ZLIB
+    PROPERTY INTERFACE_INCLUDE_DIRECTORIES ${ZLIB_INCLUDE_DIRS}
+)
 add_dependencies(ZLIB::ZLIB ${ZLIB_TARGET_NAME})

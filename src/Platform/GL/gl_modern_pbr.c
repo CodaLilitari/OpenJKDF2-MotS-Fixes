@@ -423,16 +423,28 @@ static int pbr_triBucket(uint32_t surfaceFlags)
     return 0;
 }
 
-static const std3D_sceneTri_t* s_sortTris = NULL;
+/* A picture that only glows (JkGfxMod explosions, bolts and muzzle flashes: an albedo factor
+ * without alpha) covers nothing, so it is added to the scene like any translucent face. */
+static uint32_t pbr_triFlags(const std3D_sceneFrame_t* scene, const std3D_sceneTri_t* tri)
+{
+    uint32_t flags = tri->surfaceFlags;
+    if (tri->matId < scene->materialCount && scene->materials[tri->matId].albedoFactor[3] == 0.0f)
+        flags = (flags & ~STD3D_SURF_FLAG_ALPHA_TEST) | STD3D_SURF_FLAG_TRANSLUCENT;
+    return flags;
+}
+
+static const std3D_sceneFrame_t* s_sortScene = NULL;
 static int pbr_compareTriIndex(const void* a, const void* b)
 {
     uint32_t ia = *(const uint32_t*)a;
     uint32_t ib = *(const uint32_t*)b;
-    const std3D_sceneTri_t* ta = &s_sortTris[ia];
-    const std3D_sceneTri_t* tb = &s_sortTris[ib];
+    const std3D_sceneTri_t* ta = &s_sortScene->tris[ia];
+    const std3D_sceneTri_t* tb = &s_sortScene->tris[ib];
+    const uint32_t flagsA = pbr_triFlags(s_sortScene, ta);
+    const uint32_t flagsB = pbr_triFlags(s_sortScene, tb);
 
-    int ba = pbr_triBucket(ta->surfaceFlags);
-    int bb = pbr_triBucket(tb->surfaceFlags);
+    int ba = pbr_triBucket(flagsA);
+    int bb = pbr_triBucket(flagsB);
     if (ba != bb) return (ba < bb) ? -1 : 1;
 
     /* Preserve submission order for translucent faces so alpha sorting stays intact */
@@ -442,16 +454,16 @@ static int pbr_compareTriIndex(const void* a, const void* b)
     /* Inside bucket 2 (POV weapon + first-person saber), draw opaque hilt before translucent blade */
     if (ba == 2)
     {
-        int transA = (ta->surfaceFlags & (STD3D_SURF_FLAG_TRANSLUCENT | STD3D_SURF_FLAG_SABER_BLADE)) ? 1 : 0;
-        int transB = (tb->surfaceFlags & (STD3D_SURF_FLAG_TRANSLUCENT | STD3D_SURF_FLAG_SABER_BLADE)) ? 1 : 0;
+        int transA = (flagsA & (STD3D_SURF_FLAG_TRANSLUCENT | STD3D_SURF_FLAG_SABER_BLADE)) ? 1 : 0;
+        int transB = (flagsB & (STD3D_SURF_FLAG_TRANSLUCENT | STD3D_SURF_FLAG_SABER_BLADE)) ? 1 : 0;
         if (transA != transB) return (transA < transB) ? -1 : 1;
     }
 
     if (ta->matId != tb->matId)
         return (ta->matId < tb->matId) ? -1 : 1;
 
-    uint32_t fa = ta->surfaceFlags & (STD3D_SURF_FLAG_ALPHA_TEST | STD3D_SURF_FLAG_SKY | STD3D_SURF_FLAG_SABER_BLADE | STD3D_SURF_FLAG_TRANSLUCENT);
-    uint32_t fb = tb->surfaceFlags & (STD3D_SURF_FLAG_ALPHA_TEST | STD3D_SURF_FLAG_SKY | STD3D_SURF_FLAG_SABER_BLADE | STD3D_SURF_FLAG_TRANSLUCENT);
+    uint32_t fa = flagsA & (STD3D_SURF_FLAG_ALPHA_TEST | STD3D_SURF_FLAG_SKY | STD3D_SURF_FLAG_SABER_BLADE | STD3D_SURF_FLAG_TRANSLUCENT);
+    uint32_t fb = flagsB & (STD3D_SURF_FLAG_ALPHA_TEST | STD3D_SURF_FLAG_SKY | STD3D_SURF_FLAG_SABER_BLADE | STD3D_SURF_FLAG_TRANSLUCENT);
     if (fa != fb) return (fa < fb) ? -1 : 1;
     return (ia < ib) ? -1 : (ia > ib ? 1 : 0);
 }
@@ -552,7 +564,7 @@ int glModernPbr_RenderScene(const std3D_sceneFrame_t* scene,
     for (uint32_t i = 0; i < triCount; ++i)
         s_triOrder[i] = i;
 
-    s_sortTris = scene->tris;
+    s_sortScene = scene;
     qsort(s_triOrder, triCount, sizeof(uint32_t), pbr_compareTriIndex);
 
     /* Pack sorted vertices & build merged state batches */
@@ -567,8 +579,9 @@ int glModernPbr_RenderScene(const std3D_sceneFrame_t* scene,
     for (uint32_t i = 0; i < triCount; ++i)
     {
         const std3D_sceneTri_t* tri = &scene->tris[s_triOrder[i]];
-        int bucket = pbr_triBucket(tri->surfaceFlags);
-        uint32_t keyFlags = tri->surfaceFlags & stateMask;
+        const uint32_t triFlags = pbr_triFlags(scene, tri);
+        int bucket = pbr_triBucket(triFlags);
+        uint32_t keyFlags = triFlags & stateMask;
 
         if (batchCount == 0 ||
             s_cpuBatches[batchCount - 1].bucket != bucket ||
@@ -816,8 +829,8 @@ int glModernPbr_RenderScene(const std3D_sceneFrame_t* scene,
     camUbo.fogParams[1]   = (scene->fogMode == 1)
         ? (1.0f / (fogRange > 1e-4f ? fogRange : 1e-4f))
         : scene->fogDensity;
-    camUbo.fogParams[2]   = 1.0f;
-    camUbo.fogParams[3]   = 0.35f;
+    camUbo.fogParams[2]   = scene->fogMaxOpacity;
+    camUbo.fogParams[3]   = scene->fogSky;
 
     camUbo.shadowParams[0] = (s_shadowSize > 0) ? (1.0f / (float)s_shadowSize) : (1.0f / 1024.0f);
     camUbo.shadowParams[1] = 0.0018f;

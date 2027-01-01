@@ -53,6 +53,7 @@ void jkHud_Close();
 int jkHud_ClearRects(int unk);
 MATH_FUNC void jkHud_Draw();
 MATH_FUNC void jkHud_DrawGPU();
+int jkHud_GetThirdPersonAimPoint(int* pX, int* pY); // Added: where on the screen the player aims in third person
 int jkHud_GetWeaponAmmo(SithThing *player);
 int jkHud_Chat();
 void jkHud_SendChat(char a1);
