@@ -20,6 +20,7 @@ The gate preserves the existing tests and their sanitizer settings:
 | --- | --- |
 | Fork helpers | Inventory bindings and material-cache helpers |
 | COG locality | UBSan |
+| GetSurfaceAdjoin on solid walls | ASan + UBSan |
 | Backpacks | UBSan |
 | Team models | UBSan |
 | Bitmap conversion | UBSan |
