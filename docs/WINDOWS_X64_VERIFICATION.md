@@ -110,7 +110,7 @@ The workflow YAML can additionally be checked with `actionlint`.
 ## Attribution
 
 Adapted from `.github/workflows/windows-x64-retail-fidelity.yml` in
-[CodaLilitari/OpenJKDF2-MotS-Fixes at 6fa54630](https://github.com/CodaLilitari/OpenJKDF2-MotS-Fixes/blob/6fa54630a123485d8c7b602c47992613a1f397b5/.github/workflows/windows-x64-retail-fidelity.yml),
+[CodaLilitari/OpenJedaii at 6fa54630](https://github.com/CodaLilitari/OpenJedaii/blob/6fa54630a123485d8c7b602c47992613a1f397b5/.github/workflows/windows-x64-retail-fidelity.yml),
 with historical source author andreipemberton. Adaptation by Coda Lilitari retains
 its source/submodule provenance, PE/import, dependency-license and hash checks,
 and scopes delivery to upstream verification records.

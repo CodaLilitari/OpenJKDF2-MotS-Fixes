@@ -18,6 +18,7 @@
 // binary; the loaders inline `operator new` + the ctors).
 
 #include "Dw/stdBitmapRle2.h"
+#include "Dw/dwDisplay.h" // Added: dwDisplay_Under
 #include "Dw/dwImage.h"
 #include "Dw/dwImageVBuf.h"
 #include "Dw/dwString.h"
@@ -402,7 +403,7 @@ static void RLE_decompress_type1_colormap(dwImageBits* pDest, uint8_t* pData,
                             {
                                 uint8_t src = *pOp++;
                                 if (src != 0)
-                                    *pDst = pTable[(unsigned int)*pDst * 0x100 + src];
+                                    *pDst = pTable[(unsigned int)dwDisplay_Under(pDest, pDst) * 0x100 + src];
                                 pDst++;
                                 n--;
                             } while (n != 0);
@@ -457,7 +458,7 @@ static void RLE_decompress_type1_colormap(dwImageBits* pDest, uint8_t* pData,
                         uint8_t* pDst = (uint8_t*)pDest->pPixels + pDest->stride * (int)row + (int)sVar6;
                         do
                         {
-                            *pDst = pTable[(unsigned int)*pDst * 0x100 + value];
+                            *pDst = pTable[(unsigned int)dwDisplay_Under(pDest, pDst) * 0x100 + value];
                             pDst++;
                             n--;
                         } while (n != 0);

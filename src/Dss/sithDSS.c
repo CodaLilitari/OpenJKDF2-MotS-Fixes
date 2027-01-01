@@ -121,6 +121,11 @@ void sithDSS_SurfaceStatus(SithSurface *pSurf, int idTo, int outstream)
         NETMSG_PUSHU32(pSurf->pAdjoin->flags);
     }
     
+#if defined(SITH_DEBUG_STRUCT_NAMES) || defined(SDL2_RENDER) || defined(RDMATERIAL_LRU_LOAD_UNLOAD)
+    // Optional protocol-v2 name. The peers can have different graphics packs.
+    if (outstream & 1)
+        NETMSG_PUSHSTR(pSurf->surfaceInfo.face.material ? pSurf->surfaceInfo.face.material->mat_fpath : "", 0x20);
+#endif
     NETMSG_END(DSS_SURFACESTATUS);
     
     sithComm_SendMsgToPlayer(&sithComm_netMsgTmp, idTo, outstream, 1);
@@ -144,10 +149,6 @@ int sithDSS_ProcessSurfaceStatus(SithMessage *pMsg)
     surface->surfaceInfo.face.material = sithMaterial_GetMaterialByIndex(NETMSG_POPS32());
 
     v4 = NETMSG_POPS16();
-    if ( v4 == -1 || !surface->surfaceInfo.face.material || v4 >= surface->surfaceInfo.face.material->num_texinfo )
-        surface->surfaceInfo.face.wallCel = -1;
-    else
-        surface->surfaceInfo.face.wallCel = v4;
 
     surface->surfaceInfo.face.texVertOffset = NETMSG_POPVEC2();
     surface->surfaceInfo.face.extraLight = NETMSG_POPF32();
@@ -158,6 +159,23 @@ int sithDSS_ProcessSurfaceStatus(SithMessage *pMsg)
 
     if ( surface->pAdjoin )
         surface->pAdjoin->flags = NETMSG_POPU32();
+
+    // Added: the material by name when the sender gave it, since its index
+    // can differ between two PCs (sithDSS_SurfaceStatus).
+    if ( NETMSG_IN_LEFT(pMsg) >= 0x20 )
+    {
+        char matName[0x20];
+        NETMSG_POPSTR(matName, 0x20);
+        rdMaterial* pByName = sithMaterial_FindByName(matName);
+        if ( pByName )
+            surface->surfaceInfo.face.material = pByName;
+    }
+
+    // Moved after the name: the cel is checked against the material used.
+    if ( v4 == -1 || !surface->surfaceInfo.face.material || v4 >= surface->surfaceInfo.face.material->num_texinfo )
+        surface->surfaceInfo.face.wallCel = -1;
+    else
+        surface->surfaceInfo.face.wallCel = v4;
 
     return 1;
 }
@@ -292,7 +310,7 @@ void sithDSS_AIStatus(SithAIControlBlock *pLocal, int idTo, int outstream)
 
     NETMSG_START;
 
-    if ( sithNet_isMulti && (outstream & 1) != 0 )
+    if ( sithMulti_IsCoop() && (outstream & 1) != 0 )
     {
         NETMSG_PUSHS16(-2);
         NETMSG_PUSHS32(pLocal->thing->guid);
@@ -564,7 +582,11 @@ void sithDSS_AnimStatus(rdSurface *pAnim, int idTo, int outstream)
     NETMSG_PUSHU32(pAnim->flags);
     if (pAnim->flags & 0xC0000)
     {
-        NETMSG_PUSHS32(pAnim->parent_thing->idx);
+        // Added: a campaign's by its guid, as in sithDSS_PuppetStatus. The
+        // level's own things have the same number for both.
+        int bGuid = sithMulti_IsCoop() && (outstream & 1) != 0;
+        int parentNum = !pAnim->parent_thing ? -1 : bGuid ? pAnim->parent_thing->guid : pAnim->parent_thing->idx;
+        NETMSG_PUSHS32(parentNum);
         NETMSG_PUSHU32(pAnim->signature);
     }
     if (pAnim->flags & 0x20000)
@@ -592,6 +614,10 @@ void sithDSS_AnimStatus(rdSurface *pAnim, int idTo, int outstream)
     if (pAnim->flags & 0x2000000)
         NETMSG_PUSHS32(pAnim->sector->id);
     
+#if defined(SITH_DEBUG_STRUCT_NAMES) || defined(SDL2_RENDER) || defined(RDMATERIAL_LRU_LOAD_UNLOAD)
+    if ((outstream & 1) && (pAnim->flags & 0x10000))
+        NETMSG_PUSHSTR(pAnim->material ? pAnim->material->mat_fpath : "", 0x20);
+#endif
     NETMSG_END(DSS_SURFACE);
     
     sithComm_SendMsgToPlayer(&sithComm_netMsgTmp, idTo, outstream, 1);
@@ -606,7 +632,27 @@ int sithDSS_ProcessAnimStatus(SithMessage *pMsg)
     NETMSG_IN_START(pMsg);
 
     int idx = NETMSG_POPS32();
-    rdsurface = sithSurface_GetByIdx(idx);
+    // Added: a campaign's joiners keep the host's number for it, and take it
+    // whole (sithSurface_CoopTake).
+    int bCoop = sithMulti_IsCoop() && !sithNet_isServer;
+    rdSurface coopAnim;
+    if (bCoop)
+    {
+        memset(&coopAnim, 0, sizeof(coopAnim));
+        rdsurface = &coopAnim;
+    }
+    else
+    {
+        rdsurface = sithSurface_GetByIdx(idx);
+        // Added: A co-op host rebuilds things before reading saved animations.
+        // A temporary effect in this slot would otherwise leave its parent on
+        // a restored wall, stopping the wall as soon as that thing disappears.
+        if (rdsurface && sithMulti_IsCoop())
+        {
+            memset(rdsurface, 0, sizeof(*rdsurface));
+            rdsurface->index = idx;
+        }
+    }
     if (!rdsurface) {
         rdsurface = sithSurface_Alloc();
     }
@@ -618,6 +664,8 @@ int sithDSS_ProcessAnimStatus(SithMessage *pMsg)
 
 
     rdsurface->flags = NETMSG_POPU32();
+    if (!rdsurface->flags && bCoop) // Added
+        return sithSurface_CoopTake(idx, &coopAnim);
     if (!rdsurface->flags )
     {
         sithSurface_StopAnim(rdsurface);
@@ -626,7 +674,13 @@ int sithDSS_ProcessAnimStatus(SithMessage *pMsg)
     
     if (rdsurface->flags & 0xC0000)
     {
-        rdsurface->parent_thing = sithThing_GetThingByIndex(NETMSG_POPS32());
+        int thingRef = NETMSG_POPS32();
+        rdsurface->parent_thing = bCoop ? sithThing_GetGuidThing(thingRef) : sithThing_GetThingByIndex(thingRef);
+        if (bCoop && !rdsurface->parent_thing) // the thing is gone here, so is its animation
+        {
+            rdsurface->flags = 0;
+            return sithSurface_CoopTake(idx, rdsurface);
+        }
         if ( rdsurface->parent_thing && rdsurface->parent_thing->renderData.type == RD_THING_SPRITE3 )
             rdsurface->material = rdsurface->parent_thing->renderData.sprite3->face.material;
         rdsurface->signature = NETMSG_POPU32();
@@ -671,6 +725,18 @@ int sithDSS_ProcessAnimStatus(SithMessage *pMsg)
     if (rdsurface->flags & 0x2000000)
         rdsurface->sector = sithSector_GetPtrFromIdx(NETMSG_POPS32());
 
+    // Added: the material by name when the sender gave it (sithDSS_AnimStatus).
+    if ((rdsurface->flags & 0x10000) && NETMSG_IN_LEFT(pMsg) >= 0x20)
+    {
+        char matName[0x20];
+        NETMSG_POPSTR(matName, 0x20);
+        rdMaterial* pByName = sithMaterial_FindByName(matName);
+        if (pByName)
+            rdsurface->material = pByName;
+    }
+
+    if (bCoop) // Added
+        return sithSurface_CoopTake(idx, &coopAnim);
     return 1;
 }
 
@@ -1048,7 +1114,7 @@ void sithDSS_PuppetStatus(SithThing *pThing, int idTo, int outstream)
 
     rdPuppet* puppet = pThing->renderData.puppet;
 
-    if ( sithNet_isMulti && (outstream & 1) != 0 )
+    if ( sithMulti_IsCoop() && (outstream & 1) != 0 )
     {
         NETMSG_PUSHS32(-2);
         NETMSG_PUSHS32(pThing->guid);
@@ -1079,6 +1145,14 @@ void sithDSS_PuppetStatus(SithThing *pThing, int idTo, int outstream)
         NETMSG_PUSHS32(pThing->puppet->otherTrack);
         NETMSG_PUSHS16(pThing->puppet->field_0);
         NETMSG_PUSHS16(pThing->puppet->field_4);
+    }
+    // Added: and the number each is stopped by (sithDSSThing_ProcessStopKey),
+    // which goes out only when one starts: who comes into a campaign later
+    // couldn't stop a pump.
+    if ( sithMulti_IsCoop() && (outstream & 1) != 0 )
+    {
+        for (int i = 0; i < 4; i++)
+            NETMSG_PUSHS32(puppet->aTracks[i].field_130);
     }
     
     NETMSG_END(DSS_SYNCPUPPET);
@@ -1147,13 +1221,22 @@ int sithDSS_ProcessPuppetStatus(SithMessage *pMsg)
                 continue;
             }
 
+            // Save records lack the v2 network suffix. Restore the host key
+            // number for scripted objects so StopKey still works after a load.
+            if (thingRef != -2 && thing->type != SITH_THING_PLAYER && sithMulti_IsCoop())
+                rdpuppet->aTracks[i].field_130 = (1 << 16) | (i + 1);
+
             // Added: Fix lingering animations?
+            // The message doesn't say how long a fade takes: 0.1 s, as
+            // everywhere (sithPuppet.c). It used to be a second for each of
+            // the key's frames per second, and who came in as an opening scene
+            // began saw it from a wrong angle.
             if ( rdpuppet->aTracks[i].status & 8) {
-                rdPuppet_FadeOutTrack(rdpuppet, i, rdpuppet->aTracks[i].speed);
+                rdPuppet_FadeOutTrack(rdpuppet, i, 0.1);
             }
             else if ( rdpuppet->aTracks[i].status & 4) {
                 int tmp = rdpuppet->aTracks[i].status; // TODO idk if this is needed but idk
-                rdPuppet_FadeInTrack(rdpuppet, i, rdpuppet->aTracks[i].speed);
+                rdPuppet_FadeInTrack(rdpuppet, i, 0.1);
                 rdpuppet->aTracks[i].status = tmp;
             }
         }
@@ -1169,6 +1252,15 @@ int sithDSS_ProcessPuppetStatus(SithMessage *pMsg)
         
         sithPuppet_SetArmedMode(thing, NETMSG_POPS16());
         sithPuppet_SetMoveMode(thing, NETMSG_POPS16());
+    }
+    if ( thingRef == -2 && NETMSG_IN_LEFT(pMsg) >= 16 ) // Added
+    {
+        for (int i = 0; i < 4; i++)
+        {
+            rdpuppet->aTracks[i].field_130 = NETMSG_POPS32();
+            if ( rdpuppet->aTracks[i].status )
+                rdPuppet_SetCallback(rdpuppet, i, sithPuppet_DefaultCallback);
+        }
     }
     return 1;
 }

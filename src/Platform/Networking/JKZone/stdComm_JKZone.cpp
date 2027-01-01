@@ -212,25 +212,51 @@ static void TakeEntryHits(const jkMultiEntry* pEntry)
                                    stdComm_JKZone_ClampReach(hits >> 8));
 }
 
-// Split trailing "JKCP" Co-op metadata (32 hex chars = 16 bytes) off a tail
-// so jkzone::content sees only the optional "JKMD" mod tail prefix.
-static void SplitCoopTail(const std::string& rawTail, std::string& modTailOut, bool& hasCoopOut, jkCoopSessionConfig& coopOut)
+// A complete JKMD descriptor is an ordinary room, even when its name or
+// fingerprint ends in the bytes of a JKCP record. Only consume JKCP at a
+// record boundary. A campaign with a mod, or with an incompatible header,
+// must never fall through to ordinary multiplayer's content transfers.
+static bool SplitCoopTail(const std::string& tail, std::string& mod, bool& campaign, jkCoopSessionConfig& cfg)
 {
-    hasCoopOut = false;
-    memset(&coopOut, 0, sizeof(coopOut));
-    if (rawTail.size() >= JK_COOP_META_HEX_SIZE)
+    mod.clear();
+    campaign = false;
+    cfg = {};
+    if (tail.empty())
+        return true;
+
+    uint8_t header[7];
+    if (tail.size() >= 14 && FromHex(tail.c_str(), header, sizeof(header)) && !memcmp(header, "JKMD", 4))
     {
-        size_t pos = rawTail.size() - JK_COOP_META_HEX_SIZE;
-        uint8_t rawBytes[JK_COOP_META_WIRE_SIZE];
-        if (FromHex(rawTail.c_str() + pos, rawBytes, JK_COOP_META_WIRE_SIZE) &&
-            jkCoop_DecodeMeta(rawBytes, JK_COOP_META_WIRE_SIZE, &coopOut))
-        {
-            hasCoopOut = true;
-            modTailOut = rawTail.substr(0, pos);
-            return;
-        }
+        const int flags = header[5];
+        const size_t bytes = 7 + ((flags & 1) ? 32 : 0) + ((flags & 2) ? 16 : 0) + header[6];
+        if (header[4] != 2 || !flags || (flags & ~3) || header[6] > 63 ||
+            !!(flags & 1) != !!header[6] || tail.size() != bytes * 2 || tail.size() > JKZONE_MAX_TAIL_HEX)
+            return false;
+        mod = tail;
+        return true;
     }
-    modTailOut = rawTail;
+
+    uint8_t raw[JK_COOP_META_WIRE_SIZE];
+    if (tail.size() != JK_COOP_META_HEX_SIZE || !FromHex(tail.c_str(), raw, sizeof(raw)) || memcmp(raw, "JKCP", 4))
+        return false;
+    campaign = true;
+    // Keep an unsupported campaign identifiable in the lobby, with a config
+    // that cannot pass jkCoop_CanJoin. The welcome is checked separately.
+    if (!jkCoop_DecodeMeta(raw, sizeof(raw), &cfg))
+        cfg = {};
+    return true;
+}
+
+static bool CampaignRoom(const jkMultiEntry& entry, const jkCoopSessionConfig& cfg, bool mots)
+{
+    const char* ep = entry.episodeGobName;
+    const char* map = entry.mapJklFname;
+    const char* ext = strrchr(map, '.');
+    return (entry.multiModeFlags & MULTIMODEFLAG_COOP) && jkCoop_CanJoin(&cfg, mots)
+        && entry.field_E0 == 10 && entry.maxPlayers >= 2 && entry.maxPlayers <= JKPLAYER_NUM_INFOS
+        && !(entry.sessionFlags & SESSIONFLAG_20)
+        && (!__strcmpi(ep, mots ? "jkm" : "jk1") || !__strcmpi(ep, mots ? "jkm.goo" : "jk1.gob"))
+        && ext && ext != map && !__strcmpi(ext, ".jkl") && !strpbrk(map, "/\\:");
 }
 
 // An entry, then the hex of an optional "JKMD" mod tail and/or "JKCP" Co-op tail.
@@ -245,8 +271,12 @@ static bool EntryFromHex(const std::string& hex, jkMultiEntry* pOut, std::string
         return false;
     if (!FromHex(hex.c_str(), pOut, sizeof(jkMultiEntry)))
         return false;
-    SplitCoopTail(rawTail, modTail, hasCoop, coopOut);
-    return true;
+    if (!memchr(pOut->episodeGobName, 0, sizeof(pOut->episodeGobName))
+        || !memchr(pOut->mapJklFname, 0, sizeof(pOut->mapJklFname))
+        || pOut->serverName[31] || pOut->wPassword[31])
+        return false;
+    return SplitCoopTail(rawTail, modTail, hasCoop, coopOut)
+        && (!hasCoop || (pOut->multiModeFlags & MULTIMODEFLAG_COOP));
 }
 
 static std::string EntryHex(const jkMultiEntry* pEntry)
@@ -431,18 +461,8 @@ static void PeerLeft(int id)
     Net::Get().ClosePeer((uint32_t)id);
     content::PeerLeft(id);
 
-    // Only players who finished joining, like GNSServer.
-    uint32_t limit = jkPlayer_maxPlayers > JKPLAYER_NUM_INFOS ? JKPLAYER_NUM_INFOS : jkPlayer_maxPlayers;
-    for (uint32_t i = 0; i < limit; i++)
-    {
-        if (!i && jkGuiNetHost_bIsDedicated)
-            continue;
-        if ((jkPlayer_playerInfos[i].flags & 2) && jkPlayer_playerInfos[i].playerNetId == (uint32_t)id)
-        {
-            J.disconnected.push_back(id);
-            break;
-        }
-    }
+    if (sithMulti_ShouldReportDisconnect((uint32_t)id))
+        J.disconnected.push_back(id);
 }
 
 // The lobby says player id left. With their direct link still up they're
@@ -500,8 +520,8 @@ static void HandleList(const std::string& args)
             continue;
         // Filter before counting the shortcut's 32 slots. A busy shared lobby
         // may list competitive rooms ahead of the first campaign.
-        const bool coop = (pEntry->multiModeFlags & MULTIMODEFLAG_COOP) != 0;
-        if (!coop && (J.coopMode || J.listHasCoop[n]))
+        // Experimental co-op sets the flag too, but has no campaign metadata.
+        if (J.coopMode && !J.listHasCoop[n])
             continue;
         // Never show JK1 Demo rooms in MotS mode. In JK1 mode: when demo-only
         // mode (-jkzoneDemo / OPENJKDF2_JKZONE_DEMO=1) is active, list ONLY
@@ -530,7 +550,8 @@ static void HandleList(const std::string& args)
         pEntry->guidInstance.a = 0x4A4B5753; // "JKWS"
         pEntry->guidInstance.b = (uint32_t)room;
         // The join screen checks this is 10 (the version).
-        pEntry->field_E0 = 10;
+        if (!J.listHasCoop[n])
+            pEntry->field_E0 = 10;
         n++;
     }
     J.numListed = n;
@@ -626,7 +647,8 @@ static void HandleText(const std::string& text)
             J.id = (uint32_t)atoi(arg1.c_str());
             JKZ_VERBOSE("JKZone: we are ID %x", J.id);
             J.storedEntryEnum = entry;
-            J.storedEntryEnum.field_E0 = 10;
+            if (!hasCoop)
+                J.storedEntryEnum.field_E0 = 10;
             J.storedTailEnum = tail;
             J.joinedHasCoop = hasCoop;
             J.joinedCoop = coopCfg;
@@ -1040,9 +1062,15 @@ void stdComm_JKZone_GetCoopLobby(char16_t* pwOut, int maxChars)
     stdString_SafeWStrCopy(pwOut, J.coopLobbyW[0] ? J.coopLobbyW : kDefaultLobby, maxChars);
 }
 
+int stdComm_JKZone_IsCampaign(int idx)
+{
+    return idx >= 0 && idx < J.numShown && J.shownHasCoop[idx];
+}
+
 int stdComm_JKZone_GetEntryCoopMeta(int idx, struct jkCoopSessionConfig* pOut)
 {
-    if (!pOut || idx < 0 || idx >= J.numShown || !J.shownHasCoop[idx])
+    if (!pOut || !stdComm_JKZone_IsCampaign(idx) ||
+        !CampaignRoom(jkGuiMultiplayer_aEntries[idx], J.shownCoop[idx], !!Main_bMotsCompat))
         return 0;
     *pOut = J.shownCoop[idx];
     return 1;
@@ -1255,9 +1283,10 @@ int stdComm_JKZone_Open(int idx, char16_t* pwPassword)
         return 0x80004005;
     const int room = J.shownRooms[idx];
     const jkMultiEntry& listed = jkGuiMultiplayer_aEntries[idx];
-    const bool expectedCoop = (listed.multiModeFlags & MULTIMODEFLAG_COOP) != 0;
-    if ((J.coopMode && !expectedCoop) || expectedCoop != J.shownHasCoop[idx] ||
-        (expectedCoop && !jkCoop_CanJoin(&J.shownCoop[idx], Main_bMotsCompat)))
+    const bool expectedCoop = J.shownHasCoop[idx];
+    const int listedFlag = listed.multiModeFlags & MULTIMODEFLAG_COOP;
+    if ((J.coopMode && !expectedCoop) ||
+        (expectedCoop && !CampaignRoom(listed, J.shownCoop[idx], !!Main_bMotsCompat)))
         return STDCOMM_JKZONE_COOP_VERSION;
     if (listed.sessionFlags & SESSIONFLAG_20)
         return 0x80004005;
@@ -1320,7 +1349,7 @@ int stdComm_JKZone_Open(int idx, char16_t* pwPassword)
 
     // A room can change between the listing and the welcome. Do not
     // start content transfer or change gameplay settings on a mismatch.
-    const bool isCoop = !!(J.storedEntryEnum.multiModeFlags & MULTIMODEFLAG_COOP);
+    const bool isCoop = J.joinedHasCoop;
     if (content::IsDemoEpisode(J.storedEntryEnum.episodeGobName) != J.shownIsDemo[idx])
     {
         Logf("JKZone: room %d changed demo mode.", room);
@@ -1328,8 +1357,8 @@ int stdComm_JKZone_Open(int idx, char16_t* pwPassword)
         ResetSession();
         return 0x80004005;
     }
-    if (isCoop != expectedCoop || isCoop != J.joinedHasCoop ||
-        (isCoop && !jkCoop_CanJoin(&J.joinedCoop, Main_bMotsCompat)))
+    if (isCoop != expectedCoop || (J.storedEntryEnum.multiModeFlags & MULTIMODEFLAG_COOP) != listedFlag ||
+        (isCoop && !CampaignRoom(J.storedEntryEnum, J.joinedCoop, !!Main_bMotsCompat)))
     {
         Logf("JKZone: room %d changed mode or has incompatible Co-op settings.", room);
         net.SendText("leave");
@@ -1361,7 +1390,8 @@ int stdComm_JKZone_Open(int idx, char16_t* pwPassword)
     // before any level matters; the direct link they can both come over is
     // starting up meanwhile.
     UiProgressDone();
-    int ready = content::JoinReady(J.storedEntryEnum, J.storedTailEnum, J.room, J.joinErrorText);
+    int ready = isCoop ? content::CampaignReady(J.joinErrorText)
+                       : content::JoinReady(J.storedEntryEnum, J.storedTailEnum, J.room, J.joinErrorText);
     UiProgressDone();
     if (ready == content::CONTENT_RESTART)
     {
@@ -1380,10 +1410,14 @@ int stdComm_JKZone_Open(int idx, char16_t* pwPassword)
     if (isCoop)
     {
         stdComm_JKZone_SetHitRules(STDCOMM_JKZONE_HITS_CLASSIC, STDCOMM_JKZONE_REACH_DEFAULT);
+        sithMulti_SetCoopMode(1);
         jkCoop_ApplySessionConfig(&J.joinedCoop);
     }
     else
+    {
+        sithMulti_SetCoopMode(0);
         TakeEntryHits(&J.storedEntryEnum);
+    }
 
     // The menu loads the map and tick rate from this slot. Commit the
     // validated welcome only after the host's content is ready.
@@ -1408,18 +1442,20 @@ void stdComm_JKZone_Close()
 
 void stdComm_JKZone_HostNextLevel(const char* pGob)
 {
-    if (J.hosting && stdComm_bIsServer && pGob && pGob[0])
+    if (J.hosting && stdComm_bIsServer && !sithMulti_IsCampaign() && pGob && pGob[0])
         content::HostNext(pGob);
 }
 
 void stdComm_JKZone_NextLevelNamed(const char* pGob)
 {
-    if (J.joined && !stdComm_bIsServer)
+    if (J.joined && !stdComm_bIsServer && !J.joinedHasCoop)
         content::NextNamed(pGob);
 }
 
 int stdComm_JKZone_NextLevelReady(const char* pGob, char16_t* pErr, int maxChars)
 {
+    if (sithMulti_IsCampaign())
+        return 1; // the complete retail episode is installed on both sides
     // On host, the level is already local (except demo jk1mpdem, which we
     // verify/fetch so cross-episode playlists into Demo never fall back).
     if (stdComm_bIsServer)
@@ -1490,6 +1526,14 @@ int stdComm_JKZone_OpenHost(jkMultiEntry* pEntry)
     const bool isCoop = (pEntry->multiModeFlags & MULTIMODEFLAG_COOP) != 0;
     if (isCoop)
     {
+        jkCoopSessionConfig cfg;
+        jkCoop_GetSessionConfig(&cfg);
+        if (!CampaignRoom(*pEntry, cfg, !!Main_bMotsCompat) || content::CampaignReady(J.joinErrorText) != content::CONTENT_READY)
+        {
+            Logf("JKZone: campaigns require a local, unmodified JK1 or JKM episode.");
+            stdComm_bIsServer = 0;
+            return STDCOMM_JKZONE_NEEDS_CONTENT;
+        }
         stdComm_JKZone_SetHitRules(STDCOMM_JKZONE_HITS_CLASSIC, STDCOMM_JKZONE_REACH_DEFAULT);
     }
     else
@@ -1542,7 +1586,7 @@ int stdComm_JKZone_OpenHost(jkMultiEntry* pEntry)
     // sithMulti_CreatePlayer commits the campaign flags only after we return.
     if (!isCoop)
         J.storedEntry.multiModeFlags = sithMulti_multiModeFlags;
-    J.hostTail = content::HostModTail();
+    J.hostTail = isCoop ? "" : content::HostModTail();
     SendEntry("host", -1, &J.storedEntry);
 
     uint32_t until = stdPlatform_GetTimeMsec() + JKZONE_REPLY_MS;
@@ -1570,7 +1614,8 @@ int stdComm_JKZone_OpenHost(jkMultiEntry* pEntry)
     else
     {
         rtc::Begin(true, 1);
-        content::BeginHosting(J.storedEntry.episodeGobName);
+        if (!isCoop)
+            content::BeginHosting(J.storedEntry.episodeGobName);
     }
     return 0;
 }
@@ -1597,7 +1642,7 @@ void stdComm_JKZone_SetSessionDesc(const char* pJklFname, DWORD maxPlayers)
     // host's limit unless the level has none.
     if (maxPlayers > 0 && maxPlayers <= JKPLAYER_NUM_INFOS)
         J.storedEntry.maxPlayers = maxPlayers;
-    if (J.hosting && episodeChanged)
+    if (J.hosting && episodeChanged && !(J.storedEntry.multiModeFlags & MULTIMODEFLAG_COOP))
     {
         content::HostMap(J.storedEntry.episodeGobName);
     }
@@ -1809,6 +1854,14 @@ BOOL stdComm_JKZone_Send(DPID idFrom, DPID idTo, void* lpData, DWORD dwDataSize)
     if (stdComm_bIsServer)
         return 1;
     return ok ? 1 : 0;
+}
+
+// The host's wait after each thing of the level that it sends a joiner (stdComm_GNS_JoinerIntervalMs).
+int stdComm_JKZone_JoinerIntervalMs(int id)
+{
+    if (Net::Get().DirectOpen((uint32_t)id) && rtc::Backlog((uint32_t)id) <= 16384)
+        return 8;
+    return MULTI_BIG_UPDATE_INTERVAL_MS;
 }
 
 void stdComm_JKZone_FeedCopy(const void* pData, uint32_t size)

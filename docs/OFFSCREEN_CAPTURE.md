@@ -77,6 +77,34 @@ paths retain their optional-sidecar behavior. Engine reports do not establish
 effective camera agreement, runtime resource identities or deterministic
 simulation. Those acceptance checks remain separate.
 
+## Compare two builds
+
+[compare_captures.py](../scripts/compare_captures.py) draws the same Jedi Knight
+views with two Linux builds and reports what changed. It picks the camera places
+from each level's own Things, works in private copies under `--output` and only
+reads the game folder.
+
+```sh
+python3 -B scripts/compare_captures.py \
+  --before /path/to/old/openjkdf2 --after /path/to/new/openjkdf2 \
+  --data-root /path/to/game --output /tmp/compare \
+  --level 01narshadda --level 10cargo --level m2
+```
+
+Add `--filter` to draw with texture filtering on. The exit code is 1 when a view
+changed, and `report.json` names the pictures to open.
+
+- A preloaded [clock](../src/Tests/capture_clock.c) moves the game's own time by a
+  fixed step on every request, so animations and pulsing lights repeat and an
+  unchanged renderer gives the same bytes. A multiplayer level starts behind a
+  network thread and can still be caught at another moment. The tool takes such a
+  view again, up to `--tries` times, before it calls it changed.
+- Build the old source in a build folder of its own. The commit inside a binary is
+  the one CMake saw when the folder was configured, so a folder that was built
+  again later can carry an older commit than its code.
+- Levels that hide scenery by the player's position, such as the KOTOR Flight School
+  port, do not suit this check: the camera is posed, the player is elsewhere.
+
 ## Reproduce the graphics check
 
 The normal capture contract harness remains free of SDL and display servers:

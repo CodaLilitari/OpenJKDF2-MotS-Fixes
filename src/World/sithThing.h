@@ -83,6 +83,7 @@ void sithThing_EnterWater(SithThing* pThing, int bNoSplash);
 void sithThing_ExitWater(SithThing* pThing, int bNoSplash);
 uint32_t sithThing_CalcThingChecksum(SithThing* pTemplate, uint32_t seed);
 int sithThing_FreeThingIndex(int a1);
+void sithThing_TakeThingIndex(int idx); // Added
 int sithThing_ValidateThingPointer(SithThing* pThing);
 void sithThing_UpdateMove(SithThing* pThing, flex_t secDeltaTime);
 void sithThing_RemoveWorldThings(SithWorld *pWorld);

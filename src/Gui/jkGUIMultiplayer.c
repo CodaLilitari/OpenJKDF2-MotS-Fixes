@@ -1,4 +1,5 @@
 #include "jkGUIMultiplayer.h"
+#include "Gameplay/jkRoleplay.h"
 #ifdef PLATFORM_JKZONE
 #include "Platform/Networking/JKZone/stdComm_JKZone.h" // Added: JK Zone, the second connection
 #include "Platform/Networking/JKZone/jkzone_gui.h"
@@ -25,6 +26,17 @@
 
 static int jkGuiMultiplayer_bInitted = 0;
 static int jkGuiMultiplayer_aEntryMap[32];
+// The browser's experimental co-op rooms use normal MP admission and
+// character selection. Only JKCP rooms use the shared campaign machinery.
+static int jkGuiMultiplayer_IsCampaign(int idx)
+{
+#ifdef PLATFORM_JKZONE
+    if (stdComm_JKZone_bActive)
+        return stdComm_JKZone_IsCampaign(idx);
+#endif
+    return !!(jkGuiMultiplayer_aEntries[idx].multiModeFlags & MULTIMODEFLAG_COOP);
+}
+
 static int jkGuiMultiplayer_numShown = 0;
 static int32_t jkGuiMultiplayer_aElements2_aIdk[2] = {0xd, 0xe};
 static int32_t jkGuiMultiplayer_aElements3_aIdk[2] = {0xd, 0xe};
@@ -263,6 +275,14 @@ LABEL_1:
                     jkGuiMultiplayer_numShown = 0;
                     jkGuiMultiplayer_aElements3[3].selectedTextEntry = -1;
                     jkGuiMultiplayer_dword_5564E8 = stdPlatform_GetTimeMsec() - 5001u;
+#if defined(PLATFORM_DIRECTPLAY) && defined(QOL_IMPROVEMENTS)
+                    // Added: keep the last retail IPv4 address separate from GNS.
+#ifdef PLATFORM_JKZONE
+                    if ( !stdComm_JKZone_bActive ) // it holds the lobby then
+#endif
+                    wuRegistry_GetWString(stdComm_bDirectPlay ? "lastDirectPlayHost" : "lastConnectedHost",
+                        jkGuiMultiplayer_ipText, 0x100, u"127.0.0.1");
+#endif
                     _memset(&v35, 0, sizeof(v35));
                     _memset(&jkGuiMultiplayer_stru_556168, 0, sizeof(jkGuiMultiplayer_stru_556168));
                     memset(&jkGui_guid_556040, 0, sizeof(GUID));
@@ -395,7 +415,7 @@ LABEL_51:
             if ((game->sessionFlags & SESSIONFLAG_20) ||
                 memcmp(&jkGui_guid_556040, &game->guidInstance, sizeof(GUID)))
                 goto LABEL_28;
-            joiningCoop = !!(game->multiModeFlags & MULTIMODEFLAG_COOP);
+            joiningCoop = jkGuiMultiplayer_IsCampaign(v7);
             if (joiningCoop && !jkGuiCoop_DescribeRoom(v7, NULL, 0))
                 goto LABEL_28;
             v35.sessionName[0] = 0;
@@ -426,7 +446,8 @@ LABEL_29:
             goto LABEL_28;
 #ifdef QOL_IMPROVEMENTS
         // HACK: Actually do passwords correctly
-        int check = (jkGuiMultiplayer_aEntries[v7].sessionFlags & SESSIONFLAG_PASSWORD)
+        // Altered: DirectPlay checks the supplied password during the join.
+        int check = !stdComm_bDirectPlay && (jkGuiMultiplayer_aEntries[v7].sessionFlags & SESSIONFLAG_PASSWORD)
                  && __wcscmp(jkGuiMultiplayer_aEntries[v7].wPassword, v35.sessionName);
 #ifdef PLATFORM_JKZONE
         // Added: a JK Zone lobby that checks passwords lists none to check the
@@ -447,7 +468,7 @@ LABEL_29:
             stdComm_JKZone_SetLobby(jkGuiMultiplayer_ipText);
         else
 #endif
-        wuRegistry_SetWString("lastConnectedHost", jkGuiMultiplayer_ipText);
+        wuRegistry_SetWString(stdComm_bDirectPlay ? "lastDirectPlayHost" : "lastConnectedHost", jkGuiMultiplayer_ipText);
 #endif
         v10 = stdComm_Open(v7, v35.sessionName);
 #ifdef PLATFORM_JKZONE
@@ -467,7 +488,7 @@ LABEL_29:
             else if ( v10 == STDCOMM_JKZONE_COOP_VERSION )
                 stdString_SafeWStrCopy(wJKZoneErr, u"Game mode or campaign settings changed. Refresh the list and try again.", 256);
             else if ( v10 == STDCOMM_JKZONE_NEWER )
-                jk_snwprintf(wJKZoneErr, 256, u"This game's host plays a newer JK Zone netcode than this build (%d). Update OpenJKDF2-MotS-Fixes to join it.", STDCOMM_JKZONE_NETCODE);
+                jk_snwprintf(wJKZoneErr, 256, u"This game's host plays a newer JK Zone netcode than this build (%d). Update OpenJedaii to join it.", STDCOMM_JKZONE_NETCODE);
             else if ( v10 == STDCOMM_JKZONE_OLDER )
                 jk_snwprintf(wJKZoneErr, 256, u"This game's host plays an older JK Zone netcode than this build (%d), so it can't be joined from here.", STDCOMM_JKZONE_NETCODE);
             else if ( v10 == STDCOMM_JKZONE_PASSWORD_WAIT )
@@ -576,7 +597,28 @@ int jkGuiMultiplayer_CogMsgHandleJoining(SithMessage *msg)
                 v3 = jkStrings_GetUniStringWithFallback("GUINET_GAMEFULL");
                 v2 = jkStrings_GetUniStringWithFallback("GUINET_JOINERROR");
                 goto LABEL_9;
-            case 6:
+            case SITHMULTI_JOINING_LATER:
+                if (sithMulti_IsCoop())
+                {
+                    jkGuiMultiplayer_aElements4[1].wstr = jkStrings_GetUniStringWithFallback("GUIEXT_COOP_BETWEEN");
+                    jkGuiRend_UpdateAndDrawClickable(&jkGuiMultiplayer_aElements4[1], &jkGuiMultiplayer_menu4, 1);
+                }
+                return 1;
+            case SITHMULTI_JOINING_LEVEL:
+                // Added: the party of a campaign went on to another mission
+                // while this player was on the way. After them.
+                if ( sithMulti_IsCoop() && msg->netMsg.msg_size >= 12 + 0x20 )
+                {
+                    char aMap[0x20 + 1];
+                    _memcpy(aMap, &msg->pktData[3], 0x20);
+                    aMap[0x20] = 0;
+                    if ( jkMain_FollowParty(msg->pktData[2], aMap) )
+                    {
+                        jkGuiMultiplayer_menu4.lastClicked = JKGUIMULTIPLAYER_SYNC_FOLLOW;
+                        sithMessage_StopProcessMessages();
+                        return 1;
+                    }
+                }
                 v3 = jkStrings_GetUniStringWithFallback("GUINET_WRONGLEVEL");
                 v2 = jkStrings_GetUniStringWithFallback("GUINET_JOINERROR");
 LABEL_9:
@@ -602,7 +644,7 @@ static void jkGuiMultiplayer_ShowRooms(void)
     for (int i = 0; i < dplay_dword_55D618 && i < 32; ++i)
     {
         jkMultiEntry* game = &jkGuiMultiplayer_aEntries[i];
-        int coop = !!(game->multiModeFlags & MULTIMODEFLAG_COOP);
+        int coop = jkGuiMultiplayer_IsCampaign(i);
         if ((jkGuiMultiplayer_roomFilter == ROOM_COOP && !coop) ||
             (jkGuiMultiplayer_roomFilter == ROOM_COMPETITIVE && coop))
             continue;
@@ -676,7 +718,8 @@ void jkGuiMultiplayer_sub_4140B0(jkGuiMenu *pMenu)
     if ( g_app_suspended )
     {
         v1 = stdPlatform_GetTimeMsec();
-        if ( v1 - jkGuiMultiplayer_dword_5564E8 > 5000u )
+        // Altered: DirectPlay discovery is polled here on the menu thread.
+        if ( v1 - jkGuiMultiplayer_dword_5564E8 > (stdComm_bDirectPlay ? 150u : 5000u) )
         {
             jkGuiMultiplayer_dword_5564E8 = v1;
             v3 = stdComm_EnumSessions(1, (char16_t *)jkGuiMultiplayer_aElements3[5].wstr);
@@ -717,7 +760,7 @@ void jkGuiMultiplayer_sub_413E50(int idx)
 
     if (idx >= 0 && idx < dplay_dword_55D618 && idx < 32)
     {
-        int isCoop = !!(jkGuiMultiplayer_aEntries[idx].multiModeFlags & MULTIMODEFLAG_COOP);
+        int isCoop = jkGuiMultiplayer_IsCampaign(idx);
         int compatible = 1;
         v1 = jkStrings_GetUniStringWithFallback("GUI_LEVEL");
         jk_snwprintf(
@@ -767,6 +810,9 @@ void jkGuiMultiplayer_sub_413E50(int idx)
 #endif
         else
             memset(jkGuiMultiplayer_stru_556168.field_200, 0, sizeof(jkGuiMultiplayer_stru_556168.field_200));
+        if ((jkGuiMultiplayer_aEntries[idx].multiModeFlags & JKRP_MULTIMODEFLAG_ROLEPLAY)
+            && _wcslen(jkGuiMultiplayer_stru_556168.field_100) + 14 < 0x80)
+            __wcscat(jkGuiMultiplayer_stru_556168.field_100, u"  Roleplay on");
         if ( (jkGuiMultiplayer_aEntries[idx].sessionFlags & SESSIONFLAG_20) != 0 )
         {
             v5 = jkStrings_GetUniStringWithFallback("GUINET_GAMECLOSED");

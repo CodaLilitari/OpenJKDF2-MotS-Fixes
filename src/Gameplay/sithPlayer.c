@@ -23,7 +23,10 @@
 #include "Dss/sithDSSThing.h"
 #include "Gameplay/jkRoleplay.h"
 #include "Gameplay/jkCoop.h"
-#include "Devices/sithComm.h" // Added: sithComm_ForgetSender
+#include "Gameplay/jkCoopEntry.h"
+#include "Gameplay/jkCoopLoadout.h"
+#include "Gameplay/jkCoopStart.h"
+#include "Devices/sithComm.h"
 #include "jk.h"
 
 // Added: noclip
@@ -303,7 +306,7 @@ void sithPlayer_SetScreenTint(flex_t tintR, flex_t tintG, flex_t tintB)
     flex_d_t v8; // st7
 
     focusThing = sithWorld_g_pCurrentWorld->pCameraFocusThing;
-    if ( (focusThing->type & 0xA) != 0 ) // ???
+    if ( focusThing && (focusThing->type & 0xA) != 0 ) // ??? Added: nullptr check, Infernal Machine levels have no player yet
     {
         pPalEffects = stdPalEffects_GetEffectPointer(focusThing->actorParams.pPlayer->palEffectsIdx2);
 
@@ -420,6 +423,9 @@ void sithPlayer_PlayerKilledAction(SithThing *pPlayerThing, SithThing *pSrcThing
         sithMulti_ProcessKilledPlayer(v5, pPlayerThing, pSrcThing);
     if ( pPlayerThing == sithPlayer_g_pLocalPlayerThing )
         sithControl_death_msgtimer = sithTime_g_msecGameTime + 3000;
+    // Added: nobody comes back for ever in a room that kills them
+    if ( pPlayerThing == sithPlayer_g_pLocalPlayerThing && sithMulti_IsCoop() )
+        jkCoop_NoteLocalDeath(pPlayerThing, pSrcThing);
 }
 
 int sithPlayer_GetThingPlayerNumByIndex(int thingIdx)
@@ -509,6 +515,10 @@ void sithPlayer_NewPlayer(SithThing *pPlayer)
 
     SITH_ASSERTREL(pPlayer); // Added: ported J3D assert
 
+    // Added: co-op. Not into the middle of a teammate's fight.
+    if ( jkCoopEntry_Hold(pPlayer) )
+        return;
+
     jkRoleplay_OnPlayerRespawn(pPlayer);
     v1 = pPlayer->renderData.puppet;
     if ( v1 )
@@ -534,20 +544,30 @@ void sithPlayer_NewPlayer(SithThing *pPlayer)
         sithActor_SetHeadPYR(pPlayer, &rdroid_zeroVector3);
         if ( pPlayer == sithPlayer_g_pLocalPlayerThing )
         {
-            sithCamera_SetCameraFocus(sithCamera_g_aCameras, pPlayer, 0);
+            // Added: not while a scene opens a campaign's mission, which has the first one.
+            if ( !jkCoopStart_IsScene() )
+                sithCamera_SetCameraFocus(sithCamera_g_aCameras, pPlayer, 0);
             sithCamera_SetCameraFocus(&sithCamera_g_aCameras[1], pPlayer, 0);
-            sithCamera_SetCurrentToCycleCamera();
+            if ( !jkCoopStart_IsScene() )
+                sithCamera_SetCurrentToCycleCamera();
             v6 = stdPalEffects_GetEffectPointer(sithPlayer_g_pLocalPlayer->palEffectsIdx1);
             stdPalEffects_ResetEffect(v6);
         }
 
         pPlayer->flags &= ~(SITH_TF_DEAD|SITH_TF_DESTROYED);
         pPlayer->actorParams.flags &= ~SITH_AF_FALLKILLED;
+        if ( pPlayer == sithPlayer_g_pLocalPlayerThing )
+            jkCoop_FreeWhoIsBack(pPlayer); // Added
         pPlayer->msecLifeLeft = 0;
         if ( sithMulti_IsCoop() && pPlayer->moveType == SITH_MT_PHYSICS )
         {
             // Clear crouch/thrust/stuck physics flags cleanly on Co-op respawn.
-            pPlayer->physicsParams.flags &= ~(SITH_PF_CROUCHING | SITH_PF_NOTHRUST | SITH_PF_800 | SITH_PF_100);
+            // SITH_PF_800 stays as the template has it. It rights a player whose
+            // starting place leans (all of those on the falling cargo ship do, by 45
+            // degrees) and measures their height on a slope straight down. Without it
+            // they walk through the level aslant, with half their push going into the
+            // floor, and slide off slopes that they can climb alone.
+            pPlayer->physicsParams.flags &= ~(SITH_PF_CROUCHING | SITH_PF_NOTHRUST | SITH_PF_100);
             pPlayer->physicsParams.flags |= (SITH_PF_USEGRAVITY | SITH_PF_USETHRUST);
         }
         if ( !sithNet_isMulti || pPlayer == sithPlayer_g_pLocalPlayerThing )
@@ -586,15 +606,16 @@ void sithPlayer_NewPlayer(SithThing *pPlayer)
             sithCamera_Update(sithCamera_g_pCurCamera);
             sithPhysics_ResetThingMovement(pPlayer);
             sithWeapon_SyncPuppet(pPlayer);
-            jkCoop_GuardNewPlayerBegin(pPlayer);
+            jkCoopLoadout_BeginNewPlayer(pPlayer);
             sithCog_BroadcastMessage(SITH_MESSAGE_NEWPLAYER, SENDERTYPE_THING, pPlayer->idx, SENDERTYPE_THING, pPlayer->idx);
-            jkCoop_GuardNewPlayerEnd(pPlayer);
+            jkCoopLoadout_EndNewPlayer(pPlayer);
             if ( sithMulti_IsCoop() && sithNet_isServer )
             {
                 jkCoopCheckpoint ck;
                 if ( !jkCoop_GetLatestCheckpoint(&ck) )
                     jkCoop_RecordCheckpointFromThing(pPlayer);
             }
+            jkCoopEntry_Entered(pPlayer);
             if ( sithMessage_g_outputstream )
                 sithDSSThing_UpdateState(pPlayer, -1, 255);
         }

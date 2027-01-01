@@ -21,12 +21,15 @@ static SithPlayer jkPlayer_playerInfos[] = {
 static uint32_t jkPlayer_maxPlayers = JKPLAYER_NUM_INFOS;
 static SithPlayer *sithPlayer_g_pLocalPlayer = &jkPlayer_playerInfos[0];
 static int s_cvarEnabled = 1;
+static int sithNet_isMulti, sithMulti_multiModeFlags, jkRoleplay_bHostRoleplay;
+#define JKRP_MULTIMODEFLAG_ROLEPLAY (0x800000)
 static int stdComm_WSRelay_bViewer;
 static unsigned sends;
 static uint32_t recipient;
 static char sent[128];
 
-static void rp_notify_local(const char* text) { (void)text; }
+static int notices;
+static void rp_notify_local(const char* text) { (void)text; ++notices; }
 static void sithMulti_SendChatTo(const char* text, int team, int raw, uint32_t id)
 {
     assert(team == -1 && raw == -1);
@@ -73,6 +76,14 @@ static void rp_set_photo_mode(int on) { assert(!on); ++releases; s_rp.photoMode 
 static void rp_restore_time_snapshot_in_place(void) { assert(s_rp.timeActive); ++releases; }
 static void rp_free_time_snapshot(void) { ++releases; s_rp.timeActive = 0; }
 
+static void rp_update_flourish(SithThing* p, int forceStop)
+{
+    assert(p == &thing && forceStop);
+}
+static void rp_update_taunt(SithThing* p, int forceStop)
+{
+    assert(p == &thing && forceStop);
+}
 #include "roleplay_routing.inc"
 
 static int rp_execute_parsed(const jkRpSlashParsed* parsed)
@@ -97,7 +108,27 @@ int main(void)
     jkPlayer_playerInfos[3].flags = 0;
     s_cvarEnabled = 0;
     assert(jkRoleplay_TrySlashChat("/w Mara Jade: disabled"));
-    assert(!jkRoleplay_TrySlashChat("/dance"));
+    int before = notices;
+    assert(jkRoleplay_TrySlashChat("/taunt"));
+    assert(jkRoleplay_TrySlashChat("  /Taunt"));
+    assert(notices == before && sends == 1);
+    assert(jkRoleplay_TrySlashChat("/flourish"));
+    assert(!jkRoleplay_TrySlashChat("/unrecognized"));
+    assert(jkRoleplay_TrySlashChat("/dance"));
+    for (int host = 0; host <= 1; ++host) {
+        for (int local = 0; local <= 1; ++local) {
+            jkRoleplay_bHostRoleplay = host;
+            sithNet_isMulti = 1;
+            s_cvarEnabled = local;
+            sithMulti_multiModeFlags = jkRoleplay_HostModeFlags(0x907100 & ~JKRP_MULTIMODEFLAG_ROLEPLAY);
+            assert(jkRoleplay_IsOn() == host);
+            assert((sithMulti_multiModeFlags & ~JKRP_MULTIMODEFLAG_ROLEPLAY) == 0x107100);
+            jkRoleplay_bHostRoleplay = !host; /* Simulated guest's own host preference. */
+            assert(jkRoleplay_IsOn() == host);
+            sithNet_isMulti = 0;
+            assert(jkRoleplay_IsOn() == local);
+        }
+    }
     s_cvarEnabled = 1;
     stdComm_WSRelay_bViewer = 1;
     assert(jkRoleplay_TrySlashChat("/w Mara Jade: spectator"));

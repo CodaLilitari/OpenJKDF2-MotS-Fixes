@@ -381,15 +381,27 @@ int main(void)
     {
         const fogTestPatch_t* pPatch = &fogTest_aPatches[i];
         fogTest_Require(aClear[i].aColor[0] > 0.3f && aClear[i].aColor[3] > 0.99f, "every patch is drawn where it is read");
-        fogTest_Require(fabsf(aClear[i].aViewPos[2] - pPatch->depth) < 0.001f * pPatch->depth, "every patch is at its depth");
+        // SSR and SSGI identify real sky beyond 20000. A wall listed in skyMaterials keeps its own depth.
+        if (i == PATCH_LEVEL_SKY)
+            fogTest_Require(isfinite(aClear[i].aViewPos[2]) && aClear[i].aViewPos[2] > 20000.0f, "level sky is beyond geometry");
+        else
+            fogTest_Require(fabsf(aClear[i].aViewPos[2] - pPatch->depth) < 0.001f * pPatch->depth, "geometry keeps its depth");
         fogTest_Require((pPatch->glow > 0.0f) == (aClear[i].aGlow[0] > 0.01f), "only the glowing patches glow");
     }
     // Listing a material as sky is a matter of fog alone: the wall is still lit as a wall.
     fogTest_Check(fabsf(aClear[PATCH_WALL_LISTED_AS_SKY].aColor[0] - aClear[PATCH_WALL].aColor[0]) < 1e-4f, "no fog",
                   fogTest_aPatches[PATCH_WALL_LISTED_AS_SKY].pName, "lit like its twin wall",
                   aClear[PATCH_WALL].aColor[0], aClear[PATCH_WALL_LISTED_AS_SKY].aColor[0]);
-    fogTest_Require(aClear[PATCH_WALL_LOW].aColor[0] - aClear[PATCH_LEVEL_SKY].aColor[0] > 0.01f,
-                    "the sun lights a wall and not the level's own sky, so the twin check above can fail");
+    // The sky is fullbright. Compare each surface with itself after turning the sun off.
+    fogTestSample_t aNoSun[PATCH_COUNT];
+    scene.lightCount = 0;
+    fogTest_Require(glModernPbr_RenderScene(&scene, &config3D, &renderContext) == 1, "draw the same scene without the sun");
+    fogTest_ReadPatches(fbo, aNoSun);
+    fogTest_Require(aClear[PATCH_WALL_LOW].aColor[0] - aNoSun[PATCH_WALL_LOW].aColor[0] > 0.01f, "the sun lights the low wall");
+    fogTest_Require(aClear[PATCH_WALL_LISTED_AS_SKY].aColor[0] - aNoSun[PATCH_WALL_LISTED_AS_SKY].aColor[0] > 0.01f,
+                    "the sun still lights a wall listed as sky");
+    fogTest_Require(fabsf(aClear[PATCH_LEVEL_SKY].aColor[0] - aNoSun[PATCH_LEVEL_SKY].aColor[0]) < 1e-4f,
+                    "the sun leaves the level's own sky unchanged");
 
     // ---- The same picture under each fog ----
     float aFogLinear[3];

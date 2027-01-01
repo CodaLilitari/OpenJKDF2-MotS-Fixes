@@ -243,13 +243,19 @@ class _EngineExitedEarly(Exception):
 def _stage_receipt(manifest, binary_hash, startup, episode_files):
     """Canonicalize relative paths and hashes only. Do not expose local source paths."""
     rows = sorted((item["path"], item["size"], item["sha256"]) for item in manifest["files"])
-    startup_rows = [row for row in rows if row[0].startswith("startup/")]
+    droid = manifest["game"] == "droidworks"
+    if droid:
+        startup_rows = [row for row in rows if row[0] not in agent_workspace.DROID_ARCHIVES]
+    else:
+        startup_rows = [row for row in rows if row[0].startswith("startup/")]
     if startup is not None and not startup_rows:
         raise ToolExecutionError("The selected startup directory contains no mod files")
     extra = {"episode/" + path.name for path in episode_files}
     archives = [{"path": path, "sha256": digest} for path, _, digest in rows
-                if path in extra or (path.startswith("startup/") and path.lower().endswith((".gob", ".goo")))]
-    content = [manifest["game"], binary_hash, manifest["installMarkerSha256"], rows]
+                if path in extra or (droid and path in agent_workspace.DROID_ARCHIVES)
+                or (path.startswith("startup/") and path.lower().endswith((".gob", ".goo")))]
+    marker = manifest["generatedProfileSha256"] if droid else manifest["installMarkerSha256"]
+    content = [manifest["game"], binary_hash, marker, rows]
     return {
         "sha256": hashlib.sha256(json.dumps(content, separators=(",", ":")).encode()).hexdigest(),
         "binarySha256": binary_hash,
@@ -368,8 +374,9 @@ class SessionManager:
                     f"Maximum concurrent sessions ({MAX_ACTIVE_SESSIONS}) reached; stop an existing session first"
                 )
 
-        game = validate_game(args.get("game"))
-        episode = validate_engine_name(args.get("episode"), "episode")
+        game = validate_game(args.get("game"), live=not (network or pair_id or zone))
+        droid = game == "droidworks"
+        episode = validate_engine_name(args.get("episode", "droidworks" if droid else None), "episode")
         map_name = validate_engine_name(args.get("map"), "map")
         backend = self._config.resolve_backend(args.get("backend", "sdl-offscreen"))
         software = check_bool("software", args.get("software", True))
@@ -393,6 +400,13 @@ class SessionManager:
             if args.get("startup") is not None
             else None
         )
+        if droid:
+            if dismiss_briefing or args.get("episode_files"):
+                raise ToolExecutionError("DroidWorks has no JK briefing or extra episode archives")
+            try:
+                cmd = agent_workspace.droid_command(binary, map_name, episode)
+            except agent_workspace.AgentError as exc:
+                raise ToolExecutionError(str(exc)) from exc
         episode_files: list[Path] = []
         if args.get("episode_files") is not None:
             raw_eps = args["episode_files"]
@@ -416,27 +430,29 @@ class SessionManager:
                 game=game,
                 startup=startup_path,
                 episode_files=episode_files,
+                droid_mission=map_name if droid else None,
             )
         except Exception as exc:
             raise ToolExecutionError(f"Failed to stage session: {exc}") from exc
 
-        cmd = [
-            str(binary),
-            "-agent",
-            "-autostart",
-            "-mp" if network else "-sp",
-            "-episode",
-            episode,
-            "-map",
-            map_name,
-            "-windowGUI",
-        ]
-        if zone is None:
-            cmd.extend(["-debug", "log", "-verbose", "2"])
-        if game == "mots":
-            cmd.append("-motsCompat")
-        if (session_dir / "startup").is_dir():
-            cmd.extend(["-path", "startup"])
+        if not droid:
+            cmd = [
+                str(binary),
+                "-agent",
+                "-autostart",
+                "-mp" if network else "-sp",
+                "-episode",
+                episode,
+                "-map",
+                map_name,
+                "-windowGUI",
+            ]
+            if zone is None:
+                cmd.extend(["-debug", "log", "-verbose", "2"])
+            if game == "mots":
+                cmd.append("-motsCompat")
+            if (session_dir / "startup").is_dir():
+                cmd.extend(["-path", "startup"])
 
         extra_env: dict[str, str] = {
             "OPENJKDF2_AGENT_DIR": str(session_dir / "agent"),
@@ -491,7 +507,7 @@ class SessionManager:
         child: subprocess.Popen[Any] | None = None
 
         try:
-            if pair_id:
+            if pair_id or droid:
                 staged = _stage_receipt(manifest, binary_hash, startup_path, episode_files)
                 if expected_stage is not None and staged != expected_stage:
                     raise ToolExecutionError("Staged assets or binary differ between host and client")
@@ -566,7 +582,7 @@ class SessionManager:
             state_client = agent_workspace.Client(session_dir, timeout=5.0)
             state_obj = state_client.request("state")["result"]
 
-            if wait_for_level or dismiss_briefing:
+            if wait_for_level or dismiss_briefing or droid:
                 level_deadline = time.monotonic() + min(startup_timeout, 45.0)
                 if zone:
                     level_deadline = min(level_deadline, zone.deadline)
@@ -594,6 +610,12 @@ class SessionManager:
                     time.sleep(0.15)
                     state_obj = state_client.request("state")["result"]
 
+            if droid:
+                try:
+                    if not agent_workspace.droid_ready(state_obj, map_name):
+                        raise ToolExecutionError("DroidWorks did not reach an active mission with a player")
+                except agent_workspace.AgentError as exc:
+                    raise ToolExecutionError(str(exc)) from exc
             managed = ManagedSession(
                 session_id=session_id,
                 session_dir=session_dir,
@@ -629,7 +651,7 @@ class SessionManager:
                 "cogPrefixes": cog_prefixes_str.split(",") if cog_prefixes_str is not None else None,
                 "maxSeconds": max_seconds,
                 "levelReady": bool(state_obj.get("levelActive")) and state_obj.get("player") is not None,
-                **({"stagedAssets": staged} if pair_id else {}),
+                **({"stagedAssets": staged} if pair_id or droid else {}),
                 "ping": ping_result,
                 "state": state_obj,
             }
@@ -689,6 +711,8 @@ class SessionManager:
         sess = self._get_active(args.get("session_id"))
         if sess.run_record.get("transport") == "jkzone" and sess.pair_id != pair_id:
             raise ToolExecutionError("Use network_input on the private JK Zone pair")
+        if sess.game == "droidworks" and any(step["op"] in ("text", "rp_cmd") for step in steps):
+            raise ToolExecutionError("DroidWorks does not have JK chat or roleplay commands")
         if sess.pair_id and any(step["op"] == "rp_cmd" for step in steps):
             raise ToolExecutionError("Roleplay commands are unavailable in network play")
 

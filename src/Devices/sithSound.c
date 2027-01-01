@@ -5,6 +5,9 @@
 #include "General/stdString.h"
 #include "General/stdFnames.h"
 #include "World/sithWorld.h"
+#ifdef OPENJEDAII_INDY_DESKTOP
+#include "Indy/indyAudio.h" // Added
+#endif
 #include "stdPlatform.h" // Added: word-safe read bounce for VRAM-resident PCM
 #include "jk.h"
 
@@ -427,7 +430,22 @@ int sithSound_LoadFileData(sithSound *sound)
     {
         sound->dsoundBuffer2 = dsoundBuf;
         sithSound_curDataLoaded += sound->bufferBytes;
-        
+
+#ifdef OPENJEDAII_INDY_DESKTOP
+        // Added: Infernal Machine's sounds come from its level file
+        if ( Main_bIndy )
+        {
+            buf = stdSound_BufferSetData(dsoundBuf, sound->bufferBytes, &bufferMaxSize);
+            if ( buf && ojIndyAudio_Unpack(sound, buf, bufferMaxSize)
+                && stdSound_BufferUnlock(dsoundBuf, buf, sound->bufferBytes) )
+            {
+                sound->isLoaded |= 1u;
+                return 1;
+            }
+            goto failed;
+        }
+#endif
+
         fd = sithSound_FindInSearchPaths(sound->sound_fname, outstr2, 128);
         if ( fd )
         {
@@ -452,6 +470,9 @@ int sithSound_LoadFileData(sithSound *sound)
     }
     if ( fd )
         pSithHS->fileClose(fd);
+#ifdef OPENJEDAII_INDY_DESKTOP
+failed:
+#endif
     if ( sound->dsoundBuffer2 )
     {
         stdSound_BufferRelease(sound->dsoundBuffer2);

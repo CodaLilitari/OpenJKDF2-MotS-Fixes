@@ -19,6 +19,8 @@
 #include "Devices/sithSoundMixer.h"
 #include "Dss/sithMulti.h"
 #include "Gameplay/jkCoop.h"
+#include "Gameplay/jkCoopEntry.h"
+#include "Gameplay/jkCoopFoes.h"
 #include "Gameplay/sithTime.h"
 #include "Engine/sithPuppet.h"
 #include "World/sithTemplate.h"
@@ -41,6 +43,9 @@
 #include "stdPlatform.h"
 #include "Dss/sithDSS.h"
 #include "General/stdMath.h"
+#ifdef OPENJEDAII_INDY_DESKTOP
+#include "Indy/indyGround.h" // Added
+#endif
 #include "jk.h"
 #ifdef PLATFORM_JKZONE
 #include "Platform/Networking/JKZone/stdComm_JKZone.h" // Added: shared starting places
@@ -196,6 +201,36 @@ void sithThing_RegisterUnknownFunc(sithThing_handler_t pFunc)
 }
 
 // MOTS altered?
+#ifdef QOL_IMPROVEMENTS
+// Added: free places a campaign for several players keeps, and how many more its
+// levels get for them (sithThing_ReadStaticThingsListText). A level has room for
+// its own things and some 200 to 300 more, plenty for one player's shots. Six to
+// ten players with rail detonators filled that with smoke and splinters: shots
+// that had cost ammunition never left the gun, blasts did no damage, and what a
+// script makes only once, the key of a dead boss, never appeared.
+#define SITHTHING_COOP_SPARE (96)
+#define SITHTHING_COOP_ROOM (256)
+
+// Keeps those places free: smoke, sparks and splinters go a little early, the
+// ones with the least time left first. They are for the eye only, each game has
+// its own and nobody else is told of them (sithThing_CanSync).
+static void sithThing_KeepSpare()
+{
+    static const int32_t aLeft[4] = { 250, 1000, 4000, 0x7FFFFFFF };
+    SithWorld* pWorld = sithWorld_g_pCurrentWorld;
+    for (int pass = 0; pass < 4 && sithNet_thingsIdx < SITHTHING_COOP_SPARE; pass++)
+    {
+        for (int32_t i = pWorld->numThings; i >= 0 && sithNet_thingsIdx < SITHTHING_COOP_SPARE; i--)
+        {
+            SithThing* pThing = &pWorld->aThings[i];
+            if ( (pThing->type == SITH_THING_DEBRIS || pThing->type == SITH_THING_PARTICLE)
+                && pThing->msecLifeLeft && (int32_t)pThing->msecLifeLeft <= aLeft[pass] )
+                sithThing_RemoveThing(pThing);
+        }
+    }
+}
+#endif
+
 void sithThing_Update(flex_t secDeltaTime, int msecDeltaTime)
 {
     SithThing* pThingIter; // esi
@@ -205,6 +240,11 @@ void sithThing_Update(flex_t secDeltaTime, int msecDeltaTime)
 
     if ( sithWorld_g_pCurrentWorld->numThings < 0 )
         return;
+
+#ifdef QOL_IMPROVEMENTS
+    if ( sithNet_thingsIdx < SITHTHING_COOP_SPARE && sithMulti_IsCoop() )
+        sithThing_KeepSpare(); // Added
+#endif
 
     for (int32_t i = 0; i < sithWorld_g_pCurrentWorld->numThings+1; i++)
     {
@@ -246,6 +286,10 @@ void sithThing_Update(flex_t secDeltaTime, int msecDeltaTime)
 
             if ( (pThingIter->flags & (SITH_TF_TIMERSET|SITH_TF_PULSESET)) != 0 )
                 sithCog_UpdateThingTimer(pThingIter);
+
+            // Added: Indy goes his own way, see ojIndyPlayer_Step
+            if ( Main_bIndy && pThingIter->type == SITH_THING_PLAYER )
+                continue;
 
             switch ( pThingIter->controlType )
             {
@@ -298,6 +342,11 @@ void sithThing_Update(flex_t secDeltaTime, int msecDeltaTime)
                 if (bCanAlwaysUpdatePhysics || pThingIter->renderFrame >= jkPlayer_currentTickIdx-3 || bCanUpdateOffscreen)
 #endif
                 sithPhysics_UpdateThing(pThingIter, secDeltaTime);
+#ifdef OPENJEDAII_INDY_DESKTOP
+                // Added: people slide down where a floor is too steep
+                if ( Main_bIndy && pThingIter->type == SITH_THING_ACTOR )
+                    ojIndyGround_Slide(pThingIter, secDeltaTime);
+#endif
             }
             else if ( pThingIter->moveType == SITH_MT_PATH )
             {
@@ -448,7 +497,10 @@ SithThing* sithThing_GetGuidThing(int guid)
     if ( (guid & 0xFFFF0000) == 0 && guid < sithWorld_g_pCurrentWorld->numThingsLoaded )
     {
         result = &sithWorld_g_pCurrentWorld->aThings[guid];
-        if ( result->type )
+        // Changed: one that has taken the place of a thing of the level (a gun
+        // dropped where a crate was) isn't that one: whoever joined later was
+        // told of the crate's end and lost the gun.
+        if ( result->type && result->guid == (uint32_t)guid )
             return result;
     }
 
@@ -488,6 +540,11 @@ flex_t sithThing_DamageThing(SithThing *pThing, SithThing *pDamageThing, flex_t 
         return 0.0;
     }
 
+    // Added: co-op. The first moments of a player who went in beside a teammate.
+    // And all of the party while a scene holds them.
+    if ( jkCoopEntry_IsProtected(pThing) || jkCoop_IsHeldByScene(pThing, pDamageThing) )
+        return 0.0;
+
     if ( damage <= 0.0 )
         return 0.0;
 #ifdef PLATFORM_JKZONE
@@ -505,6 +562,12 @@ flex_t sithThing_DamageThing(SithThing *pThing, SithThing *pDamageThing, flex_t 
 #endif
     if ( (pThing->flags & (SITH_TF_DISABLED|SITH_TF_DEAD|SITH_TF_DESTROYED)) != 0 )
         return 0.0;
+    if ( pThing->type == SITH_THING_PLAYER )
+        jkCoopEntry_NoteHurt(pThing, pDamageThing); // Added: co-op, who is in a fight
+    // Added: the more players in a campaign, the less one's hit does to an
+    // enemy. Before the enemy's script hears of it, which compares the hit with
+    // the health that's left.
+    damage /= jkCoop_GetToughnessAgainst(pThing, pDamageThing);
     if ( (pThing->flags & SITH_TF_CAPTURED) != 0 && (pThing->flags & SITH_TF_INVULN) == 0 )
     {
         param1 = (flex_t)(unsigned int)hitType; // FLEXTODO
@@ -897,7 +960,8 @@ void sithThing_EnterWater(SithThing* pThing, int bNoSplash)
                 sithSoundClass_PlayModeRandom(pThing, SITH_SC_ENTERWATER);
         }
         v4 = sithPlayer_g_pLocalPlayerThing;
-        if ( sithPlayer_g_pLocalPlayerThing && (pThing->flags & SITH_TF_SPLASHES) != 0 && (pThing->flags & SITH_TF_INVULN) == 0 )
+        if ( sithPlayer_g_pLocalPlayerThing && (pThing->flags & SITH_TF_SPLASHES) != 0 && (pThing->flags & SITH_TF_INVULN) == 0
+          && jkCoop_MaySplash(pThing) ) // Added
         {
             v5 = sithPlayer_g_pLocalPlayerThing->pCog;
             if ( v5 )
@@ -960,7 +1024,8 @@ void sithThing_ExitWater(SithThing* pThing, int bNoSplash)
     {
         if ( sithPlayer_g_pLocalPlayerThing )
         {
-            if ( (pThing->flags & SITH_TF_SPLASHES) != 0 && (pThing->flags & SITH_TF_INVULN) == 0 )
+            if ( (pThing->flags & SITH_TF_SPLASHES) != 0 && (pThing->flags & SITH_TF_INVULN) == 0
+              && jkCoop_MaySplash(pThing) ) // Added
             {
                 if ( sithPlayer_g_pLocalPlayerThing->pCog )
                 {
@@ -1066,6 +1131,11 @@ int sithThing_SetThingModel(SithThing* pThing, rdModel3 *pModel)
 
     // Added: assert ported from OpenJones3D
     SITH_ASSERTREL(pThing && pModel);
+
+    // Added: refuse replacing a particle thing's renderData with a 3D model
+    // so sithParticle_* never suffers rdThing union type confusion.
+    if ( pThing->type == SITH_THING_PARTICLE )
+        return 0;
 
     v2 = &pThing->renderData;
     if ( pThing->renderData.type == RD_THING_MODEL3 && pThing->renderData.model3 == pModel )
@@ -1745,6 +1815,8 @@ static void sithThing_AddSharedStarts(SithWorld *pWorld, int from)
 #endif
         numCopies++;
     }
+    if ( numCopies )
+        pWorld->numStartsBeforeSharing = numStarts;
     stdPlatform_Printf("OpenJKDF2: The level has %d starting places; %d players share them.\n",
                        numStarts, numCopies);
 }
@@ -1811,6 +1883,9 @@ int sithThing_ReadStaticThingsListText(SithWorld *pWorld, int bSkip)
     int numLevelThings = v10;
     int numSharedRoom = v10 > 0 ? sithThing_SharedStartsRoom(pWorld) : 0;
     v10 += numSharedRoom;
+    // Same capacity and dynamic thing IDs as the Zone v2 campaign host.
+    if ( numSharedRoom && sithMulti_IsCoop() )
+        v10 += SITHTHING_COOP_ROOM;
 #endif
     { TWL_EXTRAM_SUGGEST(pSithHS); // Added: word-safe struct (audited); slow-but-loads on NDS
     paThings = (SithThing *)SITH_ALLOC(sizeof(SithThing) * v10);
@@ -1824,7 +1899,7 @@ int sithThing_ReadStaticThingsListText(SithWorld *pWorld, int bSkip)
     sithNet_thingsIdx = 0;
 #ifdef QOL_IMPROVEMENTS
     if ( sithMulti_IsCoop() )
-        jkPlayer_setDiff = jkCoop_GetDifficulty();
+        jkCoop_UseSessionDifficulty();
     v20 = 0x1000 << jkPlayer_setDiff;
     if ( (g_submodeFlags & 1) != 0 && !sithMulti_IsCoop() )
         v20 |= 0x8000u;
@@ -1909,6 +1984,7 @@ int sithThing_ReadStaticThingsListText(SithWorld *pWorld, int bSkip)
         }
     }
 #ifdef QOL_IMPROVEMENTS
+    pWorld->numStartsBeforeSharing = 0;
     if ( numSharedRoom )
         sithThing_AddSharedStarts(sithWorld_g_pCurrentWorld, numLevelThings);
 #endif
@@ -2294,6 +2370,12 @@ void sithThing_SyncThing(SithThing *pThing, int flags)
 {
     if (!sithMessage_g_outputstream) return;
 
+    // Added: A campaign's level scripts and bosses touch other players in the
+    // host's game. Where those are, and how, their own game tells: the host's
+    // word for it would put them back to where they were here.
+    if (pThing && pThing->type == SITH_THING_PLAYER && pThing != sithPlayer_g_pLocalPlayerThing && sithMulti_IsCoop() && sithNet_isServer)
+        return;
+
     for (uint32_t v3 = 0; v3 < sithNet_syncIdx; v3++)
     {
         if (sithNet_aSyncThings[v3] == pThing) {
@@ -2341,7 +2423,7 @@ void sithThing_SyncThings()
             syncFlags &= ~THING_SYNC_AI;
 
             if ( (syncFlags & SITHTHING_SYNC_STATE) != 0 )
-                sithDSSThing_UpdateState(pThing, -1, 1);
+                jkCoopFoes_TellState(pThing);
 
             if ( (syncFlags & SITHTHING_SYNC_POS) != 0 )
             {
@@ -2349,7 +2431,7 @@ void sithThing_SyncThings()
                 if ( (pThing->flags & SITH_TF_DEAD) != 0 || nowMs < s_aLastAiPosSyncMs[slot] || (nowMs - s_aLastAiPosSyncMs[slot]) >= 50u )
                 {
                     s_aLastAiPosSyncMs[slot] = nowMs;
-                    sithDSSThing_Pos(pThing, -1, 0);
+                    jkCoopFoes_TellPos(pThing);
                 }
             }
 
@@ -2372,11 +2454,28 @@ void sithThing_SyncThings()
                 sithDSSThing_Pos(pThing, -1, 0);
         }
 
-        if (bIsCoop && (syncFlags & THING_SYNC_PUPPET)) {
-            if (pThing->renderData.puppet)
+        if (bIsCoop) {
+            if ((syncFlags & THING_SYNC_PUPPET) && pThing->renderData.puppet)
                 sithDSS_PuppetStatus(pThing, -1, 1);
+            continue;
+        }
+
+        // Added: Co-op (Experimental Co-op)
+        if (sithMulti_multiModeFlags & MULTIMODEFLAG_COOP && (syncFlags & THING_SYNC_AI)) {
+            if (pThing->actor && pThing->actor->pClass)
+                sithDSS_AIStatus(pThing->actor, -1, 1);
+        }
+
+        // Added: Co-op (Experimental Co-op)
+        if (sithMulti_multiModeFlags & MULTIMODEFLAG_COOP && (syncFlags & THING_SYNC_PUPPET)) {
+            if (pThing->renderData.puppet)
+                sithDSS_PuppetStatus(pThing, -1, 255);
         }
     }
+
+    // Added: where a campaign's enemies are, all in one message
+    if ( bIsCoop )
+        jkCoopFoes_Send();
 
     sithNet_syncIdx = 0;
     return;
@@ -2406,6 +2505,20 @@ int sithThing_FreeThingIndex(int a1)
     }
     sithNet_things[1 + sithNet_thingsIdx++] = a1;
     return sithNet_thingsIdx;
+}
+
+// Added: takes a slot off the list of free ones, for a thing that goes into that
+// very slot (the host's description of it says which). The list gave it away
+// again otherwise, to the next thing made while a player joined.
+void sithThing_TakeThingIndex(int idx)
+{
+    int32_t kept = 0;
+    for (int32_t i = 1; i <= sithNet_thingsIdx; i++)
+    {
+        if ( sithNet_things[i] != idx )
+            sithNet_things[++kept] = sithNet_things[i];
+    }
+    sithNet_thingsIdx = kept;
 }
 
 //sithThing_Release

@@ -1,0 +1,45 @@
+{
+  "$schema": "https://recomp.fyi/schema/v1.json",
+  "game": "Indiana Jones and the Infernal Machine",
+  "wikidata": "Q1527683",
+  "system": "PC (Windows)",
+  "type": "port",
+  "original": {
+    "files": [
+      {
+        "name": "Jones3D.GOB"
+      },
+      {
+        "name": "CD1.GOB"
+      },
+      {
+        "name": "CD2.GOB"
+      }
+    ]
+  },
+  "project": "OpenJedaii",
+  "status": "in-progress",
+  "targets": [
+    "Windows",
+    "Linux"
+  ],
+  "toolchain": "Jones3DEX",
+  "approach": "OpenJedaii reads levels and geometry with -indy. An optional Jones3DEX game module adds native play and headless simulation.",
+  "maintainers": [
+    {
+      "name": "Andrei Kiralv",
+      "link": "https://github.com/CodaLilitari"
+    }
+  ],
+  "links": [
+    {
+      "label": "Build, play and test the game module",
+      "url": "https://github.com/CodaLilitari/OpenJedaii/blob/main/docs/INDY.md"
+    },
+    {
+      "label": "Simulation checks",
+      "url": "https://github.com/CodaLilitari/OpenJedaii/blob/main/docs/OPENJKDF2_MCP.md#indiana-jones-and-the-infernal-machine"
+    }
+  ],
+  "notes": "Supply your own installed game files. The module ran all 17 map openings in simulation. Windows and Linux builds restored each other’s Canyonlands quicksaves. Full campaign progression remains unverified."
+}

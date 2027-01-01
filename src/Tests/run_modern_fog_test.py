@@ -6,8 +6,8 @@ Run from any directory:
 
 Two programs are built in a temporary directory and removed on exit.
 
-The first runs the two helpers that sithRender.c uses to hand a level's fog to the modern scene,
-lifted out of the production file, against the production sithFog.cpp.
+The first runs the fog and picture capture helpers from sithRender.c
+with the production fog module and scene storage.
 
 The second builds a synthetic scene with the production std3D_scene.c, draws it with the
 production gl_modern_pbr.c and the shaders in resource/shaders, and reads the fog back from the
@@ -54,11 +54,11 @@ GL_HEADER = r"""
 GL_PRODUCTION = ["Platform/GL/gl_modern_pbr.c", "Platform/std3D_scene.c", "Platform/GL/shader_utils.c"]
 
 
-def run_scene_handoff(work, cxx):
-    """sithRender.c's two fog helpers with the production fog module."""
+def run_scene_handoff(work, cxx, scene_object):
+    """Fog metadata, material lists and picture capture with the production fog module."""
     render = (SRC / "Engine/sithRender.c").read_text(encoding="utf-8")
     helpers = [extract_block(render, rf"^static \w+ {name}\(", name)
-               for name in ("sithRender_CopyFogToScene", "sithRender_FogSurfaceFlags")]
+               for name in ("sithRender_CopyFogToScene", "sithRender_FogSurfaceFlags", "sithRender_CapturePictureToScene")]
     # No host test runs the capture loops themselves. Keep count of where they use the helpers:
     # once a frame for the fields, and for every face of a model and of the world.
     uses = [len(re.findall(pattern, render)) for pattern in (
@@ -70,14 +70,15 @@ def run_scene_handoff(work, cxx):
     binary = str(work / "modern-fog-scene")
     subprocess.run([cxx, "-std=c++17", "-fshort-wchar", "-O2", "-Wall", "-Wextra", "-Werror",
                     "-Wno-unused-parameter", "-Wno-missing-field-initializers", "-Wno-unused-variable",
-                    *DEFINES, "-I", str(work), "-I", str(SRC), "-I", str(REPO / "3rdparty/json/include"),
-                    str(SRC / "General/sithFog.cpp"), str(SRC / "Tests/modern_fog_scene_test.cpp"), "-o", binary],
+                    *DEFINES, "-I", str(work), "-I", str(SRC), "-isystem", str(REPO / "3rdparty/json/include"),
+                    str(SRC / "General/sithFog.cpp"), str(SRC / "Tests/modern_fog_scene_test.cpp"),
+                    scene_object, "-o", binary],
                    check=True, timeout=180)
     subprocess.run([binary], cwd=work, check=True, timeout=60)
 
 
-def run_world_pass(work, cc):
-    """The production pass and shaders on software GL."""
+def run_world_pass(work, cc, cxx):
+    """Build the scene storage once for both the capture and software GL checks."""
     (work / "SDL2_helper.h").write_text(GL_HEADER, encoding="utf-8")
     common = [cc, "-std=gnu11", "-fshort-wchar", "-O1", *DEFINES, "-I", str(work), "-I", str(SRC)]
     objects = []
@@ -85,6 +86,7 @@ def run_world_pass(work, cc):
         # The engine's own headers warn in a host build; this test is not their gate.
         objects.append(str(work / (Path(source).stem + ".o")))
         subprocess.run([*common, "-w", "-c", str(SRC / source), "-o", objects[-1]], check=True, timeout=120)
+    run_scene_handoff(work, cxx, str(work / "std3D_scene.o"))
     binary = str(work / "modern-fog-gl")
     subprocess.run([*common, "-Wall", "-Wextra", "-Werror", str(SRC / "Tests/modern_fog_gl_test.c"),
                     *objects, "-lEGL", "-lGL", "-lm", "-o", binary], check=True, timeout=120)
@@ -103,8 +105,7 @@ def main():
         (work / "globals.h").write_text("#pragma once\n#ifdef __cplusplus\nextern \"C\" {\n#endif\n"
                                         "extern struct HostServices* pSithHS;\n"
                                         "#ifdef __cplusplus\n}\n#endif\n", encoding="utf-8")
-        run_scene_handoff(work, args.cxx)
-        run_world_pass(work, find_compiler(args.cc))
+        run_world_pass(work, find_compiler(args.cc), args.cxx)
 
 
 if __name__ == "__main__":

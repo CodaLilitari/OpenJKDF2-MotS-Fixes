@@ -329,6 +329,27 @@ static int vk_create_gbuffer_pipeline(vk_pathtrace_t* pt, vk_context_t* ctx)
     gpci.layout = pt->gbufferPipeLayout;
 
     VkResult res = ctx->fn.CreateGraphicsPipelines(ctx->device, VK_NULL_HANDLE, 1, &gpci, NULL, &pt->gbufferPipeline);
+    if (res == VK_SUCCESS) {
+        /* One HDR color attachment, additive RGB only. Preserve the packed
+         * lighting hint (alpha), depth, normals, and underlying motion. */
+        const uint32_t glowPass = 1u;
+        const VkSpecializationMapEntry entry = {0u, 0u, sizeof(glowPass)};
+        const VkSpecializationInfo spec = {1u, &entry, sizeof(glowPass), &glowPass};
+        stages[1].pSpecializationInfo = &spec;
+        ds.depthWriteEnable = VK_FALSE;
+        blends[0].blendEnable = VK_TRUE;
+        blends[0].srcColorBlendFactor = VK_BLEND_FACTOR_ONE;
+        blends[0].dstColorBlendFactor = VK_BLEND_FACTOR_ONE;
+        blends[0].colorBlendOp = VK_BLEND_OP_ADD;
+        blends[0].srcAlphaBlendFactor = VK_BLEND_FACTOR_ZERO;
+        blends[0].dstAlphaBlendFactor = VK_BLEND_FACTOR_ONE;
+        blends[0].alphaBlendOp = VK_BLEND_OP_ADD;
+        blends[0].colorWriteMask = VK_COLOR_COMPONENT_R_BIT | VK_COLOR_COMPONENT_G_BIT |
+                                   VK_COLOR_COMPONENT_B_BIT;
+        cb.attachmentCount = 1;
+        rendInfo.colorAttachmentCount = 1;
+        res = ctx->fn.CreateGraphicsPipelines(ctx->device, VK_NULL_HANDLE, 1, &gpci, NULL, &pt->glowOverlayPipeline);
+    }
     ctx->fn.DestroyShaderModule(ctx->device, vertMod, NULL);
     ctx->fn.DestroyShaderModule(ctx->device, fragMod, NULL);
     return (res == VK_SUCCESS) ? 1 : 0;
@@ -683,6 +704,7 @@ void vk_pathtrace_shutdown(vk_pathtrace_t* pt, vk_context_t* ctx)
     if (ctx && ctx->device != VK_NULL_HANDLE) {
         if (ctx->fn.DeviceWaitIdle) ctx->fn.DeviceWaitIdle(ctx->device);
 
+        if (pt->glowOverlayPipeline) ctx->fn.DestroyPipeline(ctx->device, pt->glowOverlayPipeline, NULL);
         if (pt->gbufferPipeline)   ctx->fn.DestroyPipeline(ctx->device, pt->gbufferPipeline, NULL);
         if (pt->gbufferPipeLayout) ctx->fn.DestroyPipelineLayout(ctx->device, pt->gbufferPipeLayout, NULL);
         if (pt->gbufferSetLayout)  ctx->fn.DestroyDescriptorSetLayout(ctx->device, pt->gbufferSetLayout, NULL);
@@ -1112,6 +1134,15 @@ int vk_pathtrace_render_frame(vk_pathtrace_t* pt, vk_context_t* ctx,
     }
 
     int useTemporal = temporal && pt->historyValid && scene && scene->camera.hasPrevViewProj;
+    int hasGlowOnly = 0;
+    if (scene && scene->materials) {
+        for (uint32_t i = 0; i < scene->materialCount; ++i) {
+            if (scene->materials[i].albedoFactor[3] == 0.0f) {
+                hasGlowOnly = 1;
+                break;
+            }
+        }
+    }
 
     ubo.counts[0] = rt->stats.totalTriCount;
     ubo.counts[1] = rt->stats.staticTriCount;
@@ -1126,7 +1157,7 @@ int vk_pathtrace_render_frame(vk_pathtrace_t* pt, vk_context_t* ctx,
     ubo.flags[0] = pt->width;
     ubo.flags[1] = pt->height;
     ubo.flags[2] = useTemporal ? 1u : 0u;
-    ubo.flags[3] = (canRt ? 1u : 0u) | (external ? 2u : 0u);
+    ubo.flags[3] = (canRt ? 1u : 0u) | (external ? 2u : 0u) | (hasGlowOnly ? 4u : 0u);
 
     ubo.postParams[0] = (float)localCfg.tonemapMode;
     /* Private mode 3 writes scRGB to RGBA16F while preserving the SDR RGBA8
@@ -1235,6 +1266,26 @@ int vk_pathtrace_render_frame(vk_pathtrace_t* pt, vk_context_t* ctx,
             ctx->fn.CmdDraw(cmd, rt->rasterVertCount, 1, 0, 0);
         }
         ctx->fn.CmdEndRendering(cmd);
+
+        if (effMode == STD3D_RT_OFF && rt->rasterVertCount > 0 && hasGlowOnly) {
+            VkMemoryBarrier barrier;
+            memset(&barrier, 0, sizeof(barrier));
+            barrier.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
+            barrier.srcAccessMask = VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT | VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_WRITE_BIT;
+            barrier.dstAccessMask = VK_ACCESS_COLOR_ATTACHMENT_READ_BIT | VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT |
+                                    VK_ACCESS_DEPTH_STENCIL_ATTACHMENT_READ_BIT;
+            ctx->fn.CmdPipelineBarrier(cmd, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT |
+                                       VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT | VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT,
+                                       VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT | VK_PIPELINE_STAGE_EARLY_FRAGMENT_TESTS_BIT |
+                                       VK_PIPELINE_STAGE_LATE_FRAGMENT_TESTS_BIT, 0, 1, &barrier, 0, NULL, 0, NULL);
+            colorAtts[0].loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
+            depthAtt.loadOp = VK_ATTACHMENT_LOAD_OP_LOAD;
+            ri.colorAttachmentCount = 1;
+            ctx->fn.CmdBeginRendering(cmd, &ri);
+            ctx->fn.CmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pt->glowOverlayPipeline);
+            ctx->fn.CmdDraw(cmd, rt->rasterVertCount, 1, 0, 0);
+            ctx->fn.CmdEndRendering(cmd);
+        }
 
         vk_backend_cmd_transition_image(ctx, cmd, &pt->directHdr,              VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_ASPECT_COLOR_BIT);
         vk_backend_cmd_transition_image(ctx, cmd, &pt->albedoMetallic,         VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_ASPECT_COLOR_BIT);

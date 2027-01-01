@@ -108,6 +108,9 @@ static void sithInventory_SetInventoryAvailable(SithThing *player, int bin, int 
     player->actorParams.pPlayer->aItems[bin].available = available;
 }
 
+/* This fixture covers competitive backpack drops. */
+static int sithMulti_IsCoop(void) { return 0; }
+static void jkCoop_HurryItem(SithThing *item) { (void)item; }
 #include "backpack_inventory.inc"
 
 enum TokenKind { TOKEN_S32, TOKEN_S16, TOKEN_F32 };

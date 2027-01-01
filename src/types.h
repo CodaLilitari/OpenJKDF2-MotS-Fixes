@@ -474,6 +474,7 @@ extern char openjkdf2_aRestartPath[256];
 extern int32_t Main_bMotsCompat;
 extern int32_t Main_bDwCompat;
 extern int32_t Main_bDroidWorks;
+extern int32_t Main_bIndy;
 extern int32_t Main_bDwCogVerbs;
 extern char* openjkdf2_pExecutablePath;
 
@@ -710,6 +711,7 @@ typedef struct rdProcEntry
     int32_t y_max_related;
     uint32_t vertexColorMode;
     uint32_t bVertexRGB; // Added: this face's lighting is in paRed/Green/BlueIntensities (vertex color mode 1 when it was made)
+    flex_t opacity; // Added: how solid the face is, in Infernal Machine only. 1 unless a sprite or a fading object says less
 } rdProcEntry;
 
 typedef struct v11_struct
@@ -1255,6 +1257,11 @@ typedef struct rdTexture
     rdDDrawSurface opaqueMats[4];
 #ifdef SDL2_RENDER
     int32_t has_jkgm_override;
+#endif
+#if defined(QOL_IMPROVEMENTS) && !defined(TARGET_RETRO_HOMEBREW)
+    // Added: bit n is set when mip n of a large picture holds it several times, see rdMaterial_FindTiledMips
+    uint32_t tiledMipsU;
+    uint32_t tiledMipsV;
 #endif
 } rdTexture;
 
@@ -2275,7 +2282,7 @@ typedef struct SithCogSymbolRef
     int32_t mask;
     int32_t hash;
     char* desc;
-    char value[32];
+    char value[SITHCOG_SYMBOL_REF_TEXT]; // Altered: was 32
 } SithCogSymbolRef;
 
 typedef struct SithCogScript
@@ -2301,7 +2308,7 @@ typedef struct SithCogScript
 #ifdef COG_DYNAMIC_IDK
     SithCogSymbolRef* aSymRefs;
 #else    
-    SithCogSymbolRef aSymRefs[128];
+    SithCogSymbolRef aSymRefs[SITHCOG_MAX_SYMBOL_REFS]; // Altered: was 128
 #endif
     uint32_t numSymbolRefs;
 } SithCogScript;
@@ -2460,6 +2467,9 @@ typedef struct SithWorld
 #ifdef DW_LASERS
     int32_t numDwLasers;
     sDwLaser* aDwLasers;
+#endif
+#ifdef QOL_IMPROVEMENTS
+    uint32_t numStartsBeforeSharing; // 0 unless this world has shared starts
 #endif
 } SithWorld;
 
@@ -2752,6 +2762,17 @@ typedef struct sithCollisionSearchResult
 } sithCollisionSearchResult;
 
 
+#ifdef SITH_COLORED_ROOMS
+// Added: what a room of Infernal Machine gives to the objects in it, in red, green and blue
+typedef struct rdRoomLight
+{
+    rdVector3 everywhere;
+    rdVector3 lamp;     // one more from a place. All 0 if there is none
+    rdVector3 lampPos;
+    flex_t lampReach;   // nothing arrives from here on
+} rdRoomLight;
+#endif
+
 typedef struct SithSector
 {
     uint32_t id;
@@ -2780,6 +2801,9 @@ typedef struct SithSector
     rdClipFrustum* pClipFrustum;
 #ifdef TARGET_TWL
     uint32_t geoRenderTick;
+#endif
+#ifdef SITH_COLORED_ROOMS
+    rdRoomLight roomLight; // Added
 #endif
 } SithSector;
 
@@ -3218,6 +3242,11 @@ typedef struct SithThing
 #endif
 #ifndef TARGET_RETRO_HOMEBREW
     int bExplicitThingLight; // The template or a script explicitly supplied a scalar light.
+#endif
+#ifdef SITH_COLORED_ROOMS
+    rdVector3 ownLight; // Added: red, green and blue that an object of Infernal Machine has on top of its room's light
+    flex_t fading;      // Added: 0 to 1, how see-through an object of Infernal Machine is, such as Indy too close to the camera
+    rdVector3 spriteSize; // Added: width, height and how solid, for a sprite of Infernal Machine that a script changes. All 0 otherwise
 #endif
 } SithThing;
 

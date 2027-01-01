@@ -99,7 +99,11 @@ void jkGuiRend_RenderIdk2_alt(jkGuiMenu *menu);
 void jkGuiRend_SetVisibleAndDraw(jkGuiElement *clickable, jkGuiMenu *menu, int32_t bVisible);
 
 static jkGuiMenu *jkGuiRend_activeMenu;
-enum { WM_PAINT = 15 };
+enum { WM_PAINT = 15, WM_KEYFIRST = 0x100, WM_MOUSEMOVE = 0x200,
+       WM_LBUTTONDOWN = 0x201, WM_MBUTTONDOWN = 0x207 };
+static int32_t jkGuiRend_mouseX, jkGuiRend_mouseY;
+static uint32_t jkGuiRend_msLastInput;
+static uint32_t stdPlatform_GetTimeMsec(void) { return 1234; }
 typedef int *LPRECT;
 typedef int PAINTSTRUCT;
 static int updateRegion, begins, ends, paints;
@@ -197,13 +201,26 @@ int main(void)
     assert(draws == 1 && copies == 0);
 
     /* Window events can arrive during room or game transitions, between menus. */
+    dispatch_message(WM_LBUTTONDOWN, 0);
+    assert(jkGuiRend_msLastInput == 0);
     updateRegion = 1;
-    assert(dispatch_paint() == 0 && paints == 0 && begins == 0 && ends == 0);
+    assert(dispatch_message(WM_PAINT, 0) == 0 && paints == 0 && begins == 0 && ends == 0);
     jkGuiRend_activeMenu = &menu;
-    assert(dispatch_paint() == 1 && paints == 1 && begins == 1 && ends == 1);
+    assert(dispatch_message(WM_PAINT, 0) == 1 && paints == 1 && begins == 1 && ends == 1);
     updateRegion = 0;
-    assert(dispatch_paint() == 1 && paints == 2 && begins == 1 && ends == 1);
+    assert(dispatch_message(WM_PAINT, 0) == 1 && paints == 2 && begins == 1 && ends == 1);
 
-    puts("gui focus: 5 focus and 3 paint dispatch cases passed");
+    /* A repaint or stationary pointer must not keep an idle menu awake. */
+    jkGuiRend_mouseX = 17;
+    jkGuiRend_mouseY = 21;
+    dispatch_message(WM_MOUSEMOVE, (21 << 16) | 17);
+    assert(jkGuiRend_msLastInput == 0);
+    dispatch_message(WM_MOUSEMOVE, (22 << 16) | 17);
+    assert(jkGuiRend_msLastInput == 1234);
+    jkGuiRend_msLastInput = 0;
+    dispatch_message(WM_KEYFIRST, 0);
+    assert(jkGuiRend_msLastInput == 1234);
+
+    puts("gui focus: focus, paint dispatch and menu input timer cases passed");
     return 0;
 }

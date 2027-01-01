@@ -82,6 +82,21 @@ static std::string stdReleaseCheck_Printable(const std::string& s, size_t maxLen
     return out;
 }
 
+// Added: migrate the previous default before building URLs. Some old profiles
+// saved it explicitly. Never follow a redirect or trust a different page owner.
+static std::string stdReleaseCheck_ResolveRepo(const std::string& repo)
+{
+    static const char oldRepo[] = "codalilitari/openjkdf2-mots-fixes";
+    if (repo.size() != sizeof(oldRepo) - 1)
+        return repo;
+    for (size_t i = 0; i < repo.size(); i++)
+    {
+        if (tolower((unsigned char)repo[i]) != oldRepo[i])
+            return repo;
+    }
+    return STDRELEASECHECK_DEFAULT_REPO;
+}
+
 // owner/name, as GitHub spells them.
 static bool stdReleaseCheck_ValidRepo(const std::string& repo)
 {
@@ -414,7 +429,9 @@ void stdReleaseCheck_Start(void)
         return stdReleaseCheck_Stop(STDRELEASECHECK_OFF, "nobody watches this session (a capture, render probe or agent session)");
     if (stdUpdater_bDisableUpdates)
         return stdReleaseCheck_Stop(STDRELEASECHECK_OFF, "net_disableUpdates is 1");
-    std::string repo = stdReleaseCheck_aRepo;
+    std::string repo = stdReleaseCheck_ResolveRepo(stdReleaseCheck_aRepo);
+    if (repo != stdReleaseCheck_aRepo)
+        sithCvar_SetStr("net_releaseRepo", repo.c_str());
     if (!stdReleaseCheck_ValidRepo(repo))
         return stdReleaseCheck_Stop(STDRELEASECHECK_UNKNOWN, "net_releaseRepo isn't a GitHub owner/name");
     std::string commit = openjkdf2_aReleaseCommit ? openjkdf2_aReleaseCommit : "";
@@ -425,7 +442,7 @@ void stdReleaseCheck_Start(void)
     pJob->repo = repo;
     for (size_t i = 0; i < commit.size(); i++)
         pJob->commit += (char)tolower((unsigned char)commit[i]);
-    pJob->userAgent = std::string("OpenJKDF2-MotS-Fixes/") + openjkdf2_aReleaseVersion + " (" + openjkdf2_aReleaseCommitShort + "; release check)";
+    pJob->userAgent = std::string("OpenJedaii/") + openjkdf2_aReleaseVersion + " (" + openjkdf2_aReleaseCommitShort + "; release check)";
 #ifndef PLATFORM_NO_CACERT_BLOB
     char* pPem = stdEmbeddedRes_Load("ssl/cacert.pem", NULL);
     if (pPem)

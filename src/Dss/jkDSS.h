@@ -60,9 +60,10 @@ int jkDSS_ProcessSetSaberInfo(SithMessage *msg);
 void jkDSS_SendJKEnableSaber(SithThing *pPlayerThing);
 int jkDSS_ProcessJKEnableSaber(SithMessage *msg);
 
+void jkDSS_SendActorSaberTo(SithThing *pThing, int idTo);
+void jkDSS_SendPlayerLooksTo(SithThing *pThing, int idTo);
 void jkDSS_SendSetSaberInfo2(SithThing *thing);
 int jkDSS_ProcessSetSaberInfo2(SithMessage *msg);
-void jkDSS_SendPlayerLooksTo(SithThing *pThing, int idTo); // Added
 
 void jkDSS_SendJKSetWeaponMesh(SithThing *pPlayerThing);
 int jkDSS_ProcessJKSetWeaponMesh(SithMessage *msg);

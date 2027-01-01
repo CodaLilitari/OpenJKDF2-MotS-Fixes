@@ -25,6 +25,20 @@ int jkEpisode_UpdateExtra(SithThing *thing);
 int jkEpisode_idk4(jkEpisodeLoad *pEpisodeLoad, char *pEpisodeName);
 int jkEpisode_idk6(const char *pName);
 
+// Added: the side of the story a row of the episode is on, by its line. The
+// choice (jkMain_ChoiceShow) goes to the first row of either side.
+enum
+{
+    JK_EPISODE_BOTH_SIDES = 0, // before the choice, or there is none
+    JK_EPISODE_LIGHT_SIDE = 1,
+    JK_EPISODE_DARK_SIDE  = 2,
+};
+int jkEpisode_GetSide(const jkEpisodeLoad* pEpisode, int line);
+
+// Added: the row of a level, NULL if it isn't in the episode. Both sides of
+// Jedi Knight's story end with the same levels: bDark for the dark side's rows.
+const jkEpisodeEntry* jkEpisode_FindLevel(const jkEpisodeLoad* pEpisode, const char* pMap, int bDark);
+
 MATH_FUNC void jkEpisode_CreateBubble(SithThing *pThing,flex_t radius,uint32_t type); // MOTS added
 void jkEpisode_DestroyBubble(SithThing *pThing); // MOTS added
 int jkEpisode_GetBubbleInfo(SithThing *pThing,uint32_t *pTypeOut,SithThing **pThingOut,flex_t *pOut); // MOTS added

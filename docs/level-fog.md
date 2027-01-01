@@ -49,9 +49,11 @@ same opacity limit. The first-person model and menu previews stay clear.
 
 GPU lighting, shadows, PBR materials, reflections, indirect light, motion
 vectors and TAA draw the world with a second shader. It reads the same
-profile: every field above, both material lists and a clear first-person
-model. It blends the fog colour in linear light, so the same blend looks
-paler on a bright surface than in Classic. Check a profile with both.
+profile as Classic and keeps the first-person model clear. The material
+lists apply to walls, models, sprites and particles. Listing a material in
+`skyMaterials` changes its fog while preserving its lighting and depth.
+The shader blends fog in linear light, so the same blend looks paler on
+a bright surface than in Classic. Check a profile with both.
 
 ## Rooms and water
 

@@ -195,6 +195,12 @@ void vk_dispatch_clear_ui(void)
     vk_pathtrace_clear_ui(&g_vkDispatch.pt);
 }
 
+const uint8_t* vk_dispatch_borrow_rgba8(uint32_t* outW, uint32_t* outH)
+{
+    if (!g_vkDispatch.active) return NULL;
+    return vk_backend_borrow_rgba8(&g_vkDispatch.ctx, outW, outH);
+}
+
 int vk_dispatch_readback_rgba8(uint8_t* outRgba, size_t outBytes, uint32_t* outW, uint32_t* outH)
 {
     if (!g_vkDispatch.active) return 0;
@@ -309,6 +315,7 @@ void vk_dispatch_shutdown(void) {}
 int  vk_dispatch_render_frame(const std3D_sceneFrame_t* scene, const std3D_modernConfig_t* cfg) { (void)scene; (void)cfg; return 0; }
 int  vk_dispatch_upload_ui_rgba(const uint8_t* rgba, uint32_t w, uint32_t h) { (void)rgba; (void)w; (void)h; return 0; }
 void vk_dispatch_clear_ui(void) {}
+const uint8_t* vk_dispatch_borrow_rgba8(uint32_t* w, uint32_t* h) { (void)w; (void)h; return NULL; }
 int  vk_dispatch_readback_rgba8(uint8_t* outRgba, size_t outBytes, uint32_t* outW, uint32_t* outH) { (void)outRgba; (void)outBytes; (void)outW; (void)outH; return 0; }
 int  vk_dispatch_readback_rgba16f(uint16_t* outRgba, size_t outBytes, uint32_t* outW, uint32_t* outH) { (void)outRgba; (void)outBytes; (void)outW; (void)outH; return 0; }
 int  vk_dispatch_readback_rgb8(uint8_t* outRgb, size_t outBytes, int flipVertical, uint32_t* outW, uint32_t* outH) { (void)outRgb; (void)outBytes; (void)flipVertical; (void)outW; (void)outH; return 0; }

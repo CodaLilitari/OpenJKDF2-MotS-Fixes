@@ -30,9 +30,9 @@ def production_functions():
     handler = source[source.index("int jkGuiRend_WindowHandler("):]
     guard = handler[handler.index("    if ("):handler.index("    switch ( a2 )")]
     paint = handler[handler.index("        case WM_PAINT:"):handler.index("        case WM_SETCURSOR:")]
-    code.append("static int dispatch_paint(void) {\n"
+    code.append("static int dispatch_message(int a2, int lParam) {\n"
                 "    int ret, hWnd = 0, Rect, Paint;\n" + guard +
-                "    switch (WM_PAINT) {\n" + paint + "    }\n    return 0;\n}")
+                "    switch (a2) {\n" + paint + "    }\n    return 0;\n}")
     return "\n".join(code)
 
 

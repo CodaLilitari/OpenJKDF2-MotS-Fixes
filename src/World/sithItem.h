@@ -14,6 +14,7 @@ int sithItem_PlayerCollisionHandler(SithThing *pItem, SithThing *pPlayer, SithCo
 void sithItem_Initialize(SithThing *pThing);
 MATH_FUNC void sithItem_SetItemTaken(SithThing *pItem, SithThing *pSrcThing, int bNoMultiSync);
 void sithItem_DestroyItem(SithThing *pItem);
+int sithItem_ComesBack(const SithThing *pItem); // Added: once taken, or not at all
 int sithItem_ParseArg(StdConffileArg *pArg, SithThing *pThing, int adjNum);
 
 #endif // _SITHITEM_H

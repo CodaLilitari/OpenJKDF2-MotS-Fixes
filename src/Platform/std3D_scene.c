@@ -28,8 +28,22 @@ typedef struct std3D_matHashSlot_t
     uint8_t  used;
 } std3D_matHashSlot_t;
 
+// Added: keep only the numeric results of the stock name and surface heuristics.
+// No texture handles, surface pointers or mod overrides survive in this table.
+#define STD3D_PBR_CACHE_CAP 512u
+typedef struct std3D_pbrCacheEntry_t
+{
+    char name[sizeof(((std3D_sceneMaterial_t*)0)->matName)];
+    uint32_t surfaceFlags;
+    float roughness, metallic, displacement;
+    uint8_t valid;
+} std3D_pbrCacheEntry_t;
+
 struct std3D_sceneInternalState_t
 {
+#ifdef QOL_IMPROVEMENTS
+    std3D_pbrCacheEntry_t     pbrCache[STD3D_PBR_CACHE_CAP];
+#endif
     std3D_objTransformEntry_t curObjs[STD3D_SCENE_OBJ_TABLE_CAP];
     std3D_objTransformEntry_t prevObjs[STD3D_SCENE_OBJ_TABLE_CAP];
     std3D_matHashSlot_t       matHash[STD3D_SCENE_MAT_HASH_CAP];
@@ -280,6 +294,10 @@ void std3D_sceneNotifyLevelChange(std3D_sceneFrame_t* frame)
     frame->triCount = frame->staticTriCount = frame->dynamicTriCount = 0;
     frame->materialCount = frame->lightCount = 0;
     frame->levelRevision++;
+#ifdef QOL_IMPROVEMENTS
+    if (frame->internal)
+        memset(frame->internal->pbrCache, 0, sizeof(frame->internal->pbrCache));
+#endif
     std3D_sceneResetHistory(frame);
 }
 
@@ -587,19 +605,74 @@ void std3D_sceneInferPbrDefaults(const char* matName,
     if (outDisplacement) *outDisplacement = displacement;
 }
 
+// Added: many faces reuse the same MAT. Cache the rule result across frames,
+// but still resolve the cel, palette, UV scale and textures for every face.
+void std3D_sceneApplyPbrDefaults(std3D_sceneFrame_t* frame,
+                                 std3D_sceneMaterial_t* mat,
+                                 uint32_t surfaceFlags)
+{
+    if (!mat) return;
+    std3D_pbrCacheEntry_t* entry = NULL;
+    int hit = 0;
+#ifdef QOL_IMPROVEMENTS
+    if (frame && frame->internal) {
+        uint32_t hash = 2166136261u;
+        for (size_t i = 0; i < sizeof(mat->matName) && mat->matName[i]; ++i)
+            hash = (hash ^ (uint8_t)mat->matName[i]) * 16777619u;
+        const uint32_t mask = STD3D_PBR_CACHE_CAP - 1u;
+        uint32_t slot = std3D_hashU32(hash ^ surfaceFlags) & mask;
+        // Probe a few neighbors before replacing the first entry. A collision
+        // can cause extra work but can never substitute another surface's values.
+        entry = &frame->internal->pbrCache[slot];
+        for (unsigned i = 0; i < 4; ++i) {
+            std3D_pbrCacheEntry_t* candidate = &frame->internal->pbrCache[(slot + i) & mask];
+            if (!candidate->valid) {
+                entry = candidate;
+                break;
+            }
+            if (candidate->surfaceFlags == surfaceFlags &&
+                strncmp(candidate->name, mat->matName, sizeof(candidate->name)) == 0) {
+                entry = candidate;
+                hit = 1;
+                break;
+            }
+        }
+    }
+#else
+    (void)frame;
+#endif
+
+    float displacement;
+    if (hit) {
+        mat->roughnessFactor = entry->roughness;
+        mat->metallicFactor = entry->metallic;
+        displacement = entry->displacement;
+    } else {
+        char name[sizeof(mat->matName) + 1];
+        memcpy(name, mat->matName, sizeof(mat->matName));
+        name[sizeof(mat->matName)] = '\0';
+        std3D_sceneInferPbrDefaults(name, surfaceFlags, &mat->roughnessFactor,
+                                    &mat->metallicFactor, &displacement);
+        if (entry) {
+            memcpy(entry->name, mat->matName, sizeof(entry->name));
+            entry->surfaceFlags = surfaceFlags;
+            entry->roughness = mat->roughnessFactor;
+            entry->metallic = mat->metallicFactor;
+            entry->displacement = displacement;
+            entry->valid = 1;
+        }
+    }
+    if (mat->displacementFactor <= 0.0f)
+        mat->displacementFactor = displacement;
+    mat->flags |= STD3D_MAT_FLAG_PBR_INFERRED;
+}
+
 uint32_t std3D_sceneRegisterMaterial(std3D_sceneFrame_t* frame,
                                      const std3D_sceneMaterial_t* mat)
 {
     if (!frame || !mat) return 0u;
 
     std3D_sceneMaterial_t normalized = *mat;
-    if (normalized.albedoFactor[0] == 0.0f && normalized.albedoFactor[1] == 0.0f &&
-        normalized.albedoFactor[2] == 0.0f && normalized.albedoFactor[3] == 0.0f) {
-        normalized.albedoFactor[0] = 1.0f;
-        normalized.albedoFactor[1] = 1.0f;
-        normalized.albedoFactor[2] = 1.0f;
-        normalized.albedoFactor[3] = 1.0f;
-    }
     if (normalized.roughnessFactor <= 0.0f) {
         uint32_t surfHint = 0u;
         if (normalized.flags & STD3D_MAT_FLAG_WATER)      surfHint |= STD3D_SURF_FLAG_WATER;

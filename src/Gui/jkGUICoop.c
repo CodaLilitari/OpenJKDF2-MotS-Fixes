@@ -1,4 +1,5 @@
 #include "jkGUICoop.h"
+#include "Gameplay/jkCoopLook.h"
 
 #include "General/Darray.h"
 #include "General/stdBitmap.h"
@@ -44,7 +45,6 @@
 
 extern char16_t jkGuiMultiplayer_ipText[256];
 extern int jkGuiNetHost_portNum;
-extern int jkGuiNetHost_bIsDedicated;
 
 #define JKGUICOOP_CONN_GNS     (0)
 #define JKGUICOOP_CONN_JKZONE  (1)
@@ -89,8 +89,8 @@ static int jkGuiCoop_portNum = 27020;
 static int jkGuiCoop_useCampaignDefault = 1;
 static char jkGuiCoop_skinModel[32] = {0};
 static char jkGuiCoop_skinSnd[32] = {0};
-static char jkGuiCoop_saberSide[32] = "sabergreen0.mat";
-static char jkGuiCoop_saberTip[32] = "sabergreen1.mat";
+static char jkGuiCoop_saberSide[32];
+static char jkGuiCoop_saberTip[32];
 
 // Selected Co-op save when hosting from a save
 static int jkGuiCoop_bHasLoadedSave = 0;
@@ -141,16 +141,42 @@ static char16_t jkGuiCoop_wCharDetail[160];
 static char16_t jkGuiCoop_wCharSaberName[64];
 
 // Intermission ready & story vote state
-static Darray jkGuiCoop_dArrayReady;
 static int jkGuiCoop_bLocalReady = 0;
 static int jkGuiCoop_bReadyIsHost = 0;
+static int jkGuiCoop_bAfterVideo = 0;
 static uint32_t jkGuiCoop_msLastReadyRefresh = 0;
-static char16_t jkGuiCoop_wReadySubtitle[128];
-static char16_t jkGuiCoop_wReadyStars[128];
+static uint32_t jkGuiCoop_readyShownMs = 0;
+static uint32_t jkGuiCoop_holdEndMs = 0; // when the party stops waiting for this player, who asked it to
+
+// How long the party waits for somebody who asks it to.
+#define JKGUICOOP_HOLD_MS (120000)
+// Ok on the results and Wait for Me stand in the same place: the second half of
+// a double click isn't meant for that.
+#define JKGUICOOP_DOUBLE_CLICK_MS (800)
+static char16_t jkGuiCoop_wReadyCount[64];
+static char16_t jkGuiCoop_wReadyNote[96];
+
+#define JK_COOP_NAME_CHARS (32)
+#define PARTY_ROWS (8)
+
+typedef struct jkGuiCoopMember
+{
+    char16_t name[JK_COOP_NAME_CHARS];
+    const char16_t* pStage;
+    int bReady;
+} jkGuiCoopMember;
+
+static jkGuiCoopMember jkGuiCoop_aParty[JK_COOP_MAX_PLAYERS];
+static int jkGuiCoop_numParty;
 
 static uint32_t jkGuiCoop_msLastVoteRefresh = 0;
-static char16_t jkGuiCoop_wVoteTally[160];
-static char16_t jkGuiCoop_wVoteStatus[160];
+#define VOTE_TEXT_CHARS (96)
+static char16_t jkGuiCoop_wVoteRule[VOTE_TEXT_CHARS];
+static char16_t jkGuiCoop_wVotesDark[VOTE_TEXT_CHARS];
+static char16_t jkGuiCoop_wVotesLight[VOTE_TEXT_CHARS];
+static char16_t jkGuiCoop_wVoteTime[VOTE_TEXT_CHARS];
+static char16_t jkGuiCoop_wVoteStatus[VOTE_TEXT_CHARS];
+static char16_t jkGuiCoop_wVoteClose[VOTE_TEXT_CHARS];
 
 // Save picker state
 typedef struct jkGuiCoop_SaveEntry
@@ -217,23 +243,25 @@ static void jkGuiCoop_FormatRulesSummary(uint32_t rules, char* pOut, size_t outC
 
 void jkGuiCoop_ApplyCharacterToEngine(void)
 {
-    jkCoop_SetUseCampaignDefaultSkin(jkGuiCoop_useCampaignDefault);
-    jkCoop_SetSelectedSkinModel(jkGuiCoop_skinModel, jkGuiCoop_skinSnd);
+    jkCoopLook own = {0}, look;
+    if (!jkGuiCoop_useCampaignDefault && jkGuiCoop_skinModel[0])
+    {
+        stdString_SafeStrCopy(own.aModel, jkGuiCoop_skinModel, sizeof(own.aModel));
+        stdString_SafeStrCopy(own.aSoundClass, jkGuiCoop_skinSnd, sizeof(own.aSoundClass));
+    }
+    stdString_SafeStrCopy(own.aSideMat, jkGuiCoop_saberSide, sizeof(own.aSideMat));
+    stdString_SafeStrCopy(own.aTipMat, jkGuiCoop_saberTip, sizeof(own.aTipMat));
+    jkCoopLook_SetOwn(&own);
+    jkCoopLook_GetFor(jkMain_aLevelJklFname, &look);
 
     // Populate jkGuiMultiplayer_mpcInfo so sithMulti player creation always has
     // valid model, soundclass, and lightsaber materials in Co-op.
     memset(&jkGuiMultiplayer_mpcInfo, 0, sizeof(jkGuiMultiplayer_mpcInfo));
     stdString_SafeWStrCopy(jkGuiMultiplayer_mpcInfo.name, jkPlayer_playerShortName, 32);
-    const char* pEffModel = jkCoop_GetEffectivePlayerModel();
-    const char* pEffSnd = jkCoop_GetEffectivePlayerSoundClass();
-    if (!pEffModel || !pEffModel[0])
-        pEffModel = Main_bMotsCompat ? "ky.3do" : "ky.3do";
-    if (!pEffSnd || !pEffSnd[0])
-        pEffSnd = "ky.snd";
-    stdString_SafeStrCopy(jkGuiMultiplayer_mpcInfo.model, pEffModel, 32);
-    stdString_SafeStrCopy(jkGuiMultiplayer_mpcInfo.soundClass, pEffSnd, 32);
-    stdString_SafeStrCopy(jkGuiMultiplayer_mpcInfo.sideMat, jkGuiCoop_saberSide[0] ? jkGuiCoop_saberSide : "sabergreen0.mat", 32);
-    stdString_SafeStrCopy(jkGuiMultiplayer_mpcInfo.tipMat, jkGuiCoop_saberTip[0] ? jkGuiCoop_saberTip : "sabergreen1.mat", 32);
+    stdString_SafeStrCopy(jkGuiMultiplayer_mpcInfo.model, look.aModel, 32);
+    stdString_SafeStrCopy(jkGuiMultiplayer_mpcInfo.soundClass, look.aSoundClass, 32);
+    stdString_SafeStrCopy(jkGuiMultiplayer_mpcInfo.sideMat, look.aSideMat, 32);
+    stdString_SafeStrCopy(jkGuiMultiplayer_mpcInfo.tipMat, look.aTipMat, 32);
     jkGuiMultiplayer_mpcInfo.jediRank = jkPlayer_GetJediRank();
     jkGuiMultiplayer_mpcInfo.personality = 1;
 }
@@ -291,8 +319,14 @@ static void jkGuiCoop_LoadSettings(void)
     jkGuiCoop_useCampaignDefault = wuRegistry_GetBool("coopUseCampaignDefault", 1);
     wuRegistry_GetStr("coopSkinModel", jkGuiCoop_skinModel, sizeof(jkGuiCoop_skinModel), "");
     wuRegistry_GetStr("coopSkinSnd", jkGuiCoop_skinSnd, sizeof(jkGuiCoop_skinSnd), "");
-    wuRegistry_GetStr("coopSaberSide", jkGuiCoop_saberSide, sizeof(jkGuiCoop_saberSide), "sabergreen0.mat");
-    wuRegistry_GetStr("coopSaberTip", jkGuiCoop_saberTip, sizeof(jkGuiCoop_saberTip), "sabergreen1.mat");
+    wuRegistry_GetStr("coopSaberSide", jkGuiCoop_saberSide, sizeof(jkGuiCoop_saberSide), "");
+    wuRegistry_GetStr("coopSaberTip", jkGuiCoop_saberTip, sizeof(jkGuiCoop_saberTip), "");
+    // Earlier builds saved the green saber's side and tip the wrong way round.
+    if (!__strcmpi(jkGuiCoop_saberSide, "sabergreen0.mat") && !__strcmpi(jkGuiCoop_saberTip, "sabergreen1.mat"))
+    {
+        stdString_SafeStrCopy(jkGuiCoop_saberSide, "sabergreen1.mat", sizeof(jkGuiCoop_saberSide));
+        stdString_SafeStrCopy(jkGuiCoop_saberTip, "sabergreen0.mat", sizeof(jkGuiCoop_saberTip));
+    }
 
     jkGuiCoop_ApplyCharacterToEngine();
     jkGuiCoop_UpdateCharacterSummary();
@@ -1407,29 +1441,32 @@ enum jkGuiCoopReadyElmt_t
 {
     COOPREADY_HINT = 0,
     COOPREADY_TITLE,
-    COOPREADY_SUBTITLE,
-    COOPREADY_LIST,
-    COOPREADY_STARS,
-    COOPREADY_FORCE_BTN,
+    COOPREADY_COUNT,
+    COOPREADY_PARTY,
+    COOPREADY_NOTE,
     COOPREADY_QUIT_BTN,
-    COOPREADY_READY_BTN,
+    COOPREADY_FORCE_BTN,
     COOPREADY_LAUNCH_BTN,
+    COOPREADY_READY_BTN,
     COOPREADY_END,
 };
 
 static void jkGuiCoop_ReadyIdle(jkGuiMenu* pMenu);
+static void jkGuiCoop_DrawParty(jkGuiElement* pElement, jkGuiMenu* pMenu, tVBuffer* pOut, BOOL bRedraw);
 
+// The background is bright below y 300, where nothing is written, down to the
+// buttons. Quit and Ready stand where Quit and Ok do on the results before it.
 static jkGuiElement jkGuiCoop_aReadyElements[COOPREADY_END + 1] = {
-    { ELEMENT_TEXT,       0,                    0, NULL,                     3, {   0, 410, 640,  18 }, 1, 0, NULL, NULL, NULL, NULL, {0}, 0 },
-    { ELEMENT_TEXT,       0,                    6, "GUIEXT_COOP_READY_TITLE",3, {  20,  18, 600,  40 }, 1, 0, NULL, NULL, NULL, NULL, {0}, 0 },
-    { ELEMENT_TEXT,       0,                    2, jkGuiCoop_wReadySubtitle, 3, {  20,  66, 600,  26 }, 1, 0, NULL, NULL, NULL, NULL, {0}, 0 },
-    { ELEMENT_LISTBOX,    0,                    0, NULL,                     0, {  80, 102, 480, 220 }, 1, 0, NULL, NULL, NULL, jkGuiCoop_listArrows, {0}, 0 },
-    { ELEMENT_TEXT,       0,                    1, jkGuiCoop_wReadyStars,    3, {  40, 334, 560,  24 }, 1, 0, NULL, NULL, NULL, NULL, {0}, 0 },
-    { ELEMENT_TEXTBUTTON, JKGUICOOP_BTN_FORCE,  2, "GUIEXT_COOP_FORCE_BTN",  3, { 210, 368, 220,  36 }, 1, 0, NULL, NULL, NULL, NULL, {0}, 0 },
-    { ELEMENT_TEXTBUTTON, -1,                   2, "GUI_QUIT",               3, {  20, 430, 160,  40 }, 1, 0, NULL, NULL, NULL, NULL, {0}, 0 },
-    { ELEMENT_TEXTBUTTON, JKGUICOOP_BTN_READY,  2, "GUIEXT_COOP_READY_BTN",  3, { 220, 430, 200,  40 }, 1, 0, NULL, NULL, NULL, NULL, {0}, 0 },
-    { ELEMENT_TEXTBUTTON, JKGUICOOP_BTN_LAUNCH, 2, "GUIEXT_COOP_LAUNCH_BTN", 3, { 440, 430, 180,  40 }, 0, 0, NULL, NULL, NULL, NULL, {0}, 0 },
-    { ELEMENT_END,        0,                    0, NULL,                     0, {   0,   0,   0,   0 }, 0, 0, NULL, NULL, NULL, NULL, {0}, 0 },
+    { ELEMENT_TEXT,       0,                    0, NULL,                       3, {   0, 460, 640,  18 }, 1, 0, NULL, NULL, NULL, NULL, {0}, 0 },
+    { ELEMENT_TEXT,       0,                    6, "GUIEXT_COOP_READY_TITLE",  3, {  20,  18, 600,  40 }, 1, 0, NULL, NULL, NULL, NULL, {0}, 0 },
+    { ELEMENT_TEXT,       0,                    2, jkGuiCoop_wReadyCount,      3, {  20,  62, 600,  26 }, 1, 0, NULL, NULL, NULL, NULL, {0}, 0 },
+    { ELEMENT_TEXT,       0,                    0, NULL,                       0, {   0, 106, 640, 168 }, 1, 0, NULL, jkGuiCoop_DrawParty, NULL, NULL, {0}, 0 },
+    { ELEMENT_TEXT,       0,                    1, jkGuiCoop_wReadyNote,      3, {  20, 280, 600,  20 }, 1, 0, NULL, NULL, NULL, NULL, {0}, 0 },
+    { ELEMENT_TEXTBUTTON, -1,                   2, "GUI_QUIT",                 3, {   0, 420, 150,  40 }, 1, 0, NULL, NULL, NULL, NULL, {0}, 0 },
+    { ELEMENT_TEXTBUTTON, JKGUICOOP_BTN_FORCE,  2, "GUIEXT_COOP_FORCE_BTN",    3, { 160, 420, 150,  40 }, 0, 0, NULL, NULL, NULL, NULL, {0}, 0 },
+    { ELEMENT_TEXTBUTTON, JKGUICOOP_BTN_LAUNCH, 2, "GUIEXT_COOP_LAUNCH_BTN",   3, { 325, 420, 150,  40 }, 0, 0, "GUIEXT_COOP_LAUNCH_HINT", NULL, NULL, NULL, {0}, 0 },
+    { ELEMENT_TEXTBUTTON, JKGUICOOP_BTN_READY,  2, "GUIEXT_COOP_READY_BTN",    3, { 490, 420, 150,  40 }, 1, 0, NULL, NULL, NULL, NULL, {0}, 0 },
+    { ELEMENT_END,        0,                    0, NULL,                       0, {   0,   0,   0,   0 }, 0, 0, NULL, NULL, NULL, NULL, {0}, 0 },
 };
 
 static jkGuiMenu jkGuiCoop_menuReady = {
@@ -1437,17 +1474,55 @@ static jkGuiMenu jkGuiCoop_menuReady = {
     0, jkGuiCoop_ReadyIdle, "thermloop01.wav", "thrmlpu2.wav", NULL, NULL, NULL, 0, NULL, NULL
 };
 
-static const char* jkGuiCoop_StageLabel(uint8_t stage, int bReady)
+static const char* jkGuiCoop_StageKey(uint8_t stage, int bReady)
 {
     if (bReady)
-        return "READY";
+        return "GUIEXT_COOP_WHO_READY";
     switch (stage)
     {
-        case JK_COOP_STAGE_TALLY:    return "Viewing Tally";
-        case JK_COOP_STAGE_FORCE:    return "Spending Force Stars";
-        case JK_COOP_STAGE_VOTE:     return "Voting";
-        case JK_COOP_STAGE_CUTSCENE: return "Cutscene";
-        default:                     return "Waiting";
+        case JK_COOP_STAGE_READY:    return "GUIEXT_COOP_WHO_HOLDS";
+        case JK_COOP_STAGE_TALLY:    return "GUIEXT_COOP_WHO_RESULTS";
+        case JK_COOP_STAGE_FORCE:    return "GUIEXT_COOP_WHO_FORCE";
+        case JK_COOP_STAGE_VOTE:     return "GUIEXT_COOP_WHO_VOTE";
+        case JK_COOP_STAGE_CUTSCENE: return "GUIEXT_COOP_WHO_SCENE";
+        case JK_COOP_STAGE_AWAY:     return "GUIEXT_COOP_WHO_AWAY";
+        default:                     return "GUIEXT_COOP_WHO_WAITS";
+    }
+}
+
+static int jkGuiCoop_TextWidth(stdFont* pFont, const char16_t* pText)
+{
+    return (int)stdFont_Draw1Width(pFont, 0, 0, 0x7FFF, pText, 1, 1.0);
+}
+
+// The party, one row each: the name ends and how far they are begins at the
+// middle of the row, so that both line up whatever their length. Red as on the
+// game's own score screens, and yellow once they're ready. More than four stand
+// in two blocks of the same height: that keeps them off the bright light in the
+// middle of Mysteries of the Sith's background.
+static void jkGuiCoop_DrawParty(jkGuiElement* pElement, jkGuiMenu* pMenu, tVBuffer* pOut, BOOL bRedraw)
+{
+    if (bRedraw)
+        jkGuiRend_CopyVBuffer(pMenu, &pElement->rect);
+
+    int blocks = jkGuiCoop_numParty > PARTY_ROWS / 2 ? 2 : 1;
+    int rows = (jkGuiCoop_numParty + blocks - 1) / blocks;
+    int width = pElement->rect.width / blocks;
+    for (int i = 0; i < jkGuiCoop_numParty; i++)
+    {
+        jkGuiCoopMember* pMember = &jkGuiCoop_aParty[i];
+        stdFont* pFont = pMenu->fonts[pMember->bReady ? 1 : 0];
+        int y = pElement->rect.y + (i % rows) * (pElement->rect.height / PARTY_ROWS);
+        int left = pElement->rect.x + (i / rows) * width;
+        // Two blocks leave a name less room than what stands beside it.
+        int middle = left + (blocks == 2 ? 154 : width / 2);
+
+        char16_t name[JK_COOP_NAME_CHARS + 4];
+        stdString_SafeWStrCopy(name, pMember->name, JK_COOP_NAME_CHARS);
+        for (int len = _wcslen(name); len > 1 && jkGuiCoop_TextWidth(pFont, name) > middle - left - 16; len--)
+            stdString_SafeWStrCopy(&name[len - 1], u"...", 4);
+        stdFont_Draw1(pOut, pFont, middle - 8 - jkGuiCoop_TextWidth(pFont, name), y, middle - left, name, 1);
+        stdFont_Draw1(pOut, pFont, middle + 8, y, left + width - middle - 8, pMember->pStage, 1);
     }
 }
 
@@ -1456,68 +1531,70 @@ static void jkGuiCoop_RefreshReadyUi(int bRedraw)
     jkCoopReadyState st;
     jkCoop_GetReadyState(&st);
 
-    int total = 0;
     int readyCount = 0;
-    jkGuiRend_DarrayFreeEntry(&jkGuiCoop_dArrayReady);
-
-    for (uint32_t i = 0; i < jkPlayer_maxPlayers && i < 32; i++)
+    jkGuiCoop_numParty = 0;
+    for (uint32_t i = 0; i < jkPlayer_maxPlayers && i < 32 && jkGuiCoop_numParty < JK_COOP_MAX_PLAYERS; i++)
     {
         if (!(st.connectedMask & (1u << i)))
             continue;
-        total++;
-        int bReady = !!(st.readyMask & (1u << i));
-        if (bReady)
-            readyCount++;
-        char nameBuf[64];
-        stdString_WcharToChar(nameBuf, jkPlayer_playerInfos[i].player_name, sizeof(nameBuf) - 1);
-        nameBuf[sizeof(nameBuf) - 1] = 0;
-        if (!nameBuf[0])
-            snprintf(nameBuf, sizeof(nameBuf), "Player %u", (unsigned)(i + 1));
-
-        char rowBuf[128];
-        snprintf(rowBuf, sizeof(rowBuf), "%s  -  [%s]", nameBuf, jkGuiCoop_StageLabel(st.playerStages[i], bReady));
-        char16_t wRow[128];
-        stdString_CharToWchar(wRow, rowBuf, 127);
-        wRow[127] = 0;
-        jkGuiRend_DarrayReallocStr(&jkGuiCoop_dArrayReady, wRow, 0);
+        jkGuiCoopMember* pMember = &jkGuiCoop_aParty[jkGuiCoop_numParty++];
+        pMember->bReady = !!(st.readyMask & (1u << i));
+        pMember->pStage = jkStrings_GetUniStringWithFallback(jkGuiCoop_StageKey(st.playerStages[i], pMember->bReady));
+        readyCount += pMember->bReady;
+        if (jkPlayer_playerInfos[i].player_name[0])
+            stdString_SafeWStrCopy(pMember->name, jkPlayer_playerInfos[i].player_name, JK_COOP_NAME_CHARS);
+        else
+            jk_snwprintf(pMember->name, JK_COOP_NAME_CHARS, u"Player %u", (unsigned)(i + 1));
     }
+    jk_snwprintf(jkGuiCoop_wReadyCount, 64, jkStrings_GetUniStringWithFallback("GUIEXT_COOP_PARTY_READY"),
+                 readyCount, jkGuiCoop_numParty);
 
-    if (total == 0)
-        jkGuiRend_DarrayReallocStr(&jkGuiCoop_dArrayReady, u"Waiting for party...", 0);
-
-    jkGuiRend_DarrayReallocStr(&jkGuiCoop_dArrayReady, NULL, 0);
-    jkGuiRend_SetClickableString(&jkGuiCoop_aReadyElements[COOPREADY_LIST], &jkGuiCoop_dArrayReady);
-
-    char subBuf[128];
-    snprintf(subBuf, sizeof(subBuf), "Party Ready: %d / %d", readyCount, total);
-    stdString_CharToWchar(jkGuiCoop_wReadySubtitle, subBuf, 127);
-    jkGuiCoop_wReadySubtitle[127] = 0;
-
-    int stars = (int)sithPlayer_GetInvItemAmount(SITHBIN_NEW_STARS) +
-                (int)sithPlayer_GetInvItemAmount(SITHBIN_SPEND_STARS);
+    // After the video that opens the next mission there's nothing left to do
+    // or to be ready for.
+    int stars = jkGuiCoop_bAfterVideo ? 0 : (int)sithPlayer_GetInvItemAmount(SITHBIN_NEW_STARS) +
+                                            (int)sithPlayer_GetInvItemAmount(SITHBIN_SPEND_STARS);
+    jkGuiCoop_wReadyNote[0] = 0;
+    const char* pNote = jkGuiCoop_bAfterVideo ? jkMain_StoryVideoNote() : NULL;
+    if (pNote)
+        stdString_SafeWStrCopy(jkGuiCoop_wReadyNote, jkStrings_GetUniStringWithFallback(pNote), 96);
     if (stars > 0)
-    {
-        char starBuf[128];
-        snprintf(starBuf, sizeof(starBuf), "Unspent Force Stars: %d (Light & Dark powers unlocked freely)", stars);
-        stdString_CharToWchar(jkGuiCoop_wReadyStars, starBuf, 127);
-        jkGuiCoop_wReadyStars[127] = 0;
-    }
-    else
-    {
-        stdString_SafeWStrCopy(jkGuiCoop_wReadyStars, u"All Force Stars allocated", 128);
-    }
+        jk_snwprintf(jkGuiCoop_wReadyNote, 96,
+                     jkStrings_GetUniStringWithFallback(stars == 1 ? "GUIEXT_COOP_STAR_LEFT" : "GUIEXT_COOP_STARS_LEFT"), stars);
+    if (!jkGuiCoop_bLocalReady)
+        jkCoop_SecondsUntil(jkGuiCoop_holdEndMs, "GUIEXT_COOP_HOLDING", jkGuiCoop_wReadyNote, 96);
+    const uint32_t goneMs = jkCoop_GetHostGoneMs(); // it's "Away" in the list
+    if (goneMs)
+        jkCoop_SecondsUntil(goneMs, "GUIEXT_COOP_HOST_SILENT_FOR", jkGuiCoop_wReadyNote, 96);
 
-    jkGuiCoop_aReadyElements[COOPREADY_READY_BTN].wstr =
+    jkGuiElement* e = jkGuiCoop_aReadyElements;
+    e[COOPREADY_READY_BTN].wstr =
         jkStrings_GetUniStringWithFallback(jkGuiCoop_bLocalReady ? "GUIEXT_COOP_UNREADY_BTN" : "GUIEXT_COOP_READY_BTN");
-    jkGuiCoop_aReadyElements[COOPREADY_LAUNCH_BTN].bIsVisible = jkGuiCoop_bReadyIsHost;
+    // Stars may still come, from a script that ends the mission.
+    int bForce = stars > 0, bButtons = e[COOPREADY_FORCE_BTN].bIsVisible != bForce;
+    e[COOPREADY_FORCE_BTN].bIsVisible = bForce;
+    e[COOPREADY_LAUNCH_BTN].bIsVisible = jkGuiCoop_bReadyIsHost;
+    e[COOPREADY_READY_BTN].bIsVisible = !jkGuiCoop_bAfterVideo;
 
-    if (bRedraw)
+    if (bRedraw && bButtons)
+        jkGuiRend_Paint(&jkGuiCoop_menuReady);
+    else if (bRedraw)
     {
-        jkGuiRend_UpdateAndDrawClickable(&jkGuiCoop_aReadyElements[COOPREADY_SUBTITLE], &jkGuiCoop_menuReady, 1);
-        jkGuiRend_UpdateAndDrawClickable(&jkGuiCoop_aReadyElements[COOPREADY_LIST], &jkGuiCoop_menuReady, 1);
-        jkGuiRend_UpdateAndDrawClickable(&jkGuiCoop_aReadyElements[COOPREADY_STARS], &jkGuiCoop_menuReady, 1);
-        jkGuiRend_UpdateAndDrawClickable(&jkGuiCoop_aReadyElements[COOPREADY_READY_BTN], &jkGuiCoop_menuReady, 1);
+        jkGuiRend_UpdateAndDrawClickable(&e[COOPREADY_COUNT], &jkGuiCoop_menuReady, 1);
+        jkGuiRend_UpdateAndDrawClickable(&e[COOPREADY_PARTY], &jkGuiCoop_menuReady, 1);
+        jkGuiRend_UpdateAndDrawClickable(&e[COOPREADY_NOTE], &jkGuiCoop_menuReady, 1);
+        jkGuiRend_UpdateAndDrawClickable(&e[COOPREADY_READY_BTN], &jkGuiCoop_menuReady, 1);
     }
+}
+
+// Everybody is ready who gets here. Who isn't has asked the others to wait.
+static void jkGuiCoop_SetReady(int bReady)
+{
+    jkGuiCoop_bLocalReady = bReady;
+    jkGuiCoop_holdEndMs = stdPlatform_GetTimeMsec() + JKGUICOOP_HOLD_MS;
+    jkCoop_SetLocalReady(bReady, JK_COOP_STAGE_READY);
+    // Enter closed the results: another one must not hold up the party.
+    jkGuiRend_MenuSetReturnKeyShortcutElement(&jkGuiCoop_menuReady,
+                                              bReady ? NULL : &jkGuiCoop_aReadyElements[COOPREADY_READY_BTN]);
 }
 
 static void jkGuiCoop_ReadyIdle(jkGuiMenu* pMenu)
@@ -1542,6 +1619,8 @@ static void jkGuiCoop_ReadyIdle(jkGuiMenu* pMenu)
     }
 
     uint32_t now = stdPlatform_GetTimeMsec();
+    if (!jkGuiCoop_bLocalReady && (int32_t)(now - jkGuiCoop_holdEndMs) >= 0)
+        jkGuiCoop_SetReady(1);
     if (now - jkGuiCoop_msLastReadyRefresh >= 200)
     {
         jkGuiCoop_msLastReadyRefresh = now;
@@ -1549,26 +1628,29 @@ static void jkGuiCoop_ReadyIdle(jkGuiMenu* pMenu)
     }
 }
 
-int jkGuiCoop_ShowIntermissionReady(int bIsHost)
+// Whoever has nothing left to do sees how far the others are, whose results,
+// powers or video are still on. The party goes on by itself once all are here.
+int jkGuiCoop_ShowIntermissionReady(int bIsHost, int bAfterVideo)
 {
     if (!jkGuiCoop_bInitted)
         jkGuiCoop_Startup();
 
     jkGuiCoop_bReadyIsHost = bIsHost;
-    jkGuiCoop_bLocalReady = 0;
+    jkGuiCoop_bAfterVideo = bAfterVideo;
     jkGuiCoop_msLastReadyRefresh = 0;
+    jkGuiCoop_readyShownMs = stdPlatform_GetTimeMsec();
 
     stdBitmap_EnsureData(jkGui_stdBitmaps[JKGUI_BM_BK_TALLY]);
     jkGui_SetModeMenu(jkGui_stdBitmaps[JKGUI_BM_BK_TALLY]->palette);
 
-    jkGuiRend_DarrayNewStr(&jkGuiCoop_dArrayReady, 32, 1);
-    jkCoop_SetLocalReady(0, JK_COOP_STAGE_READY);
+    jkGuiCoop_aReadyElements[COOPREADY_TITLE].wstr =
+        jkStrings_GetUniStringWithFallback(bAfterVideo ? "GUIEXT_COOP_WAIT_TITLE" : "GUIEXT_COOP_READY_TITLE");
+    jkGuiCoop_SetReady(1);
     jkGuiCoop_RefreshReadyUi(0);
 
     int ret = 1;
     for (;;)
     {
-        jkGuiRend_MenuSetReturnKeyShortcutElement(&jkGuiCoop_menuReady, &jkGuiCoop_aReadyElements[COOPREADY_READY_BTN]);
         jkGuiRend_MenuSetEscapeKeyShortcutElement(&jkGuiCoop_menuReady, &jkGuiCoop_aReadyElements[COOPREADY_QUIT_BTN]);
         int clicked = jkGuiRend_DisplayAndReturnClicked(&jkGuiCoop_menuReady);
 
@@ -1585,7 +1667,7 @@ int jkGuiCoop_ShowIntermissionReady(int bIsHost)
         if (clicked == -1)
         {
             if (jkGuiDialog_YesNoDialog(jkStrings_GetUniStringWithFallback("GUI_ABORT_GAME"),
-                                        jkStrings_GetUniStringWithFallback("GUI_CONFIRM_ABORT")))
+                                        jkCoop_GetAbortText()))
             {
                 ret = -1;
                 break;
@@ -1594,8 +1676,9 @@ int jkGuiCoop_ShowIntermissionReady(int bIsHost)
         }
         if (clicked == JKGUICOOP_BTN_READY)
         {
-            jkGuiCoop_bLocalReady = !jkGuiCoop_bLocalReady;
-            jkCoop_SetLocalReady(jkGuiCoop_bLocalReady, JK_COOP_STAGE_READY);
+            if (stdPlatform_GetTimeMsec() - jkGuiCoop_readyShownMs < JKGUICOOP_DOUBLE_CLICK_MS)
+                continue;
+            jkGuiCoop_SetReady(!jkGuiCoop_bLocalReady);
             if (bIsHost && jkCoop_AreAllPlayersReady())
             {
                 jkCoop_HostReleaseBarrier();
@@ -1607,12 +1690,10 @@ int jkGuiCoop_ShowIntermissionReady(int bIsHost)
         }
         if (clicked == JKGUICOOP_BTN_FORCE)
         {
-            jkGuiCoop_bLocalReady = 0;
             jkCoop_SetLocalReady(0, JK_COOP_STAGE_FORCE);
             jkGuiForce_Show(1, 0, 0, NULL, NULL, 0);
-            stdBitmap_EnsureData(jkGui_stdBitmaps[JKGUI_BM_BK_TALLY]);
-            jkGui_SetModeMenu(jkGui_stdBitmaps[JKGUI_BM_BK_TALLY]->palette);
-            jkCoop_SetLocalReady(0, JK_COOP_STAGE_READY);
+            jkGuiCoop_readyShownMs = stdPlatform_GetTimeMsec(); // its Ok stands there too
+            jkGuiCoop_SetReady(1);
             jkGuiCoop_RefreshReadyUi(0);
             continue;
         }
@@ -1625,7 +1706,6 @@ int jkGuiCoop_ShowIntermissionReady(int bIsHost)
         }
     }
 
-    jkGuiRend_DarrayFree(&jkGuiCoop_dArrayReady);
     jkGui_SetModeGame();
     return ret;
 }
@@ -1636,26 +1716,34 @@ int jkGuiCoop_ShowIntermissionReady(int bIsHost)
 enum jkGuiCoopVoteElmt_t
 {
     COOPVOTE_TITLE = 0,
-    COOPVOTE_PROMPT,
-    COOPVOTE_SUBTITLE,
-    COOPVOTE_TALLY,
-    COOPVOTE_STATUS,
+    COOPVOTE_RULE,
+    COOPVOTE_POWERS,
     COOPVOTE_DARK_BTN,
+    COOPVOTE_DARK_VOTES,
     COOPVOTE_LIGHT_BTN,
+    COOPVOTE_LIGHT_VOTES,
+    COOPVOTE_TIME,
+    COOPVOTE_STATUS,
+    COOPVOTE_CLOSE,
     COOPVOTE_END,
 };
 
 static void jkGuiCoop_VoteIdle(jkGuiMenu* pMenu);
 
+// A lightning bolt runs through the background, from the top right to the
+// middle of the bottom. The words keep clear of it, with a side on either side.
 static jkGuiElement jkGuiCoop_aVoteElements[COOPVOTE_END + 1] = {
-    { ELEMENT_TEXT,       0,                  6, "GUIEXT_COOP_VOTE_TITLE",    3, {  20,  24, 600,  40 }, 1, 0, NULL, NULL, NULL, NULL, {0}, 0 },
-    { ELEMENT_TEXT,       0,                  2, NULL,                        3, {  40,  76, 560,  32 }, 1, 0, NULL, NULL, NULL, NULL, {0}, 0 },
-    { ELEMENT_TEXT,       0,                  0, "GUIEXT_COOP_VOTE_SUBTITLE", 3, {  40, 114, 560,  24 }, 1, 0, NULL, NULL, NULL, NULL, {0}, 0 },
-    { ELEMENT_TEXT,       0,                  2, jkGuiCoop_wVoteTally,        3, {  40, 156, 560,  32 }, 1, 0, NULL, NULL, NULL, NULL, {0}, 0 },
-    { ELEMENT_TEXT,       0,                  1, jkGuiCoop_wVoteStatus,       3, {  40, 196, 560,  26 }, 1, 0, NULL, NULL, NULL, NULL, {0}, 0 },
-    { ELEMENT_TEXTBUTTON, JKGUICOOP_BTN_VOTE_B,2, NULL,                       3, { 40, 275, 260,  44 }, 1, 0, NULL, NULL, NULL, NULL, {0}, 0 },
-    { ELEMENT_TEXTBUTTON, JKGUICOOP_BTN_VOTE_A,2, NULL,                       3, { 340, 275, 260,  44 }, 1, 0, NULL, NULL, NULL, NULL, {0}, 0 },
-    { ELEMENT_END,        0,                  0, NULL,                        0, {   0,   0,   0,   0 }, 0, 0, NULL, NULL, NULL, NULL, {0}, 0 },
+    { ELEMENT_TEXT,       0,                    6, "GUIEXT_COOP_VOTE_TITLE",  3, {  20,  24, 400,  40 }, 1, 0, NULL, NULL, NULL, NULL, {0}, 0 },
+    { ELEMENT_TEXT,       0,                    1, jkGuiCoop_wVoteRule,       3, {  20,  72, 400,  18 }, 1, 0, NULL, NULL, NULL, NULL, {0}, 0 },
+    { ELEMENT_TEXT,       0,                    1, "GUIEXT_COOP_VOTE_POWERS", 3, {  20,  90, 400,  18 }, 1, 0, NULL, NULL, NULL, NULL, {0}, 0 },
+    { ELEMENT_TEXTBUTTON, JKGUICOOP_BTN_VOTE_B, 2, NULL,                      3, {  40, 250, 280,  40 }, 1, 0, NULL, NULL, NULL, NULL, {0}, 0 },
+    { ELEMENT_TEXT,       0,                    1, jkGuiCoop_wVotesDark,      3, {  40, 290, 280,  18 }, 1, 0, NULL, NULL, NULL, NULL, {0}, 0 },
+    { ELEMENT_TEXTBUTTON, JKGUICOOP_BTN_VOTE_A, 2, NULL,                      3, { 440, 250, 190,  40 }, 1, 0, NULL, NULL, NULL, NULL, {0}, 0 },
+    { ELEMENT_TEXT,       0,                    1, jkGuiCoop_wVotesLight,     3, { 440, 290, 190,  18 }, 1, 0, NULL, NULL, NULL, NULL, {0}, 0 },
+    { ELEMENT_TEXT,       0,                    1, jkGuiCoop_wVoteTime,       3, {  10, 410, 280,  18 }, 1, 0, NULL, NULL, NULL, NULL, {0}, 0 },
+    { ELEMENT_TEXT,       0,                    1, jkGuiCoop_wVoteStatus,     3, {  10, 428, 280,  18 }, 1, 0, NULL, NULL, NULL, NULL, {0}, 0 },
+    { ELEMENT_TEXT,       0,                    1, jkGuiCoop_wVoteClose,      3, {  10, 446, 280,  18 }, 1, 0, NULL, NULL, NULL, NULL, {0}, 0 },
+    { ELEMENT_END,        0,                    0, NULL,                      0, {   0,   0,   0,   0 }, 0, 0, NULL, NULL, NULL, NULL, {0}, 0 },
 };
 
 static jkGuiMenu jkGuiCoop_menuVote = {
@@ -1663,29 +1751,45 @@ static jkGuiMenu jkGuiCoop_menuVote = {
     0, jkGuiCoop_VoteIdle, "thermloop01.wav", "thrmlpu2.wav", NULL, NULL, NULL, 0, NULL, NULL
 };
 
+static void jkGuiCoop_SetVoteText(char16_t* pOut, const char* pKey, int num)
+{
+    pOut[0] = 0;
+    if (pKey)
+        jk_snwprintf(pOut, VOTE_TEXT_CHARS, jkStrings_GetUniStringWithFallback(pKey), num);
+}
+
+static const char* jkGuiCoop_VotesKey(int* pNum, int bMine)
+{
+    if (bMine)
+        return --*pNum ? "GUIEXT_COOP_VOTE_YOURS_MORE" : "GUIEXT_COOP_VOTE_YOURS";
+    return *pNum == 1 ? "GUIEXT_COOP_VOTE_ONE" : *pNum ? "GUIEXT_COOP_VOTE_SOME" : "GUIEXT_COOP_VOTE_NONE";
+}
+
 static void jkGuiCoop_RefreshVoteUi(int bRedraw)
 {
     jkCoopVoteState vs;
     jkCoop_GetVoteState(&vs);
 
-    char tallyBuf[160];
-    snprintf(tallyBuf, sizeof(tallyBuf), "Light %d     Dark %d     Votes %d/%d",
-             vs.lightVotes, vs.darkVotes, vs.lightVotes + vs.darkVotes, vs.totalVoters);
-    stdString_CharToWchar(jkGuiCoop_wVoteTally, tallyBuf, 159);
-    jkGuiCoop_wVoteTally[159] = 0;
+    // A host alone just chooses.
+    int bParty = vs.totalVoters > 1;
+    int waiting = vs.totalVoters - vs.lightVotes - vs.darkVotes;
+    const char* pDark = jkGuiCoop_VotesKey(&vs.darkVotes, vs.localVote == JK_COOP_VOTE_DARK && vs.darkVotes > 0);
+    const char* pLight = jkGuiCoop_VotesKey(&vs.lightVotes, vs.localVote == JK_COOP_VOTE_LIGHT && vs.lightVotes > 0);
+    jkGuiCoop_SetVoteText(jkGuiCoop_wVoteRule, bParty ? "GUIEXT_COOP_VOTE_RULE" : NULL, 0);
+    jkGuiCoop_SetVoteText(jkGuiCoop_wVotesDark, bParty ? pDark : NULL, vs.darkVotes);
+    jkGuiCoop_SetVoteText(jkGuiCoop_wVotesLight, bParty ? pLight : NULL, vs.lightVotes);
 
-    if (vs.localVote == JK_COOP_VOTE_LIGHT)
-        stdString_SafeWStrCopy(jkGuiCoop_wVoteStatus, u"Your vote: Light Side (waiting for party...)", 160);
-    else if (vs.localVote == JK_COOP_VOTE_DARK)
-        stdString_SafeWStrCopy(jkGuiCoop_wVoteStatus, u"Your vote: Dark Side (waiting for party...)", 160);
-    else
-        stdString_SafeWStrCopy(jkGuiCoop_wVoteStatus, u"Cast your vote (host breaks ties)", 160);
+    int bVoted = vs.localVote != JK_COOP_VOTE_NONE;
+    const char* pStatus = !bVoted ? "GUIEXT_COOP_VOTE_TIE" : waiting == 1 ? "GUIEXT_COOP_VOTE_WAIT_ONE" : "GUIEXT_COOP_VOTE_WAIT";
+    jkGuiCoop_SetVoteText(jkGuiCoop_wVoteStatus, bParty && (!bVoted || waiting > 0) ? pStatus : NULL, waiting);
+    jkGuiCoop_SetVoteText(jkGuiCoop_wVoteClose, bParty && bVoted && waiting > 0 && sithNet_isServer ? "GUIEXT_COOP_VOTE_CLOSE" : NULL, 0);
 
-    if (bRedraw)
-    {
-        jkGuiRend_UpdateAndDrawClickable(&jkGuiCoop_aVoteElements[COOPVOTE_TALLY], &jkGuiCoop_menuVote, 1);
-        jkGuiRend_UpdateAndDrawClickable(&jkGuiCoop_aVoteElements[COOPVOTE_STATUS], &jkGuiCoop_menuVote, 1);
-    }
+    if (!bParty || !vs.endMs || !jkCoop_SecondsUntil(vs.endMs, "GUIEXT_COOP_VOTE_ENDS", jkGuiCoop_wVoteTime, VOTE_TEXT_CHARS))
+        jkGuiCoop_wVoteTime[0] = 0;
+
+    static const int aTexts[] = { COOPVOTE_RULE, COOPVOTE_DARK_VOTES, COOPVOTE_LIGHT_VOTES, COOPVOTE_TIME, COOPVOTE_STATUS, COOPVOTE_CLOSE };
+    for (int i = 0; bRedraw && i < (int)(sizeof(aTexts) / sizeof(aTexts[0])); i++)
+        jkGuiRend_UpdateAndDrawClickable(&jkGuiCoop_aVoteElements[aTexts[i]], &jkGuiCoop_menuVote, 1);
 }
 
 static void jkGuiCoop_VoteIdle(jkGuiMenu* pMenu)
@@ -1727,6 +1831,7 @@ int jkGuiCoop_ShowStoryVote(void)
     jkGuiCoop_RefreshVoteUi(0);
 
     int winner = JK_COOP_VOTE_NONE;
+    uint32_t msVoted = 0;
     for (;;)
     {
         int clicked = jkGuiRend_DisplayAndReturnClicked(&jkGuiCoop_menuVote);
@@ -1740,13 +1845,18 @@ int jkGuiCoop_ShowStoryVote(void)
             winner = vs.winner;
             break;
         }
-        if (clicked == JKGUICOOP_BTN_VOTE_A)
+        if (clicked == JKGUICOOP_BTN_VOTE_A || clicked == JKGUICOOP_BTN_VOTE_B)
         {
-            jkCoop_StoryVoteSubmitLocal(JK_COOP_VOTE_LIGHT);
-        }
-        else if (clicked == JKGUICOOP_BTN_VOTE_B)
-        {
-            jkCoop_StoryVoteSubmitLocal(JK_COOP_VOTE_DARK);
+            int choice = clicked == JKGUICOOP_BTN_VOTE_A ? JK_COOP_VOTE_LIGHT : JK_COOP_VOTE_DARK;
+            // The host's same choice again ends the vote, for a party where
+            // somebody doesn't vote. A double click is one choice: it ended the
+            // vote before anybody else had seen it.
+            uint32_t msNow = stdPlatform_GetTimeMsec();
+            if (!sithNet_isServer || vs.localVote != choice)
+                jkCoop_StoryVoteSubmitLocal(choice);
+            else if (msNow - msVoted >= JKGUICOOP_DOUBLE_CLICK_MS)
+                jkCoop_StoryVoteClose();
+            msVoted = msNow;
         }
 
         jkCoop_PumpNetwork();
@@ -1764,6 +1874,14 @@ int jkGuiCoop_ShowStoryVote(void)
     jkGui_SetModeGame();
     stdBitmap_UnloadData(jkGui_stdBitmaps[JKGUI_BM_BK_DECISION]);
     return winner;
+}
+
+void jkGuiCoop_ToggleNames(void)
+{
+    if (!jkCoop_IsActive() || !sithNet_isServer)
+        return;
+    jkCoop_SetNamesOn(!jkCoop_AreNamesOn());
+    wuRegistry_SaveBool("coopNames", jkCoop_AreNamesOn());
 }
 
 // ---------------------------------------------------------------------------
@@ -1903,6 +2021,8 @@ int jkGuiCoop_ShowHostScreen(void)
         jkCoop_InitDefaultConfig(&cfg);
         cfg.difficulty = (uint8_t)jkGuiCoop_difficulty;
         cfg.rules = jkGuiCoop_rules;
+        if (!wuRegistry_GetBool("coopNames", 1))
+            cfg.rules |= JK_COOP_RULE_NO_NAMES;
         if (Main_bMotsCompat)
             cfg.metaFlags |= JK_COOP_METAFLAG_MOTS;
         if (jkGuiCoop_bHasLoadedSave)
@@ -1918,7 +2038,6 @@ int jkGuiCoop_ShowHostScreen(void)
         int sessionFlags = 0;
         if (_wcslen(jkGuiCoop_wPassword) > 0)
             sessionFlags |= SESSIONFLAG_PASSWORD;
-        jkGuiNetHost_bIsDedicated = 0;
 
         int multiModeFlags = MULTIMODEFLAG_COOP | MULTIMODEFLAG_4;
         int tickRateMs = (jkGuiCoop_connection == JKGUICOOP_CONN_JKZONE) ? JKGUICOOP_JKZONE_TICKRATE : JKGUICOOP_DEFAULT_TICKRATE;
@@ -1940,6 +2059,16 @@ int jkGuiCoop_ShowHostScreen(void)
         {
             char16_t* pMsg = jkStrings_GetUniStringWithFallback(hrHost == 0x88770118 ? "GUINET_USERCANCEL" : "GUINET_NOCONNECT");
             char16_t detail[128];
+#ifdef PLATFORM_JKZONE
+            if (hrHost == STDCOMM_JKZONE_NEEDS_CONTENT)
+            {
+                if (stdComm_JKZone_JoinErrorText(detail, 128))
+                    pMsg = detail;
+                else
+                    pMsg = u"Start with your own copy of the original campaign and no gameplay mod.";
+            }
+            else
+#endif
             if ((uint32_t)hrHost == 0x80004005u)
             {
                 if (jkGuiCoop_connection == JKGUICOOP_CONN_JKZONE)
@@ -1952,6 +2081,7 @@ int jkGuiCoop_ShowHostScreen(void)
             }
             jkGuiDialog_ErrorDialog(jkStrings_GetUniStringWithFallback("GUINET_HOSTERROR"), pMsg);
             sithMulti_ClearCoopFlags();
+            jkCoop_ResetSession();
             stdComm_CloseConnection();
             continue;
         }
@@ -2093,7 +2223,7 @@ static int jkGuiCoop_ShowJoinScreen(void)
             else if (hr == STDCOMM_JKZONE_NEEDS_CONTENT)
             {
                 if (!stdComm_JKZone_JoinErrorText(wErr, 256))
-                    jk_snwprintf(wErr, 256, u"This game needs a custom episode or mod that couldn't be transferred.");
+                    jk_snwprintf(wErr, 256, u"Start with your own copy of the original campaign and no gameplay mod.");
             }
             else
                 bHandled = 0;
@@ -2211,19 +2341,20 @@ void jkGuiCoop_Startup(void)
     jkGuiCoop_aCharElements[COOPCHAR_DETAIL].wstr = jkGuiCoop_wCharDetail;
     jkGuiCoop_aCharElements[COOPCHAR_SABER_NAME].wstr = jkGuiCoop_wCharSaberName;
     jkGuiCoop_aSaveElements[COOPSAVE_DETAIL].wstr = jkGuiCoop_wSaveDetail;
-    jkGuiCoop_aReadyElements[COOPREADY_SUBTITLE].wstr = jkGuiCoop_wReadySubtitle;
-    jkGuiCoop_aReadyElements[COOPREADY_STARS].wstr = jkGuiCoop_wReadyStars;
+    jkGuiCoop_aReadyElements[COOPREADY_COUNT].wstr = jkGuiCoop_wReadyCount;
+    jkGuiCoop_aReadyElements[COOPREADY_NOTE].wstr = jkGuiCoop_wReadyNote;
     // Retail JK does not define the single-player decision menu's keys
     // in every release. Never render an unresolved narrow key as UTF-16.
-    const char16_t* prompt = jkStrings_GetUniString("GUI_LIGHT_OR_DARK");
     const char16_t* light = jkStrings_GetUniString("GUI_LIGHTSIDE");
     const char16_t* dark = jkStrings_GetUniString("GUI_DARKSIDE");
-    jkGuiCoop_aVoteElements[COOPVOTE_PROMPT].wstr = prompt ? prompt : u"Choose a path";
     jkGuiCoop_aVoteElements[COOPVOTE_LIGHT_BTN].wstr = light ? light : u"Light Side";
     jkGuiCoop_aVoteElements[COOPVOTE_DARK_BTN].wstr = dark ? dark : u"Dark Side";
-    jkGuiCoop_aVoteElements[COOPVOTE_TALLY].wstr = jkGuiCoop_wVoteTally;
+    jkGuiCoop_aVoteElements[COOPVOTE_RULE].wstr = jkGuiCoop_wVoteRule;
+    jkGuiCoop_aVoteElements[COOPVOTE_DARK_VOTES].wstr = jkGuiCoop_wVotesDark;
+    jkGuiCoop_aVoteElements[COOPVOTE_LIGHT_VOTES].wstr = jkGuiCoop_wVotesLight;
+    jkGuiCoop_aVoteElements[COOPVOTE_TIME].wstr = jkGuiCoop_wVoteTime;
     jkGuiCoop_aVoteElements[COOPVOTE_STATUS].wstr = jkGuiCoop_wVoteStatus;
-
+    jkGuiCoop_aVoteElements[COOPVOTE_CLOSE].wstr = jkGuiCoop_wVoteClose;
     jkGuiCoop_LoadSettings();
     jkCoop_SetIntermissionUiHooks(jkGuiCoop_ShowIntermissionReady, jkGuiCoop_ShowStoryVote);
     jkGuiCoop_bInitted = 1;

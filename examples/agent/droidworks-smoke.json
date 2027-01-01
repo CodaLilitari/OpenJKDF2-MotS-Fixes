@@ -1,0 +1,54 @@
+{
+  "schemaVersion": 1,
+  "name": "DroidWorks Incline movement",
+  "launch": {
+    "game": "droidworks",
+    "map": "Incline.jkl"
+  },
+  "steps": [
+    {
+      "op": "wait",
+      "name": "ready",
+      "expect": {
+        "levelActive": true,
+        "world": "incline.jkl",
+        "player.battery": {
+          "min": 1
+        }
+      },
+      "timeout": 10,
+      "stableFor": 0.3
+    },
+    {
+      "op": "checkpoint",
+      "name": "parked",
+      "capture": true
+    },
+    {
+      "op": "tap",
+      "name": "drive",
+      "key": "Up",
+      "seconds": 0.42
+    },
+    {
+      "op": "sleep",
+      "seconds": 0.35
+    },
+    {
+      "op": "assert",
+      "name": "moved",
+      "expect": {
+        "heldKeys": []
+      },
+      "distanceFrom": {
+        "checkpoint": "parked",
+        "min": 0.03
+      }
+    },
+    {
+      "op": "checkpoint",
+      "name": "arrival",
+      "capture": true
+    }
+  ]
+}

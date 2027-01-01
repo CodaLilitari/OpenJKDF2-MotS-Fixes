@@ -573,7 +573,7 @@ int jkEpisode_UpdateExtra(SithThing *pPlayerThing)
         (pPlayerThing == sithPlayer_g_pLocalPlayerThing ||
          (sithMulti_IsCoop() && sithNet_isServer && pPlayerThing->type == SITH_THING_PLAYER && pPlayerThing->playerInfo)))
     {
-        jkPlayerInfo* pPlrJk = pPlayerThing->playerInfo ? pPlayerThing->playerInfo : &playerThings[playerThingIdx];
+        jkPlayerInfo* pPlrJk = (sithMulti_IsCoop() && pPlayerThing->playerInfo) ? pPlayerThing->playerInfo : &playerThings[playerThingIdx];
         int iVar4;
         uint32_t uVar5;
         uint32_t bubbleType = 0;
@@ -669,6 +669,36 @@ int jkEpisode_idk4(jkEpisodeLoad *pEpisodeLoad, char *pEpisodeName)
     return 1;
 }
 
+
+// Added
+int jkEpisode_GetSide(const jkEpisodeLoad* pEpisode, int line)
+{
+    for (int i = 0; i < pEpisode->numSeq; ++i)
+    {
+        const jkEpisodeEntry* pChoice = &pEpisode->paEntries[i];
+        if (pChoice->type != 2 || pChoice->gotoB <= pChoice->gotoA)
+            continue;
+        if (line >= pChoice->gotoB)
+            return JK_EPISODE_DARK_SIDE;
+        return line >= pChoice->gotoA ? JK_EPISODE_LIGHT_SIDE : JK_EPISODE_BOTH_SIDES;
+    }
+    return JK_EPISODE_BOTH_SIDES;
+}
+
+// Added
+const jkEpisodeEntry* jkEpisode_FindLevel(const jkEpisodeLoad* pEpisode, const char* pMap, int bDark)
+{
+    const jkEpisodeEntry* pFound = NULL;
+    for (int i = 0; i < pEpisode->numSeq; ++i)
+    {
+        const jkEpisodeEntry* pRow = &pEpisode->paEntries[i];
+        if (pRow->type != 0 || __strcmpi(pRow->fileName, pMap))
+            continue;
+        if (!pFound || (bDark && jkEpisode_GetSide(pEpisode, pRow->lineNum) == JK_EPISODE_DARK_SIDE))
+            pFound = pRow;
+    }
+    return pFound;
+}
 
 int jkEpisode_idk6(const char *pName)
 {

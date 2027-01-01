@@ -1,13 +1,81 @@
-# OpenJKDF2-MotS-Fixes
+# OpenJedaii
 
-OpenJKDF2-MotS-Fixes is a bugfix fork of [OpenJKDF2](https://github.com/shinyquagsire23/OpenJKDF2),
-focused on Windows x64 compatibility and retail fidelity, especially for
-**Star Wars Jedi Knight: Mysteries of the Sith**. It also retains Jedi Knight:
-Dark Forces II support.
+**OpenJedaii** is a fork of [OpenJKDF2](https://github.com/shinyquagsire23/OpenJKDF2).
+It started with fixes for *Mysteries of the Sith*. Our goal is to make all four
+LucasArts Sith engine games playable, moddable and testable on modern systems,
+while preserving the quirks that old levels, scripts and mods rely on.
 
-**[Download the latest release](https://github.com/CodaLilitari/OpenJKDF2-MotS-Fixes/releases/latest)** for Windows x64 or Linux x86-64. Each release has ready-to-run games built from its tag, plus the tagged source. You need your own Jedi Knight or Mysteries of the Sith game data. To build it yourself, including for macOS on Intel and Apple Silicon, the build guide has the pinned dependencies and launch commands for each platform. [Playing a release build](docs/BINARY_RELEASES.md) · [All releases](https://github.com/CodaLilitari/OpenJKDF2-MotS-Fixes/releases) · [Desktop build guide](docs/DESKTOP_SOURCE_RELEASE.md)
+**[Download for Windows x64 or Linux x86-64](https://github.com/CodaLilitari/OpenJedaii/releases/latest)** ·
+[Installation](docs/BINARY_RELEASES.md) · [Build from source](docs/DESKTOP_SOURCE_RELEASE.md) ·
+[Developer tools](docs/OPENJKDF2_MCP.md) · [GitLab mirror](https://gitlab.com/codalilitari/OpenJedaii)
 
-## Campaign fixes and [MCP 1.3.0](docs/OPENJKDF2_MCP.md)
+Bring your own game files. The engine and developer kit include no retail data.
+
+## Game support
+
+| Game | What works today |
+| --- | --- |
+| **Star Wars Jedi Knight: Dark Forces II** | Play the campaign, load mods and join multiplayer. Campaign co-op is experimental. |
+| **Star Wars Jedi Knight: Mysteries of the Sith** | Use `-motsCompat` with the expansion's data. Includes fixes for campaign progression, weapons and saves. Co-op is experimental. |
+| **Star Wars: DroidWorks** | Experimental native `-droidworks` mode. Missions draw in software or, with a tick in the game's setup screen, in [OpenGL](docs/MODERN_GRAPHICS.md#droidworks). [Mission tests](docs/OPENJKDF2_MCP.md#droidworks) entered all 15 missions and confirmed a RED gravity edit on Incline. Full campaign play remains unverified. |
+| **Indiana Jones and the Infernal Machine** | On this branch, [`-indy`](docs/INDY.md) lists levels and reads CND geometry, portals and materials on Windows x64 and Linux x86-64. [`-indy --walk`](docs/INDY.md#walk-through-a-level-in-this-engine) lets Indy run, jump and swim through a level in this engine, among its objects. In Canyonlands the level's scripts run too, with its scenes, voices, water, animals and treasure. The other levels are still without them. Build the optional game module to play or simulate a chosen level. All 17 retail worlds entered simulation. Full campaign play remains unverified. |
+
+The [Linux and WSL developer kit](docs/OPENJKDF2_MCP.md) can drive all four
+games, inspect state and capture frames. JK and MotS also support paired
+sessions. JK, MotS and DroidWorks need an agent build. Standard players leave
+those hooks off. [Indy tests](docs/OPENJKDF2_MCP.md#indiana-jones-and-the-infernal-machine)
+use an isolated headless process with your own game files. The [Indy skill](skills/openjedaii-indy/SKILL.md)
+shows agents how to check a world edit and trace a trigger in the game.
+For level and material work, see [RED](https://github.com/CodaLilitari/RED)
+and [Coda Prism](https://github.com/CodaLilitari/Coda-Prism).
+
+## Why OpenJedaii?
+
+The name comes from the **Je'daii Order** of Tython in *Star Wars Legends*,
+whose story is told in [*Dawn of the Jedi: Into the Void*](https://www.penguinrandomhouse.com/books/222802/into-the-void-star-wars-legends-dawn-of-the-jedi-by-tim-lebbon/9780345541949/).
+We liked the idea of going back to a common origin. These four games share
+an engine, yet each took it in a different direction. We keep the double
+`i` and drop the apostrophe in **OpenJedaii**.
+
+### Coming from OpenJKDF2-MotS-Fixes
+
+This is the same fork. Keep your profiles, saves, launch commands and
+`openjkdf2-mcp` configuration. Existing downloads retain their original names.
+On an older build, point [release checks](docs/RELEASE_CHECK.md#older-builds)
+at `CodaLilitari/OpenJedaii` to keep receiving notices.
+
+## Try Indy on main
+
+With a current desktop build and a folder containing your three GOB files, run
+`openjkdf2 -indy --data "/path/to/Resource" --list`. With the
+[optional game module](docs/INDY.md#build-the-game-module) installed, replace
+`--list` with `--level 00_cyn.cnd` to start Canyonlands. Without it,
+`--walk --level 00_cyn.cnd` plays the opening in this engine, and then you
+walk through the place. Use
+[`--file /path/to/edit.cnd`](docs/INDY.md#playtest-a-red-or-prism-edit)
+to play a rebuilt level in a separate profile. To return to that edit, supply
+the same file together with `--load /path/to/save.nds`. The default build
+checks the export digest in new saves before applying the saved state.
+
+For a headless playtest, [follow a placed COG](docs/OPENJKDF2_MCP.md#trace-a-placed-cog)
+from its opening references to the first 32 handler entries. For example,
+you can test whether crossing an edited surface actually fired `entered`.
+[Compare all placed links with RED](docs/OPENJKDF2_MCP.md#compare-a-whole-level-with-red)
+to find a changed parameter or a script the editor could not fully interpret.
+
+Older downloads predate this integration. The module builds from a pinned
+[Jones3DEX](https://github.com/seelenkuchen/Jones3DEX) revision, based on
+[OpenJones3D](https://github.com/smlu/OpenJones3D). We also maintain an
+[OpenJones3D fork](https://github.com/CodaLilitari/OpenJones3D).
+
+## Campaigns with JK Zone v2
+
+The development branch supports [desktop and browser co-op](docs/JKZONE_CAMPAIGN_V2.md)
+in JK and MotS with a compatible JK Zone build. Use the same campaign data
+and JKCP v2 on both sides. Direct IP through Valve GNS remains available
+between desktops. Check the version before pairing a release with this branch.
+
+## Campaign fixes and [MCP 1.10.0](docs/OPENJKDF2_MCP.md)
 
 Use matching builds on both seats. Co-op now keeps the exact campaign
 step across movies, processes the party’s Ready messages, and fixes a
@@ -16,7 +84,28 @@ hit can return fire. Players respawning together look for separate safe
 positions. Campaign co-op remains experimental.
 
 The developer kit follows the current map on both seats and can compare
-renderer settings and frames during a paired session.
+renderer settings and frames during a paired session. In Infernal Machine,
+agents can [save, move and restore](docs/OPENJKDF2_MCP.md#verify-an-indy-quicksave)
+in an isolated run. Pass `quickSave.resume` to
+[continue in a fresh process](docs/OPENJKDF2_MCP.md#continue-an-indy-run),
+including on the same rebuilt CND. The optional game
+[restores pending timers](docs/INDY.md#what-the-game-preserves-across-a-load)
+and keeps track of enemy sight, sounds, attacks, projectiles, minecart
+drag and the free camera's direction. Compare a single mission or all 17
+against uninterrupted play and a fresh load.
+
+### In the source, for the next release
+
+In co-op both players now have the same level. Lifts, doors, enemies and
+everything else are where the host's game has them, also for a player who
+joins late. Enemies wake up for a guest who goes ahead alone, and both see
+the scenes before a boss. Everyone needs the same build.
+
+Both campaigns can be finished by two. Two scripted players, who only press
+keys and move the mouse, have gone from the first level to the credits. What
+stopped them on the way is fixed: for one, the party no longer comes back to
+life over and over in a place that kills it.
+[What changed and how it was checked](CHANGELOG_FORK.md)
 
 ### Also included from 2026.12.19.4
 
@@ -29,7 +118,7 @@ in a local test have identical staged game and mod files.
 **Multiplayer → Join Game** can show competitive and campaign rooms together.
 Select **All games**, **Competitive** or **Co-op**. Start a campaign through
 **Multiplayer → Host Co-op** or the existing main-menu **Co-op** shortcut.
-Use matching desktop builds. The [live relay test](docs/JKZONE_COOP_PROTOCOL.md#2-sharing-a-lobby-with-ordinary-multiplayer) confirmed both opening missions in regular JK Zone rooms using the development agent build.
+The earlier desktop-only [live relay test](docs/JKZONE_COOP_PROTOCOL.md#2-sharing-a-lobby-with-ordinary-multiplayer) confirmed both opening missions in regular JK Zone rooms using the development agent build.
 [How to connect](docs/BINARY_RELEASES.md#experimental-campaign-co-op)
 
 ### Also included from 2026.12.19.2
@@ -53,7 +142,11 @@ part of the main game for both Jedi Knight and Mysteries of the Sith.
 
 When it starts, the game asks GitHub whether a newer fork release is out. If one is, a notice in the menus opens the release's page. The console's `update` command gives the same answer. [Release check](docs/RELEASE_CHECK.md)
 
-The native roleplay system includes 16 embedded animations and six optional mapper scripts. It starts enabled and can be toggled with `rp_enabled`. [Roleplay guide](docs/ROLEPLAY_MOD.md)
+Jedi Knight levels can carry baked colored light, drawn here as in the browser build. Players and weapons take the light of the floor they stand on. [Baked light in JK levels](docs/JK_BAKED_LIGHT.md)
+
+The engine includes 19 roleplay animations and six optional mapper scripts. Single player starts with roleplay enabled. Use `rp_enabled` to toggle it. In multiplayer, the host controls access.
+
+In **Setup → Controls**, assign **Taunt (Roleplay)** and **Flourish (Roleplay)** to separate keys or mouse buttons. Both start unassigned. Each press triggers one action. You can also type `/taunt` or `/flourish` in game chat. Taunts play a gesture and an optional voice line without posting a chat message. [Roleplay guide](docs/ROLEPLAY_MOD.md)
 
 Developers can use the [Linux agent workspace](docs/AGENT_WORKSPACE.md)
 and [local MCP server](docs/OPENJKDF2_MCP.md) to inspect an isolated game
@@ -61,7 +154,9 @@ or test co-op and multiplayer with a host and client on the same machine.
 These tools require a separate opt-in Linux build. Player builds keep the
 agent hooks off.
 
-For competitive multiplayer, the JK Zone connection lets desktop players join and host [jediknight.zone](https://jediknight.zone) games, playing alongside the browser players there. It brings the site's lobby and room chat into the game, gets each host's level and mod, and makes direct WebRTC links. It also supports the browser build's optional hit rules, Hit what you see. [JK Zone guide](docs/JKZONE.md) · [Joining step by step](docs/JKZONE_JOINING.md)
+To play with people who use the original Jedi Knight, pick **DirectPlay TCP/IP (retail JK)** when you join or host. [How it works](docs/BINARY_RELEASES.md#play-with-the-original-jedi-knight)
+
+For competitive multiplayer, the JK Zone connection lets desktop players join and host [jediknight.zone](https://jediknight.zone) games, playing alongside the browser players there. It brings the site's lobby and room chat into the game, gets each host's level and mod, and makes [direct WebRTC links](docs/JKZONE.md#direct-links). It also supports the browser build's optional hit rules, Hit what you see. [JK Zone guide](docs/JKZONE.md) · [Joining step by step](docs/JKZONE_JOINING.md)
 
 ## Original fork fixes and credit
 
@@ -130,7 +225,7 @@ See the [fork changelog](CHANGELOG_FORK.md) for changes and the
 and the evaluation-package distribution boundary. Full retail parity remains
 an open testing goal. The Windows and macOS executable is `openjkdf2-64`. Linux builds produce `openjkdf2`.
 
-OpenJKDF2-MotS-Fixes includes no original game assets. Use a licensed copy of the game you
+OpenJedaii includes no original game assets. Use a licensed copy of the game you
 want to play; MotS requires its own data and uses OpenJKDF2's `-motsCompat` mode.
 
 ## Upstream OpenJKDF2
@@ -144,6 +239,8 @@ OpenJKDF2 is a function-by-function reimplementation of DF2 in C, with 64-bit po
 OpenJKDF2 does *not* include any original game assets; a valid copy of JKDF2 is *required* and can be purchased from [GOG](https://www.gog.com/game/star_wars_jedi_knight_dark_forces_ii) or [Steam](https://store.steampowered.com/app/32380/STAR_WARS_Jedi_Knight_Dark_Forces_II/). The GOG version is recommended, since it is DRM-free and also includes the soundtrack in Ogg Vorbis format. If you'd like to try before you buy, a WebAssembly demo of OpenJKDF2 can be found at https://maxthomas.dev/openjkdf2/.
 
 Support for playing the original soundtrack from Ogg Vorbis files is primarily supported for the GOG and Steam versions of the game assets. Original disk soundtracks can also be loaded from `MUSIC/1/Track<2..8>.ogg` and `MUSIC/2/Track<2..12>.ogg` for each disk's soundtrack. If files are missing, it will instead attempt to use a GOG track number from `MUSIC/Track<12..32>.ogg`. Dumping the soundtrack from disks at install time is planned for a future release of OpenJKDF2, but is not currently implemented.
+
+In OpenJedaii the DroidWorks missions play the music of their disc. Put your own Ogg Vorbis files of its CD tracks next to the four GOBs, as `MUSIC/Track2.ogg` to `MUSIC/Track13.ogg` or below `MUSIC/1`. Each mission plays from four of them, and missing ones are skipped.
 
 ## Platforms
 OpenJKDF2 supports the following configurations:

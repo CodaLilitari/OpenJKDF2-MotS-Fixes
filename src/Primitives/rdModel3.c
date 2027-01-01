@@ -49,6 +49,13 @@ int rdModel3_bAllowColoredLights = 0;
 const rdThing* rdModel3_pArchLightThing = NULL;
 #endif
 static int rdModel3_bMeshColored = 0;
+#ifdef SITH_COLORED_ROOMS
+const rdRoomLight* rdModel3_pRoomLight = NULL;
+flex_t rdModel3_opacity = 1.0;
+rdMesh* (*rdModel3_pfGetMesh)(const rdThing* pThing, int mesh, rdMesh* pOwn) = NULL;
+#else
+#define rdModel3_pRoomLight ((const void*)NULL)
+#endif
 static flex_t* rdModel3_paColoredLight = NULL;
 static int rdModel3_coloredLightSize = 0;
 
@@ -139,6 +146,14 @@ rdModel3* rdModel3_Load(char *pName)
 
 #define rdModel3_HelpDebug(s, ...) (s)
 
+// Added: an empty word where a line ends too early
+static char* rdModel3_NextWord(const char *pDelims)
+{
+    static char empty[1];
+    char *pWord = _strtok(0, pDelims);
+    return pWord ? pWord : empty;
+}
+
 // MOTS altered (RGB aLights?)
 int rdModel3_LoadEntry(char *pFilename, rdModel3 *pModel3)
 {
@@ -174,8 +189,8 @@ int rdModel3_LoadEntry(char *pFilename, rdModel3 *pModel3)
     flex32_t pivot_z; // [esp+80h] [ebp-14h]
     flex32_t v_u; // [esp+84h] [ebp-10h]
     int child; // [esp+88h] [ebp-Ch]
-    int version_minor; // [esp+8Ch] [ebp-8h]
-    int version_major; // [esp+90h] [ebp-4h]
+    int version_minor = 0; // [esp+8Ch] [ebp-8h]
+    int version_major = 0; // [esp+90h] [ebp-4h]
     int geoset_num;
 
     rdModel3_NewEntry(pModel3);
@@ -202,6 +217,11 @@ int rdModel3_LoadEntry(char *pFilename, rdModel3 *pModel3)
     }
 
     _sscanf(stdConffile_g_aLine, " 3do %d.%d", &version_major, &version_minor);
+    // Added: Infernal Machine's models. Light has a color there, some are larger, and other bits of a face's type
+    // say what Indy can do with it. Their texture coordinates count whole pictures, see rdCache_GetTextureSpan.
+    const int bIndy = version_major == 2 && version_minor == 3;
+    const unsigned int maxVertices = bIndy ? RDMODEL3_MAX_VERTICES : 0x200;
+    const unsigned int maxFaces = bIndy ? RDMODEL3_MAX_VERTICES : 0x200;
     if (!stdConffile_ReadLine()) {
         rdModel3_HelpDebug("OpenJKDF2: %s: Failed to parse 3do version\n", __func__); // Added
         return 0;
@@ -333,7 +353,7 @@ int rdModel3_LoadEntry(char *pFilename, rdModel3 *pModel3)
               || _sscanf(stdConffile_g_aLine, " texturemode %d", &mesh->textureMode) != 1
               || !stdConffile_ReadLine()
               || _sscanf(stdConffile_g_aLine, " vertices %d", &mesh->numVertices) != 1
-              || mesh->numVertices > 0x200 )
+              || (unsigned int)mesh->numVertices > maxVertices )
             {
                 rdModel3_HelpDebug("OpenJKDF2: %s: Failed to parse radius, render modes, vertices %s\n", __func__, stdConffile_g_aLine); // Added
                 goto fail;
@@ -374,15 +394,18 @@ int rdModel3_LoadEntry(char *pFilename, rdModel3 *pModel3)
             }
             for (vertex_num = 0; vertex_num < mesh->numVertices; vertex_num++)
             {
+                flex32_t v_g, v_b;
                 if ( !stdConffile_ReadLine()
                      || _sscanf(
                             stdConffile_g_aLine,
-                            " %d: %f %f %f %f",
+                            " %d: %f %f %f %f %f %f",
                             &geoset_num,
                             &v_x,
                             &v_y,
                             &v_z,
-                            &v_i) != 5 ) {
+                            &v_i,
+                            &v_g,
+                            &v_b) < (bIndy ? 7 : 5) ) {
                     rdModel3_HelpDebug("OpenJKDF2: %s: Failed to parse vertex %s\n", __func__, stdConffile_g_aLine); // Added
                     goto fail;
                 }
@@ -390,12 +413,12 @@ int rdModel3_LoadEntry(char *pFilename, rdModel3 *pModel3)
                 mesh->aVertices[vertex_num].x = v_x; // FLEXTODO
                 mesh->aVertices[vertex_num].y = v_y; // FLEXTODO
                 mesh->aVertices[vertex_num].z = v_z; // FLEXTODO
-                mesh->vertices_i[vertex_num] = v_i; // FLEXTODO
+                mesh->vertices_i[vertex_num] = bIndy ? (v_i + v_g + v_b) / 3.0f : v_i; // FLEXTODO // Altered: see bIndy
             }
 
             if ( !stdConffile_ReadLine()
               || _sscanf(stdConffile_g_aLine, " texture vertices %d", &mesh->numUVs) != 1
-              || mesh->numUVs > 0x300 )
+              || (unsigned int)mesh->numUVs > (bIndy ? RDMODEL3_MAX_VERTICES : 0x300) )
             {
                 rdModel3_HelpDebug("OpenJKDF2: %s: Failed to parse texture vertices %s\n", __func__, stdConffile_g_aLine); // Added
                 goto fail;
@@ -462,7 +485,7 @@ int rdModel3_LoadEntry(char *pFilename, rdModel3 *pModel3)
 
             if ( !stdConffile_ReadLine()
               || _sscanf(stdConffile_g_aLine, " faces %d", &mesh->numFaces) != 1
-              || mesh->numFaces > 0x200 )
+              || (unsigned int)mesh->numFaces > maxFaces )
             {
                 goto fail;
             }
@@ -490,7 +513,7 @@ int rdModel3_LoadEntry(char *pFilename, rdModel3 *pModel3)
                 face = &mesh->faces[j];
                 rdFace_NewEntry(face);
                 _strtok(stdConffile_g_aLine, " \t");
-                tmpTxt = _strtok(0, " \t");
+                tmpTxt = rdModel3_NextWord(" \t");
                 v36 = _atoi(tmpTxt);
                 face->num = j;
                 // Added: model->sizeMaterials bounds
@@ -504,23 +527,32 @@ int rdModel3_LoadEntry(char *pFilename, rdModel3 *pModel3)
                 }
                 face->material = (v36 == -1 || !pModel3->sizeMaterials) ? 0 : pModel3->aMaterials[v36]; // Added: model->sizeMaterials check
                 rdMaterial_EnsureMetadata(face->material); // Added: we don't need VBuffers yet
-                tmpTxt = _strtok(0, " \t");
+                tmpTxt = rdModel3_NextWord(" \t");
                 if ( _sscanf(tmpTxt, "%x", &face->type) != 1 )
                     goto fail;
-                tmpTxt = _strtok(0, " \t");
+                tmpTxt = rdModel3_NextWord(" \t");
                 if ( _sscanf(tmpTxt, "%d", &face->geometryMode) != 1 )
                     goto fail;
-                tmpTxt = _strtok(0, " \t");
+                tmpTxt = rdModel3_NextWord(" \t");
                 if ( _sscanf(tmpTxt, "%d", &face->lightingMode) != 1 )
                     goto fail;
-                tmpTxt = _strtok(0, " \t");
+                tmpTxt = rdModel3_NextWord(" \t");
                 if ( _sscanf(tmpTxt, "%d", &face->textureMode) != 1 )
                     goto fail;
-                tmpTxt = _strtok(0, " \t");
-                if ( _sscanf(tmpTxt, "%f", &extralight) != 1 )
+                tmpTxt = rdModel3_NextWord(" \t");
+                if ( bIndy ) // Added: the brightest color. Only one face in the whole game isn't gray.
+                {
+                    flex32_t green, blue;
+                    if ( _sscanf(tmpTxt, "(%f/%f/%f/", &extralight, &green, &blue) != 3 )
+                        goto fail;
+                    extralight = extralight > green ? extralight : green;
+                    extralight = extralight > blue ? extralight : blue;
+                    face->type &= RD_FF_DOUBLE_SIDED | RD_FF_TEX_TRANSLUCENT;
+                }
+                else if ( _sscanf(tmpTxt, "%f", &extralight) != 1 )
                     goto fail;
                 face->extraLight = extralight; // FLEXTODO
-                to_num_verts = _strtok(0, " \t");
+                to_num_verts = rdModel3_NextWord(" \t");
                 face->numVertices = _atoi(to_num_verts);
                 if ( !face->numVertices )
                     goto fail;
@@ -577,10 +609,10 @@ int rdModel3_LoadEntry(char *pFilename, rdModel3 *pModel3)
                 {
                     for (v49 = 0; v49 < face->numVertices; v49++)
                     {
-                        tmpTxt = _strtok(0, " \t,");
+                        tmpTxt = rdModel3_NextWord(" \t,");
                         pPosIdx[v49] = _atoi(tmpTxt);
                         
-                        tmpTxt = _strtok(0, " \t,");
+                        tmpTxt = rdModel3_NextWord(" \t,");
                         pUVIdx[v49] = _atoi(tmpTxt);
                     }
                 }
@@ -589,9 +621,19 @@ int rdModel3_LoadEntry(char *pFilename, rdModel3 *pModel3)
                     
                     for (v52 = 0; v52 < face->numVertices; v52++)
                     {
-                        tmpTxt = _strtok(0, " \t,");
+                        tmpTxt = rdModel3_NextWord(" \t,");
                         pPosIdx[v52] = _atoi(tmpTxt);
-                        _strtok(0, " \t,");
+                        rdModel3_NextWord(" \t,");
+                    }
+                }
+                // Added
+                if ( bIndy )
+                {
+                    for (v49 = 0; v49 < face->numVertices; v49++)
+                    {
+                        if ( pPosIdx[v49] < 0 || pPosIdx[v49] >= mesh->numVertices
+                          || (pUVIdx && (pUVIdx[v49] < 0 || pUVIdx[v49] >= mesh->numUVs)) )
+                            goto fail;
                     }
                 }
                 rdMaterial_OptionalFree(face->material); // Added
@@ -1549,7 +1591,12 @@ void rdModel3_DrawHNode(rdHierarchyNode *pNode)
             curGeometryMode = RD_GEOMETRY_SOLID;
         }
 #endif
-        rdModel3_DrawMesh(&rdModel3_pCurGeoset->aMeshes[pNode->meshIdx], &pCurThing->paJointMatrices[pNode->idx]);
+        rdMesh* pMesh = &rdModel3_pCurGeoset->aMeshes[pNode->meshIdx];
+#ifdef SITH_COLORED_ROOMS
+        if (rdModel3_pfGetMesh) // Added: something else in its place, such as another hat
+            pMesh = rdModel3_pfGetMesh(pCurThing, pNode->meshIdx, pMesh);
+#endif
+        rdModel3_DrawMesh(pMesh, &pCurThing->paJointMatrices[pNode->idx]);
 
 #ifdef TARGET_TWL
         curGeometryMode = geoMode;
@@ -1564,6 +1611,34 @@ void rdModel3_DrawHNode(rdHierarchyNode *pNode)
         iter = iter->nextSibling;
     }
 }
+
+#ifdef SITH_COLORED_ROOMS
+// Added: see rdRoomLight. How the lamp gets weaker with the distance is measured on the game.
+static void rdModel3_AddRoomLight(flex_t* pRed, flex_t* pGreen, flex_t* pBlue, const rdMatrix34* pToMesh)
+{
+    const rdRoomLight* pLight = rdModel3_pRoomLight;
+    const int bLamp = !rdVector_IsZero3(&pLight->lamp) && pLight->lampReach > 0.0;
+    rdVector3 lampPos = {0};
+    if (bLamp)
+        rdMatrix_TransformPoint34(&lampPos, &pLight->lampPos, pToMesh);
+    for (int i = 0; i < pCurMesh->numVertices; i++)
+    {
+        flex_t part = 0.0;
+        if (bLamp)
+        {
+            rdVector3 way;
+            rdVector_Sub3(&way, &lampPos, &pCurMesh->aVertices[i]);
+            const flex_t dist = rdVector_Normalize3Acc(&way) / pLight->lampReach;
+            const flex_t facing = rdVector_Dot3(&pCurMesh->vertexNormals[i], &way);
+            if (dist < 1.0 && facing > 0.0)
+                part = facing * (1.0 - dist * dist);
+        }
+        pRed[i] += pLight->everywhere.x + pLight->lamp.x * part;
+        pGreen[i] += pLight->everywhere.y + pLight->lamp.y * part;
+        pBlue[i] += pLight->everywhere.z + pLight->lamp.z * part;
+    }
+}
+#endif
 
 // MOTS altered (RGB aLights)
 void rdModel3_DrawMesh(rdMesh *pMesh, rdMatrix34 *orient)
@@ -1733,8 +1808,9 @@ void rdModel3_DrawMesh(rdMesh *pMesh, rdMatrix34 *orient)
         useBakedRGB = meshColorMode == 1 && rdModel3_pArchLightThing && rdModel3_pArchLightThing == pCurThing
             && pCurMesh->paRedIntensities && pCurMesh->paGreenIntensities && pCurMesh->paBlueIntensities;
 #endif
-        if (rdModel3_bAllowColoredLights && (meshColorMode == 0 || useBakedRGB)
-            && rdModel3_MeshLightsAreColored()
+        const int bRoomLight = rdModel3_pRoomLight && meshColorMode == 0; // Added
+        if ((bRoomLight || (rdModel3_bAllowColoredLights && (meshColorMode == 0 || useBakedRGB)
+                            && rdModel3_MeshLightsAreColored()))
             && rdModel3_EnsureColoredLightBuffer(pCurMesh->numVertices))
         {
             int n = rdModel3_coloredLightSize;
@@ -1755,6 +1831,10 @@ void rdModel3_DrawMesh(rdMesh *pMesh, rdMatrix34 *orient)
                 &rdModel3_paColoredLight[n*2],
                 pCurMesh->numVertices,
                 rdCamera_g_pCurCamera->attenuationMin);
+#ifdef SITH_COLORED_ROOMS
+            if (bRoomLight)
+                rdModel3_AddRoomLight(&rdModel3_paColoredLight[0], &rdModel3_paColoredLight[n], &rdModel3_paColoredLight[n*2], &matInv);
+#endif
             rdModel3_bMeshColored = 1;
         }
     }
@@ -1857,6 +1937,9 @@ int rdModel3_DrawFace(rdFace *pFace, int lightFlags)
     procEntry->geometryMode = geometryMode;
     procEntry->lightingMode = lightingMode;
     procEntry->textureMode = textureMode;
+#ifdef SITH_COLORED_ROOMS
+    procEntry->opacity = rdModel3_opacity; // Added
+#endif
     vertexDst.verticesOrig = procEntry->aVertices;
     vertexDst.aTexVerticies = procEntry->aTexVerticies;
     vertexDst.paDynamicLight = procEntry->vertexIntensities;
@@ -1928,7 +2011,7 @@ int rdModel3_DrawFace(rdFace *pFace, int lightFlags)
         }
     }
     rdCamera_g_pCurCamera->pfProjectList(vertexDst.verticesOrig, vertexDst.aVertices, vertexDst.numVertices);
-    if ( rdroid_g_curRenderOptions & 2 )
+    if ( (rdroid_g_curRenderOptions & 2) && !(rdModel3_pRoomLight && rdModel3_bMeshColored) ) // Altered: the room's light is in there already
         procEntry->ambientLight = rdCamera_g_pCurCamera->ambientLight;
     else
         procEntry->ambientLight = 0.0;

@@ -111,6 +111,23 @@ class ReportTests(unittest.TestCase):
         self.scenario(steps=[{"index": 0, "name": "Spawn", "op": "checkpoint", "status": "passed",
                               "durationSeconds": .1, "capture": {"file": file, **capture_fields}}])
 
+    def test_droidworks_receipts_never_import_profiles(self):
+        record = {"path": "dwCD.GOB", "size": 200, "sha256": "c" * 64}
+        manifest = {"schemaVersion": 1, "game": "droidworks", "files": [record]}
+        self.write_json(self.session / "session.json", manifest)
+        self.scenario(steps=[{"index": 0, "op": "checkpoint", "status": "passed", "name": "start",
+            "state": {"droidworks": {"gravity": 5.25, "mission": "Incline", "profile": "private-field"},
+                      "player": {"battery": 95, "batteryMax": 100}}}])
+        summary = self.tool.build_report(self.session, self.output)
+        self.assertEqual(summary["assets"]["files"], [record])
+        self.assertNotIn("private-field", json.dumps(summary))
+        self.assertIn('"gravity": 5.25', json.dumps(summary))
+        self.assertIn('"battery": 95', json.dumps(summary))
+        for path in ("Player/Agent/Agent.plr", "session.json", "../dwHD.GOB", "startup/secret", "mission/password.txt"):
+            record["path"] = path
+            with self.subTest(path=path), self.assertRaises(self.tool.ReportError):
+                self.tool._assets(manifest)
+
     def test_selected_capture_becomes_valid_png_with_exact_rgb_row_order(self):
         pixels = b"\n#\x00\xff\x10\x20\x01\x02\x03\x80\x90\xa0"
         self.capture(2, pixels, 2, 2)

@@ -7,7 +7,7 @@ also show up in the site's lobby counts and can use its room chat.
 
 It's a second multiplayer connection next to Valve GNS. The Linux, Windows
 and macOS builds include it by default, with its direct links. The
-[latest release](https://github.com/CodaLilitari/OpenJKDF2-MotS-Fixes/releases/latest) has ready-to-run Windows and Linux games
+[latest release](https://github.com/CodaLilitari/OpenJedaii/releases/latest) has ready-to-run Windows and Linux games
 ([Playing a release build](BINARY_RELEASES.md)); on a Mac,
 [build it](DESKTOP_SOURCE_RELEASE.md).
 
@@ -23,10 +23,11 @@ Choose **Multiplayer → Host Co-op** or **Co-op → Host Co-op** to start a
 campaign. Both open the same settings. **Co-op → Join Co-op** keeps its
 campaign-only list and optional separate relay address. On a relay that
 advertises separate co-op lists, use that shortcut for campaign discovery.
-Make sure both players select the same game and relay. Two agent-enabled desktop clients used the live JK Zone
-relay to play the opening of both campaigns with direct WebRTC disabled.
-The regular room list retained the campaign data. Both processes ran on
-one machine. Browser campaign play still needs engine support. See [campaign setup](BINARY_RELEASES.md#experimental-campaign-co-op).
+Use the same game, relay and [JKCP v2 campaign protocol](JKZONE_CAMPAIGN_V2.md).
+A desktop or a campaign-capable browser can host a new game. A desktop
+host can also start from a save. Local mixed-client tests cover both
+hosting directions. The earlier public-relay check used two desktops
+on one machine with direct WebRTC disabled.
 
 ## Playing
 
@@ -103,6 +104,23 @@ can't be made, packets go through the lobby. In that case each player's
 position goes to the others five times a second, a limit the browser build
 also applies through the lobby. If the WebRTC library is missing, JK Zone
 still plays, through the lobby only.
+
+If a direct link drops, two peers that negotiated ordered recovery exchange
+receive counts through the lobby. Each side replays the missing tail of
+game events before sending newer events for that route. Player positions
+keep moving through the lobby. For each other moving object, only its
+latest unnumbered position is retained per recipient.
+
+Recovery is limited to the last 20 seconds, 8,000 messages or 4 MiB per
+link, whichever comes first. The queue for new events has separate limits
+of 8,000 messages and 4 MiB. If the other end doesn't report a count in
+10 seconds, new traffic resumes without guessing which events to replay.
+A peer without this feature falls back to the lobby immediately. This
+doesn't change the campaign protocol or recover map transfers.
+
+The handshake follows [the public JKWeb recovery proposal](https://github.com/tristamus/OpenJKDF2/pull/242)
+by Red. Run `python3 src/Tests/run_shared_lobby_test.py` for the offline
+queue, position, departure, timeout and limit tests.
 
 ### Hit rules: Classic or Hit what you see
 

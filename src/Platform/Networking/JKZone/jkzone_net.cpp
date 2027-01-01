@@ -1,6 +1,9 @@
 #include "jkzone_net.h"
+#include "../../../Gameplay/jkCoopProtocol.h"
 #include "jkzone_feed.h"
+#include "jkzone_lobbywatch.h"
 #include "jkzone_rtc.h"
+#include "jkzone_recovery.h"
 #include "jkzone_util.h"
 #include "jkzone_ws.h"
 #include "jkzone_xfer.h"
@@ -70,6 +73,8 @@ struct Net::Impl
 
     // the game's socket
     Link game;
+    LobbyWatch watch;
+    std::atomic<bool> pingNow{false};
     std::vector<std::string> lobbyCan;
     bool listPw = false;
     std::deque<InItem> inbound;
@@ -132,6 +137,8 @@ Net::~Net()
 void Net::SetUrl(const std::string& lobbyUrl)
 {
     std::lock_guard<std::mutex> g(m->lock);
+    if (m->url != lobbyUrl)
+        m->watch = LobbyWatch();
     m->url = lobbyUrl;
 }
 
@@ -419,14 +426,7 @@ bool Net::ListCheckedPasswords()
 // head pitch), or 60 or 72 with its time (Hit what you see's motion).
 static bool SkipRelayedPos(Net::Impl* m, const uint8_t* p, size_t n)
 {
-    if (n < 16)
-        return false;
-    size_t body = n - 8 - 4;
-    if (body != 52 && body != 64 && body != 60 && body != 72)
-        return false;
-    uint16_t type = (uint16_t)(p[8] | (p[9] << 8));
-    uint16_t msgId = (uint16_t)(p[10] | (p[11] << 8));
-    if (type != 1 || msgId != 0)
+    if (!rtc::recovery::IsPlayerPosition(p, n))
         return false;
     uint32_t to = (uint32_t)p[4] | ((uint32_t)p[5] << 8) | ((uint32_t)p[6] << 16) | ((uint32_t)p[7] << 24);
     uint32_t guid = (uint32_t)p[12] | ((uint32_t)p[13] << 8) | ((uint32_t)p[14] << 16) | ((uint32_t)p[15] << 24);
@@ -482,8 +482,31 @@ double Net::SeqSentAt(uint32_t to, uint32_t seq)
 
 bool Net::SendPacket(const void* pBytes, size_t len, uint32_t to, bool ownPos, bool hasSeq, uint32_t seqIn)
 {
-    const uint8_t* p = (const uint8_t*)pBytes;
     std::lock_guard<std::mutex> sendGuard(m->sendLock);
+    return SendPacketLocked(pBytes, len, to, ownPos, hasSeq, seqIn);
+}
+
+void Net::RtcResume(uint32_t peer)
+{
+    // No new packet may overtake the suffix between draining and sending it.
+    std::lock_guard<std::mutex> sendGuard(m->sendLock);
+    size_t failed = 0;
+    for (const auto& packet : rtc::Resume(peer))
+    {
+        if (packet.size() < 8)
+            continue;
+        uint32_t to;
+        memcpy(&to, packet.data() + 4, 4);
+        if (!SendPacketLocked(packet.data(), packet.size(), to, false, false, 0))
+            ++failed;
+    }
+    if (failed)
+        Log("JKZone: could not send %zu queued messages to player %u after a direct link drop", failed, peer);
+}
+
+bool Net::SendPacketLocked(const void* pBytes, size_t len, uint32_t to, bool ownPos, bool hasSeq, uint32_t seqIn)
+{
+    const uint8_t* p = (const uint8_t*)pBytes;
     bool host;
     {
         std::lock_guard<std::mutex> g(m->lock);
@@ -492,19 +515,23 @@ bool Net::SendPacket(const void* pBytes, size_t len, uint32_t to, bool ownPos, b
     // A joiner's packets all go to the host, which passes them on.
     uint32_t route = host ? to : 1;
 
-    if (rtc::Open(route))
+    bool fast = ownPos && rtc::FastOpen(route);
+    uint32_t seq = fast ? (hasSeq ? seqIn : NextSeq(to)) : 0;
+    // Checking for an open channel and for a pending recovery is one decision.
+    // A closed link can still have a queue.
+    auto result = rtc::Send(route, p, len, fast, seq);
+    if (result == rtc::SendResult::Queued)
+        return true;
+    if (result == rtc::SendResult::Full)
+        return false;
+    if (result == rtc::SendResult::Direct)
     {
-        bool fast = ownPos && rtc::FastOpen(route);
-        uint32_t seq = fast ? (hasSeq ? seqIn : NextSeq(to)) : 0;
-        if (rtc::Send(route, p, len, fast, seq))
-        {
-            std::lock_guard<std::mutex> g(m->lock);
-            if (fast)
-                m->stats.fastSent++;
-            else
-                m->stats.directSent++;
-            return true;
-        }
+        std::lock_guard<std::mutex> g(m->lock);
+        if (fast)
+            m->stats.fastSent++;
+        else
+            m->stats.directSent++;
+        return true;
     }
 
     std::lock_guard<std::mutex> g(m->lock);
@@ -657,6 +684,12 @@ void Net::RtcLinkChanged(uint32_t peer, bool up)
     Log("JKZone: direct WebRTC link to player %u is %s", peer, up ? "up" : "down, using the lobby");
 }
 
+// The rtc side calls this with its own lock held, so it only leaves word.
+void Net::CheckLobby()
+{
+    m->pingNow = true;
+}
+
 std::string Net::IceServersJson()
 {
     std::lock_guard<std::mutex> g(m->lock);
@@ -790,7 +823,10 @@ static bool HandleText(Net::Impl* m, const std::string& text,
         return true;
     }
     if (op == "pong")
+    {
+        m->watch.answers = true;
         return true;
+    }
     if (op == "feed")
     {
         feedLines.push_back(rest);
@@ -874,8 +910,7 @@ static std::string GameUrl(Net::Impl* m)
     // with join (pw=1), as the browser build's address says.
     url += (url.find('?') == std::string::npos ? "?" : "&");
     url += "net=" + std::to_string(m->netcode) + "&pw=1";
-    if (m->coopChannel)
-        url += "&coop=1";
+    url += "&coop=" + std::to_string(JK_COOP_PROTOCOL_VERSION);
     return url;
 }
 
@@ -888,8 +923,7 @@ static std::string PageUrl(Net::Impl* m)
     // A page connects with the same netcode, so its lists are ours.
     url += (url.find('?') == std::string::npos ? "?" : "&");
     url += "net=" + std::to_string(m->netcode);
-    if (m->coopChannel)
-        url += "&coop=1";
+    url += "&coop=" + std::to_string(JK_COOP_PROTOCOL_VERSION);
     return url;
 }
 
@@ -928,6 +962,7 @@ static void OpenLink(Net::Impl* m, Link& l, bool isGame)
         Log("JKZone: connected to the lobby at %s", url.c_str());
         m->lobbyCan.clear();
         m->helloSent.clear();
+        m->watch.Heard();
         l.retryMs = 2000 + (NowMs() % 4000);
         m->rejoinMs = 1000;
         SayHello(m);
@@ -1079,6 +1114,28 @@ static void ThreadMain(Net::Impl* m)
                         feed::OnLobbyFeed(fl, m->seat.room, m->isHost, m->url, m->caBundle, m->userAgent);
                 }
                 feedLines.clear();
+                if (!frames.empty())
+                    m->watch.Heard();
+                if (alive)
+                {
+                    // Proxies and the lobby drop quiet sockets; with game
+                    // packets on WebRTC this one can sit idle a whole match.
+                    // In a match the ping is also how a dead one shows.
+                    LobbyWatch::Verdict v = m->watch.Look(now, m->game.ws->Pending(), m->session);
+                    bool hurry = m->pingNow.exchange(false) && m->session;
+                    if (v == LobbyWatch::Dead)
+                    {
+                        alive = false;
+                        err = "no answer for " + std::to_string(LobbyWatch::DeadMs / 1000) + " s";
+                    }
+                    else if (v == LobbyWatch::AskAgain || hurry || now - m->game.lastPingMs >= kPingMs)
+                    {
+                        m->game.lastPingMs = now;
+                        m->game.ws->SendText("ping");
+                        m->watch.Pinged(now, m->game.ws->Pending());
+                    }
+                    waitSock = 1;
+                }
                 if (!alive)
                 {
                     int code = m->game.ws->CloseCode();
@@ -1097,17 +1154,6 @@ static void ThreadMain(Net::Impl* m)
                         m->game.retryAt = NowMs() + m->game.retryMs;
                         m->game.retryMs = m->game.retryMs * 2 > 120000 ? 120000 : m->game.retryMs * 2;
                     }
-                }
-                else
-                {
-                    // Proxies and the lobby drop quiet sockets; with game
-                    // packets on WebRTC this one can sit idle a whole match.
-                    if (now - m->game.lastPingMs >= kPingMs)
-                    {
-                        m->game.lastPingMs = now;
-                        m->game.ws->SendText("ping");
-                    }
-                    waitSock = 1;
                 }
             }
 

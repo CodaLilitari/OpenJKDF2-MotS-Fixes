@@ -1,5 +1,5 @@
 // What sithRender.c hands the modern world pass from a level's fog file.
-// The two helpers are lifted out of the production sithRender.c by run_modern_fog_test.py and
+// The helpers are lifted out of the production sithRender.c by run_modern_fog_test.py and
 // run here against the production sithFog.cpp. No engine build, window or game assets.
 #include <cmath>
 #include <cstdio>
@@ -33,6 +33,14 @@ int stdPlatform_Printf(const char* fmt, ...)
 }
 
 } // extern "C"
+
+// No texture upload is needed to check the triangles sent for sprites and particles.
+static int rdMaterial_EnsureDataForced(rdMaterial*) { return 1; }
+static uint32_t sithRender_CaptureMaterialToScene(std3D_sceneFrame_t*, rdMaterial*, int, const rdColormap*,
+                                                 uint32_t, float*, float*)
+{
+    return 0;
+}
 
 static int sithRender_fogActive;
 #include "modern-fog-scene.inc"
@@ -97,6 +105,28 @@ int main(void)
     CHECK(sithRender_FogSurfaceFlags(&matNormal) == STD3D_SURF_FLAG_NONE, "a material in neither list gets no flag");
     CHECK(sithRender_FogSurfaceFlags(NULL) == STD3D_SURF_FLAG_NONE, "a face without a material gets no flag");
     CHECK(STD3D_SURF_FLAG_FOG_SKY != STD3D_SURF_FLAG_SKY, "a wall listed as sky is not a sky surface of the level");
+
+    // Both pictures use one material slot. The fog class belongs to the triangles.
+    std3D_sceneFrame_t pictures;
+    std3D_sceneInit(&pictures);
+    const float center[3] = {0, 2, 0};
+    const float corners[4][2] = {{-1, -1}, {1, -1}, {1, 1}, {-1, 1}};
+    const rdVector2 uv[4] = {};
+    sithRender_CapturePictureToScene(&pictures, &matExempt, 0, nullptr, center, corners, uv,
+                                     STD3D_SURF_FLAG_TRANSLUCENT, 1, 0.5f, 0, 0);
+    sithRender_CapturePictureToScene(&pictures, &matSky, 0, nullptr, center, corners, uv, 0, 1, 1, 1, 0);
+    CHECK(pictures.triCount == 4, "two triangles per picture");
+    if (pictures.triCount == 4)
+    {
+        for (int i = 0; i < 2; ++i)
+        {
+            CHECK(pictures.tris[i].surfaceFlags & STD3D_SURF_FLAG_FOG_EXEMPT, "excluded sprite stays clear");
+            CHECK(pictures.tris[i].surfaceFlags & STD3D_SURF_FLAG_TRANSLUCENT, "sprite stays translucent");
+            CHECK(pictures.tris[i + 2].surfaceFlags & STD3D_SURF_FLAG_FOG_SKY, "particle takes the sky fog");
+            CHECK(!(pictures.tris[i + 2].surfaceFlags & STD3D_SURF_FLAG_SKY), "particle retains its depth");
+        }
+    }
+    std3D_sceneShutdown(&pictures);
 
     jkPlayer_bEnableFog = 0;
     CHECK(sithRender_FogSurfaceFlags(&matSky) == STD3D_SURF_FLAG_NONE, "no flag while the player has level fog off");

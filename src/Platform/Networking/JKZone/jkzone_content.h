@@ -66,6 +66,7 @@ std::string DescribeTail(const std::string& tailHex);
 // level, getting them from the host if it can. CONTENT_READY to go on;
 // CONTENT_RESTART after setting up the restart into the mod (the player then
 // joins again); CONTENT_FAILED with why in errText.
+int CampaignReady(std::string& errText);
 int JoinReady(const jkMultiEntry& entry, const std::string& tailHex, int room, std::string& errText);
 
 // How a blocking download shows how far along it is (what, bytes done and

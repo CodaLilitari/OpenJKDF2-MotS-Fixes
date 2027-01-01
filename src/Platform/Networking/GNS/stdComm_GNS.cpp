@@ -488,6 +488,18 @@ public:
         return 1;
     }
 
+    // What has been sent to a client and isn't there yet, in bytes.
+    int Backlog(uint32_t idTo)
+    {
+        SteamNetConnectionRealTimeStatus_t status;
+        for ( auto &c: m_mapClients )
+        {
+            if ( c.second.m_id == idTo && m_pInterface->GetConnectionRealTimeStatus( c.first, &status, 0, nullptr ) == k_EResultOK )
+                return status.m_cbPendingReliable + status.m_cbSentUnackedReliable;
+        }
+        return 0;
+    }
+
     uint32_t id;
 private:
 
@@ -562,15 +574,12 @@ private:
             {
                 // Ignore if they were not previously connected.  (If they disconnected
                 // before we accepted the connection.)
-                if ( pInfo->m_eOldState == k_ESteamNetworkingConnectionState_Connected )
+                // Fixed: nor are they there if they were in the last game and left just as it was closed. That's
+                // told only once the next game looks. Only an assert stood against it, which a release build
+                // doesn't have: the host then took out a client who isn't there, and hung as the new level loaded.
+                auto itClient = m_mapClients.find( pInfo->m_hConn );
+                if ( itClient != m_mapClients.end() )
                 {
-
-                    // Locate the client.  Note that it should have been found, because this
-                    // is the only codepath where we remove clients (except on shutdown),
-                    // and connection change callbacks are dispatched in queue order.
-                    auto itClient = m_mapClients.find( pInfo->m_hConn );
-                    assert( itClient != m_mapClients.end() );
-
                     // Select appropriate log messages
                     const char *pszDebugLogAction;
                     if ( pInfo->m_info.m_eState == k_ESteamNetworkingConnectionState_ProblemDetectedLocally )
@@ -596,23 +605,11 @@ private:
                         pInfo->m_info.m_szEndDebug
                     );
 
-                    // Only send disconnect messages to fully connected clients.
-                    for (int i = 0; i < jkPlayer_maxPlayers; i++)
-                    {
-                        if (!i && jkGuiNetHost_bIsDedicated) continue;
-
-                        if ( (jkPlayer_playerInfos[i].flags & 2) != 0 && jkPlayer_playerInfos[i].playerNetId == itClient->second.m_id) {
-                            m_DisconnectedPeers.push(itClient->second.m_id);
-                            break;
-                        }
-                    }
+                    if (sithMulti_ShouldReportDisconnect(itClient->second.m_id))
+                        m_DisconnectedPeers.push(itClient->second.m_id);
 
                     availableIds &= ~(1ULL << (itClient->second.m_id-1));
                     m_mapClients.erase( itClient );
-                }
-                else
-                {
-                    assert( pInfo->m_eOldState == k_ESteamNetworkingConnectionState_Connecting );
                 }
 
                 // Clean up the connection.  This is important!
@@ -1068,7 +1065,8 @@ private:
 
     void OnSteamNetConnectionStatusChanged( SteamNetConnectionStatusChangedCallback_t *pInfo )
     {
-        if (m_hConnection == k_HSteamNetConnection_Invalid )
+        // Fixed: or if it's about the last game's connection, whose host closed it just as we left. That ended the new one.
+        if ( m_hConnection == k_HSteamNetConnection_Invalid || pInfo->m_hConn != m_hConnection )
             return;
 
         // What's the state of the connection?
@@ -1243,6 +1241,10 @@ void stdComm_GNS_Shutdown()
 
 int DirectPlay_Receive(int *pIdOut, int *pMsgIdOut, int *pLenOut)
 {
+#ifdef PLATFORM_DIRECTPLAY
+    // Added: route only the selected provider, before GNS resets its IDs.
+    if (stdComm_bDirectPlay) return stdComm_DP_Receive(pIdOut, pMsgIdOut, pLenOut);
+#endif
     JKZONE_FORWARD(stdComm_JKZone_Receive(pIdOut, pMsgIdOut, pLenOut));
     if (stdComm_GNS_bForceStubs)
         return -1;
@@ -1265,6 +1267,9 @@ int DirectPlay_Receive(int *pIdOut, int *pMsgIdOut, int *pLenOut)
 
 BOOL DirectPlay_Send(DPID idFrom, DPID idTo, void *lpData, DWORD dwDataSize)
 {
+#ifdef PLATFORM_DIRECTPLAY
+    if (stdComm_bDirectPlay) return stdComm_DP_Send(idTo, lpData, dwDataSize);
+#endif
     JKZONE_FORWARD(stdComm_JKZone_Send(idFrom, idTo, lpData, dwDataSize));
     if (stdComm_GNS_bForceStubs)
         return 0;
@@ -1285,6 +1290,16 @@ BOOL DirectPlay_Send(DPID idFrom, DPID idTo, void *lpData, DWORD dwDataSize)
     return 1;
 }
 
+// Pace an ordinary match's level transfer by the peer's backlog. Zone
+// rooms and campaign hosts send their snapshot in one update.
+int stdComm_GNS_JoinerIntervalMs(int id)
+{
+    JKZONE_FORWARD(stdComm_JKZone_JoinerIntervalMs(id));
+    if (stdComm_GNS_bForceStubs || !stdComm_bIsServer)
+        return MULTI_BIG_UPDATE_INTERVAL_MS;
+    return server.Backlog((uint32_t)id) > 16384 ? MULTI_BIG_UPDATE_INTERVAL_MS : 8;
+}
+
 int stdComm_OpenConnection(void* a)
 {
 #ifdef OPENJKDF2_AGENT_HOOKS
@@ -1299,11 +1314,20 @@ int stdComm_OpenConnection(void* a)
         if ((intptr_t)a != expected || stdComm_GNS_bForceStubs) return 0x80004005;
     }
 #endif
+#ifdef PLATFORM_DIRECTPLAY
+    // Added: leave the retail provider before any other one takes over.
+    if (stdComm_bDirectPlay) stdComm_DP_Select(0);
+#endif
 #ifdef PLATFORM_JKZONE
     // Added: the second connection is JK Zone's.
     stdComm_JKZone_bActive = ((intptr_t)a == STDCOMM_JKZONE_CONNECTION);
     if (stdComm_JKZone_bActive)
         return stdComm_JKZone_OpenConnection();
+#endif
+#ifdef PLATFORM_DIRECTPLAY
+    // Added: stop the previous search before sharing the session list.
+    DirectPlay_EnumSessions2();
+    stdComm_DP_Select((intptr_t)a);
 #endif
     stdComm_dword_8321DC = 1;
     return 0;
@@ -1318,6 +1342,9 @@ void stdComm_CloseConnection()
         stdComm_JKZone_bActive = 0;
         return;
     }
+#endif
+#ifdef PLATFORM_DIRECTPLAY
+    if (stdComm_bDirectPlay) stdComm_DP_Select(0);
 #endif
     if ( stdComm_dword_8321DC )
     {
@@ -1354,6 +1381,9 @@ int stdComm_GNS_GetLastCoopMeta(struct jkCoopSessionConfig* pOut)
 
 int stdComm_Open(int idx, char16_t* pwPassword)
 {
+#ifdef PLATFORM_DIRECTPLAY
+    if (stdComm_bDirectPlay) return stdComm_DP_Open(idx, pwPassword);
+#endif
     JKZONE_FORWARD(stdComm_JKZone_Open(idx, pwPassword));
     DirectPlay_EnumSessions2();
 
@@ -1391,6 +1421,7 @@ int stdComm_Open(int idx, char16_t* pwPassword)
         jkGuiMultiplayer_checksumSeed = sithDplayGNS_storedEntryEnum.checksumSeed;
         sithMulti_multiModeFlags = sithDplayGNS_storedEntryEnum.multiModeFlags;
         sithNet_MultiModeFlags = sithDplayGNS_storedEntryEnum.multiModeFlags;
+        sithMulti_SetCoopMode(1);
         jkCoop_ApplySessionConfig(&sithDplayGNS_lastCoopMeta);
     }
     return 0;
@@ -1398,6 +1429,9 @@ int stdComm_Open(int idx, char16_t* pwPassword)
 
 void stdComm_Close()
 {
+#ifdef PLATFORM_DIRECTPLAY
+    if (stdComm_bDirectPlay) return stdComm_DP_Close();
+#endif
     JKZONE_FORWARD_VOID(stdComm_JKZone_Close());
     if (stdComm_GNS_bForceStubs)
         return;
@@ -1419,12 +1453,18 @@ int DirectPlay_SendLobbyMessage(void* pPkt, uint32_t pktLen)
 
 void DirectPlay_SetSessionDesc(const char* a1, DWORD maxPlayers)
 {
+#ifdef PLATFORM_DIRECTPLAY
+    if (stdComm_bDirectPlay) return stdComm_DP_SetMap(a1, maxPlayers);
+#endif
     JKZONE_FORWARD_VOID(stdComm_JKZone_SetSessionDesc(a1, maxPlayers));
     _strncpy(sithDplayGNS_storedEntry.mapJklFname, jkMain_aLevelJklFname, 0x20);
 }
 
 BOOL DirectPlay_SetSessionFlagidk(int a1)
 {
+#ifdef PLATFORM_DIRECTPLAY
+    if (stdComm_bDirectPlay) return stdComm_DP_AllowJoin(a1);
+#endif
     JKZONE_FORWARD(stdComm_JKZone_SetSessionFlagidk(a1));
     return 1;
 }
@@ -1598,6 +1638,9 @@ int DirectPlay_EnumSessions2()
 
 int stdComm_EnumSessions(int a, void* b)
 {
+#ifdef PLATFORM_DIRECTPLAY
+    if (stdComm_bDirectPlay) return stdComm_DP_EnumSessions(jkGuiMultiplayer_ipText);
+#endif
     JKZONE_FORWARD(stdComm_JKZone_EnumSessions());
     if (stdComm_GNS_bForceStubs)
         return 0;
@@ -1645,6 +1688,9 @@ int stdComm_EnumSessions(int a, void* b)
 
 void DirectPlay_EnumPlayers(int a)
 {
+#ifdef PLATFORM_DIRECTPLAY
+    if (stdComm_bDirectPlay) return stdComm_DP_EnumPlayers();
+#endif
     JKZONE_FORWARD_VOID(stdComm_JKZone_EnumPlayers());
     Hack_ResetClients();
 }
@@ -1656,6 +1702,9 @@ int DirectPlay_StartSession(void* a, void* b)
 
 void DirectPlay_Destroy()
 {
+#ifdef PLATFORM_DIRECTPLAY
+    if (stdComm_bDirectPlay) stdComm_DP_Select(0);
+#endif
     
 }
 

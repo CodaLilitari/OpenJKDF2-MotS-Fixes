@@ -30,7 +30,7 @@ def production():
     types = (SRC / "types.h").read_text()
     enums = (SRC / "types_enums.h").read_text()
     constants = "\n".join(unique_match(rf"^\s*{name}\s*=\s*\w+", enums, name).group() + ","
-                          for name in ("SESSIONFLAG_PASSWORD", "SESSIONFLAG_20", "MULTIMODEFLAG_COOP"))
+                          for name in ("SESSIONFLAG_PASSWORD", "SESSIONFLAG_20", "MULTIMODEFLAG_COOP", "MULTIMODEFLAG_4"))
     return "\n".join([
         '#include <cassert>\n#include <cstring>\n#include <cstdint>\n#include <cstdlib>',
         '#include <algorithm>\n#include <thread>\n#include <vector>\n#include <deque>\n#include <string>',
@@ -50,16 +50,24 @@ def production():
                   "jkCoop_WriteLe16 jkCoop_WriteLe32 jkCoop_EncodeMeta jkCoop_EncodeMetaHex"),
         functions(net, "EntryHits SplitCoopTail EntryFromHex"),
         STUBS,
+        functions(net, "CampaignRoom stdComm_JKZone_IsCampaign"),
+        functions((SRC / "Dss/sithMulti.c").read_text(), "sithMulti_SetCoopMode"),
         functions(net, "EntryHex SendEntry Unwelcome UpdateLobby WelcomePeer HandleList HandleText stdComm_JKZone_OpenHost "
                   "ClearRoomList ConfigureLobby ShowList stdComm_JKZone_GetEntryCoopMeta "
                   "stdComm_JKZone_EnumSessions2 stdComm_JKZone_EnumSessions stdComm_JKZone_ListReady stdComm_JKZone_Open"),
-        functions(gui, "jkGuiMultiplayer_ShowRooms jkGuiMultiplayer_FilterClicked"),
+        functions(gui, "jkGuiMultiplayer_IsCampaign jkGuiMultiplayer_ShowRooms jkGuiMultiplayer_FilterClicked"),
         CASES,
     ])
 
 
 STUBS = r"""
+#include <strings.h>
+#define __strcmpi strcasecmp
+#ifndef JKPLAYER_NUM_INFOS
+#define JKPLAYER_NUM_INFOS 32
+#endif
 using GUID = GUID_idk;
+int sithMulti_bCampaign;
 int Main_bMotsCompat, stdComm_JKZone_bActive = 1, dplay_dword_55D618;
 int stdComm_dword_8321E8, stdComm_dword_8321E0, stdComm_dplayIdSelf, stdComm_bIsServer;
 int jkGuiMultiplayer_checksumSeed, sithMulti_multiModeFlags, sithNet_MultiModeFlags;
@@ -104,6 +112,7 @@ namespace content {
     void BeginHosting(const char*) {}
     bool IsDemoEpisode(const char* gob) { return !strcmp(gob, "jk1mpdem"); }
     bool EnsureDemoEpisode(std::string&) { assert(false && "unexpected demo fetch"); return false; }
+    int CampaignReady(std::string&) { ++loads; return CONTENT_READY; }
     int JoinReady(const jkMultiEntry&, std::string, int, std::string&) { ++loads; return CONTENT_READY; }
 }
 namespace rtc { void Begin(bool, int) {} void OfferHost() {} }
@@ -164,6 +173,10 @@ static std::string entry(bool coop, int seed = 1) {
     jkMultiEntry e = {};
     e.multiModeFlags = coop ? MULTIMODEFLAG_COOP : 0;
     e.sessionFlags = coop ? SESSIONFLAG_PASSWORD : 0;
+    e.maxPlayers = 4;
+    e.field_E0 = 10;
+    strcpy(e.episodeGobName, Main_bMotsCompat ? "jkm" : "jk1");
+    strcpy(e.mapJklFname, "level.jkl");
     e.checksumSeed = seed;
     e.tickRateMs = seed + 10;
     return ToHex(&e, sizeof(e));
@@ -177,6 +190,9 @@ static void filter(int which) {
 static void earlyPeer(bool campaign) {
     jkMultiEntry room = {};
     room.maxPlayers = 4;
+    room.field_E0 = 10;
+    strcpy(room.episodeGobName, "jk1");
+    strcpy(room.mapJklFname, "01narshadda.jkl");
     room.multiModeFlags = campaign ? MULTIMODEFLAG_COOP | 4 : 8;
     sithMulti_multiModeFlags = 8; // Previous competitive game.
     sentWelcome.clear();
@@ -203,9 +219,11 @@ static void earlyPeer(bool campaign) {
 
 int main() {
     static_assert(sizeof(jkMultiEntry) == 240, "room layout changed");
-    const std::string meta = "4a4b4350010200001c00000000000000";
+    const std::string meta = "4a4b4350020200001c00000000000000";
     earlyPeer(false);
     earlyPeer(true);
+    assert(loads == 1);
+    loads = 0;
 
     // A campaign must reject the JK demo episode before attempting a fetch.
     jkMultiEntry demoCampaign = {};
@@ -245,7 +263,17 @@ int main() {
     assert(!stdComm_JKZone_Open(2, pw) && applies == 1 && loads == 2);
     assert(jkGuiMultiplayer_checksumSeed == 9 && jkGuiMultiplayer_aEntries[2].tickRateMs == 19);
 
+    // A flag alone denotes an experimental MP room. Reject a changed flag
+    // in its welcome, but let it through intact outside the shortcut.
     listing = "25 1 " + entry(true);
+    stdComm_JKZone_EnumSessions();
+    assert(!stdComm_JKZone_GetEntryCoopMeta(0, &cfg));
+    assert(stdComm_JKZone_Open(0, pw) == STDCOMM_JKZONE_COOP_VERSION && request == "join 25 61006200");
+    welcome = entry(true, 11);
+    assert(!stdComm_JKZone_Open(0, pw) && applies == 1 && loads == 3);
+
+    // A real campaign with an unsupported wire version must fail before joining.
+    listing = "25 1 " + entry(true) + "4a4b4350010200001c00000000000000";
     stdComm_JKZone_EnumSessions();
     assert(stdComm_JKZone_Open(0, pw) == STDCOMM_JKZONE_COOP_VERSION && request == "list jk1");
     endpoint = "second";
@@ -255,6 +283,7 @@ int main() {
     stdComm_JKZone_EnumSessions();
     assert(clears == 1 && !J.closingLobby);
     net.isolated = false;
+    listing = "25 1 " + entry(true) + " ";
     for (int i = 0; i < 32; ++i) listing += std::to_string(i + 1) + " 1 " + mp + " ";
     listing += "47 1 " + coop;
     stdComm_JKZone_EnumSessions();
@@ -281,6 +310,9 @@ def main():
         subprocess.run([args.cxx, "-std=c++17", "-I.", "-I", str(SRC), "rooms.cpp", "-o", "rooms"],
                        cwd=work, check=True, timeout=60)
         subprocess.run([str(work / "rooms")], cwd=work, check=True, timeout=5)
+        subprocess.run([args.cxx, "-std=c++17", str(ZONE / "test/jkzone_recovery_test.cpp"), "-o", "recovery"],
+                       cwd=work, check=True, timeout=60)
+        subprocess.run([str(work / "recovery")], cwd=work, check=True, timeout=5)
     print("Shared JK Zone early joins, lists, filters, stale selections and welcome checks passed.")
 
 

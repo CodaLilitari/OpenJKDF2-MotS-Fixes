@@ -175,6 +175,9 @@ jobs:
           copy_license lib/libdatachannel/deps/usrsctp/LICENSE.md usrsctp-LICENSE-BSD-3-Clause.md
           copy_license lib/libdatachannel/deps/plog/LICENSE plog-LICENSE-MIT.txt
           copy_license lib/mbedtls/LICENSE Mbed-TLS-LICENSE.txt
+          copy_license lib/OpenDPlay/LICENSE OpenDPlay-LICENSE-Apache-2.0.txt
+          copy_license lib/OpenDPlay/LICENSE-ADDENDUM.md OpenDPlay-LICENSE-ADDENDUM.md
+          copy_license lib/OpenDPlay/NOTICE OpenDPlay-NOTICE.txt
           copy_license resource/ssl/cacert.pem Mozilla-NSS-cacert-source.pem
 
           : > "$PACKAGE_DIR/licenses/MinGW-static-runtime-PACKAGES.txt"
@@ -350,10 +353,10 @@ jobs:
               "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_SHA"
             printf 'Upstream project: https://github.com/shinyquagsire23/OpenJKDF2\n'
             printf '\nExact engine, vendored, and submodule source checkout:\n'
-            printf '  git clone --recurse-submodules %s/%s.git OpenJKDF2-MotS-Fixes\n' \
+            printf '  git clone --recurse-submodules %s/%s.git OpenJedaii\n' \
               "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY"
-            printf '  git -C OpenJKDF2-MotS-Fixes checkout %s\n' "$GITHUB_SHA"
-            printf '  git -C OpenJKDF2-MotS-Fixes submodule update --init --recursive\n'
+            printf '  git -C OpenJedaii checkout %s\n' "$GITHUB_SHA"
+            printf '  git -C OpenJedaii submodule update --init --recursive\n'
             printf 'Compiler runtime package/version records are in licenses/MinGW-static-runtime-PACKAGES.txt.\n'
             printf 'Game data is not included; a licensed JK or MotS installation is required.\n'
           } > "$PACKAGE_DIR/SOURCE_URL.txt"

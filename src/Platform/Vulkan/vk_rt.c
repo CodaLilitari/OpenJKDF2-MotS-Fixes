@@ -21,9 +21,22 @@ static VkDeviceAddress vk_align_up(VkDeviceAddress addr, VkDeviceSize align)
     return (addr + (align - 1)) & ~(align - 1);
 }
 
+static int vk_tri_is_non_opaque(const std3D_sceneFrame_t* scene, const std3D_sceneTri_t* tri)
+{
+    if (!tri) return 0;
+    if ((tri->surfaceFlags & STD3D_SURF_FLAG_ALPHA_TEST) != 0u) return 1;
+    if ((tri->surfaceFlags & STD3D_SURF_FLAG_SABER_BLADE) == 0u &&
+        scene && scene->materials && tri->matId < scene->materialCount &&
+        scene->materials[tri->matId].albedoFactor[3] == 0.0f) {
+        return 1;
+    }
+    return 0;
+}
+
 /* Hash every position in BLAS order, directly from CPU memory. Avoid reading
  * the mapped upload buffer, which can be write-combined on discrete GPUs. */
-static uint64_t vk_hash_triangle(uint64_t h, const std3D_sceneTri_t* tri, int useOmm)
+static uint64_t vk_hash_triangle(uint64_t h, const std3D_sceneFrame_t* scene,
+                                 const std3D_sceneTri_t* tri, int useOmm)
 {
     for (int v = 0; v < 3; ++v) {
         uint32_t pos[3];
@@ -32,7 +45,7 @@ static uint64_t vk_hash_triangle(uint64_t h, const std3D_sceneTri_t* tri, int us
             h = (h ^ pos[i]) * 1099511628211ull;
     }
     if (useOmm)
-        h = (h ^ (tri->surfaceFlags & STD3D_SURF_FLAG_ALPHA_TEST)) * 1099511628211ull;
+        h = (h ^ (uint64_t)(vk_tri_is_non_opaque(scene, tri) ? 1u : 0u)) * 1099511628211ull;
     return h;
 }
 
@@ -84,8 +97,42 @@ static void vk_destroy_omm(vk_context_t* ctx, vk_omm_t* omm)
     memset(omm, 0, sizeof(*omm));
 }
 
+// Added: use one partition rule for shader indices, ray geometry and cutout masks.
+// Saber blades remain in the world set even when attached to a POV weapon.
+typedef enum vk_tri_group_t {
+    VK_TRI_STATIC, VK_TRI_DYNAMIC, VK_TRI_POV
+} vk_tri_group_t;
+
+static vk_tri_group_t vk_triangle_group(uint32_t flags)
+{
+    if ((flags & STD3D_SURF_FLAG_POV_MODEL) && !(flags & STD3D_SURF_FLAG_SABER_BLADE))
+        return VK_TRI_POV;
+    return (flags & STD3D_SURF_FLAG_DYNAMIC_3DO) ? VK_TRI_DYNAMIC : VK_TRI_STATIC;
+}
+
+// Added: upload buffers can be uncached. Read positions from the original
+// scene in the same stable order as the partitioned triangle buffer.
+static int vk_pack_blas_positions(vk_context_t* ctx, const std3D_sceneFrame_t* scene,
+                                  vk_tri_group_t group, uint32_t count, vk_buffer_t* positions)
+{
+    VkBufferUsageFlags usage = VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR |
+                               VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT;
+    if (!vk_ensure_host_buffer(ctx, positions, (VkDeviceSize)count * 9u * sizeof(float), usage, 1))
+        return 0;
+    float* dst = (float*)positions->mapped;
+    for (uint32_t i = 0; i < scene->triCount; ++i) {
+        const std3D_sceneTri_t* tri = &scene->tris[i];
+        if (vk_triangle_group(tri->surfaceFlags) != group) continue;
+        for (int v = 0; v < 3; ++v) {
+            memcpy(dst, tri->v[v].pos, 3u * sizeof(float));
+            dst += 3;
+        }
+    }
+    return 1;
+}
+
 static int vk_build_static_omm(vk_rt_scene_t* rt, vk_context_t* ctx,
-                               const vk_gpu_tri_t* tris, uint32_t triCount,
+                               const std3D_sceneFrame_t* scene, uint32_t triCount,
                                uint32_t alphaTestCount)
 {
     vk_destroy_omm(ctx, &rt->staticOmm);
@@ -131,19 +178,21 @@ static int vk_build_static_omm(vk_rt_scene_t* rt, vk_context_t* ctx,
     int32_t* idxMap = (int32_t*)rt->staticOmm.indexBuf.mapped;
 
     uint32_t alphaIdx = 0;
-    for (uint32_t i = 0; i < triCount; ++i) {
-        uint32_t sFlags = 0;
-        memcpy(&sFlags, &tris[i].n1[3], sizeof(sFlags));
-        if ((sFlags & STD3D_SURF_FLAG_ALPHA_TEST) != 0u && alphaIdx < alphaTestCount) {
+    uint32_t staticIdx = 0;
+    for (uint32_t i = 0; i < scene->triCount; ++i) {
+        const std3D_sceneTri_t* tri = &scene->tris[i];
+        if (vk_triangle_group(tri->surfaceFlags) != VK_TRI_STATIC) continue;
+        if (vk_tri_is_non_opaque(scene, tri) && alphaIdx < alphaTestCount) {
             bits[alphaIdx] = 3u; /* 0b11 = unknown opaque */
             ommTris[alphaIdx].dataOffset = alphaIdx;
             ommTris[alphaIdx].subdivisionLevel = 0;
             ommTris[alphaIdx].format = (uint16_t)VK_OPACITY_MICROMAP_FORMAT_4_STATE_EXT;
-            idxMap[i] = (int32_t)alphaIdx;
+            idxMap[staticIdx] = (int32_t)alphaIdx;
             alphaIdx++;
         } else {
-            idxMap[i] = (int32_t)VK_OPACITY_MICROMAP_SPECIAL_INDEX_FULLY_OPAQUE_EXT;
+            idxMap[staticIdx] = (int32_t)VK_OPACITY_MICROMAP_SPECIAL_INDEX_FULLY_OPAQUE_EXT;
         }
+        staticIdx++;
     }
 
     VkMicromapUsageEXT usage;
@@ -877,15 +926,15 @@ int vk_rt_update_scene(vk_rt_scene_t* rt, vk_context_t* ctx,
     uint32_t povCount = 0;
     uint32_t staticAlphaCount = 0;
     for (uint32_t i = 0; i < triCount; ++i) {
-        uint32_t sf = scene->tris[i].surfaceFlags;
-        int isNonSaberPov = ((sf & STD3D_SURF_FLAG_POV_MODEL) != 0u) && ((sf & STD3D_SURF_FLAG_SABER_BLADE) == 0u);
-        if (isNonSaberPov) {
+        const std3D_sceneTri_t* t = &scene->tris[i];
+        vk_tri_group_t group = vk_triangle_group(t->surfaceFlags);
+        if (group == VK_TRI_POV) {
             povCount++;
-        } else if ((sf & STD3D_SURF_FLAG_DYNAMIC_3DO) != 0u) {
+        } else if (group == VK_TRI_DYNAMIC) {
             dynWorldCount++;
         } else {
             staticCount++;
-            if ((sf & STD3D_SURF_FLAG_ALPHA_TEST) != 0u) {
+            if (vk_tri_is_non_opaque(scene, t)) {
                 staticAlphaCount++;
             }
         }
@@ -916,11 +965,10 @@ int vk_rt_update_scene(vk_rt_scene_t* rt, vk_context_t* ctx,
         uint32_t pIdx = staticCount + dynWorldCount;
         for (uint32_t i = 0; i < triCount; ++i) {
             const std3D_sceneTri_t* t = &scene->tris[i];
-            uint32_t sf = t->surfaceFlags;
-            int isNonSaberPov = ((sf & STD3D_SURF_FLAG_POV_MODEL) != 0u) && ((sf & STD3D_SURF_FLAG_SABER_BLADE) == 0u);
-            uint32_t dstIdx = isNonSaberPov ? (pIdx++) : (((sf & STD3D_SURF_FLAG_DYNAMIC_3DO) != 0u) ? (dIdx++) : (sIdx++));
+            vk_tri_group_t group = vk_triangle_group(t->surfaceFlags);
+            uint32_t dstIdx = group == VK_TRI_POV ? pIdx++ : (group == VK_TRI_DYNAMIC ? dIdx++ : sIdx++);
             if (buildRt && dstIdx < staticCount)
-                staticHash = vk_hash_triangle(staticHash, t, useOmm);
+                staticHash = vk_hash_triangle(staticHash, scene, t, useOmm);
             vk_pack_gpu_tri(t, &gpuTris[dstIdx]);
             vk_pack_raster_verts(t, &rasterVerts[dstIdx * 3u]);
         }
@@ -943,9 +991,6 @@ int vk_rt_update_scene(vk_rt_scene_t* rt, vk_context_t* ctx,
         return 1;
     }
 
-    VkBufferUsageFlags posUsage = VK_BUFFER_USAGE_ACCELERATION_STRUCTURE_BUILD_INPUT_READ_ONLY_BIT_KHR |
-                                  VK_BUFFER_USAGE_SHADER_DEVICE_ADDRESS_BIT;
-
     uint32_t levelRev = scene->levelRevision;
     int needStaticRebuild = (staticCount > 0) &&
                             (rt->staticBlas.handle == VK_NULL_HANDLE ||
@@ -958,19 +1003,11 @@ int vk_rt_update_scene(vk_rt_scene_t* rt, vk_context_t* ctx,
         vk_destroy_omm(ctx, &rt->staticOmm);
         rt->stats.ommActive = 0;
     } else if (needStaticRebuild) {
-        VkDeviceSize posBytes = (VkDeviceSize)staticCount * 9u * sizeof(float);
-        if (!vk_ensure_host_buffer(ctx, &rt->staticPosBuf, posBytes, posUsage, 1)) {
+        if (!vk_pack_blas_positions(ctx, scene, VK_TRI_STATIC, staticCount, &rt->staticPosBuf))
             return 0;
-        }
-        float* posPtr = (float*)rt->staticPosBuf.mapped;
-        for (uint32_t i = 0; i < staticCount; ++i) {
-            memcpy(posPtr + (size_t)i * 9u + 0u, gpuTris[i].v0, sizeof(float) * 3u);
-            memcpy(posPtr + (size_t)i * 9u + 3u, gpuTris[i].v1, sizeof(float) * 3u);
-            memcpy(posPtr + (size_t)i * 9u + 6u, gpuTris[i].v2, sizeof(float) * 3u);
-        }
 
         if (!useOmm) vk_destroy_omm(ctx, &rt->staticOmm);
-        rt->stats.ommActive = useOmm ? vk_build_static_omm(rt, ctx, gpuTris, staticCount, staticAlphaCount) : 0;
+        rt->stats.ommActive = useOmm ? vk_build_static_omm(rt, ctx, scene, staticCount, staticAlphaCount) : 0;
 
         if (!vk_build_blas(rt, ctx, &rt->staticPosBuf, staticCount, 1,
                            rt->stats.ommActive ? &rt->staticOmm : NULL, &rt->staticBlas)) {
@@ -987,17 +1024,8 @@ int vk_rt_update_scene(vk_rt_scene_t* rt, vk_context_t* ctx,
     if (dynWorldCount == 0) {
         vk_destroy_as(ctx, &rt->dynamicBlas);
     } else {
-        VkDeviceSize posBytes = (VkDeviceSize)dynWorldCount * 9u * sizeof(float);
-        if (!vk_ensure_host_buffer(ctx, &rt->dynamicPosBuf, posBytes, posUsage, 1)) {
+        if (!vk_pack_blas_positions(ctx, scene, VK_TRI_DYNAMIC, dynWorldCount, &rt->dynamicPosBuf))
             return 0;
-        }
-        float* posPtr = (float*)rt->dynamicPosBuf.mapped;
-        for (uint32_t i = 0; i < dynWorldCount; ++i) {
-            const vk_gpu_tri_t* t = &gpuTris[staticCount + i];
-            memcpy(posPtr + (size_t)i * 9u + 0u, t->v0, sizeof(float) * 3u);
-            memcpy(posPtr + (size_t)i * 9u + 3u, t->v1, sizeof(float) * 3u);
-            memcpy(posPtr + (size_t)i * 9u + 6u, t->v2, sizeof(float) * 3u);
-        }
 
         if (!vk_build_blas(rt, ctx, &rt->dynamicPosBuf, dynWorldCount, 0, NULL, &rt->dynamicBlas)) {
             rt->stats.tlasReady = 0;
@@ -1009,18 +1037,8 @@ int vk_rt_update_scene(vk_rt_scene_t* rt, vk_context_t* ctx,
     if (povCount == 0) {
         vk_destroy_as(ctx, &rt->povBlas);
     } else {
-        VkDeviceSize posBytes = (VkDeviceSize)povCount * 9u * sizeof(float);
-        if (!vk_ensure_host_buffer(ctx, &rt->povPosBuf, posBytes, posUsage, 1)) {
+        if (!vk_pack_blas_positions(ctx, scene, VK_TRI_POV, povCount, &rt->povPosBuf))
             return 0;
-        }
-        float* posPtr = (float*)rt->povPosBuf.mapped;
-        uint32_t povBase = staticCount + dynWorldCount;
-        for (uint32_t i = 0; i < povCount; ++i) {
-            const vk_gpu_tri_t* t = &gpuTris[povBase + i];
-            memcpy(posPtr + (size_t)i * 9u + 0u, t->v0, sizeof(float) * 3u);
-            memcpy(posPtr + (size_t)i * 9u + 3u, t->v1, sizeof(float) * 3u);
-            memcpy(posPtr + (size_t)i * 9u + 6u, t->v2, sizeof(float) * 3u);
-        }
 
         if (!vk_build_blas(rt, ctx, &rt->povPosBuf, povCount, 0, NULL, &rt->povBlas)) {
             rt->stats.tlasReady = 0;

@@ -11,6 +11,7 @@
 #include "Devices/sithControl.h"
 #include "World/jkPlayer.h"
 #include "Dss/sithDSSThing.h"
+#include "Dss/sithMulti.h"
 #include "Main/Main.h"
 #include "General/stdString.h"
 #include "Main/jkDev.h"
@@ -1012,6 +1013,10 @@ SithThing* sithInventory_CreateBackpack(SithThing *pThing)
     if ( !sithNet_isMulti )
         return 0;
 
+    // Added: in a campaign whoever dies comes back with all of it (jkCoopLoadout.c)
+    if ( sithMulti_IsCoop() )
+        return 0;
+
     templateThing = sithTemplate_GetTemplate("+backpack");
     if ( !templateThing )
         return 0;
@@ -1197,8 +1202,6 @@ int sithInventory_HandleInvSkillKeys(SithThing *player, flex_t deltaSecs)
     SithInventoryType *v38; // ebp
     int v40; // [esp+10h] [ebp-4h]
     int keyRead;
-    const int powerKeybindCount =
-        sithInventory_GetPowerKeybindCountForMode(Main_bMotsCompat);
 
     v1 = player;
     if ( player->type != SITH_THING_PLAYER ) {
@@ -1211,10 +1214,8 @@ int sithInventory_HandleInvSkillKeys(SithThing *player, flex_t deltaSecs)
 
     if ( (player->actorParams.flags & SITH_AF_CONTROLSDISABLED) != 0 )
     {
-        // Retail JK walks 20 entries and MotS walks all 32.  Indexed bounds
-        // avoid the old decompiler artifact that treated an idk-field cursor
-        // as a struct pointer and accidentally processed a 21st JK entry.
-        for (int i = 0; i < powerKeybindCount; i++)
+        // Altered: release held mod actions over the same range as normal input.
+        for (int i = 0; i < SITHINVENTORY_NUM_HOTKEYS; i++)
         {
             v2 = &sithInventory_powerKeybinds[i];
             if ( v2->enabled == 1 )
@@ -1374,7 +1375,7 @@ int sithInventory_HandleInvSkillKeys(SithThing *player, flex_t deltaSecs)
             }
         }
 
-        for (v40 = 0; v40 < powerKeybindCount; v40++)
+        for (v40 = 0; v40 < SITHINVENTORY_NUM_HOTKEYS; v40++)
         {
             v20 = &sithInventory_powerKeybinds[v40];
             if ( v20->enabled == 1 )
@@ -1617,13 +1618,13 @@ SithInventoryType* sithInventory_GetInventoryType(SithThing *pThing, int typeId)
 int sithInventory_KeybindInit()
 {
     int v0; // ebx
-    const int powerKeybindCount =
-        sithInventory_GetPowerKeybindCountForMode(Main_bMotsCompat);
 
     v0 = 0;
-    for (int i = 0; i < powerKeybindCount; i++)
+    // Altered: a smaller items.dat must not inherit bindings or held state.
+    for (int i = 0; i < SITHINVENTORY_NUM_POWERKEYBINDS; i++)
     {
         sithInventory_powerKeybinds[i].enabled = 0;
+        sithInventory_powerKeybinds[i].binding = 0;
         sithInventory_powerKeybinds[i].idk = 0;
     }
 
@@ -1637,7 +1638,7 @@ int sithInventory_KeybindInit()
             sithInventory_powerKeybinds[v0].idk = 0;
             ++v0;
             
-            if (v0 >= powerKeybindCount)
+            if (v0 >= SITHINVENTORY_NUM_HOTKEYS)
             {
                 break;
             }

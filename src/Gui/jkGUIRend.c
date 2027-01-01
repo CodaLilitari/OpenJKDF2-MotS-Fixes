@@ -1918,6 +1918,14 @@ int jkGuiRend_DrawClickableAndUpdatebool(jkGuiElement *element, jkGuiMenu *menu,
     return 0;
 }
 
+// Added: when the player last moved the mouse, clicked or pressed a key in a menu
+static uint32_t jkGuiRend_msLastInput = 0;
+
+uint32_t jkGuiRend_GetLastInputMs(void)
+{
+    return jkGuiRend_msLastInput;
+}
+
 int jkGuiRend_WindowHandler(HWND hWnd, UINT a2, WPARAM wParam, LPARAM lParam, LRESULT * unused)
 {
     int32_t ret;
@@ -1930,6 +1938,11 @@ int jkGuiRend_WindowHandler(HWND hWnd, UINT a2, WPARAM wParam, LPARAM lParam, LR
     // Window messages can arrive between menus during a game or room transition.
     if ( !jkGuiRend_activeMenu || !g_app_suspended || jkGuiRend_bIsSurfaceValid )
         return 0;
+
+    // Added
+    if ( a2 == WM_LBUTTONDOWN || a2 == WM_MBUTTONDOWN || a2 == WM_KEYFIRST
+         || (a2 == WM_MOUSEMOVE && (jkGuiRend_mouseX != (uint16_t)lParam || jkGuiRend_mouseY != lParam >> 16)) )
+        jkGuiRend_msLastInput = stdPlatform_GetTimeMsec();
 
     switch ( a2 )
     {

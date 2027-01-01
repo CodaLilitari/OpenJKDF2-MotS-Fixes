@@ -59,6 +59,8 @@ static void reset(void) {
 }
 
 #include "actual_takeitem.inc"
+static int jkCoop_IsActive(void) { return 0; }
+static int jkCoop_GetItemBackMs(const SithThing *t, int ms) { (void)t; return ms; }
 #include "actual_setitemtaken.inc"
 
 int main(void) {

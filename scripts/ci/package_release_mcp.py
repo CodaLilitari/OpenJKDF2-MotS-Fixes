@@ -11,20 +11,38 @@ import zipfile
 
 ROOT = Path(__file__).resolve().parents[2]
 FILES = (
-    "LICENSE.md", "docs/AGENT_WORKSPACE.md", "docs/OPENJKDF2_MCP.md", "docs/JKZONE_COOP_PROTOCOL.md",
+    "skills/openjedaii-indy/SKILL.md",
+    "LICENSE.md", "docs/AGENT_WORKSPACE.md", "docs/INDY.md", "docs/OPENJKDF2_MCP.md", "docs/JKZONE_COOP_PROTOCOL.md",
     "scripts/agent_workspace.py", "scripts/agent_report.py", "scripts/agent_scenario.py",
-    "examples/agent/jk-smoke.json", "examples/agent/mots-smoke.json",
+    "examples/agent/jk-smoke.json", "examples/agent/mots-smoke.json", "examples/agent/droidworks-smoke.json",
 )
 SERVER = (
     "README.md", "engine_ops.py", "example_config.json", "mcp_stdio.py",
-    "network_sessions.py", "paths.py", "png_util.py", "scenario_runner.py",
-    "server.py", "session_manager.py", "tests/live_network.py", "tests/test_mcp_server.py",
+    "compare_indy_links.py", "indy.py", "network_sessions.py", "paths.py", "png_util.py", "scenario_runner.py",
+    "server.py", "session_manager.py", "tests/live_droidworks.py", "tests/live_indy.py",
+    "tests/live_indy_player.py", "tests/live_network.py", "tests/test_mcp_server.py",
 )
-README = """# OpenJKDF2 MotS Fixes MCP 1.3.0
+README = """# OpenJedaii MCP {server_version}
 
 Use this Python 3.11+ kit on Linux or WSL to inspect a game or test both
-players together. It includes 16 tools, a sample configuration, smoke tests
+players together. It includes 18 tools, a sample configuration, smoke tests
 and live network tests. Supply your own licensed game data.
+
+For [Indiana Jones](docs/OPENJKDF2_MCP.md#indiana-jones-and-the-infernal-machine),
+build the matching [Indy game module](docs/INDY.md) and set both `binary`
+and `indy_binary` to the OpenJedaii player. To check a RED or Prism edit, follow the
+[rebuilt Canyonlands test](docs/OPENJKDF2_MCP.md#test-a-rebuilt-canyonlands-level).
+The [Indy skill](skills/openjedaii-indy/SKILL.md) walks agents through a playtest.
+For an offline comparison, [match the game links against RED](docs/OPENJKDF2_MCP.md#compare-a-whole-level-with-red).
+To [verify F5 and F8](docs/OPENJKDF2_MCP.md#verify-an-indy-quicksave), run
+`python3 -B tools/openjkdf2-mcp/tests/live_indy.py --config /absolute/config.json --quicksave --compare-load`.
+[Continue from a save](docs/OPENJKDF2_MCP.md#continue-an-indy-run) with
+`quickSave.resume`. For a rebuilt CND, repeat the exact level digest.
+
+For [DroidWorks](docs/OPENJKDF2_MCP.md#droidworks),
+add `droidworks_root` to your private config, build with agent hooks and run
+`python3 -B tools/openjkdf2-mcp/tests/live_droidworks.py --config /absolute/config.json`.
+For Jedi Knight and MotS, follow these steps.
 
 1. Clone the engine repository with submodules and check out the commit
    in SOURCE_COMMIT.txt. Build the Linux engine with GameNetworkingSockets
@@ -49,7 +67,7 @@ The default command uses local GNS. With GNS, network_start accepts a
 shared mod directory, extra episodes, COG filters and puppet tracing.
 Both players must have identical staged files before the client launches.
 
-[Engine source](https://github.com/CodaLilitari/OpenJKDF2-MotS-Fixes)
+[Engine source](https://github.com/CodaLilitari/OpenJedaii)
 """
 
 
@@ -59,6 +77,14 @@ def git(*args):
 
 def digest(data):
     return hashlib.sha256(data).hexdigest()
+
+
+def kit_readme(server):
+    """The kit version follows the packaged server, independently of the engine release."""
+    versions = re.findall(rb'^VERSION = "([0-9]+\.[0-9]+\.[0-9]+)"\r?$', server, re.MULTILINE)
+    if len(versions) != 1:
+        raise SystemExit("Expected exactly one MCP version in the packaged server")
+    return README.format(server_version=versions[0].decode("ascii")).encode()
 
 
 def main(version, output):
@@ -76,13 +102,13 @@ def main(version, output):
             if not tree.getmember(name).isfile():
                 raise SystemExit(f"Expected regular file for {name}")
             files[name] = tree.extractfile(name).read()
-    files["README.md"] = README.encode()
+    files["README.md"] = kit_readme(files["tools/openjkdf2-mcp/server.py"])
     files["SOURCE_COMMIT.txt"] = (commit + "\n").encode()
     files["SHA256SUMS.txt"] = "".join(
         f"{digest(data)}  {name}\n" for name, data in sorted(files.items())
     ).encode()
     directory.mkdir(parents=True, exist_ok=True)
-    archive = directory / f"OpenJKDF2-MotS-Fixes-{version}-mcp.zip"
+    archive = directory / f"OpenJedaii-{version}-mcp.zip"
     checksum = archive.with_suffix(".zip.sha256")
     if checksum.exists():
         raise SystemExit(f"Refusing to replace {checksum}")

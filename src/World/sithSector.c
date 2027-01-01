@@ -25,6 +25,7 @@
 #include "AI/sithAI.h"
 #include "AI/sithAIClass.h"
 #include "Dss/sithDSS.h"
+#include "Dss/sithMulti.h"
 
 // MOTS altered
 int sithSector_ReadSectorsListText(SithWorld *pWorld, int bSkip)
@@ -328,6 +329,18 @@ void sithSector_SyncSector(SithSector *pSector, int flags)
     {
         pSector->flags |= SITH_SECTOR_SYNC;
     }
+    // Added: a campaign's players come in at any time, and only a sector whose
+    // doorways are closed was told to them: not one that was closed as the
+    // level began, and has been opened since.
+    else if ( sithMulti_IsCoop() && sithNet_isServer )
+    {
+        pSector->flags |= SITH_SECTOR_COOP_CHANGED;
+    }
+
+    // Added: more than fit in the list at once. In a campaign the others know
+    // of a change from here alone.
+    if ( sithSector_numModifiedSectors >= 0x10 && sithMulti_IsCoop() )
+        sithSector_SyncSectors();
 
     if (!sithMessage_g_outputstream || sithSector_numModifiedSectors >= 0x10)
         return;

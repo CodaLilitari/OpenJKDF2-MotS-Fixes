@@ -60,7 +60,10 @@ def check_bool(name: str, value: Any) -> bool:
     return value
 
 
-def validate_game(game: Any) -> str:
+def validate_game(game: Any, *, live: bool = False) -> str:
+    # Only the live session and scenario runners have a dwMain lifecycle.
+    if live and game == "droidworks":
+        return game
     if not isinstance(game, str) or game not in VALID_GAMES:
         raise PathValidationError(f"game must be one of: {', '.join(VALID_GAMES)}")
     return game
@@ -466,7 +469,9 @@ def build_isolated_env(
 ) -> dict[str, str]:
     """Build a child process environment confined to session_dir."""
     env = os.environ.copy()
-    for key in ("OPENJKDF2_CAPTURE_REQUEST", "OPENJKDF2_CAPTURE_BACKEND", "OPENJKDF2_AGENT_DIR",
+    for key in ("DW_AUTO_MISSION", "DW_AUTO_WORKSHOP", "OPENDROIDWORKS_ROOT",
+                "OPENJKDF2_DW_INSTALL_PATH", "OPENJKDF2_DW_SOURCE_PATH",
+                "OPENJKDF2_CAPTURE_REQUEST", "OPENJKDF2_CAPTURE_BACKEND", "OPENJKDF2_AGENT_DIR",
                 "OPENJKDF2_AGENT_BACKEND", "OPENJKDF2_AGENT_COG_PREFIXES", "OPENJKDF2_AGENT_WIDTH",
                 "OPENJKDF2_AGENT_HEIGHT", "OPENJKDF2_AGENT_NETWORK", "OPENJKDF2_PUPPET_TRACE"):
         env.pop(key, None)

@@ -101,9 +101,10 @@ rdProcEntry *rdCache_GetProcEntry()
         idx = rdCache_numProcFaces;
     }
 
-    if ( (unsigned int)(RDCACHE_MAX_VERTICES - rdCache_numUsedVertices) < 0x20 
-        || (unsigned int)(RDCACHE_MAX_VERTICES - rdCache_numUsedTexVertices) < 0x20
-        || (unsigned int)(RDCACHE_MAX_VERTICES - rdCache_numUsedIntensities) < 0x20) {
+    // Altered: was 0x20, see RDCLIP_WORK_VERTICES
+    if ( (unsigned int)(RDCACHE_MAX_VERTICES - rdCache_numUsedVertices) < RDCLIP_WORK_VERTICES
+        || (unsigned int)(RDCACHE_MAX_VERTICES - rdCache_numUsedTexVertices) < RDCLIP_WORK_VERTICES
+        || (unsigned int)(RDCACHE_MAX_VERTICES - rdCache_numUsedIntensities) < RDCLIP_WORK_VERTICES) {
 #ifdef QOL_IMPROVEMENTS
         rdCache_Flush();
         idx = rdCache_numProcFaces;
@@ -113,6 +114,7 @@ rdProcEntry *rdCache_GetProcEntry()
     }
 
     out_procEntry = &rdCache_aProcFaces[idx];
+    out_procEntry->opacity = 1.0; // Added
     out_procEntry->aVertices = &rdCache_aVertices[rdCache_numUsedVertices];
     out_procEntry->aTexVerticies = &rdCache_aTexVertices[rdCache_numUsedTexVertices];
     out_procEntry->vertexIntensities = &rdCache_aIntensities[rdCache_numUsedIntensities];
@@ -226,6 +228,68 @@ void rdCache_Flush()
     rdCache_Reset();
 }
 
+/* The two clamps in the hardware lighting loop first saturate the channel,
+ * then apply the ambient floor. Keep both comparisons in the original order
+ * even when ambient is outside [0, 1]. No change to software shading. */
+static inline flex_t rdCache_LightChannel(flex_t light, flex_t ambient)
+{
+    if (light < 0.0f)
+        light = 0.0f;
+    else if (light > 1.0f)
+        light = 1.0f;
+    return light < ambient ? ambient : light;
+}
+
+// Added: whether a picture is see-through by degrees. Only Infernal Machine has such ones, and its shadows and
+// lights are drawn with them without any other sign.
+static int rdCache_IsSmooth(const rdMaterial* pMaterial)
+{
+    const rdTexinfo* pTexinfo = pMaterial ? pMaterial->texinfos[0] : NULL;
+    const tVBuffer* pMip = pTexinfo && pTexinfo->texture_ptr ? pTexinfo->texture_ptr->texture_struct[0] : NULL;
+    return pMip && pMip->format.format.unk_40 == 4;
+}
+
+// How many units of the texture coordinates the drawn mip covers, across and down.
+static void rdCache_GetTextureSpan(const rdTexture* pTexture, const rdDDrawSurface* pSurface, int mipLevel, flex_t* pWidth, flex_t* pHeight)
+{
+    // Added: Infernal Machine counts whole pictures, not texels
+    if (Main_bIndy)
+    {
+        *pWidth = *pHeight = 1.0;
+        return;
+    }
+
+    unsigned int width = 8, height = 8; // Added: nullptr check and fallback
+    const tVBuffer* pMip = pTexture->texture_struct[mipLevel];
+
+    if (pMip)
+        std3D_GetValidDimension(pMip->format.width, pMip->format.height, &width, &height);
+    width <<= mipLevel;
+    height <<= mipLevel;
+
+#if defined(QOL_IMPROVEMENTS) && !defined(TARGET_RETRO_HOMEBREW)
+    // Added: a mip can't cover more than the whole picture does. Measured by itself, mip 1 of a 512 picture
+    // covered 512 units instead of 256, so the picture doubled as soon as the player stepped back.
+    // Mips that hold the picture several times are made for that and keep it, unless a JKGM image, which
+    // shows the picture once, is drawn in their place.
+    if (pMip)
+    {
+        unsigned int wholeWidth, wholeHeight;
+        std3D_GetValidDimension(pTexture->width_minus_1 + 1, pTexture->height_minus_1 + 1, &wholeWidth, &wholeHeight);
+        uint32_t tiledU = pTexture->tiledMipsU, tiledV = pTexture->tiledMipsV;
+#ifdef SDL2_RENDER
+        if (pSurface->albedo_data || pSurface->emissive_data)
+            tiledU = tiledV = 0;
+#endif
+        if (width > wholeWidth && !(tiledU >> mipLevel & 1)) width = wholeWidth;
+        if (height > wholeHeight && !(tiledV >> mipLevel & 1)) height = wholeHeight;
+    }
+#endif
+
+    *pWidth = (flex_t)width; // FLEXTODO
+    *pHeight = (flex_t)height; // FLEXTODO
+}
+
 int rdCache_SendFaceListToHardware()
 {
     int v0; // ecx
@@ -246,7 +310,6 @@ int rdCache_SendFaceListToHardware()
     flex_t *vert_lights_iter; // ecx
     int vert_lights_iter_cnt; // edx
     flex_d_t v21; // st7
-    flex_d_t v22; // st7
     flex_d_t v23; // st7
     flex_d_t v24; // st7
     flex_d_t v25; // st7
@@ -320,8 +383,6 @@ int rdCache_SendFaceListToHardware()
     int iterating_6c_vtx_idx; // [esp+64h] [ebp-3Ch]
     int mipmap_related; // [esp+68h] [ebp-38h]
     rdVector3 *iterating_6c_vtxs; // [esp+68h] [ebp-38h]
-    unsigned int out_width; // [esp+6Ch] [ebp-34h] BYREF
-    unsigned int out_height; // [esp+74h] [ebp-2Ch] BYREF
     int flags_idk_; // [esp+78h] [ebp-28h]
     int a3; // [esp+7Ch] [ebp-24h]
     int lighting_capability; // [esp+80h] [ebp-20h]
@@ -450,11 +511,17 @@ int rdCache_SendFaceListToHardware()
         if ( lighting_capability >= rdroid_g_curLightingMode )
             lighting_capability = rdroid_g_curLightingMode;
 
-        if ( (active_6c->type & RD_FF_TEX_TRANSLUCENT) != 0 )
+        if ( (active_6c->type & RD_FF_TEX_TRANSLUCENT) != 0
+          || (Main_bIndy && (active_6c->opacity < 1.0 || rdCache_IsSmooth(active_6c->material))) )
         {
             expected_alpha = 90;
             flags_idk_ |= 0x200;
-            red_and_alpha = 90;
+            if (Main_bIndy) // Added: its pictures say how solid they are, and what is behind them can come later
+            {
+                expected_alpha = (int)(active_6c->opacity * 255.0);
+                flags_idk_ &= ~0x1000;
+            }
+            red_and_alpha = expected_alpha;
         }
         else
         {
@@ -671,22 +738,8 @@ int rdCache_SendFaceListToHardware()
             if ( alpha_is_opaque )
                 tex2_arr_sel = &sith_tex_sel->opaqueMats[mipmap_level];
 
-            // Added: nullptr check and fallback
-            if (sith_tex_sel && sith_tex_sel->texture_struct[mipmap_level]) {
-                std3D_GetValidDimension(
-                    sith_tex_sel->texture_struct[mipmap_level]->format.width,
-                    sith_tex_sel->texture_struct[mipmap_level]->format.height,
-                    &out_width,
-                    &out_height);
-            }
-            else {
-                out_width = 8;
-                out_height = 8;
-            }
-            
             v11.mipmap_related = mipmap_related;
-            actual_width = (flex_t)(out_width << mipmap_level); // FLEXTODO
-            actual_height = (flex_t)(out_height << mipmap_level); // FLEXTODO
+            rdCache_GetTextureSpan(sith_tex_sel, tex2_arr_sel, mipmap_level, &actual_width, &actual_height);
         }
 
 #ifdef TARGET_RETRO_HOMEBREW
@@ -736,9 +789,9 @@ int rdCache_SendFaceListToHardware()
                     vert_lights_iter_cnt = active_6c->numVertices;
                     do
                     {
-                        *iterRedIntense = stdMath_Clamp(stdMath_Clamp(*iterRedIntense + active_6c->extralight, 0.0, 1.0), v148, 1.0) * 255.0;
-                        *iterGreenIntense = stdMath_Clamp(stdMath_Clamp(*iterGreenIntense + active_6c->extralight, 0.0, 1.0), v148, 1.0) * 255.0;
-                        *iterBlueIntense = stdMath_Clamp(stdMath_Clamp(*iterBlueIntense + active_6c->extralight, 0.0, 1.0), v148, 1.0) * 255.0;
+                        *iterRedIntense = rdCache_LightChannel(*iterRedIntense + active_6c->extralight, v148) * 255.0;
+                        *iterGreenIntense = rdCache_LightChannel(*iterGreenIntense + active_6c->extralight, v148) * 255.0;
+                        *iterBlueIntense = rdCache_LightChannel(*iterBlueIntense + active_6c->extralight, v148) * 255.0;
 
                         ++iterRedIntense;
                         ++iterGreenIntense;
@@ -756,8 +809,7 @@ int rdCache_SendFaceListToHardware()
                     {
                         v21 = *vert_lights_iter + active_6c->extralight;
 
-                        v22 = stdMath_Clamp(v21, 0.0, 1.0);
-                        v23 = stdMath_Clamp(v22, v148, 1.0);
+                        v23 = rdCache_LightChannel(v21, v148);
 
                         *vert_lights_iter = v23 * 255.0;
                         ++vert_lights_iter;
@@ -1098,15 +1150,15 @@ solid_tri:
                 v71 = active_6c->numVertices;
                 do
                 {
-                    v73 = stdMath_Clamp(stdMath_Clamp(*iterRedIntense + active_6c->extralight, 0.0, 1.0), v148, 1.0);
+                    v73 = rdCache_LightChannel(*iterRedIntense + active_6c->extralight, v148);
                     // RGB is converted directly to bytes below; only the mono
                     // palette lookup uses a 0..63 light-table row index.
                     *iterRedIntense = v73;
 
-                    v73 = stdMath_Clamp(stdMath_Clamp(*iterGreenIntense + active_6c->extralight, 0.0, 1.0), v148, 1.0);
+                    v73 = rdCache_LightChannel(*iterGreenIntense + active_6c->extralight, v148);
                     *iterGreenIntense = v73;
 
-                    v73 = stdMath_Clamp(stdMath_Clamp(*iterBlueIntense + active_6c->extralight, 0.0, 1.0), v148, 1.0);
+                    v73 = rdCache_LightChannel(*iterBlueIntense + active_6c->extralight, v148);
                     *iterBlueIntense = v73;
 
                     ++iterRedIntense;
@@ -1125,7 +1177,7 @@ solid_tri:
                 {
                     v72 = *v70 + active_6c->extralight;
 
-                    v73 = stdMath_Clamp(stdMath_Clamp(v72, 0.0, 1.0), v148, 1.0);
+                    v73 = rdCache_LightChannel(v72, v148);
 
                     *v70 = v73 * 63.0;
                     ++v70;

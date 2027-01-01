@@ -65,6 +65,7 @@ void stdComm_JKZone_SetSessionDesc(const char* pJklFname, DWORD maxPlayers);
 BOOL stdComm_JKZone_SetSessionFlagidk(int bJoinable);
 int stdComm_JKZone_Receive(int* pIdOut, int* pMsgIdOut, int* pLenOut);
 BOOL stdComm_JKZone_Send(DPID idFrom, DPID idTo, void* lpData, DWORD dwDataSize);
+int stdComm_JKZone_JoinerIntervalMs(int id);
 DPID stdComm_JKZone_CreatePlayer(char16_t* pwName);
 void stdComm_JKZone_EnumPlayers();
 int stdComm_JKZone_IdkSessionDesc(jkMultiEntry* pEntry);
@@ -98,6 +99,7 @@ int stdComm_JKZone_IsCoopMode(void);
 void stdComm_JKZone_SetCoopLobby(const char16_t* pwUrl);
 void stdComm_JKZone_GetCoopLobby(char16_t* pwOut, int maxChars);
 // Both browsers use the provider index in jkGuiMultiplayer_aEntries.
+int stdComm_JKZone_IsCampaign(int idx);
 int stdComm_JKZone_GetEntryCoopMeta(int idx, struct jkCoopSessionConfig* pOut);
 int stdComm_JKZone_GetJoinedCoopMeta(struct jkCoopSessionConfig* pOut);
 

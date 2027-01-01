@@ -17,7 +17,7 @@ extern "C" {
 
 // The GitHub repository the check asks about, unless net_releaseRepo names
 // another, as owner/name.
-#define STDRELEASECHECK_DEFAULT_REPO ("CodaLilitari/OpenJKDF2-MotS-Fixes")
+#define STDRELEASECHECK_DEFAULT_REPO ("CodaLilitari/OpenJedaii")
 
 void stdReleaseCheck_StartupCvars(void);
 void stdReleaseCheck_Start(void);

@@ -274,6 +274,26 @@ extern "C" void dwMission_ClearObjectives(dwMission* pMission)
     }
 }
 
+// dwMission_CheckObjectives
+extern "C" int dwMission_CheckObjectives(dwMission* pMission, uint8_t rank, SithThing* pPlayer)
+{
+    int bAllDone = 1;
+
+    for (dwListNode* pNode = pMission->pObjectives->pNext; pNode != pMission->pObjectives; pNode = pNode->pNext)
+    {
+        dwMissionObjective* pObj = (dwMissionObjective*)pNode->pData;
+
+        pObj->bFlag = 0;
+        if (pObj->code != rank)
+            continue;
+        if (sithInventory_GetInventory(pPlayer, (int)pObj->param) == 0.0)
+            bAllDone = 0;
+        else
+            pObj->bFlag = 1;
+    }
+    return bAllDone;
+}
+
 // dwMission_FreeInfo — free every owned string + the objective
 // list. The record itself is NOT freed (dw_Shutdown does that after).
 // Note: the binary freed rewards/videos via the MSVC vector-dtor helper and

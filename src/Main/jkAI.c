@@ -299,7 +299,7 @@ int jkAI_SpecialAttack(SithAIControlBlock *actor, SithAIInstinct *aiclass, SithA
     }
     if ( !extra )
         return 0;
-    if ( !sithNet_isMulti )
+    if ( !sithMulti_IsCoop() )
     {
         if ( extra != sithPlayer_g_pLocalPlayerThing )
             return 0;

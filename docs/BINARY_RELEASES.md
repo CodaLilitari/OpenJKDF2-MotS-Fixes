@@ -1,6 +1,6 @@
 # Playing a release build
 
-Every release of OpenJKDF2-MotS-Fixes comes with ready-to-run games for
+OpenJedaii desktop releases include ready-to-run games for
 Windows and Linux. GitHub Actions builds them from the release's tag. They
 don't include any game data: you need your own installed Jedi Knight: Dark
 Forces II or Mysteries of the Sith. The Steam version works. On a Mac,
@@ -9,15 +9,20 @@ Forces II or Mysteries of the Sith. The Steam version works. On a Mac,
 ## What to download
 
 Open the release's page (the newest is always at
-[releases/latest](https://github.com/CodaLilitari/OpenJKDF2-MotS-Fixes/releases/latest))
+[releases/latest](https://github.com/CodaLilitari/OpenJedaii/releases/latest))
 and pick the file for your computer under **Assets**. `<version>` is the
-release's tag without its `mots-fixes-` prefix, such as `2026.12.19.4`:
+four-part number in an `openjedaii-` or legacy `mots-fixes-` tag.
 
 | File | For |
 | --- | --- |
-| `OpenJKDF2-MotS-Fixes-<version>-windows-x64.zip` | Windows 10 or 11, 64-bit |
-| `OpenJKDF2-MotS-Fixes-<version>-linux-x64.tar.gz` | 64-bit Linux, built on Ubuntu 24.04 |
-| `OpenJKDF2-MotS-Fixes-<version>-mcp.zip` | Optional developer kit for Linux or WSL, Python 3.11+ |
+| `OpenJedaii-<version>-windows-x64.zip` | Windows 10 or 11, 64-bit |
+| `OpenJedaii-<version>-linux-x64.tar.gz` | 64-bit Linux, built on Ubuntu 24.04 |
+| `OpenJedaii-<version>-mcp.zip` | Optional developer kit for Linux or WSL, Python 3.11+ |
+
+Downloads through `2026.12.27.1` use the prefix `OpenJKDF2-MotS-Fixes-`.
+Keep the original archive name when checking its checksum. Use that prefix
+in the Linux commands below if you have one of these older archives.
+[Restore update notices on an older build](RELEASE_CHECK.md#older-builds).
 
 The `.sha256` file beside each holds that file's SHA-256 checksum, and
 `SHA256SUMS.txt` inside lists every file's.
@@ -56,8 +61,8 @@ $env:OPENJKDF2_ROOT = 'C:\Games\Jedi Knight'
 ## Linux
 
 ```sh
-tar -xzf OpenJKDF2-MotS-Fixes-<version>-linux-x64.tar.gz
-cd OpenJKDF2-MotS-Fixes-<version>-linux-x64
+tar -xzf OpenJedaii-<version>-linux-x64.tar.gz
+cd OpenJedaii-<version>-linux-x64
 ./openjkdf2
 ```
 
@@ -79,6 +84,25 @@ $env:OPENJKMOTS_ROOT = 'C:\Games\Mysteries of the Sith'
 ```
 
 On Linux, it's `./openjkdf2 -motsCompat`.
+
+## Play with the original Jedi Knight
+
+Players with the original game, from the CD or patched to 1.01, can share a
+Jedi Knight multiplayer game with you over TCP/IP. They need no changes.
+
+- **Join them:** choose **Multiplayer → Join Game → DirectPlay TCP/IP (retail
+  JK)** and enter the host's IPv4 address without a port.
+- **Host for them:** choose **Multiplayer → Host Game → DirectPlay TCP/IP (retail
+  JK)**. They pick TCP/IP in their game and enter your address.
+
+Everyone needs the same multiplayer level and must reach everyone else directly,
+as on a LAN or a shared VPN. The ports are UDP 47624 for finding the game, and
+usually TCP 2300–2349 and UDP 2350–2400. Use a throwaway password, because
+DirectPlay sends it in clear text.
+
+This connection doesn't cover Mysteries of the Sith or co-op, and it doesn't mix
+with Valve GNS or JK Zone in one game. After a disconnect, a full retail host may
+keep your slot until it times out.
 
 ## Experimental campaign co-op
 
@@ -107,10 +131,11 @@ JK Zone** on the same relay and select the **[Co-op]** row. The **All games**,
 The main-menu **Co-op → Join Co-op** shortcut still shows campaigns only.
 If the shortcut uses a separate relay or the lobby offers isolated lists,
 use the shortcut on both desktops. Co-op can share the regular JK and MotS room lists
-if the relay passes the [campaign settings](JKZONE_COOP_PROTOCOL.md) through
+if the relay passes the [campaign settings](JKZONE_CAMPAIGN_V2.md) through
 intact. Two desktop processes on one machine tested the public relay with
-both opening missions using the development MCP build. Browser clients
-without campaign support cannot play these missions.
+both opening missions using the development MCP build. For a browser
+teammate, check that the desktop tag and browser both support JKCP v2.
+The public relay test above used desktop participants only.
 
 Upgrade both seats together. An older client can replay a previous mission
 even if the host has the new campaign fixes. At the story vote, click a
@@ -148,13 +173,19 @@ options on the **Vulkan** page.
 
 ## Linux developer tools
 
-Player builds keep agent hooks off. The [MCP 1.3.0 kit](OPENJKDF2_MCP.md)
-comes in a separate ZIP with scripts, examples and tests. Its 16 tools
+Player builds keep agent hooks off. On this branch, the [MCP 1.7.0 kit](OPENJKDF2_MCP.md)
+builds as a separate ZIP with scripts, examples and tests. Its 18 tools
 include paired graphics captures, local two-player tests with shared mods and an opt-in live JK Zone
 test for each stock campaign opener. For paired tests, build the same tag
 on Linux with GameNetworkingSockets and `OPENJKDF2_AGENT_HOOKS=ON`.
 Live relay tests also require `PLATFORM_JKZONE`. Playing co-op needs only
-the player download and your game data.
+the player download and your game data. On main, current x64 desktop
+builds support [Indy inspection](INDY.md) with `-indy --inspect`. The regular
+player archives do not bundle the optional Jones3DEX game module. Build
+that separately for [headless gameplay](OPENJKDF2_MCP.md#indiana-jones-and-the-infernal-machine)
+or to [verify a compiled edit](OPENJKDF2_MCP.md#test-a-rebuilt-canyonlands-level).
+[DroidWorks missions](OPENJKDF2_MCP.md#droidworks) use the native Linux
+agent build and your four game archives. The older releases precede these tests.
 
 ## Updating
 
