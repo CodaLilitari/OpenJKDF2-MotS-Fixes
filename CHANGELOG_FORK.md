@@ -14,6 +14,10 @@ the fork-specific delta and the evidence used to justify it.
   overlay rays while the weapon is idle. When a flash is visible, Vulkan
   limits the extra work to the area that can contain the effect.
   [Texture settings and diagnostics](docs/MODERN_GRAPHICS.md#native-vulkan-textures).
+- All three Vulkan modes now follow the [level fog profile](docs/level-fog.md).
+  Linear and exponential fog respect the start distance, radial setting,
+  opacity limit and emission attenuation. Sky and excluded materials use
+  their own rules. The first-person weapon stays clear.
 
 ## 2026-12-31 · Bounded collision search stack (`openjedaii-2026.12.31.3`)
 

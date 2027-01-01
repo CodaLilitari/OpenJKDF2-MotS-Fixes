@@ -45,7 +45,7 @@ For example, start −2 and end 18 give 10% at the camera and 50% at eight units
 Exponential fog uses `1 - exp(-(max(distance - start, 0) * density)^2)` with the
 same opacity limit. The first-person model and menu previews stay clear.
 
-## Modern and Ultra
+## Modern, Ultra and Vulkan
 
 GPU lighting, shadows, PBR materials, reflections, indirect light, motion
 vectors and TAA draw the world with a second shader. It reads the same
@@ -54,6 +54,14 @@ lists apply to walls, models, sprites and particles. Listing a material in
 `skyMaterials` changes its fog while preserving its lighting and depth.
 The shader blends fog in linear light, so the same blend looks paler on
 a bright surface than in Classic. Check a profile with both.
+
+Vulkan raster, hybrid and path tracing use the same profile with both native
+textures and compatibility tiles. Fog covers the visible surface once. A
+muzzle flash adds its attenuated glow without painting a fog-colored
+rectangle. The first-person weapon stays clear. In the traced modes the
+renderer applies the fog color after filtering the light, so adjacent
+textures cannot tint the fog or spread it onto an excluded material.
+Changing the fog mode resets temporal history for one frame.
 
 ## Rooms and water
 
@@ -73,3 +81,6 @@ reload and clears the previous profile on level exit.
 The host regression runs without game data using `python3 src/Tests/run_fog_test.py`.
 `python3 src/Tests/run_modern_fog_test.py` draws a synthetic scene with the second
 shader on software OpenGL and reads the fog back.
+`bash scripts/test_gfx_modern.sh --spirv --vulkan` checks all three Vulkan
+modes with a synthetic wall. Its red surface, green fog and blue emission
+let the test measure each contribution separately.

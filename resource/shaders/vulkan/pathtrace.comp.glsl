@@ -45,6 +45,7 @@ layout(std140, set = 0, binding = 0) uniform SceneUBO {
     vec4 postParams;
     vec4 postParams2;
     ivec4 glowRect;
+    vec4 fogProfile;
 } ubo;
 
 layout(set = 0, binding = 1) uniform accelerationStructureEXT topLevelAS;
@@ -91,6 +92,7 @@ layout(std430, set = 0, binding = 4) readonly buffer LightBuffer {
 };
 
 layout(set = 0, binding = 5, rgba16f) uniform writeonly image2D imgRtOut;
+layout(set = 0, binding = 11, rgba16f) uniform writeonly image2D imgFogLayer;
 layout(set = 0, binding = 6, rgba16f) uniform writeonly image2D imgAlbedoMetallic;
 layout(set = 0, binding = 7, rgba16f) uniform writeonly image2D imgNormalRoughness;
 layout(set = 0, binding = 8, rgba16f) uniform writeonly image2D imgWorldPosDepth;
@@ -238,10 +240,9 @@ vec3 traceGlowOverlay(vec3 origin, vec3 dir, uint cullMask, float tMax)
             vec3 glow      = (emitTile == ATLAS_INVALID) ? vec3(0.0) : sampleRayMap(emitTile, uv, 0.0, 1.0).rgb;
             vec3 matEmissive = materialEmission(matFlags, m.emissiveRough.rgb, glow);
             vec3 e = matEmissive * 0.85 * texAlpha * vcol.a;
-            if ((sf & (1u << 7)) == 0u && ubo.ambientFog0.w > 0.5) {
+            if (ubo.ambientFog0.w > 0.5) {
                 float hitT = rayQueryGetIntersectionTEXT(rq, false);
-                float linZ = max(-(ubo.view * vec4(origin + dir * hitT, 1.0)).z, 0.001);
-                e = applySceneFog(e, linZ) - applySceneFog(vec3(0.0), linZ);
+                e *= glowTransmission(origin + dir * hitT, sf);
             }
             accum += max(e, vec3(0.0));
         }
@@ -482,6 +483,9 @@ void main()
 
     vec3 accumRadiance = vec3(0.0);
     vec3 accumGlow     = vec3(0.0);
+    vec4 accumFog      = vec4(0.0);
+    vec3 throughFog    = vec3(0.0);
+    bool fog = ubo.ambientFog0.w > 0.5;
     vec4 guideAlbMet   = vec4(0.0);
     vec4 guideNrmRough = vec4(0.0, 0.0, 1.0, 1.0);
     vec4 guideWpDepth  = vec4(0.0);
@@ -503,6 +507,7 @@ void main()
         vec3 throughput = vec3(1.0);
         vec3 sampleRad  = vec3(0.0);
         bool includeBaked = true;
+        vec4 layer = vec4(0.0);
 
         for (uint bounce = 0u; bounce <= maxBounces; ++bounce) {
             /* Primary camera rays (0x03) render world + sabers (0x01) + 1st-person POV weapon (0x02);
@@ -517,6 +522,11 @@ void main()
                 sampleRad += skyContrib;
                 break;
             }
+
+            // Only the camera segment gets level fog. Each jittered ray
+            // may hit a different surface or miss the world entirely.
+            if (bounce == 0u && fog)
+                layer = sceneFogLayer(hit.pos, hit.surfaceFlags, hit.emissive);
 
             if (bounce == 0u && s == 0u) {
                 bool isSaber  = ((hit.surfaceFlags & SURF_SABER_BLADE) != 0u);
@@ -602,12 +612,24 @@ void main()
             rd = nextDir;
         }
 
-        accumRadiance += clamp(sampleRad, vec3(0.0), vec3(16.0));
+        sampleRad = clamp(sampleRad, vec3(0.0), vec3(16.0));
+        accumRadiance += sampleRad;
+        if (fog) {
+            accumFog += layer;
+            throughFog += sampleRad * (1.0 - layer.a);
+        }
     }
 
     vec3 meanHdr = accumRadiance / float(spp);
-    if (!primaryIsSky) meanHdr = applySceneFog(meanHdr, guideWpDepth.w);
-    if ((ubo.flags.w & 8u) != 0u) {
+    if (fog) {
+        // Normalize the transmitted samples before denoising. At a
+        // silhouette an exempt near hit must retain its own weight.
+        float weight = float(spp) - accumFog.a;
+        if (spp > 1u && weight > 1e-5)
+            meanHdr = throughFog / weight;
+        accumFog.rgb += accumGlow;
+        imageStore(imgFogLayer, pix, accumFog / float(spp));
+    } else if ((ubo.flags.w & 8u) != 0u) {
         meanHdr = clamp(meanHdr + accumGlow / float(spp), vec3(0.0), vec3(16.0));
     }
 

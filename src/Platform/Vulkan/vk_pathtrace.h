@@ -40,6 +40,7 @@ typedef struct vk_scene_ubo_s {
     float    postParams[4];      /* x = tonemapMode, y = hdrDisplay, z = paperWhiteNits, w = peakNits */
     float    postParams2[4];     /* x = casSharpness, y = ditherOutput, z = gamma, w = hasUiOverlay */
     int32_t  glowRect[4];        /* Inclusive minimum and exclusive maximum in render pixels */
+    float    fogProfile[4];      /* Max opacity, sky factor, emission attenuation, radial distance */
 } vk_scene_ubo_t;
 
 /* 2D UI overlay quad vertex (32 bytes, matches ui_overlay.vert.glsl) */
@@ -69,6 +70,7 @@ typedef struct vk_pathtrace_s {
     int        historySlot;
     int        historyValid;
     int        lastEffectiveMode;
+    int        lastFogMode;
     int        hasUiOverlay;
 
     /* Uniform buffer */
@@ -103,6 +105,7 @@ typedef struct vk_pathtrace_s {
     VkPipelineLayout      gbufferPipeLayout;
     VkPipeline            gbufferPipeline;
     VkPipeline            glowOverlayPipeline;
+    VkPipeline            fogLayerPipeline;
 
     /* 2. RT Hybrid Compute Pipeline */
     VkDescriptorSetLayout rtHybridSetLayout;

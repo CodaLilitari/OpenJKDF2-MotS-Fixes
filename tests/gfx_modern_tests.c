@@ -1512,6 +1512,137 @@ static void test_vk_material_images(vk_texture_cache_t* cache, vk_context_t* vk)
           "Retry uploads the constant map instead of reusing an unwritten descriptor");
 }
 
+// The corridor wall is 5.5 units forward. Isolate surface color in red,
+// level fog in green, and emission in blue. Read the actual display pixels
+// with tonemapping, sharpening and dithering disabled.
+static void test_vk_level_fog(vk_context_t* vk, vk_rt_scene_t* rt, vk_pathtrace_t* pt,
+                              const std3D_sceneFrame_t* corridor, std3D_modernConfig_t cfg,
+                              uint8_t* rgba)
+{
+    static const uint8_t white[4] = {255, 255, 255, 255};
+    std3D_sceneTri_t faces[2] = {corridor->tris[2], corridor->tris[3]};
+    std3D_sceneMaterial_t mat = {0};
+    mat.cpuAlbedoRgba = white;
+    mat.cpuAlbedoW = mat.cpuAlbedoH = 1;
+    mat.albedoFactor[0] = 0.5f;
+    mat.albedoFactor[3] = mat.roughnessFactor = 1.0f;
+    mat.emissiveFactor[2] = 0.25f;
+    std3D_sceneFrame_t frame = *corridor;
+    frame.materials = &mat;
+    frame.materialCount = 1;
+    frame.tris = faces;
+    frame.triCount = 2;
+    frame.lightCount = 0;
+    frame.fogColorRGB[0] = frame.fogColorRGB[2] = 0.0f;
+    frame.fogColorRGB[1] = 0.625f;
+    frame.fogSkyFactor = 0.75f;
+    frame.fogDensity = 0.5f;
+    for (int i = 0; i < 2; ++i) {
+        faces[i].matId = 0;
+        for (int v = 0; v < 3; ++v)
+            for (int c = 0; c < 3; ++c)
+                faces[i].v[v].colorRGBA[c] = 1.0f;
+    }
+    cfg.aaMode = STD3D_AA_OFF;
+    cfg.tonemapMode = STD3D_TONEMAP_OFF;
+    cfg.ditherOutput = 0;
+    cfg.casSharpness = 0.0f;
+    const uint32_t sky = STD3D_SURF_FLAG_FOG_SKY;
+    const uint32_t exempt = STD3D_SURF_FLAG_FOG_EXEMPT;
+    const float radial = 5.5f * sqrtf(1.0f + (34.5f * 34.5f + 0.5f * 0.5f) / (45.0f * 45.0f * 3.0f));
+    const struct {
+        const char* name;
+        uint32_t flags;
+        int enabled, mode, radial;
+        float start, end, cap, attenuation, expected;
+    } cases[] = {
+        {"linear",       0, 1, 1, 0, 4, 7, 1, 0.75f, 0.5f},
+        {"unlit", STD3D_SURF_FLAG_UNLIT, 1, 1, 0, 4, 7, 1, 1, 0.5f},
+        {"radial",       0, 1, 1, 1, 4, 7, 1, 0, (radial - 4.0f) / 3.0f},
+        {"negative start", 0, 1, 1, 0, -2, 18, 1, 1, 0.375f},
+        {"exp2",         0, 1, 2, 0, 4, 7, 1, 1, 1.0f - expf(-0.75f * 0.75f)},
+        {"before start", 0, 1, 2, 0, 6, 7, 1, 1, 0},
+        {"exp2 limit",   0, 1, 2, 0, 0, 7, 0.2f, 1, 0.2f},
+        {"zero limit",   0, 1, 1, 0, 0, 2, 0, 1, 0},
+        {"linear limit", 0, 1, 1, 0, 0, 2, 0.3f, 1, 0.3f},
+        {"full",         0, 1, 1, 0, 0, 2, 1, 1, 1},
+        {"emission",     0, 1, 1, 0, 0, 2, 1, 0, 1},
+        {"sky", STD3D_SURF_FLAG_SKY, 1, 1, 0, 0, 2, 0.1f, 1, 0.75f},
+        {"sky material", sky, 1, 2, 0, 6, 7, 0.1f, 1, 0.75f},
+        {"exclude", exempt, 1, 1, 0, 0, 2, 1, 1, 0},
+        {"exclude sky", sky | exempt, 1, 2, 0, 0, 2, 1, 1, 0},
+        {"weapon", STD3D_SURF_FLAG_POV_MODEL | sky, 1, 1, 0, 0, 2, 1, 1, 0},
+        {"mode off",     0, 1, 0, 0, 0, 2, 1, 1, 0},
+        {"disabled",   sky, 0, 1, 0, 0, 2, 1, 1, 0}
+    };
+    for (int mode = STD3D_RT_OFF; mode <= STD3D_RT_PATHTRACED_GI; ++mode) {
+        cfg.rtMode = mode;
+        for (size_t k = 0; k < sizeof(cases) / sizeof(*cases); ++k) {
+            cfg.rtSpp = (cases[k].flags & sky) ? 4 : 1;
+            faces[0].surfaceFlags = faces[1].surfaceFlags = cases[k].flags;
+            frame.fogEnabled = cases[k].enabled;
+            frame.fogMode = cases[k].mode;
+            frame.fogRadial = cases[k].radial;
+            frame.fogStart = cases[k].start;
+            frame.fogEnd = cases[k].end;
+            frame.fogMaxOpacity = cases[k].cap;
+            frame.fogEmissiveAttenuation = cases[k].attenuation;
+            int ok = vk_rt_update_scene(rt, vk, &frame, &cfg) &&
+                     vk_pathtrace_render_frame(pt, vk, rt, NULL, &frame, &cfg) &&
+                     pt->stats.lastEffectiveRtMode == mode &&
+                     vk_backend_readback_rgba8(vk, rgba, 160 * 90 * 4, NULL, NULL);
+            CHECK(ok, "Read level fog in the requested Vulkan mode");
+            if (!ok) continue;
+            const float f = cases[k].expected;
+            const float expected[3] = {
+                0.5f * powf(1.0f - f, 1.0f / 2.2f),
+                0.625f * powf(f, 1.0f / 2.2f),
+                powf(0.25f * (1.0f - cases[k].attenuation * f), 1.0f / 2.2f)
+            };
+            for (int c = 0; c < 3; ++c) {
+                int value = rgba[4 * (45 * 160 + 114) + c];
+                int target = (int)(255.0f * expected[c] + 0.5f);
+                if (abs(value - target) > 2)
+                    fprintf(stderr, "Fog mode %d %s channel %d got %d expected %d\n",
+                            mode, cases[k].name, c, value, target);
+                CHECK(abs(value - target) <= 2, "Vulkan fog matches level profile in linear light");
+            }
+            CHECK(!rgba[0] && !rgba[1] && !rgba[2], "No fog over missing geometry");
+        }
+        // Keep the camera and surface fixed while toggling fog. Set
+        // a fully opaque profile and check the first frame after switching.
+        frame.fogMode = 1;
+        frame.fogStart = 0.0f;
+        frame.fogEnd = 2.0f;
+        frame.fogMaxOpacity = frame.fogEmissiveAttenuation = 1.0f;
+        frame.fogRadial = 0;
+        cfg.aaMode = STD3D_AA_TAA;
+        cfg.rtSpp = 1;
+        frame.camera.hasPrevViewProj = 1;
+        memcpy(frame.camera.prevViewProj, frame.camera.viewProjUnjittered, sizeof(frame.camera.prevViewProj));
+        faces[0].surfaceFlags = faces[1].surfaceFlags = STD3D_SURF_FLAG_NONE;
+        for (int i = 0; i < 4; ++i) {
+            frame.fogEnabled = i < 2;
+            int ok = vk_rt_update_scene(rt, vk, &frame, &cfg) &&
+                     vk_pathtrace_render_frame(pt, vk, rt, NULL, &frame, &cfg) &&
+                     pt->stats.lastEffectiveRtMode == mode &&
+                     vk_backend_readback_rgba8(vk, rgba, 160 * 90 * 4, NULL, NULL);
+            CHECK(ok, "Render fog toggle with temporal history");
+            if (!ok) continue;
+            const vk_scene_ubo_t* ubo = (const vk_scene_ubo_t*)pt->uboBuf.mapped;
+            CHECK(ubo->flags[2] == (uint32_t)(i & 1), "Fog switch resets history for one frame only");
+            const uint8_t* rgb = rgba + 4 * (45 * 160 + 114);
+            CHECK(abs((int)rgb[0] - (frame.fogEnabled ? 0 : 128)) <= 2 &&
+                  abs((int)rgb[1] - (frame.fogEnabled ? 159 : 0)) <= 2,
+                  "Fog toggle does not keep the previous color");
+        }
+        cfg.aaMode = STD3D_AA_OFF;
+        frame.camera.hasPrevViewProj = 0;
+        printf("[INFO] Level fog in mode %d: %u profiles checked\n", mode, (unsigned)(sizeof(cases) / sizeof(*cases)));
+    }
+    vk_pathtrace_reset_history(pt);
+}
+
 static void test_phase3_vulkan_headless_and_upscalers(void)
 {
     int failedBefore = g_checksFailed;
@@ -2084,6 +2215,8 @@ static void test_phase3_vulkan_headless_and_upscalers(void)
                 effect.fogMode = 1;
                 effect.fogStart = 0.0f;
                 effect.fogEnd = 0.001f;
+                effect.fogMaxOpacity = 1.0f;
+                effect.fogEmissiveAttenuation = 1.0f;
                 effect.fogColorRGB[0] = 0.0f; effect.fogColorRGB[1] = 1.0f; effect.fogColorRGB[2] = 0.0f;
                 vk_pathtrace_reset_history(&pt);
                 CHECK(vk_rt_update_scene(&rt, &vk, &effect, &glowCfg) &&
@@ -2102,6 +2235,24 @@ static void test_phase3_vulkan_headless_and_upscalers(void)
                       vk_backend_readback_rgba8(&vk, rgba, frameBytes, NULL, NULL) &&
                       !memcmp(reference, rgba, frameBytes),
                       "Blank world glow card adds no fog box");
+                effectMaterials[2].cpuEmissiveRgba = glowTex;
+                vk_pathtrace_reset_history(&pt);
+                CHECK(vk_rt_update_scene(&rt, &vk, &effect, &glowCfg) &&
+                      vk_pathtrace_render_frame(&pt, &vk, &rt, NULL, &effect, &glowCfg) &&
+                      vk_backend_readback_rgba8(&vk, rgba, frameBytes, NULL, NULL) &&
+                      !memcmp(reference, rgba, frameBytes),
+                      "Full attenuation hides active world glow without adding fog twice");
+                effect.fogEmissiveAttenuation = 0.0f;
+                vk_pathtrace_reset_history(&pt);
+                CHECK(vk_rt_update_scene(&rt, &vk, &effect, &glowCfg) &&
+                      vk_pathtrace_render_frame(&pt, &vk, &rt, NULL, &effect, &glowCfg) &&
+                      vk_backend_readback_rgba8(&vk, rgba, frameBytes, NULL, NULL),
+                      "Render world glow with zero attenuation");
+                int worldBright = 0;
+                for (size_t j = 0; j < frameBytes; j += 4)
+                    worldBright += rgba[j] > reference[j] + 40;
+                CHECK(worldBright > 100, "World glow passes through fog at zero attenuation");
+                effect.fogEmissiveAttenuation = 1.0f;
                 effectFaces[4].surfaceFlags = effectFaces[5].surfaceFlags =
                     STD3D_SURF_FLAG_DYNAMIC_3DO | STD3D_SURF_FLAG_POV_MODEL;
                 effectMaterials[2].cpuEmissiveRgba = glowTex;
@@ -2196,6 +2347,8 @@ static void test_phase3_vulkan_headless_and_upscalers(void)
             }
             CHECK(!memcmp(reference, rgba, frameBytes), "Transparent texture leaves no visible surface or shadow");
         }
+
+        test_vk_level_fog(&vk, &rt, &pt, &scene, ptCfg, rgba);
 
         /* Only a flat, matte console and baked lighting. With no occluders,
          * direct lights or reflections, hybrid should preserve raster detail. */

@@ -163,18 +163,43 @@ vec3 evalSceneLight(GpuLight l, vec3 P, vec3 N, vec3 V, vec3 albedo,
     }
 }
 
-vec3 applySceneFog(vec3 directHdr, float depth)
+// Level fog follows the GL scene profile. Fog-only sky materials keep
+// ordinary geometry, texture coordinates, and lighting. Exclusion wins.
+const uint FOG_POV = 1u << 7;
+const uint FOG_SKY = 1u << 13;
+const uint FOG_EXEMPT = 1u << 14;
+
+float sceneFogAmount(vec3 worldPos, uint flags)
 {
-    if (ubo.ambientFog0.w > 0.5) {
-        float fogFactor = 0.0;
-        if (ubo.skyFog1.w < 1.5) {
-            float denom = max(ubo.fogEndDensity.x - ubo.fogColorStart.w, 0.001);
-            fogFactor = clamp((depth - ubo.fogColorStart.w) / denom, 0.0, 1.0);
-        } else {
-            float d = depth * ubo.fogEndDensity.y;
-            fogFactor = 1.0 - exp(-d * d);
-        }
-        directHdr = mix(directHdr, srgbToLinear(ubo.fogColorStart.rgb), clamp(fogFactor, 0.0, 0.95));
+    if (ubo.ambientFog0.w < 0.5 || (flags & (FOG_POV | FOG_EXEMPT)) != 0u)
+        return 0.0;
+    if ((flags & (SURF_SKY | FOG_SKY)) != 0u)
+        return ubo.fogProfile.y;
+
+    vec3 eye = (ubo.view * vec4(worldPos, 1.0)).xyz;
+    float dist = ubo.fogProfile.w > 0.5 ? length(eye) : abs(eye.z);
+    float travel = max(dist - ubo.fogColorStart.w, 0.0);
+    float amount;
+    if (ubo.skyFog1.w < 1.5) {
+        amount = travel / max(ubo.fogEndDensity.x - ubo.fogColorStart.w, 0.0001);
+    } else {
+        float d = travel * ubo.fogEndDensity.y;
+        amount = 1.0 - exp(-d * d);
     }
-    return directHdr;
+    return min(amount, ubo.fogProfile.x);
+}
+
+// Radiance already includes emission. Restore the fraction of the latter
+// that should pass through the fog. Composite once in linear HDR space.
+vec4 sceneFogLayer(vec3 worldPos, uint flags, vec3 emission)
+{
+    float f = sceneFogAmount(worldPos, flags);
+    vec3 color = srgbToLinear(ubo.fogColorStart.rgb);
+    return vec4(f * (color + (1.0 - ubo.fogProfile.z) * emission), f);
+}
+
+// Additive glow has zero coverage and cannot contribute a veil of fog.
+float glowTransmission(vec3 worldPos, uint flags)
+{
+    return 1.0 - ubo.fogProfile.z * sceneFogAmount(worldPos, flags);
 }

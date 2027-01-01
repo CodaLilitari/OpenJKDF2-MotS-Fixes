@@ -376,7 +376,7 @@ static int vk_query_device_caps(vk_context_t* ctx, VkPhysicalDevice phys, vk_gpu
      * Some drivers expose large arrays only in update-after-bind pools. */
     const VkPhysicalDeviceLimits* limits = &props2.properties.limits;
     const uint32_t imageCount = VK_NATIVE_TEXTURE_COUNT + 1u;
-    const uint32_t resources = VK_NATIVE_TEXTURE_COUNT + 12u;
+    const uint32_t resources = VK_NATIVE_TEXTURE_COUNT + 13u;
     int regular = limits->maxPerStageDescriptorSampledImages >= imageCount &&
                   limits->maxDescriptorSetSampledImages >= imageCount &&
                   limits->maxPerStageResources >= resources;

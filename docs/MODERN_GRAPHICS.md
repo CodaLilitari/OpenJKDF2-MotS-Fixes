@@ -81,7 +81,7 @@ A horizon or ceiling sky hangs on the view and not on its face. Classic projects
 - A ceiling sky goes on for 1000 units, as in Classic. Below its horizon there is nothing useful to see.
 - Lamps don't light a sky, and it has no ambient occlusion. SSR finds it behind everything else.
 - TAA and the Vulkan smoothing follow the picture and not the face.
-- In a level with fog, Modern and Ultra blend the sky by the profile's `skyFogFactor`. Vulkan leaves it clear.
+- Modern, Ultra and all three Vulkan modes use the [level fog profile](level-fog.md). Its `skyFogFactor` sets the sky blend independently of the wall opacity limit.
 
 ### DroidWorks
 

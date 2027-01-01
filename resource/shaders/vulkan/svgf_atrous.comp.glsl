@@ -14,6 +14,7 @@ layout(push_constant) uniform AtrousPC {
     int iterIndex;
     int width;
     int height;
+    int fog;
 } pc;
 
 layout(set = 0, binding = 0, rgba16f) uniform readonly  image2D imgInColorVar;
@@ -21,6 +22,18 @@ layout(set = 0, binding = 1, rgba16f) uniform readonly  image2D imgNormalRough;
 layout(set = 0, binding = 2, rgba16f) uniform readonly  image2D imgWorldPosDepth;
 layout(set = 0, binding = 3, rgba16f) uniform writeonly image2D imgOutColorVar;
 layout(set = 0, binding = 4, rgba16f) uniform readonly  image2D imgAlbedoMetallic;
+layout(set = 0, binding = 5, rgba16f) uniform readonly  image2D imgFogLayer;
+
+// Apply after albedo remodulation so the filter cannot tint fog with
+// neighboring textures or soften a material exclusion boundary.
+vec3 finishColor(ivec2 p, vec3 color)
+{
+    if (pc.iterIndex == 2 && pc.fog != 0) {
+        vec4 layer = imageLoad(imgFogLayer, p);
+        return clamp(color * (1.0 - layer.a) + layer.rgb, vec3(0.0), vec3(16.0));
+    }
+    return color;
+}
 
 /* The 0.15 demodulation floor in hybrid and PT leaves darker texels scaled
  * by albedo / 0.15 in the filtered signal. Protect those texture edges.
@@ -50,6 +63,7 @@ void main()
     vec4 centerWp = imageLoad(imgWorldPosDepth, pix);
 
     if (centerWp.w <= 0.0) {
+        centerCV.rgb = finishColor(pix, centerCV.rgb);
         imageStore(imgOutColorVar, pix, centerCV);
         return;
     }
@@ -131,5 +145,5 @@ void main()
     if (pc.iterIndex == 2)
         outColor *= max(imageLoad(imgAlbedoMetallic, pix).rgb, vec3(0.15));
     float outVar  = sumVar / max(sumW * sumW, 1e-5);
-    imageStore(imgOutColorVar, pix, vec4(outColor, outVar));
+    imageStore(imgOutColorVar, pix, vec4(finishColor(pix, outColor), outVar));
 }

@@ -35,6 +35,8 @@ layout(std140, set = 0, binding = 0) uniform SceneUBO {
     uvec4 flags;
     vec4 postParams;
     vec4 postParams2;
+    ivec4 glowRect;
+    vec4 fogProfile;
 } ubo;
 
 struct GpuMaterial {
@@ -124,8 +126,11 @@ void main()
     // Keep zero-coverage cards out of the opaque G-buffer. The separate raster
     // pass writes just HDR, and hybrid traces its overlay in compute.
     bool glowOnly = matAlbedo.a == 0.0 && (sFlags & SURF_SABER_BLADE) == 0u;
+    bool hybrid = ubo.rtParams.x == 1u;
 #ifdef OJ_GLOW_PASS
-    if (!glowOnly) discard;
+    // The single-target pass draws additive cards in raster mode and
+    // the depth-matched opaque fog layer in hybrid mode.
+    if (glowOnly == hybrid) discard;
 #else
     if (glowOnly) discard;
 #endif
@@ -136,12 +141,13 @@ void main()
     vec3 glow = emitTile == ATLAS_INVALID ? vec3(0.0) : sampleMaterial(emitTile, faceUv, dx, dy, isPack).rgb;
     matEmissive = materialEmission(matFlags, matEmissive, glow);
 #ifdef OJ_GLOW_PASS
-    vec3 emission = matEmissive * 0.85 * texSample.a * inColor.a;
-    if ((sFlags & (1u << 7)) == 0u)
-        emission = applySceneFog(emission, inLinearDepth) -
-                   applySceneFog(vec3(0.0), inLinearDepth);
-    outDirectHdr = vec4(max(emission, vec3(0.0)), 0.0);
-#else
+    if (!hybrid) {
+        vec3 emission = matEmissive * 0.85 * texSample.a * inColor.a;
+        emission *= glowTransmission(inWorldPos, sFlags);
+        outDirectHdr = vec4(max(emission, vec3(0.0)), 0.0);
+        return;
+    }
+#endif
     float alpha = texSample.a * inColor.a * matAlbedo.a;
     if ((sFlags & SURF_ALPHA_TEST) != 0u && alpha < 0.5) {
         discard;
@@ -162,7 +168,6 @@ void main()
     }
 
     vec3 directHdr = vec3(0.0);
-    bool hybrid = ubo.rtParams.x == 1u;
     float lightingHint = 1.0;
     if ((sFlags & SURF_SABER_BLADE) != 0u) {
         float taper = mix(1.0, 0.62, clamp(inUv.y, 0.0, 1.0));
@@ -185,6 +190,12 @@ void main()
         vec3 rimHdr  = hueLin * mix(2.75, 1.50, rimT);
         vec3 coreHdr = vec3(1.0, 0.99, 0.94) * 4.8 + hueLin * 1.8;
         directHdr = mix(rimHdr, coreHdr, coreT);
+        emissive = directHdr;
+    }
+#ifdef OJ_GLOW_PASS
+    outDirectHdr = sceneFogLayer(inWorldPos, sFlags, emissive);
+#else
+    if ((sFlags & SURF_SABER_BLADE) != 0u) {
         albedo = vec3(1.0);
         metallic = 0.0;
         roughness = 1.0;
@@ -223,9 +234,14 @@ void main()
                                               roughness, metallic, hasTex, skyGate, point);
                 points += point;
             }
-            directHdr = applySceneFog(addPointDiffuse(directHdr, albedo, points * pointShare(sFlags)) + highlights, inLinearDepth);
+            directHdr = addPointDiffuse(directHdr, albedo, points * pointShare(sFlags)) + highlights;
         }
         outWorldPosDepth = vec4(inWorldPos, inLinearDepth);
+    }
+
+    if (!hybrid && ubo.ambientFog0.w > 0.5) {
+        vec4 layer = sceneFogLayer(inWorldPos, sFlags, emissive);
+        directHdr = directHdr * (1.0 - layer.a) + layer.rgb;
     }
 
     vec2 mv = vec2(0.0);
