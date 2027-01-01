@@ -70,7 +70,9 @@ void main()
             ivec2 p = clamp(pix + ivec2(dx, dy), ivec2(0), ivec2(pc.width - 1, pc.height - 1));
             vec4 sCV = imageLoad(imgInColorVar, p);
             filtVar += sCV.a * varK[dx + 1] * varK[dy + 1];
-            if (dx != 0 || dy != 0) {
+            // Only the first two passes use the neighbor mean below.
+            // The last pass still needs all nine variance samples.
+            if (pc.iterIndex < 2 && (dx != 0 || dy != 0)) {
                 vec4 sWp = imageLoad(imgWorldPosDepth, p);
                 vec3 sN  = normalize(imageLoad(imgNormalRough, p).xyz);
                 if (sWp.w > 0.0 && abs(centerZ - sWp.w) < 0.14 * centerZ && dot(centerN, sN) > 0.85) {

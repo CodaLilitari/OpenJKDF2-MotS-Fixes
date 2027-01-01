@@ -44,8 +44,10 @@ void jkgm_startup();
 void jkgm_populate_cache();
 void jkgm_populate_shortcuts(tVBuffer *vbuf, rdDDrawSurface *texture, rdMaterial* material, int is_alpha_tex, int mipmap_level, int cel);
 int jkgm_std3D_AddToTextureCache(tVBuffer *vbuf, rdDDrawSurface *texture, int is_alpha_tex, int no_alpha, rdMaterial* material, rdTexture* pRdTexture, int cel);
-// Added: return independent RGBA8 atlas tiles owned by the caller (free).
-int jkgm_make_atlas_tiles(const rdDDrawSurface* surface, uint8_t** albedo, uint8_t** emission);
+// Return independent RGBA8 images owned by the caller (free).
+struct jkgm_scene_map;
+int jkgm_make_scene_maps(const rdDDrawSurface* surface, struct jkgm_scene_map* albedo,
+                         struct jkgm_scene_map* emission, size_t* remaining);
 void jkgm_free_cache_entry(jkgm_cache_entry_t* entry);
 void jkgm_write_png(const char *pFname, int width, int height, uint8_t* paFramebuffer);
 

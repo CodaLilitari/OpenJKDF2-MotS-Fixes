@@ -32,6 +32,8 @@ extern "C" {
 
 #define VK_BACKEND_MAX_SWAPCHAIN_IMAGES 8
 #define VK_BACKEND_FRAMES_IN_FLIGHT     2
+/* One base color and one glow per level cache entry. See material_textures.inc. */
+#define VK_NATIVE_TEXTURE_COUNT         2048u
 
 typedef enum vk_gpu_vendor_e {
     VK_GPU_VENDOR_UNKNOWN  = 0,
@@ -78,6 +80,10 @@ typedef struct vk_gpu_caps_s {
     int hasBufferDeviceAddress;
     int hasTimelineSemaphore;
     int hasDescriptorIndexing;
+    int hasNativeTextures;
+    int useTextureUpdateAfterBind;
+    uint32_t maxTextureDimension;
+    float maxTextureAnisotropy;
     int hasScalarBlockLayout;
     int hasFloat16Int8;
 
@@ -126,6 +132,7 @@ typedef struct vk_proc_table_s {
     PFN_vkGetPhysicalDeviceFeatures              GetPhysicalDeviceFeatures;
     PFN_vkGetPhysicalDeviceFeatures2             GetPhysicalDeviceFeatures2;
     PFN_vkGetPhysicalDeviceMemoryProperties      GetPhysicalDeviceMemoryProperties;
+    PFN_vkGetPhysicalDeviceFormatProperties      GetPhysicalDeviceFormatProperties;
     PFN_vkGetPhysicalDeviceQueueFamilyProperties GetPhysicalDeviceQueueFamilyProperties;
     PFN_vkEnumerateDeviceExtensionProperties     EnumerateDeviceExtensionProperties;
     PFN_vkCreateDevice                           CreateDevice;
@@ -260,6 +267,7 @@ typedef struct vk_image_s {
     uint32_t       width;
     uint32_t       height;
     uint32_t       mipLevels;
+    VkDeviceSize   allocationSize;
     VkImageLayout  layout;
 } vk_image_t;
 
@@ -370,6 +378,9 @@ int  vk_backend_upload_buffer(vk_context_t* ctx, vk_buffer_t* buf, const void* d
 
 int  vk_backend_create_image(vk_context_t* ctx, uint32_t width, uint32_t height, VkFormat format,
                              VkImageUsageFlags usage, VkImageAspectFlags aspect, vk_image_t* outImg);
+int vk_backend_create_mip_image(vk_context_t* ctx, uint32_t width, uint32_t height, uint32_t levels,
+                                VkFormat format, VkImageUsageFlags usage, VkImageAspectFlags aspect,
+                                VkDeviceSize available, vk_image_t* outImg);
 void vk_backend_destroy_image(vk_context_t* ctx, vk_image_t* img);
 void vk_backend_cmd_transition_image(vk_context_t* ctx, VkCommandBuffer cmd, vk_image_t* img,
                                      VkImageLayout newLayout, VkImageAspectFlags aspect);

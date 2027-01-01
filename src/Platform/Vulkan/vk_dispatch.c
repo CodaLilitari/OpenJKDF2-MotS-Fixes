@@ -47,6 +47,12 @@ int vk_dispatch_is_compiled(void)
     return 1;
 }
 
+/* The first scene can be captured before lazy device initialization. */
+size_t vk_dispatch_texture_budget(void)
+{
+    return g_vkDispatch.active ? (size_t)g_vkDispatch.rt.textures.budget : vk_texture_budget();
+}
+
 int vk_dispatch_is_active(void)
 {
     return (g_vkDispatch.active && g_vkDispatch.ctx.initialized && g_vkDispatch.pt.initialized) ? 1 : 0;
@@ -89,7 +95,8 @@ int vk_dispatch_init(int width, int height, void* sdlWindowOrNull, const std3D_m
                            g_vkDispatch.ctx.renderWidth, g_vkDispatch.ctx.renderHeight))
         return vk_dispatch_fail("vk_upscalers_init failed");
     if (!vk_pathtrace_init(&g_vkDispatch.pt, &g_vkDispatch.ctx,
-                           g_vkDispatch.upscalers.status.renderWidth, g_vkDispatch.upscalers.status.renderHeight))
+                           g_vkDispatch.upscalers.status.renderWidth, g_vkDispatch.upscalers.status.renderHeight,
+                           g_vkDispatch.rt.textures.layout))
         return vk_dispatch_fail("vk_pathtrace_init failed");
 
     g_vkDispatch.active = 1;
@@ -276,6 +283,9 @@ int vk_dispatch_get_telemetry(vk_dispatch_telemetry_t* outTel)
         outTel->totalTriCount     = r->totalTriCount;
         outTel->staticTriCount    = r->staticTriCount;
         outTel->dynamicTriCount   = r->dynamicTriCount;
+        outTel->nativeTextures     = r->nativeTextures;
+        outTel->atlasTilesCached   = r->atlasTilesCached;
+        outTel->nativeTextureBytes = r->nativeTextureBytes;
         outTel->staticBlasBuilds  = r->staticBlasBuilds;
         outTel->dynamicBlasBuilds = r->dynamicBlasBuilds;
         outTel->tlasBuilds        = r->tlasBuilds;
@@ -307,6 +317,7 @@ int vk_dispatch_get_caps_summary(char* outBuf, size_t outSize)
 
 int  vk_dispatch_is_compiled(void) { return 0; }
 int  vk_dispatch_is_active(void) { return 0; }
+size_t vk_dispatch_texture_budget(void) { return 0; }
 int  vk_dispatch_init(int w, int h, void* win, const std3D_modernConfig_t* cfg) { (void)w; (void)h; (void)win; (void)cfg; return 0; }
 int  vk_dispatch_ensure_initialized(int w, int h, void* win, const std3D_modernConfig_t* cfg) { (void)w; (void)h; (void)win; (void)cfg; return 0; }
 int  vk_dispatch_resize(int w, int h, const std3D_modernConfig_t* cfg) { (void)w; (void)h; (void)cfg; return 0; }

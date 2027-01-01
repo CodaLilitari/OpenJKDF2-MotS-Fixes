@@ -268,7 +268,11 @@ static int vk_query_device_caps(vk_context_t* ctx, VkPhysicalDevice phys, vk_gpu
     memset(&serProps, 0, sizeof(serProps));
     serProps.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_RAY_TRACING_INVOCATION_REORDER_PROPERTIES_NV;
 
+    VkPhysicalDeviceDescriptorIndexingProperties indexing = {
+        .sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_DESCRIPTOR_INDEXING_PROPERTIES
+    };
     void** pNextTail = &props2.pNext;
+    *pNextTail = &indexing; pNextTail = &indexing.pNext;
     *pNextTail = &drvProps; pNextTail = &drvProps.pNext;
     *pNextTail = &subProps; pNextTail = &subProps.pNext;
     if (extAS) { *pNextTail = &asProps; pNextTail = &asProps.pNext; }
@@ -355,7 +359,7 @@ static int vk_query_device_caps(vk_context_t* ctx, VkPhysicalDevice phys, vk_gpu
     /* The bundled SPIR-V 1.6 shaders use dynamic rendering with five color
      * attachments and the SVGF pass binds ten storage images, including RG16F.
      * Skip unsuitable adapters before ranking them or creating pipelines. */
-    if (caps->apiVersion < VK_API_VERSION_1_3 || !f13.dynamicRendering ||
+    if (caps->apiVersion < VK_API_VERSION_1_3 || !f13.dynamicRendering || !f13.shaderDemoteToHelperInvocation ||
         !feats2.features.shaderStorageImageExtendedFormats ||
         props2.properties.limits.maxColorAttachments < 5 ||
         props2.properties.limits.maxFragmentOutputAttachments < 5 ||
@@ -367,6 +371,31 @@ static int vk_query_device_caps(vk_context_t* ctx, VkPhysicalDevice phys, vk_gpu
     caps->hasBufferDeviceAddress   = (f12.bufferDeviceAddress == VK_TRUE) ? 1 : 0;
     caps->hasTimelineSemaphore     = (f12.timelineSemaphore == VK_TRUE) ? 1 : 0;
     caps->hasDescriptorIndexing    = (f12.descriptorIndexing == VK_TRUE) ? 1 : 0;
+    /* Native materials use one sampler and a partially populated image
+     * array in set 1. Leave room for set 0, including the RT bindings.
+     * Some drivers expose large arrays only in update-after-bind pools. */
+    const VkPhysicalDeviceLimits* limits = &props2.properties.limits;
+    const uint32_t imageCount = VK_NATIVE_TEXTURE_COUNT + 1u;
+    const uint32_t resources = VK_NATIVE_TEXTURE_COUNT + 12u;
+    int regular = limits->maxPerStageDescriptorSampledImages >= imageCount &&
+                  limits->maxDescriptorSetSampledImages >= imageCount &&
+                  limits->maxPerStageResources >= resources;
+    int extended = f12.descriptorBindingSampledImageUpdateAfterBind &&
+                   indexing.maxPerStageDescriptorUpdateAfterBindSampledImages >= imageCount &&
+                   indexing.maxDescriptorSetUpdateAfterBindSampledImages >= imageCount &&
+                   indexing.maxPerStageUpdateAfterBindResources >= resources &&
+                   indexing.maxUpdateAfterBindDescriptorsInAllPools >= imageCount;
+    VkFormatProperties rgba;
+    ctx->fn.GetPhysicalDeviceFormatProperties(phys, VK_FORMAT_R8G8B8A8_UNORM, &rgba);
+    const VkFormatFeatureFlags blit = VK_FORMAT_FEATURE_BLIT_SRC_BIT | VK_FORMAT_FEATURE_BLIT_DST_BIT |
+                                      VK_FORMAT_FEATURE_SAMPLED_IMAGE_FILTER_LINEAR_BIT;
+    caps->hasNativeTextures = caps->hasDescriptorIndexing &&
+                              f12.shaderSampledImageArrayNonUniformIndexing &&
+                              f12.descriptorBindingPartiallyBound && (regular || extended) &&
+                              (rgba.optimalTilingFeatures & blit) == blit;
+    caps->useTextureUpdateAfterBind = caps->hasNativeTextures && !regular;
+    caps->maxTextureDimension = limits->maxImageDimension2D;
+    caps->maxTextureAnisotropy = feats2.features.samplerAnisotropy ? limits->maxSamplerAnisotropy : 1.0f;
     caps->hasScalarBlockLayout     = (f12.scalarBlockLayout == VK_TRUE) ? 1 : 0;
     caps->hasFloat16Int8           = (f12.shaderFloat16 == VK_TRUE) ? 1 : 0;
 
@@ -586,7 +615,15 @@ int vk_backend_upload_buffer(vk_context_t* ctx, vk_buffer_t* buf, const void* da
 int vk_backend_create_image(vk_context_t* ctx, uint32_t width, uint32_t height, VkFormat format,
                             VkImageUsageFlags usage, VkImageAspectFlags aspect, vk_image_t* outImg)
 {
-    if (!ctx || !outImg || width == 0 || height == 0) return 0;
+    return vk_backend_create_mip_image(ctx, width, height, 1, format, usage, aspect,
+                                       VK_WHOLE_SIZE, outImg);
+}
+
+int vk_backend_create_mip_image(vk_context_t* ctx, uint32_t width, uint32_t height, uint32_t levels,
+                                VkFormat format, VkImageUsageFlags usage, VkImageAspectFlags aspect,
+                                VkDeviceSize available, vk_image_t* outImg)
+{
+    if (!ctx || !outImg || !width || !height || !levels) return 0;
     memset(outImg, 0, sizeof(*outImg));
 
     VkImageCreateInfo ici;
@@ -597,7 +634,7 @@ int vk_backend_create_image(vk_context_t* ctx, uint32_t width, uint32_t height, 
     ici.extent.width = width;
     ici.extent.height = height;
     ici.extent.depth = 1;
-    ici.mipLevels = 1;
+    ici.mipLevels = levels;
     ici.arrayLayers = 1;
     ici.samples = VK_SAMPLE_COUNT_1_BIT;
     ici.tiling = VK_IMAGE_TILING_OPTIMAL;
@@ -611,6 +648,11 @@ int vk_backend_create_image(vk_context_t* ctx, uint32_t width, uint32_t height, 
 
     VkMemoryRequirements req;
     ctx->fn.GetImageMemoryRequirements(ctx->device, outImg->image, &req);
+    if (req.size > available) {
+        ctx->fn.DestroyImage(ctx->device, outImg->image, NULL);
+        memset(outImg, 0, sizeof(*outImg));
+        return 0;
+    }
 
     uint32_t memType = vk_backend_find_memory_type(ctx, req.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
     if (memType == UINT32_MAX) {
@@ -649,7 +691,7 @@ int vk_backend_create_image(vk_context_t* ctx, uint32_t width, uint32_t height, 
     ivci.format = format;
     ivci.subresourceRange.aspectMask = aspect;
     ivci.subresourceRange.baseMipLevel = 0;
-    ivci.subresourceRange.levelCount = 1;
+    ivci.subresourceRange.levelCount = levels;
     ivci.subresourceRange.baseArrayLayer = 0;
     ivci.subresourceRange.layerCount = 1;
 
@@ -663,7 +705,8 @@ int vk_backend_create_image(vk_context_t* ctx, uint32_t width, uint32_t height, 
     outImg->format = format;
     outImg->width = width;
     outImg->height = height;
-    outImg->mipLevels = 1;
+    outImg->mipLevels = levels;
+    outImg->allocationSize = req.size;
     outImg->layout = VK_IMAGE_LAYOUT_UNDEFINED;
     return 1;
 }
@@ -693,7 +736,7 @@ void vk_backend_cmd_transition_raw_image(vk_context_t* ctx, VkCommandBuffer cmd,
     barrier.image = image;
     barrier.subresourceRange.aspectMask = aspect;
     barrier.subresourceRange.baseMipLevel = 0;
-    barrier.subresourceRange.levelCount = 1;
+    barrier.subresourceRange.levelCount = VK_REMAINING_MIP_LEVELS;
     barrier.subresourceRange.baseArrayLayer = 0;
     barrier.subresourceRange.layerCount = 1;
     barrier.srcAccessMask = VK_ACCESS_MEMORY_WRITE_BIT | VK_ACCESS_MEMORY_READ_BIT;
@@ -1474,6 +1517,7 @@ int vk_backend_init(vk_context_t* ctx, const vk_init_params_t* params)
     VK_LOAD_INSTANCE(&ctx->fn, ctx->instance, GetPhysicalDeviceFeatures);
     VK_LOAD_INSTANCE(&ctx->fn, ctx->instance, GetPhysicalDeviceFeatures2);
     VK_LOAD_INSTANCE(&ctx->fn, ctx->instance, GetPhysicalDeviceMemoryProperties);
+    VK_LOAD_INSTANCE(&ctx->fn, ctx->instance, GetPhysicalDeviceFormatProperties);
     VK_LOAD_INSTANCE(&ctx->fn, ctx->instance, GetPhysicalDeviceQueueFamilyProperties);
     VK_LOAD_INSTANCE(&ctx->fn, ctx->instance, EnumerateDeviceExtensionProperties);
     VK_LOAD_INSTANCE(&ctx->fn, ctx->instance, CreateDevice);
@@ -1666,6 +1710,12 @@ int vk_backend_init(vk_context_t* ctx, const vk_init_params_t* params)
     en12.bufferDeviceAddress = ctx->caps.hasBufferDeviceAddress ? VK_TRUE : VK_FALSE;
     en12.timelineSemaphore   = ctx->caps.hasTimelineSemaphore ? VK_TRUE : VK_FALSE;
     en12.descriptorIndexing  = ctx->caps.hasDescriptorIndexing ? VK_TRUE : VK_FALSE;
+    if (ctx->caps.hasNativeTextures) {
+        en12.shaderSampledImageArrayNonUniformIndexing = VK_TRUE;
+        en12.descriptorBindingPartiallyBound = VK_TRUE;
+        en12.descriptorBindingSampledImageUpdateAfterBind = ctx->caps.useTextureUpdateAfterBind;
+        enFeats2.features.samplerAnisotropy = ctx->caps.maxTextureAnisotropy > 1.0f;
+    }
     en12.scalarBlockLayout   = ctx->caps.hasScalarBlockLayout ? VK_TRUE : VK_FALSE;
 
     VkPhysicalDeviceVulkan13Features en13;
@@ -1673,6 +1723,8 @@ int vk_backend_init(vk_context_t* ctx, const vk_init_params_t* params)
     en13.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_3_FEATURES;
     en13.dynamicRendering = ctx->caps.hasDynamicRendering ? VK_TRUE : VK_FALSE;
     en13.synchronization2 = ctx->caps.hasSync2 ? VK_TRUE : VK_FALSE;
+    /* glslc emits DemoteToHelperInvocation for the material and UI alpha discards. */
+    en13.shaderDemoteToHelperInvocation = VK_TRUE;
 
     VkPhysicalDeviceAccelerationStructureFeaturesKHR enAS;
     memset(&enAS, 0, sizeof(enAS));

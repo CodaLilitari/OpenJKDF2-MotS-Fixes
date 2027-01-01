@@ -18,7 +18,7 @@
 extern "C" {
 #endif
 
-/* std140 Scene Uniform Buffer (560 bytes, exact match with all Vulkan GLSL shaders) */
+/* std140 Scene Uniform Buffer. Only the two ray shaders use the final rectangle. */
 typedef struct vk_scene_ubo_s {
     float    view[16];
     float    proj[16];
@@ -36,9 +36,10 @@ typedef struct vk_scene_ubo_s {
 
     uint32_t counts[4];          /* x = triCount, y = staticTriCount, z = lightCount, w = materialCount */
     uint32_t rtParams[4];        /* x = rtMode, y = rtBounces, z = rtSpp, w = frameIndex */
-    uint32_t flags[4];           /* x = width, y = height, z = hasPrevViewProj, w = canRt(1)|external(2)|hasGlowOnly(4) */
+    uint32_t flags[4];           /* x = width, y = height, z = hasPrevViewProj, w = canRt(1)|external(2)|hasGlowOnly(4)|needsGlowPass(8) */
     float    postParams[4];      /* x = tonemapMode, y = hdrDisplay, z = paperWhiteNits, w = peakNits */
     float    postParams2[4];     /* x = casSharpness, y = ditherOutput, z = gamma, w = hasUiOverlay */
+    int32_t  glowRect[4];        /* Inclusive minimum and exclusive maximum in render pixels */
 } vk_scene_ubo_t;
 
 /* 2D UI overlay quad vertex (32 bytes, matches ui_overlay.vert.glsl) */
@@ -94,6 +95,7 @@ typedef struct vk_pathtrace_s {
 
     /* Descriptor pool */
     VkDescriptorPool descPool;
+    VkDescriptorSetLayout textureLayout; /* borrowed from the level image cache */
 
     /* 1. G-Buffer Raster Pipeline */
     VkDescriptorSetLayout gbufferSetLayout;
@@ -141,7 +143,8 @@ typedef struct vk_pathtrace_s {
     vk_pathtrace_stats_t  stats;
 } vk_pathtrace_t;
 
-int  vk_pathtrace_init(vk_pathtrace_t* pt, vk_context_t* ctx, uint32_t width, uint32_t height);
+int  vk_pathtrace_init(vk_pathtrace_t* pt, vk_context_t* ctx, uint32_t width, uint32_t height,
+                       VkDescriptorSetLayout textureLayout);
 void vk_pathtrace_shutdown(vk_pathtrace_t* pt, vk_context_t* ctx);
 int  vk_pathtrace_resize(vk_pathtrace_t* pt, vk_context_t* ctx, uint32_t width, uint32_t height);
 void vk_pathtrace_reset_history(vk_pathtrace_t* pt);

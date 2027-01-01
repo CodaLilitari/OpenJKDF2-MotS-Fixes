@@ -64,6 +64,9 @@ typedef struct vk_dispatch_telemetry_s {
     uint32_t totalTriCount;
     uint32_t staticTriCount;
     uint32_t dynamicTriCount;
+    uint32_t nativeTextures;
+    uint32_t atlasTilesCached;
+    uint64_t nativeTextureBytes;
     uint64_t staticBlasBuilds;
     uint64_t dynamicBlasBuilds;
     uint64_t tlasBuilds;
@@ -76,6 +79,7 @@ typedef struct vk_dispatch_telemetry_s {
 /* Compile-time & runtime status */
 int  vk_dispatch_is_compiled(void);
 int  vk_dispatch_is_active(void);
+size_t vk_dispatch_texture_budget(void);
 
 /* Initialize (or resize/reconfigure) the Vulkan backend.
  * Returns 1 if Vulkan is ready; returns 0 cleanly on failure so callers fall back to OpenGL. */

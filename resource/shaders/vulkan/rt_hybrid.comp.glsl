@@ -1,5 +1,8 @@
 #version 460
 #extension GL_GOOGLE_include_directive : require
+#ifdef OJ_NATIVE_TEXTURES
+#extension GL_EXT_nonuniform_qualifier : require
+#endif
 #extension GL_EXT_ray_query : require
 /*
  * OpenJKDF2 Phase 3 — Cross-Vendor RT Hybrid Compute Shader (rtMode = 1)
@@ -18,10 +21,6 @@ const uint SURF_WATER       = (1u << 3);
 const uint SURF_METAL       = (1u << 4);
 const uint SURF_FULLBRIGHT  = (1u << 5);
 const uint SURF_SABER_BLADE = (1u << 9);
-const uint ATLAS_INVALID    = 0xFFFFFFFFu;
-const uint ATLAS_GRID       = 32u;
-const int  ATLAS_TILE_I     = 128;
-const float ATLAS_TILE      = 128.0;
 
 layout(std140, set = 0, binding = 0) uniform SceneUBO {
     mat4 view;
@@ -41,6 +40,7 @@ layout(std140, set = 0, binding = 0) uniform SceneUBO {
     uvec4 flags;
     vec4 postParams;
     vec4 postParams2;
+    ivec4 glowRect;
 } ubo;
 
 layout(set = 0, binding = 1) uniform accelerationStructureEXT topLevelAS;
@@ -93,23 +93,7 @@ layout(set = 0, binding = 8, rgba16f) uniform readonly  image2D imgWorldPosDepth
 layout(set = 0, binding = 9, rgba16f) uniform writeonly image2D imgRtOut;
 layout(set = 0, binding = 10) uniform sampler2D uAlbedoAtlas;
 
-vec4 sampleAtlas(uint tileIdx, vec2 uv)
-{
-    ivec2 base = ivec2(int(tileIdx % ATLAS_GRID) * ATLAS_TILE_I,
-                       int(tileIdx / ATLAS_GRID) * ATLAS_TILE_I);
-    vec2 p = fract(uv) * ATLAS_TILE - vec2(0.5);
-    vec2 f = fract(p);
-    ivec2 i0 = ivec2(floor(p));
-    ivec2 p00 = ivec2(i0.x & 127,       i0.y & 127);
-    ivec2 p10 = ivec2((i0.x + 1) & 127, i0.y & 127);
-    ivec2 p01 = ivec2(i0.x & 127,       (i0.y + 1) & 127);
-    ivec2 p11 = ivec2((i0.x + 1) & 127, (i0.y + 1) & 127);
-    vec4 c00 = texelFetch(uAlbedoAtlas, base + p00, 0);
-    vec4 c10 = texelFetch(uAlbedoAtlas, base + p10, 0);
-    vec4 c01 = texelFetch(uAlbedoAtlas, base + p01, 0);
-    vec4 c11 = texelFetch(uAlbedoAtlas, base + p11, 0);
-    return mix(mix(c00, c10, f.x), mix(c01, c11, f.x), f.y);
-}
+#include "material_textures.inc"
 
 vec3 srgbToLinear(vec3 c)
 {
@@ -184,14 +168,16 @@ vec3 evalSaberBladeHdr(vec3 hueSrgb, float d)
 bool candidateVisible(uint ti, vec2 b)
 {
     if (ti >= ubo.counts.x) return false;
-    GpuTri tri = tris[ti];
-    uint sf = floatBitsToUint(tri.n1.w);
-    uint mid = floatBitsToUint(tri.n0.w);
+    // Glow-only cards let visibility rays through. Leave the other
+    // triangle attributes untouched for hits that need no coverage test.
+    uint sf = floatBitsToUint(tris[ti].n1.w);
+    uint mid = floatBitsToUint(tris[ti].n0.w);
     if ((ubo.flags.w & 4u) != 0u && (sf & SURF_SABER_BLADE) == 0u &&
         mid < ubo.counts.w && materials[mid].albedoFactor.a == 0.0)
         return false;
     if ((sf & (SURF_ALPHA_TEST | SURF_SABER_BLADE)) == 0u) return true;
 
+    GpuTri tri = tris[ti];
     float b0 = 1.0 - b.x - b.y;
     vec2 uv = vec2(tri.v0.w, tri.pv0.w) * b0 +
               vec2(tri.v1.w, tri.pv1.w) * b.x +
@@ -207,7 +193,7 @@ bool candidateVisible(uint ti, vec2 b)
     if (mid < ubo.counts.w) {
         a *= materials[mid].albedoFactor.a;
         uint tile = floatBitsToUint(materials[mid].metalFlags.w);
-        if (tile != ATLAS_INVALID) a *= sampleAtlas(tile, uv).a;
+        if (tile != ATLAS_INVALID) a *= sampleRayMap(tile, uv, 0.0, 1.0).a;
     }
     return a >= 0.5;
 }
@@ -233,7 +219,7 @@ float traceClosestOpaqueT(vec3 origin, vec3 dir, uint cullMask, float tMax)
 /* Additively accumulate zero-coverage glow-only cards along a primary ray up to tMax. */
 vec3 traceGlowOverlay(vec3 origin, vec3 dir, uint cullMask, float tMax)
 {
-    if ((ubo.flags.w & 4u) == 0u || tMax <= 0.001) return vec3(0.0);
+    if ((ubo.flags.w & 8u) == 0u || tMax <= 0.001) return vec3(0.0);
     rayQueryEXT rq;
     rayQueryInitializeEXT(rq, topLevelAS, gl_RayFlagsNoneEXT, cullMask, origin, 0.001, dir, tMax);
     vec3 accum = vec3(0.0);
@@ -263,9 +249,9 @@ vec3 traceGlowOverlay(vec3 origin, vec3 dir, uint cullMask, float tMax)
 
             uint atlasTile = floatBitsToUint(m.metalFlags.w);
             uint matFlags  = floatBitsToUint(m.metalFlags.z);
-            float texAlpha = (atlasTile != ATLAS_INVALID) ? sampleAtlas(atlasTile, uv).a : 1.0;
+            float texAlpha = (atlasTile != ATLAS_INVALID) ? sampleRayMap(atlasTile, uv, 0.0, 1.0).a : 1.0;
             uint emitTile  = emissionTile(matFlags);
-            vec3 glow      = (emitTile == ATLAS_INVALID) ? vec3(0.0) : sampleAtlas(emitTile, uv).rgb;
+            vec3 glow      = (emitTile == ATLAS_INVALID) ? vec3(0.0) : sampleRayMap(emitTile, uv, 0.0, 1.0).rgb;
             vec3 matEmissive = materialEmission(matFlags, m.emissiveRough.rgb, glow);
             vec3 e = matEmissive * 0.85 * texAlpha * vcol.a;
             if ((sf & (1u << 7)) == 0u && ubo.ambientFog0.w > 0.5) {
@@ -342,13 +328,13 @@ vec3 traceReflection(vec3 origin, vec3 dir)
         // Altered: apply JKGM glow only through its map, including secondary hits.
         uint matFlags = floatBitsToUint(materials[matId].metalFlags.z);
         uint emitTile = emissionTile(matFlags);
-        vec3 glow = emitTile == ATLAS_INVALID ? vec3(0.0) : sampleAtlas(emitTile, hitUv).rgb;
+        vec3 glow = emitTile == ATLAS_INVALID ? vec3(0.0) : sampleRayMap(emitTile, hitUv, 0.0, 1.0).rgb;
         matEmi = materialEmission(matFlags, matEmi, glow);
         atlasTile = floatBitsToUint(materials[matId].metalFlags.w);
     }
 
     bool hasTex = (atlasTile != ATLAS_INVALID);
-    vec4 texSample = hasTex ? sampleAtlas(atlasTile, hitUv) : vec4(1.0);
+    vec4 texSample = hasTex ? sampleRayMap(atlasTile, hitUv, 0.0, 1.0) : vec4(1.0);
     vec3 albedo = srgbToLinear(texSample.rgb * matAlb);
     vec3 emissive = tri.emissive.rgb * (hasTex ? albedo : vec3(1.0)) + matEmi;
 
@@ -391,12 +377,13 @@ void main()
     int w = int(ubo.flags.x);
     int h = int(ubo.flags.y);
     if (pix.x >= w || pix.y >= h) return;
+    bool glowPixel = all(greaterThanEqual(pix, ubo.glowRect.xy)) && all(lessThan(pix, ubo.glowRect.zw));
 
     vec4 directHdr = imageLoad(imgDirectHdr, pix);
     vec4 wpDepth   = imageLoad(imgWorldPosDepth, pix);
 
     vec3 glowOverlay = vec3(0.0);
-    if ((ubo.flags.w & 4u) != 0u) {
+    if (glowPixel) {
         vec2 sub = vec2(0.5) + vec2(0.5 * float(w), -0.5 * float(h)) * ubo.fogEndDensity.zw;
         vec2 uv = (vec2(pix) + sub) / vec2(float(w), float(h));
         vec2 ndcGL = vec2(uv.x * 2.0 - 1.0, 1.0 - uv.y * 2.0);

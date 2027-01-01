@@ -33,8 +33,8 @@ The experimental graphics branch supports JK and MotS. Classic OpenGL is the def
                 ├─ vk_backend.c     : Runtime-loaded Vulkan (VK_NO_PROTOTYPES, zero link dep),
                 │                     device and display capability queries
                 ├─ vk_rt.c          : Static sector BLAS (cached), Dynamic 3DO BLAS, POV weapon BLAS (mask 0x02),
-                │                     per-frame TLAS, optional VK_EXT_opacity_micromap (OMM),
-                │                     4096x4096 (32x32 128x128-tile) sub-texel AA RGBA8 2D texture atlas
+                │                     per-frame TLAS, optional VK_EXT_opacity_micromap (OMM)
+                ├─ vk_textures.c    : Level cache for native RGBA8 images, mipmaps and compatibility tiles
                 ├─ vk_pathtrace.c   : rtMode=0 Raster PBR, rtMode=1 RT Hybrid, rtMode=2 Multi-Bounce PT GI,
                 │                     albedo-demodulated SVGF (temporal + 3x à-trous),
                 │                     contiguous 11x11 Gaussian chromatic HDR emissive bloom, CAS, SDR output, 2D UI
@@ -65,7 +65,7 @@ transfer in place.
 
 ### Backend limits
 
-Classic remains the default. The newer world renderers follow the Classic alternating triangle split and the sector's stored RGB values. This preserves the gradient between authored corners. The Vulkan atlas can also carry palette emission. Traced lighting clamps stale history when illumination changes without camera motion.
+Classic remains the default. The newer world renderers follow the Classic alternating triangle split and the sector's stored RGB values. This preserves the gradient between authored corners. Vulkan materials can also carry palette emission. Traced lighting clamps stale history when illumination changes without camera motion.
 
 The game normally presents SDR through OpenGL. Vulkan renders offscreen and uses a GPU readback and upload. Windows x64 also has experimental scRGB presentation for Vulkan gameplay. This uses a separate linear RGBA16F output and a D3D11 child swapchain on an HDR-enabled display. Enable HDR in Windows first. Menus, captures, exclusive fullscreen, unsupported displays and failed presentation use SDR. The extra transfers can be expensive. Capture files do not establish live HDR output.
 
@@ -190,12 +190,57 @@ The table includes legacy requests for profile compatibility. See Backend limits
 
 ## 4. JKGM PBR `materials.json` / `metadata.json` Specification
 
-For JK and MotS on Vulkan, the engine copies replacement colors and glow
-maps into 128 × 128 RGBA tiles. It keeps the original MAT dimensions for
-texture coordinates. A glow factor scales the light from the map, so
-dark parts of a sign can stay dark. A missing replacement falls back to
-the original material. The atlas limits texture detail and this path
-does not use every optional map listed below.
+### Native Vulkan textures
+
+On supported devices, Vulkan uses the source dimensions of the stock
+MAT and JKGM replacement images it receives. A 512 × 1024 replacement
+keeps that shape. A glow map can have a different size. Texture placement
+still follows the original MAT coordinates. A missing replacement uses the
+original material. The glow factor scales the light from the map, so dark
+parts of a sign stay dark.
+
+An effect such as an Enhancement Mod muzzle flash can have zero albedo
+coverage and still emit light. These cards leave the wall and its depth
+visible. When every such JKGM card lacks an emission map, for example
+while the weapon is idle, Vulkan skips the extra glow pass or ray queries.
+The cards still stay invisible to shadow and visibility rays.
+For active effects, Vulkan projects the emitting triangles to a rectangle
+in render pixels. Raster uses that rectangle as a scissor. Hybrid and
+path tracing skip the extra primary rays outside it. The bounds include
+a margin for sampling and jitter. If an effect crosses the camera plane,
+the renderer conservatively checks the whole frame.
+
+Raster, hybrid and path tracing share these images. Raster uses mipmaps
+and the existing anisotropy setting on minified detail. Small stock MATs
+keep their crisp pixel edges. Cutout visibility rays sample level zero.
+The cache does not require GPU lighting or PBR to be switched on. This
+change covers base color, alpha and emission. It does not add support for
+the other optional PBR maps below.
+
+The engine uploads each image on first use and releases the cached images
+when the level changes. The native GPU budget defaults to 512 MiB, capped
+at one eighth of the largest local memory heap. It includes the allocations
+for the mip chains. A separate CPU allowance of the same size covers
+level-owned JKGM pixels and MATs over 2,048 pixels on either axis.
+Game data, the OpenGL cache, staging and frame buffers use additional
+memory. The GPU cache can hold up to 2,048 native images per level.
+Each color and glow pair uses two entries.
+
+- Set `OPENJKDF2_VK_TEXTURE_MB` before launch to choose a budget in MiB
+  (1–2048). Set it to `0` to force the previous 128 × 128 tiles. Unset it
+  to restore automatic selection.
+- A device without the required non-uniform indexing, partially bound
+  descriptors, image limits or linear blits uses the compatibility shaders.
+  On other devices a map that exceeds the budget or the device dimensions
+  can use a tile alongside native images. The 64 MiB atlas holds up to
+  1,024 tiles and is allocated on demand on the native path.
+- Set `OPENJKDF2_VK_TEXTURE_TRACE=1` for diagnostics on standard error.
+  Each new image reports its source size at upload, whether the CPU already
+  reduced it, the selected path and the mip count. Batch summaries report
+  native image count, allocated bytes, atlas usage and filter setting.
+  For example, `src=512x1024 reduced=0 native=1 levels=11` means the
+  base image kept its dimensions and Vulkan generated ten smaller levels.
+  Leave tracing off when timing gameplay.
 
 Existing JKGM material replacement packs (`albedo_map`, `emissive_map`, `displacement_map`, `displacement_factor`, `albedo_factor`, `emissive_factor`) use the original material keys. Phase 2 extends `materials.json` and `metadata.json` with optional PBR maps and scalar factors:
 

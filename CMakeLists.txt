@@ -450,13 +450,7 @@ else()
                 ${PROJECT_SOURCE_DIR}/src/Platform/std3D_scene.c
             )
             if(OPENJKDF2_HAS_VULKAN)
-                list(APPEND GFX_MODERN_TEST_SRCS
-                    ${PROJECT_SOURCE_DIR}/src/Platform/Vulkan/vk_backend.c
-                    ${PROJECT_SOURCE_DIR}/src/Platform/Vulkan/vk_upscalers.c
-                    ${PROJECT_SOURCE_DIR}/src/Platform/Vulkan/vk_rt.c
-                    ${PROJECT_SOURCE_DIR}/src/Platform/Vulkan/vk_pathtrace.c
-                    ${PROJECT_SOURCE_DIR}/src/Platform/Vulkan/vk_dispatch.c
-                )
+                list(APPEND GFX_MODERN_TEST_SRCS ${OPENJKDF2_VK_SRCS})
             endif()
             add_executable(gfx_modern_tests ${GFX_MODERN_TEST_SRCS})
             if(OPENJKDF2_HAS_VULKAN)

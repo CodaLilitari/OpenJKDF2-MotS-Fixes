@@ -43,9 +43,13 @@
 #include "Platform/std3D.h"
 #include "Platform/std3D_modern.h"
 #include "Platform/std3D_scene.h"
-#if defined(SDL2_RENDER) && defined(TARGET_CAN_JKGM) && defined(OPENJKDF2_VULKAN_BACKEND) && OPENJKDF2_VULKAN_BACKEND
+#if defined(OPENJKDF2_VULKAN_BACKEND) && OPENJKDF2_VULKAN_BACKEND
+#include "Platform/Vulkan/vk_dispatch.h"
+#if defined(SDL2_RENDER) && defined(TARGET_CAN_JKGM)
 #include "Platform/GL/jkgm.h"
+#include "Platform/GL/jkgm_atlas.h"
 #define SITHRENDER_JKGM_ATLAS 1
+#endif
 #endif
 #include "Primitives/rdMath.h"
 #include "stdPlatform.h"
@@ -827,25 +831,32 @@ typedef struct sithRender_cpuAlbedoEntry_t
     uint32_t    height;
     uint8_t*    rgba;
     uint8_t*    emission;
+    uint32_t    emissionW, emissionH, atlasMask;
 } sithRender_cpuAlbedoEntry_t;
 
 static sithRender_cpuAlbedoEntry_t sithRender_cpuAlbedoCache[SITHRENDER_CPU_ALBEDO_CACHE_CAP];
 
+// Added: bound the CPU storage added by replacements and oversized MATs.
+// Keep the existing stock conversion independent of the native GPU budget.
+static size_t sithRender_extraMapBytes;
+static size_t sithRender_ExtraMapRoom(void)
+{
+#if defined(OPENJKDF2_VULKAN_BACKEND) && OPENJKDF2_VULKAN_BACKEND
+    size_t budget = vk_dispatch_texture_budget();
+    return budget > sithRender_extraMapBytes ? budget - sithRender_extraMapBytes : 0;
+#else
+    return 0;
+#endif
+}
+
 static void sithRender_FreeCpuAlbedoCache(void)
 {
     for (uint32_t i = 0; i < SITHRENDER_CPU_ALBEDO_CACHE_CAP; ++i) {
-        if (sithRender_cpuAlbedoCache[i].rgba) {
-            free(sithRender_cpuAlbedoCache[i].rgba);
-            sithRender_cpuAlbedoCache[i].rgba = NULL;
-        }
+        free(sithRender_cpuAlbedoCache[i].rgba);
         free(sithRender_cpuAlbedoCache[i].emission);
-        sithRender_cpuAlbedoCache[i].emission = NULL;
-        sithRender_cpuAlbedoCache[i].packKey = NULL;
-        sithRender_cpuAlbedoCache[i].vbufKey = NULL;
-        sithRender_cpuAlbedoCache[i].palKey = NULL;
-        sithRender_cpuAlbedoCache[i].width = 0;
-        sithRender_cpuAlbedoCache[i].height = 0;
     }
+    memset(sithRender_cpuAlbedoCache, 0, sizeof(sithRender_cpuAlbedoCache));
+    sithRender_extraMapBytes = 0;
 }
 
 static uint8_t sithRender_ExpandChannelBits(uint32_t v, uint32_t bits)
@@ -862,18 +873,18 @@ static const uint8_t* sithRender_GetCpuAlbedoRgba(tVBuffer* vbuf,
                                                   int alphaEn,
                                                   uint32_t transparentIdx,
                                                   uint32_t* outW,
-                                                  uint32_t* outH)
+                                                  uint32_t* outH,
+                                                  uint32_t* outAtlasMask)
 {
+    *outAtlasMask = 0;
     *outEmission = NULL;
     if (outW) *outW = 0;
     if (outH) *outH = 0;
     if (!vbuf || vbuf->format.width <= 0 || vbuf->format.height <= 0)
         return NULL;
 
-    uint32_t w = (uint32_t)vbuf->format.width;
-    uint32_t h = (uint32_t)vbuf->format.height;
-    if (w > 2048u || h > 2048u)
-        return NULL;
+    const uint32_t srcW = (uint32_t)vbuf->format.width;
+    const uint32_t srcH = (uint32_t)vbuf->format.height;
 
     uintptr_t hVal = (uintptr_t)vbuf ^ ((uintptr_t)pal << 1) ^ ((uintptr_t)alphaEn * 1315423911u);
     uint32_t mask = SITHRENDER_CPU_ALBEDO_CACHE_CAP - 1u;
@@ -882,6 +893,22 @@ static const uint8_t* sithRender_GetCpuAlbedoRgba(tVBuffer* vbuf,
     for (uint32_t probe = 0; probe < SITHRENDER_CPU_ALBEDO_CACHE_CAP; ++probe) {
         sithRender_cpuAlbedoEntry_t* e = &sithRender_cpuAlbedoCache[(slot + probe) & mask];
         if (!e->vbufKey && !e->packKey) {
+            uint32_t w = srcW, h = srcH;
+            // Altered: admit large MATs by valid backing storage and available
+            // bytes instead of dropping them at the old 2048-pixel edge.
+            const int large = srcW > 2048u || srcH > 2048u;
+            int tile = 0;
+            if (large) {
+                const unsigned bpp = vbuf->format.format.is16bit ? 2u : 1u;
+                if (vbuf->format.rowSize <= 0 || vbuf->format.size <= 0 ||
+                    srcW > (uint32_t)vbuf->format.rowSize / bpp ||
+                    srcH > (size_t)vbuf->format.size / (size_t)vbuf->format.rowSize)
+                    return NULL;
+                // Paletted MATs can need a second RGBA allocation for glow.
+                size_t maxBytesPerPixel = bpp == 1u && lightTable ? 8u : 4u;
+                tile = srcW > sithRender_ExtraMapRoom() / maxBytesPerPixel / srcH;
+                if (tile) w = h = STD3D_SCENE_ATLAS_TILE;
+            }
             if (!stdDisplay_VBufferLock(vbuf))
                 return NULL;
             const uint8_t* srcBase = (const uint8_t*)vbuf->surface_lock_alloc;
@@ -891,13 +918,27 @@ static const uint8_t* sithRender_GetCpuAlbedoRgba(tVBuffer* vbuf,
             }
 
             uint8_t* dst = (uint8_t*)malloc((size_t)w * (size_t)h * 4u);
+            if (!dst && large && !tile) {
+                tile = 1;
+                w = h = STD3D_SCENE_ATLAS_TILE;
+                dst = (uint8_t*)malloc((size_t)w * h * 4u);
+            }
             if (!dst) {
                 stdDisplay_VBufferUnlock(vbuf);
                 return NULL;
             }
 
+            // Only the compatibility tile needs resampling. Index the source
+            // using its original pitch, including any SDL row padding.
+            uint32_t xs[STD3D_SCENE_ATLAS_TILE], ys[STD3D_SCENE_ATLAS_TILE];
+            if (tile) {
+                for (uint32_t i = 0; i < STD3D_SCENE_ATLAS_TILE; ++i) {
+                    xs[i] = (uint32_t)((2u * i + 1u) * (uint64_t)srcW / (2u * STD3D_SCENE_ATLAS_TILE));
+                    ys[i] = (uint32_t)((2u * i + 1u) * (uint64_t)srcH / (2u * STD3D_SCENE_ATLAS_TILE));
+                }
+            }
             if (vbuf->format.format.is16bit) {
-                uint32_t pitch = (vbuf->format.rowSize >= w * 2u) ? vbuf->format.rowSize : (w * 2u);
+                uint32_t pitch = (vbuf->format.rowSize >= srcW * 2u) ? vbuf->format.rowSize : (srcW * 2u);
 #ifndef RDMATERIAL_MINIMIZE_STRUCTS
                 uint32_t rBits = vbuf->format.format.r_bits;
                 uint32_t gBits = vbuf->format.format.g_bits;
@@ -911,10 +952,10 @@ static const uint8_t* sithRender_GetCpuAlbedoRgba(tVBuffer* vbuf,
                 uint32_t rBits = 5u, gBits = 6u, bBits = 5u, rShift = 11u, gShift = 5u, bShift = 0u;
 #endif
                 for (uint32_t y = 0; y < h; ++y) {
-                    const uint16_t* row = (const uint16_t*)(srcBase + (size_t)y * pitch);
+                    const uint16_t* row = (const uint16_t*)(srcBase + (size_t)(tile ? ys[y] : y) * pitch);
                     uint8_t* outRow = dst + (size_t)y * w * 4u;
                     for (uint32_t x = 0; x < w; ++x) {
-                        uint16_t px = row[x];
+                        uint16_t px = row[tile ? xs[x] : x];
                         uint8_t r8, g8, b8, a8;
                         if (hasFmt) {
                             uint32_t rv = (px >> rShift) & ((1u << rBits) - 1u);
@@ -945,14 +986,15 @@ static const uint8_t* sithRender_GetCpuAlbedoRgba(tVBuffer* vbuf,
                     }
                 }
             } else {
-                uint32_t pitch = (vbuf->format.rowSize >= w) ? vbuf->format.rowSize : w;
+                uint32_t pitch = (vbuf->format.rowSize >= srcW) ? vbuf->format.rowSize : srcW;
                 const rdColor24* usePal = pal ? pal : (const rdColor24*)vbuf->palette;
                 uint8_t tIdx = (uint8_t)(transparentIdx & 0xFFu);
+                int triedGlow = 0;
                 for (uint32_t y = 0; y < h; ++y) {
-                    const uint8_t* row = srcBase + (size_t)y * pitch;
+                    const uint8_t* row = srcBase + (size_t)(tile ? ys[y] : y) * pitch;
                     uint8_t* outRow = dst + (size_t)y * w * 4u;
                     for (uint32_t x = 0; x < w; ++x) {
-                        uint8_t idx = row[x];
+                        uint8_t idx = row[tile ? xs[x] : x];
                         if (usePal) {
                             outRow[x * 4u + 0u] = usePal[idx].r;
                             outRow[x * 4u + 1u] = usePal[idx].g;
@@ -970,8 +1012,10 @@ static const uint8_t* sithRender_GetCpuAlbedoRgba(tVBuffer* vbuf,
                             float luma = .2126f * base.r + .7152f * base.g + .0722f * base.b;
                             float glow = .2126f * dark.r + .7152f * dark.g + .0722f * dark.b;
                             if (glow > 40.0f && glow >= .75f * luma) {
-                                if (!e->emission)
+                                if (!triedGlow) {
+                                    triedGlow = 1;
                                     e->emission = (uint8_t*)calloc((size_t)w * h, 4);
+                                }
                                 if (e->emission) {
                                     uint8_t* px = e->emission + 4u * (y * w + x);
                                     px[0] = dark.r; px[1] = dark.g; px[2] = dark.b; px[3] = 255;
@@ -984,6 +1028,9 @@ static const uint8_t* sithRender_GetCpuAlbedoRgba(tVBuffer* vbuf,
 
             stdDisplay_VBufferUnlock(vbuf);
 
+            e->atlasMask = tile ? 3u : 0u;
+            if (large && !tile)
+                sithRender_extraMapBytes += (size_t)w * h * (e->emission ? 8u : 4u);
             e->vbufKey        = (const void*)vbuf;
             e->palKey         = (const void*)pal;
             e->alphaEn        = alphaEn;
@@ -992,6 +1039,7 @@ static const uint8_t* sithRender_GetCpuAlbedoRgba(tVBuffer* vbuf,
             e->height         = h;
             e->rgba           = dst;
             *outEmission = e->emission;
+            *outAtlasMask = e->atlasMask;
             if (outW) *outW = w;
             if (outH) *outH = h;
             return dst;
@@ -1001,6 +1049,7 @@ static const uint8_t* sithRender_GetCpuAlbedoRgba(tVBuffer* vbuf,
             if (outW) *outW = e->width;
             if (outH) *outH = e->height;
             *outEmission = e->emission;
+            *outAtlasMask = e->atlasMask;
             return e->rgba;
         }
     }
@@ -1008,9 +1057,9 @@ static const uint8_t* sithRender_GetCpuAlbedoRgba(tVBuffer* vbuf,
 }
 
 #ifdef SITHRENDER_JKGM_ATLAS
-// Added: the atlas keys its tiles by pixel address. Keep those addresses
+// Vulkan keys its images by pixel address. Keep those addresses
 // stable until the level changes even if GL evicts or reuses a surface.
-static int sithRender_UsePackTiles(const rdDDrawSurface* dds, std3D_sceneMaterial_t* sm)
+static int sithRender_UsePackMaps(const rdDDrawSurface* dds, std3D_sceneMaterial_t* sm)
 {
     const void* key = dds->cache_entry;
     if (!key || !dds->texture_loaded || !dds->texture_id) return 0;
@@ -1020,13 +1069,28 @@ static int sithRender_UsePackTiles(const rdDDrawSurface* dds, std3D_sceneMateria
     for (uint32_t probe = 0; probe < SITHRENDER_CPU_ALBEDO_CACHE_CAP; ++probe) {
         sithRender_cpuAlbedoEntry_t* e = &sithRender_cpuAlbedoCache[(slot + probe) & mask];
         if (!e->vbufKey && !e->packKey) {
-            if (!jkgm_make_atlas_tiles(dds, &e->rgba, &e->emission)) return 0;
+            size_t room = sithRender_ExtraMapRoom();
+            size_t before = room;
+            jkgm_scene_map_t color, glow;
+            if (!jkgm_make_scene_maps(dds, &color, &glow, &room)) return 0;
+            sithRender_extraMapBytes += before - room;
+            e->rgba = color.rgba;
+            e->width = color.width;
+            e->height = color.height;
+            e->emission = glow.rgba;
+            e->emissionW = glow.width;
+            e->emissionH = glow.height;
+            e->atlasMask = color.reduced | (glow.reduced << 1);
             e->packKey = key;
         }
         if (e->packKey == key && !!e->emission == !!dds->emissive_texture_id) {
             sm->cpuAlbedoRgba = e->rgba;
             sm->cpuEmissiveRgba = e->emission;
-            sm->cpuAlbedoW = sm->cpuAlbedoH = STD3D_SCENE_ATLAS_TILE;
+            sm->cpuAlbedoW = e->width;
+            sm->cpuAlbedoH = e->height;
+            sm->cpuEmissiveW = e->emissionW;
+            sm->cpuEmissiveH = e->emissionH;
+            sm->cpuAtlasMask = e->atlasMask;
             sm->flags |= STD3D_MAT_FLAG_JKGM_ATLAS;
             return 1;
         }
@@ -1191,7 +1255,7 @@ static uint32_t sithRender_CaptureMaterialToScene(std3D_sceneFrame_t* scene,
                 // CPU texels. Keep MAT dimensions above for JKL/3DO UVs.
                 if (mcfg && mcfg->rendererBackend == STD3D_BACKEND_VULKAN) {
 #ifdef SITHRENDER_JKGM_ATLAS
-                    if (dds && tex->has_jkgm_override && !sithRender_UsePackTiles(dds, &sm)) {
+                    if (dds && tex->has_jkgm_override && !sithRender_UsePackMaps(dds, &sm)) {
                         // Preserve stock palette glow on fallback. A discarded
                         // map's multiplier must never become uniform light.
                         memset(sm.emissiveFactor, 0, sizeof(sm.emissiveFactor));
@@ -1205,7 +1269,7 @@ static uint32_t sithRender_CaptureMaterialToScene(std3D_sceneFrame_t* scene,
                                 (sithWorld_g_pCurrentWorld && sithWorld_g_pCurrentWorld->colormaps ?
                                  (const uint8_t*)sithWorld_g_pCurrentWorld->colormaps->lightlevel : NULL),
                             &sm.cpuEmissiveRgba, alphaEn, tex->color_transparent,
-                            &sm.cpuAlbedoW, &sm.cpuAlbedoH);
+                            &sm.cpuAlbedoW, &sm.cpuAlbedoH, &sm.cpuAtlasMask);
                     }
                 }
             }

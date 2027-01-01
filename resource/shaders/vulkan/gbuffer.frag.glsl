@@ -1,13 +1,14 @@
 #version 460
 #extension GL_GOOGLE_include_directive : require
+#ifdef OJ_NATIVE_TEXTURES
+#extension GL_EXT_nonuniform_qualifier : require
+#endif
 /*
  * OpenJKDF2 Phase 3 — Vulkan Raster G-Buffer + PBR + Texture Atlas + Capsule Lightsaber Fragment Shader
  * SPDX-License-Identifier: 0BSD
  */
 
 const float PI = 3.14159265359;
-// Specialize the same shader for the additive raster-only effect pass.
-layout(constant_id = 0) const uint glowPass = 0u;
 const uint SURF_ALPHA_TEST  = (1u << 0);
 const uint SURF_SKY         = (1u << 2);
 const uint SURF_WATER       = (1u << 3);
@@ -15,10 +16,6 @@ const uint SURF_METAL       = (1u << 4);
 const uint SURF_FULLBRIGHT  = (1u << 5);
 const uint SURF_SABER_BLADE = (1u << 9);
 const uint SURF_UNLIT       = (1u << 10);
-const uint ATLAS_INVALID    = 0xFFFFFFFFu;
-const uint ATLAS_GRID       = 32u;
-const int  ATLAS_TILE_I     = 128;
-const float ATLAS_TILE      = 128.0;
 
 layout(std140, set = 0, binding = 0) uniform SceneUBO {
     mat4 view;
@@ -73,31 +70,15 @@ layout(location = 6) flat in uvec2 inMatFlags;
 layout(location = 7) in float inLinearDepth;
 
 layout(location = 0) out vec4 outDirectHdr;
+#ifndef OJ_GLOW_PASS
 layout(location = 1) out vec4 outAlbedoMetallic;
 layout(location = 2) out vec4 outNormalRoughness;
 layout(location = 3) out vec4 outWorldPosDepth;
 layout(location = 4) out vec2 outMotionVectors;
+#endif
 
-vec4 sampleAtlas(uint tileIdx, vec2 uv)
-{
-    ivec2 base = ivec2(int(tileIdx % ATLAS_GRID) * ATLAS_TILE_I,
-                       int(tileIdx / ATLAS_GRID) * ATLAS_TILE_I);
-    vec2 p = fract(uv) * ATLAS_TILE - vec2(0.5);
-    /* Sub-texel anti-aliased 1997 pixel-art filtering: 1-screen-pixel crisp edges when
-     * magnified up close, smooth 4-tap wrapped bilinear when minified in the distance. */
-    vec2 fw = max(fwidth(uv) * ATLAS_TILE, vec2(1e-4));
-    vec2 f = clamp((fract(p) - 0.5) / min(fw, vec2(1.0)) + 0.5, 0.0, 1.0);
-    ivec2 i0 = ivec2(floor(p));
-    ivec2 p00 = ivec2(i0.x & 127,       i0.y & 127);
-    ivec2 p10 = ivec2((i0.x + 1) & 127, i0.y & 127);
-    ivec2 p01 = ivec2(i0.x & 127,       (i0.y + 1) & 127);
-    ivec2 p11 = ivec2((i0.x + 1) & 127, (i0.y + 1) & 127);
-    vec4 c00 = texelFetch(uAlbedoAtlas, base + p00, 0);
-    vec4 c10 = texelFetch(uAlbedoAtlas, base + p10, 0);
-    vec4 c01 = texelFetch(uAlbedoAtlas, base + p01, 0);
-    vec4 c11 = texelFetch(uAlbedoAtlas, base + p11, 0);
-    return mix(mix(c00, c10, f.x), mix(c01, c11, f.x), f.y);
-}
+#define OJ_RASTER
+#include "material_textures.inc"
 
 vec3 srgbToLinear(vec3 c)
 {
@@ -138,33 +119,35 @@ void main()
         metallic = 0.0;
     }
 
-    // A zero-coverage card is not opaque geometry. Exclude it from the opaque
-    // G-buffer in both raster and RT hybrid passes; raster composites it via the
-    // specialized glowPass=1 additive pass, while RT hybrid traces it in compute.
-    bool glowOnly = matAlbedo.a == 0.0 && (sFlags & SURF_SABER_BLADE) == 0u;
-    if ((glowPass != 0u) != glowOnly)
-        discard;
-
-    bool hasTex = (atlasTile != ATLAS_INVALID);
     vec2 faceUv = (sFlags & SURF_SKY) != 0u ? skyPictureUv(inUv, inColor.r, inWorldPos) : inUv;
-    vec4 texSample = hasTex ? sampleAtlas(atlasTile, faceUv) : vec4(1.0);
+    vec2 dx = dFdx(faceUv), dy = dFdy(faceUv);
+    // Keep zero-coverage cards out of the opaque G-buffer. The separate raster
+    // pass writes just HDR, and hybrid traces its overlay in compute.
+    bool glowOnly = matAlbedo.a == 0.0 && (sFlags & SURF_SABER_BLADE) == 0u;
+#ifdef OJ_GLOW_PASS
+    if (!glowOnly) discard;
+#else
+    if (glowOnly) discard;
+#endif
+    bool hasTex = (atlasTile != ATLAS_INVALID);
+    bool isPack = (matFlags & (1u << 12u)) != 0u;
+    vec4 texSample = hasTex ? sampleMaterial(atlasTile, faceUv, dx, dy, isPack) : vec4(1.0);
     uint emitTile = emissionTile(matFlags);
-    vec3 glow = emitTile == ATLAS_INVALID ? vec3(0.0) : sampleAtlas(emitTile, faceUv).rgb;
+    vec3 glow = emitTile == ATLAS_INVALID ? vec3(0.0) : sampleMaterial(emitTile, faceUv, dx, dy, isPack).rgb;
     matEmissive = materialEmission(matFlags, matEmissive, glow);
-    if (glowOnly) {
-        vec3 emission = matEmissive * 0.85 * texSample.a * inColor.a;
-        if ((sFlags & (1u << 7)) == 0u)
-            emission = applySceneFog(emission, inLinearDepth) -
-                       applySceneFog(vec3(0.0), inLinearDepth);
-        outDirectHdr = vec4(max(emission, vec3(0.0)), 0.0);
-        return;
-    }
+#ifdef OJ_GLOW_PASS
+    vec3 emission = matEmissive * 0.85 * texSample.a * inColor.a;
+    if ((sFlags & (1u << 7)) == 0u)
+        emission = applySceneFog(emission, inLinearDepth) -
+                   applySceneFog(vec3(0.0), inLinearDepth);
+    outDirectHdr = vec4(max(emission, vec3(0.0)), 0.0);
+#else
     float alpha = texSample.a * inColor.a * matAlbedo.a;
     if ((sFlags & SURF_ALPHA_TEST) != 0u && alpha < 0.5) {
         discard;
     }
 
-    // The atlas and the material multiplier are both display-referred.
+    // The texture and the material multiplier are both display-referred.
     vec3 albedo = srgbToLinear(texSample.rgb * matAlbedo.rgb);
 
     vec3 N = normalize(inNormal);
@@ -260,4 +243,5 @@ void main()
     outAlbedoMetallic  = vec4(albedo, metallic);
     outNormalRoughness = vec4(N, roughness);
     outMotionVectors   = mv;
+#endif
 }

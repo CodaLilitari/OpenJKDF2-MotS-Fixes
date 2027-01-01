@@ -4,6 +4,17 @@ This file records behavior, compatibility, build, and validation changes made
 for this fork.  Upstream history remains available in Git; this log describes
 the fork-specific delta and the evidence used to justify it.
 
+## Unreleased
+
+- The Vulkan renderer can keep the full resolution of stock textures and
+  JKGM replacement colors, cutouts and glow maps. It shares these images
+  across raster, hybrid and path tracing, with mipmaps and a level memory
+  budget. Devices without the needed features keep the previous tiles.
+  Empty JKGM muzzle flashes no longer trigger an extra glow pass or
+  overlay rays while the weapon is idle. When a flash is visible, Vulkan
+  limits the extra work to the area that can contain the effect.
+  [Texture settings and diagnostics](docs/MODERN_GRAPHICS.md#native-vulkan-textures).
+
 ## 2026-12-31 · Bounded collision search stack (`openjedaii-2026.12.31.3`)
 
 - Bound the static collision search stack in `src/Engine/sithCollision.c` and

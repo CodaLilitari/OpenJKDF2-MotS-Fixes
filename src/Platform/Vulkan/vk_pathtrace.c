@@ -7,6 +7,7 @@
 #include "vk_pathtrace.h"
 #include "vk_shaders_spv.h"
 
+#include <math.h>
 #include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -201,13 +202,16 @@ static int vk_create_gbuffer_pipeline(vk_pathtrace_t* pt, vk_context_t* ctx)
     VkPipelineLayoutCreateInfo plci;
     memset(&plci, 0, sizeof(plci));
     plci.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
-    plci.setLayoutCount = 1;
-    plci.pSetLayouts = &pt->gbufferSetLayout;
+    VkDescriptorSetLayout layouts[] = { pt->gbufferSetLayout, pt->textureLayout };
+    plci.setLayoutCount = pt->textureLayout ? 2u : 1u;
+    plci.pSetLayouts = layouts;
     if (ctx->fn.CreatePipelineLayout(ctx->device, &plci, NULL, &pt->gbufferPipeLayout) != VK_SUCCESS) return 0;
 
     VkShaderModule vertMod = VK_NULL_HANDLE, fragMod = VK_NULL_HANDLE;
     if (!vk_backend_create_shader_module(ctx, vk_spv_gbuffer_vert, vk_spv_gbuffer_vert_size, &vertMod) ||
-        !vk_backend_create_shader_module(ctx, vk_spv_gbuffer_frag, vk_spv_gbuffer_frag_size, &fragMod)) {
+        !vk_backend_create_shader_module(ctx,
+            pt->textureLayout ? vk_spv_gbuffer_frag_native : vk_spv_gbuffer_frag,
+            pt->textureLayout ? vk_spv_gbuffer_frag_native_size : vk_spv_gbuffer_frag_size, &fragMod)) {
         if (vertMod) ctx->fn.DestroyShaderModule(ctx->device, vertMod, NULL);
         if (fragMod) ctx->fn.DestroyShaderModule(ctx->device, fragMod, NULL);
         return 0;
@@ -329,13 +333,15 @@ static int vk_create_gbuffer_pipeline(vk_pathtrace_t* pt, vk_context_t* ctx)
     gpci.layout = pt->gbufferPipeLayout;
 
     VkResult res = ctx->fn.CreateGraphicsPipelines(ctx->device, VK_NULL_HANDLE, 1, &gpci, NULL, &pt->gbufferPipeline);
+    VkShaderModule glowMod = VK_NULL_HANDLE;
+    if (res == VK_SUCCESS && !vk_backend_create_shader_module(ctx,
+            pt->textureLayout ? vk_spv_glow_frag_native : vk_spv_glow_frag,
+            pt->textureLayout ? vk_spv_glow_frag_native_size : vk_spv_glow_frag_size, &glowMod))
+        res = VK_ERROR_INITIALIZATION_FAILED;
     if (res == VK_SUCCESS) {
         /* One HDR color attachment, additive RGB only. Preserve the packed
          * lighting hint (alpha), depth, normals, and underlying motion. */
-        const uint32_t glowPass = 1u;
-        const VkSpecializationMapEntry entry = {0u, 0u, sizeof(glowPass)};
-        const VkSpecializationInfo spec = {1u, &entry, sizeof(glowPass), &glowPass};
-        stages[1].pSpecializationInfo = &spec;
+        stages[1].module = glowMod;
         ds.depthWriteEnable = VK_FALSE;
         blends[0].blendEnable = VK_TRUE;
         blends[0].srcColorBlendFactor = VK_BLEND_FACTOR_ONE;
@@ -350,6 +356,7 @@ static int vk_create_gbuffer_pipeline(vk_pathtrace_t* pt, vk_context_t* ctx)
         rendInfo.colorAttachmentCount = 1;
         res = ctx->fn.CreateGraphicsPipelines(ctx->device, VK_NULL_HANDLE, 1, &gpci, NULL, &pt->glowOverlayPipeline);
     }
+    if (glowMod) ctx->fn.DestroyShaderModule(ctx->device, glowMod, NULL);
     ctx->fn.DestroyShaderModule(ctx->device, vertMod, NULL);
     ctx->fn.DestroyShaderModule(ctx->device, fragMod, NULL);
     return (res == VK_SUCCESS) ? 1 : 0;
@@ -525,17 +532,22 @@ static int vk_create_rt_and_compute_pipelines(vk_pathtrace_t* pt, vk_context_t* 
             VkPipelineLayoutCreateInfo plci;
             memset(&plci, 0, sizeof(plci));
             plci.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO;
-            plci.setLayoutCount = 1;
-            plci.pSetLayouts = &pt->rtHybridSetLayout;
+            VkDescriptorSetLayout layouts[] = { pt->rtHybridSetLayout, pt->textureLayout };
+            plci.setLayoutCount = pt->textureLayout ? 2u : 1u;
+            plci.pSetLayouts = layouts;
             VkResult layoutH = ctx->fn.CreatePipelineLayout(ctx->device, &plci, NULL, &pt->rtHybridPipeLayout);
 
-            plci.pSetLayouts = &pt->pathtraceSetLayout;
+            layouts[0] = pt->pathtraceSetLayout;
             VkResult layoutP = ctx->fn.CreatePipelineLayout(ctx->device, &plci, NULL, &pt->pathtracePipeLayout);
 
-            int okH = layoutH == VK_SUCCESS && vk_create_compute_pipe(ctx, vk_spv_rt_hybrid_comp, vk_spv_rt_hybrid_comp_size,
-                                             pt->rtHybridPipeLayout, &pt->rtHybridPipeline);
-            int okP = layoutP == VK_SUCCESS && vk_create_compute_pipe(ctx, vk_spv_pathtrace_comp, vk_spv_pathtrace_comp_size,
-                                             pt->pathtracePipeLayout, &pt->pathtracePipeline);
+            int okH = layoutH == VK_SUCCESS && vk_create_compute_pipe(ctx,
+                    pt->textureLayout ? vk_spv_rt_hybrid_comp_native : vk_spv_rt_hybrid_comp,
+                    pt->textureLayout ? vk_spv_rt_hybrid_comp_native_size : vk_spv_rt_hybrid_comp_size,
+                    pt->rtHybridPipeLayout, &pt->rtHybridPipeline);
+            int okP = layoutP == VK_SUCCESS && vk_create_compute_pipe(ctx,
+                    pt->textureLayout ? vk_spv_pathtrace_comp_native : vk_spv_pathtrace_comp,
+                    pt->textureLayout ? vk_spv_pathtrace_comp_native_size : vk_spv_pathtrace_comp_size,
+                    pt->pathtracePipeLayout, &pt->pathtracePipeline);
             pt->stats.rtPipelinesCompiled = (okH && okP) ? 1 : 0;
         }
     }
@@ -650,10 +662,12 @@ static int vk_allocate_descriptors(vk_pathtrace_t* pt, vk_context_t* ctx)
     return 1;
 }
 
-int vk_pathtrace_init(vk_pathtrace_t* pt, vk_context_t* ctx, uint32_t width, uint32_t height)
+int vk_pathtrace_init(vk_pathtrace_t* pt, vk_context_t* ctx, uint32_t width, uint32_t height,
+                       VkDescriptorSetLayout textureLayout)
 {
     if (!pt || !ctx || !ctx->initialized) return 0;
     memset(pt, 0, sizeof(*pt));
+    pt->textureLayout = textureLayout;
 
     if (width == 0) width = ctx->renderWidth ? ctx->renderWidth : 640u;
     if (height == 0) height = ctx->renderHeight ? ctx->renderHeight : 480u;
@@ -871,7 +885,7 @@ static void vk_update_descriptors(vk_pathtrace_t* pt, vk_context_t* ctx, vk_rt_s
     VkDescriptorBufferInfo triInfo   = { rt->triBuf.buffer,   0, VK_WHOLE_SIZE };
     VkDescriptorBufferInfo matInfo   = { rt->matBuf.buffer,   0, VK_WHOLE_SIZE };
     VkDescriptorBufferInfo lightInfo = { rt->lightBuf.buffer, 0, VK_WHOLE_SIZE };
-    VkDescriptorImageInfo  atlasInfo = { rt->albedoAtlasSampler, rt->albedoAtlasImg.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL };
+    VkDescriptorImageInfo  atlasInfo = { rt->textures.atlasSampler, rt->textures.atlas.view, VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL };
 
     /* 1. GBuffer descriptors */
     {
@@ -1029,11 +1043,67 @@ static void vk_update_descriptors(vk_pathtrace_t* pt, vk_context_t* ctx, vk_rt_s
     }
 }
 
+/* The glow rays are primary rays. Bound them, and the additive raster
+ * draw, to the screen area touched by the emitting cards. Do not cull
+ * anything from the scene, from visibility tests or from the BVH. */
+static void vk_glow_rect(vk_scene_ubo_t* ubo, const std3D_sceneFrame_t* scene)
+{
+    const float* m = ubo->viewProjUnjittered;
+    int w = (int)ubo->flags[0], h = (int)ubo->flags[1];
+    int left = w, top = h, right = 0, bottom = 0;
+    /* Keep the complete edge pixel, subpixel AA samples and projection jitter. */
+    float padX = 2.0f + 0.5f * w * fabsf(ubo->fogEndDensity[2]);
+    float padY = 2.0f + 0.5f * h * fabsf(ubo->fogEndDensity[3]);
+    for (uint32_t i = 0; i < scene->triCount; ++i) {
+        const std3D_sceneTri_t* t = &scene->tris[i];
+        if (t->matId >= scene->materialCount || (t->surfaceFlags & STD3D_SURF_FLAG_SABER_BLADE))
+            continue;
+        const std3D_sceneMaterial_t* mat = &scene->materials[t->matId];
+        if (mat->albedoFactor[3] != 0.0f ||
+            ((mat->flags & STD3D_MAT_FLAG_JKGM_ATLAS) && !mat->cpuEmissiveRgba))
+            continue;
+        float x0 = (float)w, y0 = (float)h, x1 = 0.0f, y1 = 0.0f;
+        int behind = 0;
+        for (int k = 0; k < 3; ++k) {
+            const float* p = t->v[k].pos;
+            float cw = m[3]*p[0] + m[7]*p[1] + m[11]*p[2] + m[15];
+            if (cw < -1e-4f) { ++behind; continue; }
+            if (!(cw > 1e-4f)) goto full;
+            float x = 0.5f * w * (1.0f + (m[0]*p[0] + m[4]*p[1] + m[8]*p[2] + m[12]) / cw);
+            float y = 0.5f * h * (1.0f - (m[1]*p[0] + m[5]*p[1] + m[9]*p[2] + m[13]) / cw);
+            if (!isfinite(x) || !isfinite(y)) goto full;
+            if (x - padX < x0) x0 = x - padX;
+            if (y - padY < y0) y0 = y - padY;
+            if (x + padX > x1) x1 = x + padX;
+            if (y + padY > y1) y1 = y + padY;
+        }
+        if (behind == 3) continue;
+        if (behind) goto full; /* Clipping at the eye could widen the projection. */
+        /* Reject each box before taking the union. Offscreen cards on
+         * opposite sides must not form a rectangle across the whole view. */
+        if (x0 >= w || y0 >= h || x1 <= 0 || y1 <= 0) continue;
+        if (x0 < left)   left   = x0 <= 0 ? 0 : (int)x0;
+        if (y0 < top)    top    = y0 <= 0 ? 0 : (int)y0;
+        if (x1 > right)  right  = x1 >= w ? w : (int)ceilf(x1);
+        if (y1 > bottom) bottom = y1 >= h ? h : (int)ceilf(y1);
+    }
+    if (left >= right || top >= bottom) return; /* Zero-initialized empty rect. */
+    ubo->glowRect[0] = left;
+    ubo->glowRect[1] = top;
+    ubo->glowRect[2] = right;
+    ubo->glowRect[3] = bottom;
+    return;
+full:
+    ubo->glowRect[2] = w;
+    ubo->glowRect[3] = h;
+}
+
 int vk_pathtrace_render_frame(vk_pathtrace_t* pt, vk_context_t* ctx,
                               vk_rt_scene_t* rt, vk_upscalers_state_t* upscalers,
                               const std3D_sceneFrame_t* scene, const std3D_modernConfig_t* cfg)
 {
-    if (!pt || !pt->initialized || !ctx || !ctx->initialized || !rt) return 0;
+    if (!pt || !pt->initialized || !ctx || !ctx->initialized || !rt ||
+        pt->textureLayout != rt->textures.layout) return 0;
 
     std3D_modernConfig_t localCfg;
     if (cfg) localCfg = *cfg;
@@ -1134,11 +1204,17 @@ int vk_pathtrace_render_frame(vk_pathtrace_t* pt, vk_context_t* ctx,
     }
 
     int useTemporal = temporal && pt->historyValid && scene && scene->camera.hasPrevViewProj;
-    int hasGlowOnly = 0;
+    int hasGlowOnly = 0, needsGlowPass = 0;
     if (scene && scene->materials) {
         for (uint32_t i = 0; i < scene->materialCount; ++i) {
-            if (scene->materials[i].albedoFactor[3] == 0.0f) {
-                hasGlowOnly = 1;
+            const std3D_sceneMaterial_t* m = &scene->materials[i];
+            if (m->albedoFactor[3] != 0.0f) continue;
+            hasGlowOnly = 1;
+            /* An idle JKGM flash cel with no emission map is invisible. It
+             * must still be skipped by visibility rays, but cannot contribute
+             * any light, even with an emissive factor (materialEmission). */
+            if (!(m->flags & STD3D_MAT_FLAG_JKGM_ATLAS) || m->cpuEmissiveRgba) {
+                needsGlowPass = 1;
                 break;
             }
         }
@@ -1157,7 +1233,9 @@ int vk_pathtrace_render_frame(vk_pathtrace_t* pt, vk_context_t* ctx,
     ubo.flags[0] = pt->width;
     ubo.flags[1] = pt->height;
     ubo.flags[2] = useTemporal ? 1u : 0u;
-    ubo.flags[3] = (canRt ? 1u : 0u) | (external ? 2u : 0u) | (hasGlowOnly ? 4u : 0u);
+    if (needsGlowPass && scene->tris) vk_glow_rect(&ubo, scene);
+    ubo.flags[3] = (canRt ? 1u : 0u) | (external ? 2u : 0u) |
+                   (hasGlowOnly ? 4u : 0u) | (needsGlowPass ? 8u : 0u);
 
     ubo.postParams[0] = (float)localCfg.tonemapMode;
     /* Private mode 3 writes scRGB to RGBA16F while preserving the SDR RGBA8
@@ -1256,7 +1334,9 @@ int vk_pathtrace_render_frame(vk_pathtrace_t* pt, vk_context_t* ctx,
         ctx->fn.CmdBeginRendering(cmd, &ri);
         if (rt->rasterVertCount > 0) {
             ctx->fn.CmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pt->gbufferPipeline);
-            ctx->fn.CmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pt->gbufferPipeLayout, 0, 1, &pt->gbufferDescSet, 0, NULL);
+            VkDescriptorSet sets[] = { pt->gbufferDescSet, rt->textures.set };
+            ctx->fn.CmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pt->gbufferPipeLayout,
+                                          0, pt->textureLayout ? 2 : 1, sets, 0, NULL);
             VkViewport vp = { 0.0f, 0.0f, (float)pt->width, (float)pt->height, 0.0f, 1.0f };
             VkRect2D sc = { { 0, 0 }, { pt->width, pt->height } };
             ctx->fn.CmdSetViewport(cmd, 0, 1, &vp);
@@ -1267,7 +1347,7 @@ int vk_pathtrace_render_frame(vk_pathtrace_t* pt, vk_context_t* ctx,
         }
         ctx->fn.CmdEndRendering(cmd);
 
-        if (effMode == STD3D_RT_OFF && rt->rasterVertCount > 0 && hasGlowOnly) {
+        if (effMode == STD3D_RT_OFF && rt->rasterVertCount > 0 && ubo.glowRect[2] > 0) {
             VkMemoryBarrier barrier;
             memset(&barrier, 0, sizeof(barrier));
             barrier.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER;
@@ -1283,6 +1363,11 @@ int vk_pathtrace_render_frame(vk_pathtrace_t* pt, vk_context_t* ctx,
             ri.colorAttachmentCount = 1;
             ctx->fn.CmdBeginRendering(cmd, &ri);
             ctx->fn.CmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_GRAPHICS, pt->glowOverlayPipeline);
+            VkRect2D bounds = {
+                {ubo.glowRect[0], ubo.glowRect[1]},
+                {(uint32_t)(ubo.glowRect[2] - ubo.glowRect[0]), (uint32_t)(ubo.glowRect[3] - ubo.glowRect[1])}
+            };
+            ctx->fn.CmdSetScissor(cmd, 0, 1, &bounds);
             ctx->fn.CmdDraw(cmd, rt->rasterVertCount, 1, 0, 0);
             ctx->fn.CmdEndRendering(cmd);
         }
@@ -1297,7 +1382,9 @@ int vk_pathtrace_render_frame(vk_pathtrace_t* pt, vk_context_t* ctx,
         if (effMode == STD3D_RT_HYBRID) {
             vk_backend_cmd_transition_image(ctx, cmd, &pt->rtRaw, VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_ASPECT_COLOR_BIT);
             ctx->fn.CmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pt->rtHybridPipeline);
-            ctx->fn.CmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pt->rtHybridPipeLayout, 0, 1, &pt->rtHybridDescSet, 0, NULL);
+            VkDescriptorSet sets[] = { pt->rtHybridDescSet, rt->textures.set };
+            ctx->fn.CmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pt->rtHybridPipeLayout,
+                                          0, pt->textureLayout ? 2 : 1, sets, 0, NULL);
             ctx->fn.CmdDispatch(cmd, gx, gy, 1);
             vk_cmd_compute_barrier(ctx, cmd);
         }
@@ -1310,7 +1397,9 @@ int vk_pathtrace_render_frame(vk_pathtrace_t* pt, vk_context_t* ctx,
         vk_backend_cmd_transition_image(ctx, cmd, &pt->motionVectors,          VK_IMAGE_LAYOUT_GENERAL, VK_IMAGE_ASPECT_COLOR_BIT);
 
         ctx->fn.CmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pt->pathtracePipeline);
-        ctx->fn.CmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pt->pathtracePipeLayout, 0, 1, &pt->pathtraceDescSet, 0, NULL);
+        VkDescriptorSet sets[] = { pt->pathtraceDescSet, rt->textures.set };
+        ctx->fn.CmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, pt->pathtracePipeLayout,
+                                      0, pt->textureLayout ? 2 : 1, sets, 0, NULL);
         ctx->fn.CmdDispatch(cmd, gx, gy, 1);
         vk_cmd_compute_barrier(ctx, cmd);
     }
