@@ -1,7 +1,5 @@
 #!/usr/bin/env python3
-"""Extract production jkDSS_SendPlayerLooksTo from src/Dss/jkDSS.c and verify
-authoritative late-join model/looks delivery (including CTF NULL saber material
-fallback) and the order of Stage 4 messages in src/Dss/sithMulti.c."""
+"""Verify competitive join callbacks and targeted spectator appearances."""
 import argparse
 import os
 from pathlib import Path
@@ -26,17 +24,15 @@ def extract_function(rel_path: str, name: str) -> str:
 
 
 def verify_source_invariants() -> None:
-    multi = (SRC / "Dss/sithMulti.c").read_text(encoding="utf-8")
-    m = re.search(
-        r"sithMulti_SyncPlayers\(sithMulti_newPlayerId,\s*1\);(.*?)sithMulti_SendWelcome\(sithMulti_newPlayerId,",
-        multi,
-        re.S,
-    )
-    if not m or "jkDSS_SendPlayerLooksTo" not in m.group(1):
-        raise AssertionError(
-            "Stage 4 in src/Dss/sithMulti.c must call jkDSS_SendPlayerLooksTo "
-            "between sithMulti_SyncPlayers and sithMulti_SendWelcome"
-        )
+    # The welcome fixture exercises activation and roster order. Check here
+    # that the same path reaches the appearance callback we compile below.
+    startup = extract_function("Dss/jkDSS.c", "jkDSS_Startup")
+    activate = extract_function("Dss/sithMulti.c", "sithMulti_ActivateJoined")
+    feed = extract_function("Dss/sithMulti.c", "sithMulti_FeedKeyframe")
+    if "sithMulti_SetHandleridk(jkDSS_idk4)" not in startup or "sithMulti_pfNewPlayerJoinedCallback()" not in activate:
+        raise AssertionError("A new player must trigger the local appearance announcement")
+    if "jkDSS_SendPlayerLooksTo(" not in feed:
+        raise AssertionError("The spectator keyframe must include current player appearances")
 
 
 def main():
@@ -47,7 +43,8 @@ def main():
 
     verify_source_invariants()
 
-    functions = extract_function("Dss/jkDSS.c", "jkDSS_SendPlayerLooksTo")
+    functions = "\n".join(extract_function("Dss/jkDSS.c", name)
+                          for name in ("jkDSS_idk4", "jkDSS_SendPlayerLooksTo"))
     fixture = (SRC / "Tests/late_join_looks_test.c").read_text(encoding="utf-8")
     code = fixture.replace("/* NATIVE_FUNCTIONS */", functions)
     with tempfile.TemporaryDirectory(prefix="late-join-looks-") as temp:

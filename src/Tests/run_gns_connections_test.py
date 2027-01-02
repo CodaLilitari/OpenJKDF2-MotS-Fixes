@@ -12,9 +12,9 @@ SOURCE = ROOT / "src/Platform/Networking/GNS/stdComm_GNS.cpp"
 START = "    void OnSteamNetConnectionStatusChanged( SteamNetConnectionStatusChangedCallback_t *pInfo )\n"
 
 
-def handler(source: str, name: str) -> str:
+def handler(source: str, name: str, signature: str = START) -> str:
     """The class's own function, down to the brace that closes it."""
-    at = source.index(START, source.index(f"class {name}"))
+    at = source.index(signature, source.index(f"class {name}"))
     return source[at:source.index("\n    }\n", at) + 7]
 
 
@@ -28,6 +28,7 @@ def main() -> None:
     multi = (ROOT / "src/Dss/sithMulti.c").read_text(encoding="utf-8")
     at = multi.index("int sithMulti_ShouldReportDisconnect(")
     code = code.replace("/* DISCONNECT */", multi[at:multi.index("\n}", at) + 2])
+    code = code.replace("/* COUNT */", handler(source, "GNSServer", "    int RealConnectedPlayers()"))
     code = code.replace("/* HOST */", handler(source, "GNSServer")).replace("/* GUEST */", handler(source, "GNSClient"))
     with tempfile.TemporaryDirectory(prefix="gns-connections-") as temp:
         work = Path(temp)

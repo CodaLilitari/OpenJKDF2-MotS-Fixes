@@ -672,11 +672,11 @@ private:
                 GNSInfoPacket infoPkt;
                 memset(&infoPkt, 0, sizeof(infoPkt));
                 infoPkt.id = nextId;
+                // Altered: Keep the room limit in the welcome packet. Changing the
+                // level's player count here also changes GetMaxPlayers and the
+                // roster sent to every peer. sithMulti_FindJoinSlot enforces the cap.
                 infoPkt.entry = sithDplayGNS_storedEntry;
                 infoPkt.entry.numPlayers = RealConnectedPlayers();
-                infoPkt.entry.maxPlayers = sithDplayGNS_storedEntry.maxPlayers;
-
-                jkPlayer_maxPlayers = sithDplayGNS_storedEntry.maxPlayers; // Hack?
 
                 uint32_t sendLen = (uint32_t)sizeof(GNSInfoPacketLegacy);
                 if (sithMulti_multiModeFlags & MULTIMODEFLAG_COOP)
@@ -744,20 +744,21 @@ private:
 
     int RealConnectedPlayers()
     {
+        // Altered: As on JK Zone, only count seats available in this session.
+        uint32_t limit = jkPlayer_maxPlayers;
+        if (limit > JKPLAYER_NUM_INFOS)
+            limit = JKPLAYER_NUM_INFOS;
+        if (sithDplayGNS_storedEntry.maxPlayers > 0 && (uint32_t)sithDplayGNS_storedEntry.maxPlayers < limit)
+            limit = (uint32_t)sithDplayGNS_storedEntry.maxPlayers;
+
         int amt = 0;
-        //availableIds = 3;
-        for (int i = 0; i < jkPlayer_maxPlayers; i++)
+        for (uint32_t i = 0; i < limit; i++)
         {
-            if (!i && jkGuiNetHost_bIsDedicated) continue;
-
-
-            if ( (jkPlayer_playerInfos[i].flags & 2) != 0 && !jkPlayer_playerInfos[i].playerNetId ){
-                
-            }
-            else {
-                //availableIds |= (1ULL << (jkPlayer_playerInfos[i].playerNetId-1));
-                amt++;
-            }
+            if (!i && jkGuiNetHost_bIsDedicated)
+                continue;
+            if ((jkPlayer_playerInfos[i].flags & 2) && !jkPlayer_playerInfos[i].playerNetId)
+                continue;
+            amt++;
         }
         return amt;
     }
@@ -1458,6 +1459,9 @@ void DirectPlay_SetSessionDesc(const char* a1, DWORD maxPlayers)
 #endif
     JKZONE_FORWARD_VOID(stdComm_JKZone_SetSessionDesc(a1, maxPlayers));
     _strncpy(sithDplayGNS_storedEntry.mapJklFname, jkMain_aLevelJklFname, 0x20);
+    // Added: jkMain supplies the smaller of the configured limit and this level's starts.
+    if (maxPlayers > 0 && maxPlayers <= JKPLAYER_NUM_INFOS)
+        sithDplayGNS_storedEntry.maxPlayers = maxPlayers;
 }
 
 BOOL DirectPlay_SetSessionFlagidk(int a1)

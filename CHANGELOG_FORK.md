@@ -4,6 +4,19 @@ This file records behavior, compatibility, build, and validation changes made
 for this fork.  Upstream history remains available in Git; this log describes
 the fork-specific delta and the evidence used to justify it.
 
+## 2027-01-02 · CTF starts and multiplayer room limits (`openjedaii-2027.01.02.1`)
+
+- Joining or browsing a GameNetworkingSockets (GNS) room leaves the
+  level's player starts intact. A four-player room on stock CTF still
+  admits four players, and scripts on both sides still see all 32 starts.
+  A room set to 32 on those maps keeps all 32 seats, including the playing
+  host. The lobby, red and gold respawn masks keep their full range.
+- The GNS room listing now reflects the number of usable seats on the
+  current map. For example, stock M2 has 16 starts in a normal GNS match.
+  JK Zone and campaign shared starts are unchanged.
+- This completes the GNS part of [Vespera (Gemini Neon)'s original fix](https://github.com/CodaLilitari/OpenJedaii/commit/fd4f2c9ababc574975c9764d2d623797cb07aa8e).
+  Thanks to Stormtrooper for the stock CTF reproduction.
+
 ## 2027-01-01 · Native Vulkan textures, level fog and Zone campaigns (`openjedaii-2027.01.01.1`)
 
 - The Vulkan renderer can keep the full resolution of stock textures and
