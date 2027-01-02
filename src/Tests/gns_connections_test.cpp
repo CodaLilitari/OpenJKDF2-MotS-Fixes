@@ -37,7 +37,7 @@ struct Net // the library
 static Net g_net;
 
 struct Entry { int multiModeFlags, numPlayers, maxPlayers; };
-enum { JK_COOP_META_WIRE_SIZE = 16, MULTIMODEFLAG_COOP = 0x800 };
+enum { JK_COOP_META_WIRE_SIZE = 16, MULTIMODEFLAG_COOP = 0x10000 };
 struct GNSInfoPacketLegacy { int id; Entry entry; };
 struct GNSInfoPacket { int id; Entry entry; uint8_t coopMeta[JK_COOP_META_WIRE_SIZE]; };
 struct jkCoopSessionConfig { int rules; };
@@ -66,8 +66,13 @@ struct Host
     std::map<HSteamNetConnection, Client_t> m_mapClients;
     std::queue<int> m_DisconnectedPeers;
     int ConnectedPlayers() { return (int)m_mapClients.size(); }
-    int RealConnectedPlayers() { return (int)m_mapClients.size() + 1; }
-    void SendBytesToClient(HSteamNetConnection, void*, uint32_t) {}
+/* COUNT */
+    GNSInfoPacketLegacy welcome{};
+    void SendBytesToClient(HSteamNetConnection, void* bytes, uint32_t length)
+    {
+        CHECK(length >= sizeof(welcome));
+        std::memcpy(&welcome, bytes, sizeof(welcome));
+    }
     void SetClientNick(HSteamNetConnection c, const char* nick) { m_mapClients[c].m_sNick = nick; }
     void SetClientId(HSteamNetConnection c, int id) { m_mapClients[c].m_id = id; }
 /* HOST */
@@ -97,6 +102,35 @@ template <class Game> static void comes(Game& game, HSteamNetConnection conn)
 
 int main()
 {
+    // Stock CTF has 32 starts even in a four-player game. Neither a first
+    // join nor a later join should replace the level's start count.
+    {
+        Host host;
+        jkPlayer_maxPlayers = JKPLAYER_NUM_INFOS;
+        sithMulti_multiModeFlags = 0;
+        jkPlayer_playerInfos[0] = {2, 1};
+        for (unsigned i = 1; i < JKPLAYER_NUM_INFOS; ++i)
+            jkPlayer_playerInfos[i] = {2, 0};
+        comes(host, 61);
+        CHECK(jkPlayer_maxPlayers == JKPLAYER_NUM_INFOS);
+        CHECK(host.welcome.entry.maxPlayers == 4 && host.welcome.entry.numPlayers == 1);
+        jkPlayer_playerInfos[1] = {2, 2};
+        comes(host, 62);
+        CHECK(jkPlayer_maxPlayers == JKPLAYER_NUM_INFOS);
+        CHECK(host.welcome.entry.maxPlayers == 4 && host.welcome.entry.numPlayers == 2);
+
+        // A record beyond the room's limit isn't a seat in this game.
+        jkPlayer_playerInfos[4] = {0, 0};
+        CHECK(host.RealConnectedPlayers() == 2);
+        // A dedicated server reserves slot zero without counting as a player.
+        jkGuiNetHost_bIsDedicated = 1;
+        CHECK(host.RealConnectedPlayers() == 1);
+        jkGuiNetHost_bIsDedicated = 0;
+        jkPlayer_maxPlayers = 4;
+        sithMulti_multiModeFlags = MULTIMODEFLAG_COOP;
+        std::memset(jkPlayer_playerInfos, 0, sizeof(jkPlayer_playerInfos));
+    }
+
     const int ways[] = {k_ESteamNetworkingConnectionState_ClosedByPeer, k_ESteamNetworkingConnectionState_ProblemDetectedLocally};
     for (int how : ways)
     {

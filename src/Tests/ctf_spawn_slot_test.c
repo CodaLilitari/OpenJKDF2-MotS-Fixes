@@ -262,6 +262,24 @@ int main(void)
     assert(sithMulti_FindJoinSlot() == 10);
     g_checks++;
 
+    /* A playing host and 31 guests fit when both the map and room have 32 slots. */
+    SetupSpawns(0xFFFFFFFFu);
+    jkPlayer_maxPlayers = JKPLAYER_NUM_INFOS;
+    idx_13b4_related = 32;
+    for (int i = 0; i < 32; ++i)
+    {
+        assert(sithMulti_FindJoinSlot() == i);
+        g_checks++;
+        jkPlayer_playerInfos[i].flags = 7;
+        jkPlayer_playerInfos[i].playerNetId = i + 1;
+    }
+    assert(sithMulti_FindJoinSlot() == -1);
+    g_checks++;
+    jkPlayer_playerInfos[31].flags = 2;
+    jkPlayer_playerInfos[31].playerNetId = 0;
+    assert(sithMulti_FindJoinSlot() == 31);
+    g_checks++;
+
     /* Map with fewer spawns than cap never allocates past jkPlayer_maxPlayers */
     SetupSpawns(0x000000FFu);
     jkPlayer_maxPlayers = 8;
