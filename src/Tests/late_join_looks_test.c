@@ -1,15 +1,15 @@
-/* Regression test for authoritative late-join player looks delivery:
- * extracts production jkDSS_SendPlayerLooksTo from src/Dss/jkDSS.c via
- * run_late_join_looks_test.py and runs under ASan/UBSan.
+/* Competitive joins announce each player's current look via jkDSS_idk4.
+ * The spectator feed sends a targeted copy via jkDSS_SendPlayerLooksTo.
+ * Exercise both paths with the current production functions.
  *
- * Verifies:
+ * Targeted sends:
  *  1. Normal JK1 player (saber materials initialized): sends DSS_SABERINFO3
  *     and DSS_SABERINFO2 targeted strictly to idTo, then restores sendTo = -1.
  *  2. Normal MotS player: sends DSS_SABERINFO3 and MotS DSS_SABERINFO2 to idTo.
  *  3. CTF player under MULTIMODEFLAG_20 whose host-side saber materials are NULL
  *     (only ctf_main.cog SetThingModel ran): sends DSS_SABERINFO3 AND falls back
  *     to sithDSSThing_SetModel(pThing, idTo) so team models (kyX0.3do / kyU0.3do)
- *     still reach late-joiners.
+ *     still reach the spectator feed.
  *  4. Partial saber materials (only one of side/tip set): falls back safely to
  *     sithDSSThing_SetModel without dereferencing NULL.
  *  5. Missing playerInfo with valid model3: falls back to sithDSSThing_SetModel.
@@ -113,6 +113,19 @@ static void sithDSSThing_SetModel(SithThing *pThing, int idTo)
     g_sentSetModelName = pThing->renderData.model3->filename;
 }
 
+/* Only a running level is in scope. Sending a level transition here is a failure. */
+static SithThing *sithPlayer_g_pLocalPlayerThing;
+static int sithNet_isServer, sithMulti_quitGameState, jkDSS_bLookPending;
+static struct { int personality; } jkGuiMultiplayer_mpcInfo;
+static struct { int level; } episode;
+static struct { uint8_t pktData[4]; struct { int flag_maybe, cogMsgId, msg_size; } netMsg; } sithComm_netMsgTmp;
+#define sithMulti_IsCoop() 0
+#define jkDSS_SendEndLevelEx(...) assert(0)
+#define jkEpisode_GetCurrentEpisodeEntry(...) (&episode)
+#define DSS_ENDLEVEL 0
+#define sithComm_SendMsgToPlayer(...) assert(0)
+#define sithMulti_QuitGame(...) assert(0)
+
 /* NATIVE_FUNCTIONS */
 
 int main(void)
@@ -153,6 +166,34 @@ int main(void)
     assert(g_sentSetModelCount == 0);
     assert(jkDSS_looksSendTo == -1);
     checks += 5;
+
+    /* The live join callback broadcasts the local player's approved costume.
+     * A guest awaiting confirmation must not replace it with a default. */
+    sithPlayer_g_pLocalPlayerThing = &player;
+    for (sithNet_isServer = 0; sithNet_isServer <= 1; ++sithNet_isServer)
+    {
+        for (Main_bMotsCompat = 0; Main_bMotsCompat <= 1; ++Main_bMotsCompat)
+        {
+            jkGuiMultiplayer_mpcInfo.personality = 3;
+            jkDSS_bLookPending = 0;
+            ResetLog();
+            assert(jkDSS_idk4() == 1);
+            assert(g_sentSaberInfo2Count == 1 && g_sentSaberInfo2Target == -1);
+            assert(g_sentSaberInfoCount == !Main_bMotsCompat);
+            assert(g_sentSaberInfoMotsCount == Main_bMotsCompat);
+            assert(Main_bMotsCompat ? g_sentSaberInfoMotsTarget == -1 && g_sentSaberInfoMotsPers == 3
+                                    : g_sentSaberInfoTarget == -1);
+            checks += 5;
+        }
+    }
+    sithNet_isServer = 0;
+    Main_bMotsCompat = 0;
+    jkDSS_bLookPending = 1;
+    ResetLog();
+    assert(jkDSS_idk4() == 1);
+    assert(g_sentSaberInfo2Count == 1 && g_sentSaberInfo2Target == -1);
+    assert(g_sentSaberInfoCount == 0 && g_sentSaberInfoMotsCount == 0);
+    checks += 3;
 
     /* 3. CTF remote player (MULTIMODEFLAG_20 skipped DSS_SABERINFO1 -> NULL materials) */
     Main_bMotsCompat = 0;
